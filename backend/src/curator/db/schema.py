@@ -17,7 +17,7 @@ from typing import Iterator
 
 from .. import constants as consts
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 # --- Plan C (v0.9.0, SCHEMA §21.1/§21.2) frozen resolution enums -------------
 # Entity-resolution lifecycle (entity_aliases.resolution_status, §21.1).
@@ -654,6 +654,7 @@ CREATE TABLE IF NOT EXISTS prompt_runs (
     retry_count      INTEGER NOT NULL DEFAULT 0,
     source_ids       TEXT NOT NULL DEFAULT '[]',
     source_span_ids  TEXT NOT NULL DEFAULT '[]',
+    provenance_json  TEXT NOT NULL,          -- immutable versioned capture observations
     curate_spec_hash TEXT NOT NULL DEFAULT '',
     query_trace_id   TEXT,
     latency_ms       INTEGER,
@@ -662,6 +663,38 @@ CREATE TABLE IF NOT EXISTS prompt_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_prompt_runs_prompt ON prompt_runs(prompt_id, prompt_version);
 CREATE INDEX IF NOT EXISTS idx_prompt_runs_query  ON prompt_runs(query_trace_id);
+
+-- Local execution pins survive process death until the corresponding kernel
+-- lease proves abandonment. They are not durable owners exported to peers.
+CREATE TABLE IF NOT EXISTS prompt_run_owners (
+    owner_id TEXT NOT NULL,
+    trace_id TEXT NOT NULL,
+    db_binding TEXT NOT NULL,
+    PRIMARY KEY(owner_id, trace_id)
+);
+CREATE INDEX IF NOT EXISTS idx_prompt_run_owners_trace ON prompt_run_owners(trace_id);
+
+-- Retention is reversible when an accepted offline owner brings full evidence;
+-- ordinary deletion tombstones remain a distinct, irreversible contract.
+CREATE TABLE IF NOT EXISTS prompt_retention_marks (
+    trace_id TEXT PRIMARY KEY,
+    evicted_at TEXT NOT NULL
+);
+
+-- These mirrors follow accepted session files; importing a DB never promotes
+-- another device's mirror into session authority.
+CREATE TABLE IF NOT EXISTS prompt_session_owners (
+    session_id TEXT NOT NULL,
+    turn_id TEXT NOT NULL,
+    trace_id TEXT NOT NULL,
+    PRIMARY KEY(session_id, turn_id, trace_id)
+);
+CREATE INDEX IF NOT EXISTS idx_prompt_session_owners_trace ON prompt_session_owners(trace_id);
+CREATE TABLE IF NOT EXISTS prompt_session_witnesses (
+    session_id TEXT PRIMARY KEY,
+    revision_json TEXT NOT NULL,
+    deleted INTEGER NOT NULL CHECK(deleted IN (0, 1))
+);
 
 -- Compiled per-workspace curation plan (curate.yml -> runtime policy).
 CREATE TABLE IF NOT EXISTS curation_plans (
@@ -865,12 +898,16 @@ def _chunked(seq: list, size: int = _SQL_VAR_CHUNK):
         yield seq[start:start + size]
 
 
+class MigrationRequired(ValueError):
+    """An existing database needs explicit, rehearsed adoption before use."""
+
+
 def _check_schema_version(conn: sqlite3.Connection) -> None:
     """Refuse incompatible stamps before application setup can alter the DB.
 
-    Inspect the actual connection so committed WAL frames participate. Missing
-    or empty stamps retain the existing initialization path; a present stamp
-    cannot be repaired by silently applying this runtime's schema over it.
+    Inspect the actual connection so committed WAL frames participate. Only an
+    empty database or a current stamp can enter ordinary schema setup. A missing
+    stamp on existing objects cannot prove that provenance adoption occurred.
     Migration still requires quiescent writers, including already-open callers.
     """
     relation = conn.execute(
@@ -880,12 +917,16 @@ def _check_schema_version(conn: sqlite3.Connection) -> None:
         "ORDER BY type = 'table' DESC"
     ).fetchone()
     if relation is None:
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1"
+        ).fetchone():
+            raise MigrationRequired("Migration required: existing database has no schema stamp")
         return
     if relation[0] != "table":
         raise ValueError("Invalid schema_version: expected a table; inspect the database before recovery")
     rows = conn.execute("SELECT version, typeof(version) FROM schema_version LIMIT 2").fetchall()
     if not rows:
-        return
+        raise MigrationRequired("Migration required: existing database has an empty schema stamp")
     if len(rows) != 1 or rows[0][1] != "integer" or rows[0][0] <= 0:
         raise ValueError("Invalid schema_version: expected one positive integer; inspect the database before recovery")
     stored_version = rows[0][0]
@@ -893,6 +934,11 @@ def _check_schema_version(conn: sqlite3.Connection) -> None:
         raise ValueError(
             f"Database schema version {stored_version} is newer than backend schema version "
             f"{SCHEMA_VERSION}. Upgrade the backend before opening this database."
+        )
+    if stored_version < SCHEMA_VERSION:
+        raise MigrationRequired(
+            f"Migration required: database schema {stored_version} must be explicitly "
+            f"adopted to schema {SCHEMA_VERSION} before opening it."
         )
 
 

@@ -3524,6 +3524,13 @@ changes. `source_spans` breaks the assumption: it has **no `updated_at`**, its
 
 ### 26.6 Current-Schema State DB Boundary
 
+The v0.83.0 lifetime contract requires explicit schema15 adoption. Ordinary
+initialization accepts only a genuinely empty/new DB or an adopted schema15 DB;
+it refuses older or nonempty unstamped databases before setup. A dedicated
+adoption path validates schema14, records a coherent backup and preserves
+diagnostic provenance before setting version15 in the migration transaction.
+No ordinary status/query/service startup constitutes migration authorization.
+
 From v0.82.7, both connection entry points check an existing schema stamp before
 application schema setup, trigger refresh, journal-mode changes or stamping. They
 refuse a newer version with an upgrade instruction, and refuse malformed or

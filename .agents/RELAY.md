@@ -1,11 +1,14 @@
 # RELAY
 
-**Branch:** `master`
+**Branch:** `release/v0.83.0`
 
 ## Goal
 
 Continue the ROADMAP active queue from B1/B2 retention; the cache correctness
 prerequisite shipped as v0.82.6 / PR #207 on 2026-09-12.
+New user report triaged as ROADMAP item 0: popover PDF context exposes only the
+visible page and the assistant fabricated evidence for an unsent References
+page. It is queued for a separate hotfix branch/release treatment.
 
 ## Plan Reference
 
@@ -71,6 +74,27 @@ policy was delegated; session window remains user-selected. No new finite
 job/query/compiler history windows have been selected.
 
 ## Immediate Next Action
+
+Runtime incident 2026-09-14: `.venv` contains an editable source link refreshed at
+15:55; it was not used for dev-tool installation, but made the active MCP server
+load unmerged schema15 code. Antigravity MCP config also pointed at a deleted
+temporary probe vault. Restored `VAULT_ROOT` to `/Users/shin/shinywings/second_brain`
+and routed the configured command through `/tmp/incurator-runtime-wrapper`, which
+uses detached v0.82.7 commit `1d614e06` until v0.83.0 is shipped. Production DB
+was not migrated or written; stable-wrapper `wiki status --json` returned 0.
+Because direct user commands invoke `.venv/bin/wiki` and bypass MCP config, the
+editable `.pth` now points at the detached v0.82.7 runtime source as well.
+Direct `wiki status --json` succeeds with and without `VAULT_ROOT`.
+
+### Runtime recovery correction (2026-09-14)
+
+The temporary runtime changes also moved config/cache resolution because
+config.get_global_config_dir derives its root from __file__. Prior status
+success did not validate the original production DB. Preserve all v0.83 WIP in
+a local checkpoint commit and move its branch to a separate development
+worktree. Restore canonical root checkout to shipped schema14 and the runtime
+.pth/MCP command to canonical paths, then verify original cache identity and
+read-only aggregate counts. Do not migrate or copy production data.
 
 Finish saved-chat extension and synthesize the template-compliant prompt
 lifetime plan. Session writer correctness belongs in this design; Dashboard

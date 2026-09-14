@@ -23,8 +23,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from curator import db
 from curator.gc import apply_prompt_run_cap, plan_prompt_run_cap, referenced_prompt_runs
+from curator.prompt_evidence import capture_provenance
+from curator.prompt_lifetime import PromptLifetime
 
 
 def _db(tmp_path: Path) -> Path:
@@ -37,9 +41,10 @@ def _run(path: Path, trace_id: str, created_at: str) -> None:
     with db.connect(path) as conn:
         conn.execute(
             "INSERT INTO prompt_runs (trace_id, prompt_id, prompt_version, family, "
-            "role, model_provider, input_hash, created_at) "
-            "VALUES (?, 'curator.x', 'v1', 'query', 'writer', 'fake', ?, ?)",
-            (trace_id, f"h-{trace_id}", created_at),
+            "role, model_provider, input_hash, created_at, provenance_json) "
+            "VALUES (?, 'curator.x', 'v1', 'query', 'writer', 'fake', ?, ?, ?)",
+            (trace_id, f"h-{trace_id}", created_at,
+             capture_provenance(conn, [], [], "test", trace_id)),
         )
 
 
@@ -95,9 +100,8 @@ def test_a_run_cited_only_by_a_query_trace_is_kept(tmp_path: Path) -> None:
     assert "PTR-cited" in _ids(path)
 
 
-def test_every_deletion_leaves_a_tombstone(tmp_path: Path) -> None:
-    """`prompt_runs` is synced and exports are full snapshots, so a delete
-    without a tombstone is undone by the next import."""
+def test_every_eviction_leaves_recoverable_retention_not_deletion(tmp_path: Path) -> None:
+    """An offline owner may restore evidence; ordinary deletion cannot."""
     path = _db(tmp_path)
     for i in range(3):
         _run(path, f"PTR-{i}", f"2026-08-0{i + 1}T00:00:00Z")
@@ -108,10 +112,25 @@ def test_every_deletion_leaves_a_tombstone(tmp_path: Path) -> None:
         stones = {
             r[0]
             for r in conn.execute(
-                "SELECT record_id FROM deleted_records WHERE table_name = 'prompt_runs'"
+                "SELECT trace_id FROM prompt_retention_marks"
             ).fetchall()
         }
+        assert conn.execute("SELECT count(*) FROM deleted_records").fetchone()[0] == 0
     assert stones == {"PTR-0", "PTR-1"}
+
+
+def test_completed_unpublished_run_survives_cap_until_owner_closes(tmp_path: Path) -> None:
+    path = _db(tmp_path)
+    with PromptLifetime(path) as owner:
+        trace = db.record_prompt_run(path, prompt_id="p", prompt_version="v1", family="query",
+                                     input_hash="h", owner=owner)
+        db.finish_prompt_run(path, trace)
+        for i in range(3):
+            _run(path, f"PTR-new-{i}", f"2099-01-0{i + 1}T00:00:00Z")
+        apply_prompt_run_cap(path, 1)
+        assert trace in _ids(path)
+    assert apply_prompt_run_cap(path, 1) == 1
+    assert trace not in _ids(path)
 
 
 def test_the_cap_is_off_by_default(tmp_path: Path) -> None:

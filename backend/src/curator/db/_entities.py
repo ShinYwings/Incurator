@@ -15,7 +15,12 @@ import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Iterable, Mapping
+
+from curator.prompt_evidence import capture_provenance, merge_evidence, validate_evidence
+
+if TYPE_CHECKING:
+    from curator.prompt_lifetime import PromptLifetime
 
 from .schema import (
     _QUARANTINE_REEVAL_TRIGGERS,
@@ -2685,25 +2690,39 @@ def record_prompt_run(
     source_span_ids: list[str] | None = None,
     curate_spec_hash: str = "",
     query_trace_id: str | None = None,
+    owner: PromptLifetime | None = None,
 ) -> str:
     """Start a prompt run. Returns the PTR- trace id; status begins 'pending'."""
+    if owner is not None:
+        owner.validate()
+        if owner.db_path != db_path.resolve():
+            raise ValueError("Prompt owner belongs to another database")
     with connect(db_path) as conn:
+        # Capture source identities and reserve lifetime in the same write
+        # transaction as creation, so neither GC nor remapping sees half a run.
+        conn.execute("BEGIN IMMEDIATE")
         trace_id = _new_id("PTR")
+        provenance = capture_provenance(
+            conn, source_ids or [], source_span_ids or [],
+            "record_prompt_run", str(uuid.uuid4()),
+        )
         conn.execute(
             """
             INSERT INTO prompt_runs
                 (trace_id, prompt_id, prompt_version, family, role,
                  model_provider, model_name, input_hash, source_ids,
-                 source_span_ids, curate_spec_hash, query_trace_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 source_span_ids, curate_spec_hash, query_trace_id, created_at, provenance_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 trace_id, prompt_id, prompt_version, family, role,
                 model_provider, model_name, input_hash,
                 json.dumps(source_ids or []), json.dumps(source_span_ids or []),
-                curate_spec_hash, query_trace_id, _now_iso(),
+                curate_spec_hash, query_trace_id, _now_iso(), provenance,
             ),
         )
+        if owner is not None:
+            owner.reserve(conn, trace_id)
         return trace_id
 
 
@@ -2720,6 +2739,22 @@ def finish_prompt_run(
     model_name: str | None = None,
 ) -> None:
     with connect(db_path) as conn:
+        # Serialize read/validation/update. A retry is idempotent only when it
+        # repeats the exact completed payload; completion cannot rewrite history.
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM prompt_runs WHERE trace_id = ?", (trace_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"Missing prompt run {trace_id}")
+        original = validate_evidence(dict(row))
+        candidate = dict(original)
+        candidate.update(
+            model_provider=original["model_provider"] if model_provider is None else model_provider,
+            model_name=original["model_name"] if model_name is None else model_name,
+            output_hash=output_hash, validator_status=validator_status,
+            validator_errors=json.dumps(validator_errors or []), retry_count=retry_count,
+            latency_ms=latency_ms, finished_at=original["finished_at"] or _now_iso(),
+        )
+        completed = merge_evidence(original, candidate)
         conn.execute(
             """
             UPDATE prompt_runs
@@ -2730,9 +2765,10 @@ def finish_prompt_run(
              WHERE trace_id = ?
             """,
             (
-                model_provider, model_name, output_hash, validator_status,
-                json.dumps(validator_errors or []), retry_count, latency_ms,
-                _now_iso(), trace_id,
+                completed["model_provider"], completed["model_name"],
+                completed["output_hash"], completed["validator_status"],
+                completed["validator_errors"], completed["retry_count"], completed["latency_ms"],
+                completed["finished_at"], trace_id,
             ),
         )
 
@@ -2742,6 +2778,7 @@ def _decode_prompt_run_row(row: sqlite3.Row) -> dict:
     data["validator_errors"] = _loads_list(data.get("validator_errors"))
     data["source_ids"] = _loads_list(data.get("source_ids"))
     data["source_span_ids"] = _loads_list(data.get("source_span_ids"))
+    data["provenance_json"] = json.loads(data["provenance_json"])
     return data
 
 

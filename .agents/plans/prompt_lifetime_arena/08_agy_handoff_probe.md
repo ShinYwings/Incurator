@@ -1,8 +1,8 @@
-# AGY launch-context probe: isolation prerequisite remains unproven
+# AGY launch-context probe: isolated project path verified
 
 Date: 2026-09-14. Bounded follow-up to `05_handoff_consensus.md`.
 
-## Result
+## Initial result (superseded by closure below)
 
 The installed binary does not document a per-launch or project-local MCP
 configuration surface. A disposable-directory discovery check did not list
@@ -130,3 +130,78 @@ drawn, and simultaneous/daemon/cancellation tests would add no information
 until the server launches. These attempts supersede the earlier statement
 that no authenticated request had been made. Only synthetic probe prompts were
 submitted; global config/auth and vault contents remain untouched.
+
+## Closure on 2026-09-14: explicit project binding and bounded tool names
+
+The original temporary directory had disappeared before this retry. Recreated
+the synthetic server under `/tmp/incurator-agy-handoff.SiVHhf`, initialized a
+private Git repository, and validated its project plugin. The installed binary
+now hashes to SHA256
+`cabadc15a61944372bede1fdff186701c17467dd9d718e97dc79283055d3c101`.
+Earlier synthetic logs show the CLI auto-updated between the first two attempts;
+the earlier hash is not a claim about this retry's executable.
+
+The prior attempts' logs establish the correct cwd but bind both conversations
+to `default-cli-project`. The documented boolean `--new-project` creates an
+explicit project with the synthetic directory as its folder resource. This
+caused the MCP process to start. The first discovered tool was then rejected
+because the generated name combined plugin, server, and tool names beyond the
+64-character limit. Shortening the plugin directory/name to `ihp` and server key
+to `probe` yields `mcp_ihp_probe_read_handoff_sentinel` and fixes this separate
+tool-injection defect. These two conditions explain why manifest validation
+alone was insufficient; no user MCP registry change was needed.
+
+The CLI-created project is `83ff51ca-02d3-40da-92d7-54832b18c15e`; its original
+metadata path was
+`/Users/shin/.gemini/config/projects/83ff51ca-02d3-40da-92d7-54832b18c15e.json`.
+After all probe processes exited, this exact synthetic metadata file was moved
+to `/tmp/incurator-agy-handoff.SiVHhf/project-metadata.json` for recoverable
+cleanup. No unrelated project record was touched.
+This is synthetic project metadata created by the documented CLI, not a change
+to the shared MCP registry. Subsequent calls supplied that exact `--project`.
+All calls retained `--sandbox --disable-slash-commands --print-timeout 45s`,
+JSON output, and a prompt restricting access to the single sentinel tool. No
+permission bypass or new permission grant was supplied. Existing CLI permission
+settings were left unchanged. The prompt never supplied the sentinel value.
+
+| Launch | Conversation | MCP PID | Independent server observations | Result |
+| --- | --- | --- | --- | --- |
+| C | `450d3f31-313d-4390-b55a-88678add3c17` | 11866 | start, tools/list, sentinel C | Tool rejected for name length; unavailable |
+| D | `c00b5513-1755-4a7b-87f8-c61171a52777` | 11972 | start, tools/list, tools/call, sentinel D | Actual tool returned D |
+| E | `bc840fd7-331d-45ed-a457-6e4490e92c56` | 12043 | start, tools/list, tools/call, sentinel E | Actual tool returned E |
+| F | `a5f56cb4-ccad-46c7-abab-a4222e7aa6f6` | 12040 | start, tools/list, tools/call, sentinel F | Actual tool returned F |
+| G | `09ad5251-eac9-474a-b260-d12b60b97894` | 12064 | start, tools/list, tools/call, sentinel G-cancel | SIGINT during private 30-second response delay; CLI ERROR/interrupted; MCP process gone |
+| H | resumed D conversation | 12118 | start, tools/list, tools/call, sentinel H | Fresh process after cancellation returned H, not prior D |
+
+Each value above abbreviates the actual synthetic string
+`incurator-probe-launch-<letter>` (G is `incurator-probe-launch-G-cancel`). E/F
+were launched concurrently: language-server PIDs 11984/11985 both started at
+15:28:16.090759 KST. Their separate MCP PIDs and matching tool-returned values
+prove isolation for those simultaneous launches. G's log records interrupt at
+15:28:56.800370, and an exact PID process check confirmed its server gone. H's
+new language server PID12102 started at 15:29:08.571989 and shut down at
+15:29:15.981519; resumed-conversation JSON reports cumulative duration, which
+must not be mistaken for this launch's wall time.
+
+Server evidence remains as `observed-<pid>.jsonl` and synthetic-only CLI logs
+`launch-c.log` through `launch-h.log` in the private directory. The server reads
+only `INCURATOR_CHAT_DIAGNOSTIC_CONTEXT` and records only its value, PID, and
+event; it does not read user files or enumerate environment variables. The
+configuration contains no static value for that context variable.
+
+**What is now established:** actual authenticated CLI → language server →
+project-plugin stdio MCP forwarding, simultaneous print-launch isolation,
+cancellation cleanup, and new context on a subsequently resumed conversation.
+Every measured print launch created and shut down its own language server.
+Therefore this is evidence of process isolation, not evidence about forwarding
+through a reused long-lived daemon. No daemon was stopped or reconfigured.
+
+**Implementation boundary:** the current Incurator plugin uses the user's
+global registry (`syncAgyMcpConfig`) rather than this private project plugin.
+The tested project route proves a supported isolated execution surface and
+environment transport through the real CLI; it does not automatically certify
+every global-server deployment, external daemon, or OS containment wrapper.
+Keep context out of shared static configuration. Actual implementation tests
+must exercise its selected configured-server path and containment. No production
+vault, application code, authentication setting, retention setting, or shared
+MCP registry was edited by this probe.

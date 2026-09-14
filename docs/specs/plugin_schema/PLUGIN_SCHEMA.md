@@ -960,6 +960,28 @@ Send is never blocked by transcription/image work.
 
 ### 2.2 `SessionData`
 
+The v0.83.0 lifetime contract adds versioned full diagnostic capsules per saved
+session and exact assistant/turn identities. Every trace-producing chat launch
+is bound to a durably saved turn. Backend producers publish complete diagnostic
+receipts before releasing live ownership; the receipt appears as an inspectable
+attachment even if a CLI omits its full tool result. Session/turn validation is
+repeated under the shared local session lock at receipt publication.
+
+Plugin and backend session read/merge/write use matching kernel locks, including
+first creation and immediate CLI pruning. Native lock artifacts are installed
+with the plugin, verified before mutation, and never replaced while loaded.
+The Python backend is not required merely to save an existing reply offline.
+External synchronization still requires complete session conflict merging and
+does not participate in the local kernel lock.
+
+Only the winning session/turn grants effective diagnostic ownership. Independent
+receipt bytes remain through turn replacement for recovery by a later valid
+revision and become physically reclaimable at terminal session deletion.
+Full conversation replay and thumbnails remain unchanged; diagnostic capsule
+metadata is not injected into provider prose. A view saves using its own loaded
+session ID, never a replacement selection, and rebases edits newer than an
+in-flight save's mutation epoch before adopting the committed state.
+
 Stored in a separate `sessions.json` file. It must never be merged into
 `data.json`.
 

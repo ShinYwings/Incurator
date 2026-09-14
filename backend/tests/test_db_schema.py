@@ -33,8 +33,8 @@ def db_path() -> Path:
         yield path
 
 
-def test_schema_version_is_14() -> None:
-    assert db.SCHEMA_VERSION == 14
+def test_schema_version_is_15() -> None:
+    assert db.SCHEMA_VERSION == 15
 
 
 def _open_for_schema_test(path: Path, entry: str) -> None:
@@ -80,7 +80,7 @@ def test_future_schema_refused_before_setup(
         writer.execute("INSERT INTO retained_history VALUES (1, 'original')")
         writer.commit()
         before = _stored_schema_state(path)
-        with pytest.raises(ValueError, match=r"schema.*15.*14.*[Uu]pgrade"):
+        with pytest.raises(ValueError, match=rf"schema.*{db.SCHEMA_VERSION + 1}.*{db.SCHEMA_VERSION}.*[Uu]pgrade"):
             _open_for_schema_test(path, entry)
         assert _stored_schema_state(path) == before
     finally:
@@ -129,7 +129,7 @@ def test_schema_version_view_is_not_repaired(tmp_path: Path, entry: str) -> None
 
 @pytest.mark.parametrize("entry", ["init_db", "connect"])
 @pytest.mark.parametrize("version", [None, 13, 14])
-def test_compatible_schema_stamp_keeps_initialization_behavior(
+def test_legacy_schema_requires_explicit_adoption(
     tmp_path: Path, entry: str, version: int | None
 ) -> None:
     path = tmp_path / "compatible.sqlite"
@@ -141,11 +141,22 @@ def test_compatible_schema_stamp_keeps_initialization_behavior(
         conn.commit()
     finally:
         conn.close()
-    _open_for_schema_test(path, entry)
-    with db.connect(path) as opened:
-        assert not opened.in_transaction
-        assert opened.execute("SELECT version FROM schema_version").fetchall()[0][0] == 14
-    assert db.claim_next_job(path) is None
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="[Mm]igration required"):
+        _open_for_schema_test(path, entry)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("entry", ["init_db", "connect"])
+def test_unstamped_application_database_requires_adoption(tmp_path: Path, entry: str) -> None:
+    path = tmp_path / "unstamped.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE retained_history(value TEXT)")
+        conn.execute("INSERT INTO retained_history VALUES ('keep')")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="[Mm]igration required"):
+        _open_for_schema_test(path, entry)
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("entry", ["init_db", "connect"])
@@ -525,44 +536,47 @@ def test_failed_claim_cannot_leave_the_db_unstamped(tmp_path: Path) -> None:
     assert rows == [(db.SCHEMA_VERSION,)]
 
 
-def test_claim_next_job_works_on_a_stale_schema_version_db(tmp_path: Path) -> None:
-    """The `UPDATE` branch of `_stamp_schema_version` is the same defect.
-
-    It is the branch an EXISTING vault takes the first time a job is claimed
-    after a `SCHEMA_VERSION` bump, so a fix verified only against a fresh
-    database is verified against half the defect.
-    """
+def test_claim_next_job_refuses_a_stale_schema_version_db(tmp_path: Path) -> None:
+    """A job worker cannot silently adopt an older database as a side effect."""
     path = tmp_path / "state.sqlite"
     db.init_db(path)
     with sqlite3.connect(path) as conn:
         conn.execute("UPDATE schema_version SET version = ?", (db.SCHEMA_VERSION - 1,))
 
-    assert db.claim_next_job(path) is None
+    with pytest.raises(db.MigrationRequired):
+        db.claim_next_job(path)
 
     with sqlite3.connect(path) as conn:
         rows = conn.execute("SELECT version FROM schema_version").fetchall()
-    assert rows == [(db.SCHEMA_VERSION,)]
+    assert rows == [(db.SCHEMA_VERSION - 1,)]
 
 
-def test_claim_next_job_claims_a_queued_job_across_a_version_bump(tmp_path: Path) -> None:
-    """Returning `None` quietly is not the same as claiming.
-
-    The real-world shape of the stale-version case: a vault with work already
-    queued, opened for the first time by a build whose `SCHEMA_VERSION` moved.
-    The claim must take its UPDATE path INSIDE the explicit `BEGIN IMMEDIATE`,
-    not just hit the empty-queue early return.
-    """
+def test_queued_job_unchanged_until_explicit_adoption(tmp_path: Path) -> None:
+    """Refusal preserves queued work for the explicitly adopted runtime."""
     path = tmp_path / "state.sqlite"
     job_id = db.enqueue_job(path, source_id=1, job_type="l2_atoms")
     with sqlite3.connect(path) as conn:
         conn.execute("UPDATE schema_version SET version = ?", (db.SCHEMA_VERSION - 1,))
 
-    claimed = db.claim_next_job(path)
+    with pytest.raises(db.MigrationRequired):
+        db.claim_next_job(path)
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT state FROM ingest_jobs WHERE id = ?", (job_id,)).fetchone() == ("queued",)
 
-    assert claimed is not None
-    assert claimed["id"] == job_id
-    assert claimed["state"] == "running"
-    assert db.claim_next_job(path) is None
+
+def test_lifetime_tables_and_required_evidence_column(db_path: Path) -> None:
+    with db.connect(db_path) as conn:
+        columns = {row[1]: row for row in conn.execute("PRAGMA table_info(prompt_runs)")}
+        assert columns["provenance_json"][3] == 1
+        assert columns["provenance_json"][4] is None
+        expected = {
+            "prompt_run_owners": ["owner_id", "trace_id", "db_binding"],
+            "prompt_retention_marks": ["trace_id", "evicted_at"],
+            "prompt_session_owners": ["session_id", "turn_id", "trace_id"],
+            "prompt_session_witnesses": ["session_id", "revision_json", "deleted"],
+        }
+        for table, names in expected.items():
+            assert [row[1] for row in conn.execute(f"PRAGMA table_info({table})")] == names
 
 
 def test_init_db_closes_its_connection_and_leaves_no_wal_sidecars() -> None:

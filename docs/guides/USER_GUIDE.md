@@ -289,6 +289,14 @@ Syncthing, browser download folders, or other external locations.
   Before a schema-changing migration, stop existing writers and upgrade the
   backend/plugin installations that use that database. Older installed binaries
   do not gain this protection until upgraded.
+- v0.83.0 requires explicit adoption of an existing database into schema15;
+  ordinary startup stops with migration guidance instead of converting data.
+  Rehearse against coherent copies of the database and saved sessions first.
+  Prompt retention protects live producers and retained knowledge/query/chat
+  references. A valid offline owner can restore its full recorded diagnostics
+  after retention eviction; ordinary explicit deletion remains distinct.
+  The cap still applies only to unreferenced history. Historical links whose
+  evidence is already missing remain visible as unresolved, not reconstructed.
 - Automatically generated reference stubs do not include absolute PDF paths by
   default, so they can safely synchronize to another device whose external PDF
   library lives elsewhere.
@@ -1125,6 +1133,20 @@ vault; `wiki db` moves portable knowledge through JSONL.
 3. **Import** on Device B → records are merged using Last-Write-Wins; deleted records propagate via tombstones; `wiki reindex` runs automatically
 
 ### `wiki db export`
+
+Schema15 exports include complete prompt diagnostics required by the exported
+knowledge records and query traces, even when their creation predates `--since`
+or `tables` excludes prompt history. Selection and diagnostic closure use one
+database snapshot; missing required evidence aborts export and preserves the
+previous output file. Local producer reservations and chat-owner mirrors are
+never exported. Saved chats carry diagnostics through their session channel.
+
+Prompt retention eviction synchronizes separately from ordinary deletion.
+An accepted delayed owner can recover its full diagnostics across retention
+eviction; an ordinary deletion keeps its existing authority. Imports validate
+the final accepted owners after conflict resolution and roll back atomically
+if a new or changed owner lacks evidence. Unchanged historical missing evidence
+is reported separately. Dry runs execute the same merge and roll it back.
 
 ```bash
 wiki db export                              # exports to .curator/export-YYYYMMDD.jsonl

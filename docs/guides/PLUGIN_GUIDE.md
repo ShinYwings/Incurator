@@ -1496,6 +1496,19 @@ array rather than crashing.
 
 ### Session history (`sessions.json`)
 
+From v0.83.0, saved chat links also protect their complete recorded prompt
+diagnostics. The accepted session and exact assistant turn own an attached
+diagnostic receipt; replacing that turn releases its active ownership, while
+the receipt remains recoverable until the session is terminally deleted.
+Full message replay and thumbnails remain available. Legacy or manually pasted
+links whose evidence is unavailable remain visible as unresolved links.
+
+Local plugin saves and CLI session pruning use the same machine-local kernel
+lock before rereading and merging the current file. This also covers first
+creation. Synced peers still use session revision conflict resolution: the
+local lock does not serialize Syncthing writes. A missing or unreadable session
+file cannot silently release known diagnostic ownership.
+
 Plugin data is split across these files.
 
 | File | Contents | Cross-device sync |
