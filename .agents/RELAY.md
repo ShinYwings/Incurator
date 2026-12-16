@@ -157,3 +157,8 @@ compatibility and compact Obsidian prompts. Arena in provider_refresh_arena.
 Knowledge off, active document list and Quick Query must remain usable.
 Separate lifetime worktree and untracked output.md are unrelated. No production
 data changes. Next verify catalogue and launchers, measure overhead, then TDD.
+
+Provider and context changes implemented. Confirmed synthetic Gemini 4 and
+GPT-6.2 Sol sidebar and popup requests. Short fixtures measured 2578/1267/1568
+characters for sidebar, Markdown popup and PDF popup respectively. Run review
+and final gates before merge. Pending changes do not include production data.

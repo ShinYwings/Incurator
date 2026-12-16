@@ -2,6 +2,24 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.82.10] - 2026-12-16
+
+### Fixed
+
+- Refresh the five provider catalogues and model-specific reasoning settings.
+  Resolve retired Gemini Flash presets to Gemini 4 Hydrogen and 3.1 Pro to
+  Neon, retaining valid effort and custom model IDs. Prefer the ChatGPT app's
+  Codex CLI on macOS for current GPT models.
+- Send large Antigravity and Codex questions via standard input. Keep project
+  development instructions out of Obsidian turns and retain existing tool
+  and workspace restrictions.
+- Remove repeated tab text and prior answers from sidebar instructions. Keep
+  included draft paths, current text, selections, explicit references and
+  edit proposals. Shorten Markdown and PDF Quick Query instructions. With
+  Knowledge off, Quick Query also skips cached automatic retrieval results.
+- Keep DeepSeek tool reasoning separate from answer text, handle the last
+  stream event without a newline and check model support for image requests.
+
 ## [0.82.9] - 2026-09-21
 
 ### Fixed
