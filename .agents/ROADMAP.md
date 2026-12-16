@@ -8,7 +8,7 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.82.11 — ACTIVE, Obsidian input audit follow-up** ([plan](plans/11_lean_input.md)).
+- **v0.82.11 — verified locally, Obsidian input audit follow-up** (PR #212 in CI).
   Eliminate repeated PDF/pin evidence, serve exact open-list requests locally,
   preserve relevant popup sources and recent follow-ups, measure CLI overhead.
 
