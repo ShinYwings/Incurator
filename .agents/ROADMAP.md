@@ -10,6 +10,7 @@ phase, order is free; across phases it is not.
 
 - **v0.82.10 — provider compatibility and prompt overhead, implemented in PR #211.**
   Clean install PDF dependency fix and review plan archived at 1a7372d8.
+  CI check in 10_provider_sandbox.md for the host write boundary.
   Validated Knowledge-off open documents, sidebar and Quick Query. The Arena,
   review findings and measurements are archived at ed687541. The lifetime
   worktree and the separate direct vault-read follow-up retain their own scope.
