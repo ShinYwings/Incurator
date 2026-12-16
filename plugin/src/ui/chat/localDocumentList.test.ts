@@ -41,6 +41,7 @@ function harness(question: string) {
 
 describe("open document list", () => {
   it.each(["지금 열려 있는 문서 목록 알려줘.", "현재 열린 노트 목록 보여줘", "열린 탭 뭐 있어?",
+    "내가 지금 열어둔 문서 목록 가져와", "지금 열려있는 파일들 목록 좀 알려줘",
     "List my open documents", "What files do I have open?", "Show me the open tabs."])(
     "answers %s locally with only ready included paths and saves the exchange", async (question) => {
       const { view, session } = harness(question);

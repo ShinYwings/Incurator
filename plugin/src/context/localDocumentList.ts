@@ -5,8 +5,10 @@ import type { OpenTabContext } from "../types";
 export function openListLanguage(question: string): "ko" | "en" | undefined {
   if (question.length > 120 || /[\r\n]/.test(question)) return;
   const text = question.toLowerCase().replace(/[.?!。？！]+$/, "").trim().replace(/\s+/g, " ");
-  const ko = text.replace(/ /g, "");
-  if (/^(?:지금|현재)?(?:내가)?(?:열린|열려있는|열어둔|열어놓은|열고있는)(?:문서|노트|파일|탭)들?(?:목록|리스트)?(?:만)?[을를이가]?(?:(?:알려|보여|가져와|나열해)(?:줘|주세요)|뭐있어|뭐가있어|뭐야)?$/.test(ko)) return "ko";
+  const ko = text.replace(/ /g, "")
+    .replace(/^(?:내가(?:지금|현재)?|(?:지금|현재)(?:내가)?)/, "")
+    .replace(/(?:좀?(?:알려|보여|가져와|나열해)(?:줘|주세요)?|뭐있어|뭐가있어|뭐야)$/, "");
+  if (/^(?:열린|열려있는|열어둔|열어놓은|열고있는)(?:문서|노트|파일|탭)들?(?:목록|리스트)?만?[을를이가]?$/.test(ko)) return "ko";
   if (/^(?:(?:please )?(?:list|show(?: me)?) (?:my |the )?)?(?:currently )?open (?:documents|notes|files|tabs)$/.test(text)
     || /^what (?:documents|notes|files|tabs) (?:do i have open|are (?:currently )?open)$/.test(text)) return "en";
 }
