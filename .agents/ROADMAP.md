@@ -8,6 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **v0.82.10 — ACTIVE per 10_provider_refresh.md, provider compatibility and prompt overhead**. Current CLI/API
+  catalogues, Knowledge-off document list and Quick Query. Arena in
+  `.agents/plans/provider_refresh_arena/`. No changes to lifetime WIP.
+
 0. **Provider direct vault-read parity — queued follow-up** — Claude native
    Read and AGY source-read prompt need their own capability plan. Current
    Codex incident is fixed and deployed: v0.82.9, PR #210 merged82aeceec on

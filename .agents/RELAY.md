@@ -149,3 +149,11 @@ CLI config unchanged; last_root still second_brain. Private probe environment
 snapshots and auth symlink removed. Arena/evidence/reviews remain in Git5a20a43d.
 Current user's configured Codex sandbox incident complete; other provider read
 parity and prior timeout report remain queued, not claimed implemented.
+
+### Update (2026-12-16, Codex provider compatibility)
+
+Branch `release/v0.82.10` from master 912d6fe1. Current goal is provider
+compatibility and compact Obsidian prompts. Arena in provider_refresh_arena.
+Knowledge off, active document list and Quick Query must remain usable.
+Separate lifetime worktree and untracked output.md are unrelated. No production
+data changes. Next verify catalogue and launchers, measure overhead, then TDD.
