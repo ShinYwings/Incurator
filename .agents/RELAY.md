@@ -162,3 +162,9 @@ Provider and context changes implemented. Confirmed synthetic Gemini 4 and
 GPT-6.2 Sol sidebar and popup requests. Short fixtures measured 2578/1267/1568
 characters for sidebar, Markdown popup and PDF popup respectively. Run review
 and final gates before merge. Pending changes do not include production data.
+
+PR #211 reviewed using the recorded fallback after the installed Claude
+code-review command failed expired OAuth. All identified issues fixed.
+Local gates passed, including 2051 backend and 1364 plugin tests. Evidence
+in the last commit before plan cleanup. Next release commit and both CI
+events, then merge, prune the release branch and verify the installed bundle.
