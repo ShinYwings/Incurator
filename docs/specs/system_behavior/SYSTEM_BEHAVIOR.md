@@ -16,7 +16,7 @@ Obsidian CLI usage (v0.82.11). Streaming and completion read Gemini and Codex te
 
 Obsidian input reuse (v0.82.11). A plain request to enumerate open documents
 can be answered locally from included ready tabs and recorded as an ordinary
-exchange. Writing-status judgments, filters, explicit one-off attachments and
+exchange. Include a ready hidden tab with an enabled whole pin by source and page identity, regardless of its title. This inventory does not expand automatic model context. Writing-status judgments, filters, explicit one-off attachments and
 mixed asks use the regular path. Hiding a full pin suppresses its matching
 automatic tab at capture. Reuse identical retained PDF and pinned evidence
 only within the request. Preserve revision, source, page and clipping identity.

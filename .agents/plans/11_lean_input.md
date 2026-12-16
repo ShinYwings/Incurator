@@ -55,3 +55,13 @@ steps with a stable identity, never deduplicate by equal numbers alone. Retain
 cache and thinking subcounts separately. No historical rewrite, authentication
 or charge estimate. Test real-shape fragmented replay, malformed and missing
 values, partial results, independent steps, stream and completion.
+
+### PR #212 review amendment · pin identity in local inventories
+
+[Feedback](../USER_REPORT.md) concerns the same release and gates. Preserve
+plain inventory routing for whole-file pins even if named Selection or Crop.
+Only ready, open tabs can match an enabled whole pin. Keep original ordering
+and path/page identity. A disabled whole pin still suppresses the automatic
+tab. Leave primary attachments and the model's tab filtering unchanged.
+No stored change. Reproduce both cases, same-basename siblings, a real PDF
+crop and a deferred leaf before modifying the gate. Reuse the release checks.
