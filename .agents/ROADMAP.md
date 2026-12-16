@@ -8,7 +8,8 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.82.10 — provider compatibility and prompt overhead, implemented in PR #211.**
+- **v0.82.10 — DONE, provider compatibility and compact Obsidian prompts.**
+  PR #211 merged at 9d6ae733 on 2026-12-16. Runtime and plugin deployed.
   Clean install PDF dependency fix and review plan archived at 1a7372d8.
   Real Linux private-temp and macOS host isolation regression at f78a72fe.
   Validated Knowledge-off open documents, sidebar and Quick Query. The Arena,

@@ -152,21 +152,18 @@ parity and prior timeout report remain queued, not claimed implemented.
 
 ### Update (2026-12-16, Codex provider compatibility)
 
-Release branch `release/v0.82.10` from 912d6fe1. PR #211 updates all five
-provider catalogues and trims sidebar and Quick Query prompts with Knowledge
-off. Verified the live Gemini and Codex open-document and popup fixtures.
-All local checks passed, 2051 backend and 1364 plugin tests. The Claude review
-command failed expired OAuth. Recorded user waiver applied, three independent
-reviews and follow-up fixes complete. Plans and evidence archived at ed687541.
-Merge only after both CI events pass. Deploy verified bundle and prune this
-release branch. The separate lifetime worktree and output.md remain untouched.
+PR #211 merged at 9d6ae733, all six final checks green. Original checkout
+is master. v0.82.10 backend and Obsidian bundle installed and verified.
+Release branch pruned locally and remotely. No task-owned worktree. The
+separate lifetime worktree, output.md, user data and CLI configuration were
+preserved. Production last_root remains second_brain. The previous plugin
+bundle is in .cache/provider-refresh/plugin-backup-0.82.9.
 
-Initial remote CI selected an empty PyMuPDF4LLM transition package. Fix and
-plan at 1a7372d8. The generated one-page PDF passes on 1.27.2.3 and Linux
-Python 3.10 resolves to 1.28.2. Dependency re-review found no further blockers.
-Previous installed bundle backed up in .cache/provider-refresh/plugin-backup-0.82.9.
-
-Both clean Linux PDF jobs passed. The original sandbox regression treated
-private Linux temp files as host writes. Review and correction in f78a72fe.
-Real macOS tests passed, with vault readback and a visible disposable home
-for direct and nested denial. No production access or sandbox policy changes.
+Reload Obsidian once for activation. No forced reload. Verified the installed
+bundle maps the previous Gemini Flash preset to Hydrogen with high effort,
+Knowledge disabled and Quick Query enabled. Synthetic Gemini and Codex
+open-document and popup probes passed. Backend 2052 passed, plugin 1364
+passed, lint, typing, build and testbed checks green. Claude review command
+failed expired OAuth. The recorded user waiver applied. Three independent
+reviewers checked the release and fixes. Evidence at ed687541, 1a7372d8 and
+f78a72fe. No change to separate queued work.
