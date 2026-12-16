@@ -8,10 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.82.10 — ACTIVE per 10_provider_refresh.md, provider compatibility and prompt overhead**. Current CLI/API
-  catalogues, Knowledge-off document list and Quick Query. Arena in
-  `.agents/plans/provider_refresh_arena/`. No changes to lifetime WIP.
-  PR #211 review amendment covers raw selections, bulk edits and saved DeepSeek presets.
+- **v0.82.10 — provider compatibility and prompt overhead, implemented in PR #211.**
+  Validated Knowledge-off open documents, sidebar and Quick Query. The Arena,
+  review findings and measurements are archived at ed687541. The lifetime
+  worktree and the separate direct vault-read follow-up retain their own scope.
 
 0. **Provider direct vault-read parity — queued follow-up** — Claude native
    Read and AGY source-read prompt need their own capability plan. Current

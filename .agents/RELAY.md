@@ -152,19 +152,11 @@ parity and prior timeout report remain queued, not claimed implemented.
 
 ### Update (2026-12-16, Codex provider compatibility)
 
-Branch `release/v0.82.10` from master 912d6fe1. Current goal is provider
-compatibility and compact Obsidian prompts. Arena in provider_refresh_arena.
-Knowledge off, active document list and Quick Query must remain usable.
-Separate lifetime worktree and untracked output.md are unrelated. No production
-data changes. Next verify catalogue and launchers, measure overhead, then TDD.
-
-Provider and context changes implemented. Confirmed synthetic Gemini 4 and
-GPT-6.2 Sol sidebar and popup requests. Short fixtures measured 2578/1267/1568
-characters for sidebar, Markdown popup and PDF popup respectively. Run review
-and final gates before merge. Pending changes do not include production data.
-
-PR #211 reviewed using the recorded fallback after the installed Claude
-code-review command failed expired OAuth. All identified issues fixed.
-Local gates passed, including 2051 backend and 1364 plugin tests. Evidence
-in the last commit before plan cleanup. Next release commit and both CI
-events, then merge, prune the release branch and verify the installed bundle.
+Release branch `release/v0.82.10` from 912d6fe1. PR #211 updates all five
+provider catalogues and trims sidebar and Quick Query prompts with Knowledge
+off. Verified the live Gemini and Codex open-document and popup fixtures.
+All local checks passed, 2051 backend and 1364 plugin tests. The Claude review
+command failed expired OAuth. Recorded user waiver applied, three independent
+reviews and follow-up fixes complete. Plans and evidence archived at ed687541.
+Merge only after both CI events pass. Deploy verified bundle and prune this
+release branch. The separate lifetime worktree and output.md remain untouched.
