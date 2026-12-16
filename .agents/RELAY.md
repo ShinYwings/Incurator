@@ -166,5 +166,7 @@ plan at 1a7372d8. The generated one-page PDF passes on 1.27.2.3 and Linux
 Python 3.10 resolves to 1.28.2. Dependency re-review found no further blockers.
 Previous installed bundle backed up in .cache/provider-refresh/plugin-backup-0.82.9.
 
-PDF checks now pass. The Linux real sandbox test confuses a private tmpfs
-write with host access. Verify both views and nested process boundaries.
+Both clean Linux PDF jobs passed. The original sandbox regression treated
+private Linux temp files as host writes. Review and correction in f78a72fe.
+Real macOS tests passed, with vault readback and a visible disposable home
+for direct and nested denial. No production access or sandbox policy changes.
