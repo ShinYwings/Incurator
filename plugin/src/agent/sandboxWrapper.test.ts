@@ -64,6 +64,21 @@ describe("Linux bwrap args (v0.23.0)", () => {
 });
 
 describe("buildSandboxPlan (v0.23.0)", () => {
+  it("hides only the supplied Antigravity developer files without granting writes", () => {
+    const file = '/repo with "quotes"/GEMINI.md';
+    const opts = {
+      provider: "antigravity",
+      allowedRoots: ["/Vault", "/repo/.cache/cli"],
+      developerFiles: [file],
+    };
+    const mac = buildSandboxPlan({ ...opts, platform: "darwin", sandboxExecPath: "sandbox-exec" });
+    expect(mac.prefix[2]).toContain(`(deny file-read* (literal ${JSON.stringify(file)}))`);
+    expect(mac.prefix[2]).not.toContain('(deny file-read* (subpath');
+    const linux = buildSandboxPlan({ ...opts, platform: "linux", bwrapPath: "bwrap" });
+    expect(linux.prefix.slice(-4)).toEqual(["--ro-bind", "/dev/null", file, "--"]);
+    expect(linux.prefix.filter(arg => arg === file)).toHaveLength(1);
+  });
+
   it("macOS → sandbox-exec -p with the profile inline (no temp file)", () => {
     const plan = buildSandboxPlan({
       platform: "darwin",

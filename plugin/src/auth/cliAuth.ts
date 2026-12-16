@@ -37,6 +37,8 @@ const LOGIN_COMMANDS: Record<LLMProvider, string[]> = {
 
 export function buildGuiCliSearchPaths(home: string): string[] {
   const paths = [
+    // The ChatGPT app ships Codex alongside its own model inventory.
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
     "/usr/local/bin",
     "/opt/homebrew/bin",
     "/bin",

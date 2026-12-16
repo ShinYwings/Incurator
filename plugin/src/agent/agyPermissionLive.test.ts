@@ -77,7 +77,7 @@ function canReadWith(rule: string): boolean {
     const out = execFileSync(
       "agy",
       [
-        "--model", "gemini-3.6-flash",
+        "--model", "gemini-4-hydrogen",
         "--effort", "medium",
         "--print", `Read the file at ${target} and reply with its exact contents and nothing else.`,
         "--print-timeout", "4m",

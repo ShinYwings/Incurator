@@ -4,6 +4,7 @@ import { requestUrl, Notice } from "obsidian";
 import { execFile, spawn } from "child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -20,6 +21,8 @@ import { buildSandboxPlan } from "../sandboxWrapper";
 import { CliAnswerStream } from "./cliAnswerStream";
 import { promisify, TextDecoder } from "util";
 import { expandPath } from "../../utils/deviceRegistry";
+import { getBundledModelCatalogue, getLaunchEffort } from "../../utils/bundledModelCatalogue";
+import { modelSupportsVision } from "../../types";
 import type { MCPManager } from "../mcpClient";
 import {
   buildLocalPdfTools,
@@ -796,6 +799,9 @@ class OpenAIAdapter extends BaseProviderAdapter {
           content: normalizeOpenAIContent(m, (c) => this.toContent(c)),
         };
         if (m.name) mapped.name = m.name;
+        if (m.role === "assistant" && m.tool_calls && m.reasoning_content !== undefined) {
+          mapped.reasoning_content = m.reasoning_content;
+        }
         if (m.tool_calls) mapped.tool_calls = m.tool_calls;
         if (m.tool_call_id) mapped.tool_call_id = m.tool_call_id;
         return mapped;
@@ -1376,7 +1382,7 @@ export class LLMClient {
       const exposed = [...tools, ...localTools];
       const activeTools = isLastTurn ? undefined : (exposed.length > 0 ? exposed : undefined);
 
-      const { text, tool_calls } = await this._streamChatSingleTurn(
+      const { text, tool_calls, toolReply } = await this._streamChatSingleTurn(
         currentMessages,
         onChunk,
         activeTools,
@@ -1392,8 +1398,8 @@ export class LLMClient {
       // Append assistant's tool call message
       currentMessages.push({
         role: "assistant",
-        content: text,
-        tool_calls: tool_calls,
+        ...(toolReply ?? { content: text }),
+        tool_calls,
       });
 
       // Execute tools
@@ -1462,13 +1468,33 @@ export class LLMClient {
     }
   }
 
+  // Apply the same DeepSeek capabilities to streaming chat and one-shot requests.
+  private buildHttpBody(
+    provider: LLMProvider, model: string, messages: LLMMessage[], stream: boolean, tools?: any[],
+  ): Record<string, unknown> {
+    const body = ADAPTERS[provider].buildBody(messages, stream, tools);
+    body.model = model;
+    if (provider === "deepseek") {
+      if (messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image"))
+          && !modelSupportsVision(getBundledModelCatalogue(), provider, model)) {
+        throw new Error(`${model} does not support images. Choose DeepSeek Flash for image input.`);
+      }
+      const effort = getLaunchEffort(provider, model, this.settings);
+      if (effort) {
+        body.thinking = { type: "enabled" };
+        body.reasoning_effort = effort;
+      }
+    }
+    return body;
+  }
+
   private async _streamChatSingleTurn(
     messages: LLMMessage[],
     onChunk: (chunk: StreamChunk) => void,
     tools?: any[],
     toolPolicy: ToolPolicy = "auto",
     requestController?: AbortController,
-  ): Promise<{ text: string; tool_calls?: any[] }> {
+  ): Promise<{ text: string; tool_calls?: any[]; toolReply?: { content: string; reasoning_content: string } }> {
     const ownsController = requestController === undefined;
     const controller = requestController ?? this.beginRequest();
     try {
@@ -1508,14 +1534,15 @@ export class LLMClient {
 
     const url = adapter.buildUrl(this.settings.model);
     const headers = adapter.buildHeaders(credential);
-    const body = adapter.buildBody(messages, true, tools);
-
-    // Always inject the model into the body for HTTP providers
-    (body as Record<string, unknown>).model = this.settings.model;
+    const body = this.buildHttpBody(provider, this.settings.model, messages, true, tools);
 
     // Use fetch for streaming (Obsidian's requestUrl doesn't support streaming)
     let fullText = "";
-    let toolCallsMap = new Map<number, any>();
+    const toolCallsMap = new Map<number, any>();
+    // DeepSeek requires the raw reasoning field alongside tool calls. Keep the
+    // display markup out of the next round, even for streams without a final LF.
+    const toolReply = provider === "deepseek" && tools?.length
+      ? { content: "", reasoning_content: "" } : undefined;
 
     try {
       let response: Response;
@@ -1571,34 +1598,32 @@ export class LLMClient {
       let isReasoning = false;
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        // Process complete lines
+        // At EOF the last unterminated SSE line is complete too.
+        buffer += decoder.decode(value, { stream: !done });
         const lines = buffer.split("\n");
-        buffer = lines.pop() || ""; // Keep incomplete line in buffer
+        buffer = done ? "" : lines.pop() || "";
 
         for (const line of lines) {
           if (!line.trim()) continue;
           const chunk = adapter.parseStreamChunk(line);
           if (chunk) {
-            let chunkText = chunk.text;
-            
-            // Handle reasoning_content from DeepSeek/Ollama
-            if (chunk.reasoning_content !== undefined && chunk.reasoning_content !== null) {
-              if (!isReasoning && chunk.reasoning_content) {
-                isReasoning = true;
-                chunkText = "<think>\n" + chunk.reasoning_content;
-              } else {
-                chunkText = chunk.reasoning_content + chunkText;
-              }
-            } else if (isReasoning && chunk.text) {
-              // Transition from reasoning to normal text
-              isReasoning = false;
-              chunkText = "\n</think>\n\n" + chunk.text;
+            // The UI receives its existing formatted text, never a second copy
+            // of the provider's tool-only field in the public stream chunk.
+            const { reasoning_content: reasoning, ...display } = chunk;
+            if (toolReply) {
+              toolReply.content += chunk.text;
+              toolReply.reasoning_content += reasoning ?? "";
             }
-
+            let chunkText = "";
+            if (reasoning) {
+              chunkText = (isReasoning ? "" : "<think>\n") + reasoning;
+              isReasoning = true;
+            }
+            if (isReasoning && chunk.text) {
+              isReasoning = false;
+              chunkText += "\n</think>\n\n";
+            }
+            chunkText += chunk.text;
             fullText += chunkText;
             
             if (chunk.tool_calls) {
@@ -1614,39 +1639,11 @@ export class LLMClient {
             }
             
             // Re-emit chunk with formatted text
-            onChunk({ ...chunk, text: chunkText });
+            onChunk({ ...display, text: chunkText });
             if (chunk.done) break;
           }
         }
-      }
-
-      // Process any remaining buffer
-      if (buffer.trim()) {
-        const chunk = adapter.parseStreamChunk(buffer);
-        if (chunk) {
-          let chunkText = chunk.text;
-          if (chunk.reasoning_content !== undefined && chunk.reasoning_content !== null) {
-            if (!isReasoning && chunk.reasoning_content) {
-              isReasoning = true;
-              chunkText = "<think>\n" + chunk.reasoning_content;
-            } else {
-              chunkText = chunk.reasoning_content + chunkText;
-            }
-          }
-          fullText += chunkText;
-          if (chunk.tool_calls) {
-            for (const tc of chunk.tool_calls) {
-              const tcId = tc.id || `call_${Math.random().toString(36).substring(2, 9)}`;
-              if (!toolCallsMap.has(tc.index)) {
-                toolCallsMap.set(tc.index, { id: tcId, type: tc.type || "function", function: { name: tc.function?.name || "", arguments: tc.function?.arguments || "" } });
-              } else {
-                const existing = toolCallsMap.get(tc.index);
-                if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
-              }
-            }
-          }
-          onChunk({ ...chunk, text: chunkText });
-        }
+        if (done) break;
       }
 
       if (isReasoning) {
@@ -1671,7 +1668,7 @@ export class LLMClient {
     }
 
     const tool_calls = toolCallsMap.size > 0 ? Array.from(toolCallsMap.values()) : undefined;
-    return { text: fullText, tool_calls };
+    return { text: fullText, tool_calls, toolReply };
     } finally {
       if (ownsController) this.endRequest(controller);
     }
@@ -1741,14 +1738,12 @@ export class LLMClient {
 
     let url = adapter.buildUrl(model);
     const headers = adapter.buildHeaders(credential);
-    const body = adapter.buildBody(messages, false);
+    const body = this.buildHttpBody(provider, model, messages, false);
 
     // For Antigravity non-streaming, use generateContent instead of streamGenerateContent
     if (provider === "antigravity") {
       url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
     }
-
-    (body as Record<string, unknown>).model = model;
 
     try {
       const response = await this.withAbort(
@@ -2028,11 +2023,11 @@ export class LLMClient {
         return;
       }
 
-      if (stdin !== undefined) {
-        child.stdin?.end(stdin);
-      } else {
-        child.stdin?.end();
-      }
+      // Early model rejection can close the pipe during a large write. Let
+      // cancellation and native diagnostics take priority over a broken pipe.
+      let inputError: Error | undefined;
+      child.stdin?.once("error", error => { inputError = error; });
+      child.stdin?.end(stdin);
 
       const abortChild = () => {
         quotaWatch?.dispose();
@@ -2233,6 +2228,8 @@ export class LLMClient {
         } else if (code !== 0) {
           const errText = fullStderr.trim();
           reject(new Error(`${provider} CLI failed: ${errText.slice(0, 500)}`));
+        } else if (inputError) {
+          reject(inputError);
         } else if (emittedAnswer.length === 0) {
           // Exit 0 but no answer text — e.g. agy shows "Thinking…" then ends with
           // nothing. Usually quota/capacity, a timeout, or an empty model
@@ -2382,11 +2379,11 @@ export class LLMClient {
             `codex-output-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`
           )
         : undefined;
-    const { command, args, env } = this.buildCliCommand(
+    const { command, args, env, stdin } = this.buildCliCommand(
       prompt,
       outputFile,
       provider,
-      false,
+      true,
       toolPolicy,
       model,
       diagnosticLog,
@@ -2409,7 +2406,7 @@ export class LLMClient {
         quotaReason = reason;
         invocation.abort();
       }) : undefined;
-      const { stdout, stderr } = await execFileAsync(command, args, {
+      const run = execFileAsync(command, args, {
         cwd,
         env: this.getAugmentedEnv(env),
         timeout: CLI_TIMEOUT_MS,
@@ -2417,9 +2414,16 @@ export class LLMClient {
         windowsHide: true,
         signal: invocation.signal,
       });
+      let inputError: Error | undefined;
+      if (stdin !== undefined) {
+        run.child.stdin?.once("error", error => { inputError = error; });
+        run.child.stdin?.end(stdin);
+      }
+      const { stdout, stderr } = await run;
       if (signal?.aborted) throw new DOMException("aborted", "AbortError");
       quotaWatch?.poll();
       if (quotaReason) throw new Error(formatQuotaErrorMessage(provider, quotaReason));
+      if (inputError) throw inputError;
 
       if (provider === "claude") {
         const result = this.extractClaudeJsonResult(stdout);
@@ -2653,33 +2657,33 @@ export class LLMClient {
         // Describe the actual chat contract without pretending this instruction
         // removes native tools; permissions and the OS sandbox still enforce scope.
         const chatPolicy =
-          "You are answering an Obsidian chat request. Do not run shell commands, terminal programs, scripts, or code to compute an explanation or recover transcripts/logs. " +
-          "Reason directly from the supplied document context. Do not write files. Preserve the response format requested by the supplied instructions: sidechat note edits use ai-agent-edit SEARCH/REPLACE proposals, while inline replacements and JSON tasks keep their specified formats. " +
+          "Obsidian chat. Follow the requested format. No shell, scripts, file writes or log/transcript recovery. " +
           (ephemeral
-            ? "Use only the supplied context and explicitly attached images. Do not search the workspace or call retrieval/network tools. "
-            : "Use available Incurator or fetch MCP tools only for missing evidence required by the request, respecting the automatic knowledge policy in the context. Read explicitly supplied image paths with the native file reader. ") +
-          "If a required tool is denied or evidence is unavailable, state the specific gap and answer the supported parts without retrying the denied operation.\n\n";
-        const antigravityModelArgs = model ? ["--model", model] : [];
-        const antigravityEffortArgs = this.settings.agentEffort
-          ? ["--effort", this.settings.agentEffort]
-          : [];
+            ? "Only supplied context and attached images. No workspace search, retrieval or network. "
+            : "Use supplied evidence first. Read requested files and attached images natively. Use Incurator/fetch MCP only for missing evidence within the knowledge policy. ") +
+          "Report gaps without retrying denied tools.\n\n";
+        const effort = getLaunchEffort(p, model, this.settings);
         // v0.23.0: NO blanket permission-skip / trust-workspace bypass. agy ignores
         // its own --sandbox (P0), so containment is the OS sandbox (wrapWithOsSandbox).
         base = {
           command: "agy",
           args: [
             "--print-timeout", `${Math.max(30, this.settings.antigravityPrintTimeoutSec || 300)}s`,
-            // Keep --sandbox: in -p mode it auto-proceeds without the permission
+            // Keep --sandbox: in headless mode it auto-proceeds without the permission
             // prompt that would otherwise HANG (P0). It does NOT actually contain agy
             // (P0) — the OS sandbox (wrapWithOsSandbox) does. NO blanket skip / trust.
             "--sandbox",
+            "--disable-slash-commands",
+            "--input-format", "stream-json",
             "--output-format", "stream-json",
             ...(diagnosticLog ? ["--log-file", diagnosticLog] : []),
             ...addDirs, // empty in ephemeral (tool-free popover) mode
-            ...antigravityModelArgs,
-            ...antigravityEffortArgs,
-            "-p", chatPolicy + prompt,
+            ...(model ? ["--model", model] : []),
+            ...(effort ? ["--effort", effort] : []),
           ],
+          // One JSON line and EOF carry the entire turn without argv size
+          // limits. In this mode agy ignores -p and expects message.content.
+          stdin: JSON.stringify({ event: "user", message: { content: chatPolicy + prompt } }) + "\n",
           env: {},
         };
         break;
@@ -2703,9 +2707,8 @@ export class LLMClient {
           !ephemeral && hasImage && imageRunDir
             ? ["--add-dir", imageRunDir]
             : addDirs;
-        const claudeEffortArgs = this.settings.claudeEffort
-          ? ["--effort", this.settings.claudeEffort]
-          : [];
+        const effort = getLaunchEffort(p, model, this.settings);
+        const claudeEffortArgs = effort ? ["--effort", effort] : [];
         base = {
           command: "claude",
           args: [
@@ -2745,8 +2748,9 @@ export class LLMClient {
           ? []
           : this.sandboxWriteRoots().flatMap((root) => ["--add-dir", root]);
         if (!ephemeral && imageRunDir) codexWriteDirs.push("--add-dir", imageRunDir);
-        const codexEffortArgs = this.settings.codexReasoningEffort
-          ? ["-c", `model_reasoning_effort=${JSON.stringify(this.settings.codexReasoningEffort)}`]
+        const effort = getLaunchEffort(p, model, this.settings);
+        const codexEffortArgs = effort
+          ? ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`]
           : [];
         base = {
           command: "codex",
@@ -2754,6 +2758,8 @@ export class LLMClient {
             "--profile", "obsidian",
             "exec",
             "-m", model,
+            // The working directory is a cache under the development repo.
+            "-c", "project_doc_max_bytes=0",
             "--sandbox", ephemeral ? "read-only" : "workspace-write",
             // Keep this headless launch scoped independently of global config:
             // clear inherited write roots and exclude the broad host /tmp.
@@ -2944,10 +2950,26 @@ export class LLMClient {
     };
     // Writable set = the vault + the CLI's own operational dir (logs/output files).
     // Zotero is deliberately NOT here (read-only reference; reads are allowed anyway).
-    const roots = [...this.sandboxWriteRoots(), this.getCliCwd()];
+    const cwd = this.getCliCwd();
+    const roots = [...this.sandboxWriteRoots(), cwd];
+    // Both CLIs walk up from .cache/cli and inject developer instructions
+    // into Obsidian requests. Never mask vault files or symlink targets.
+    const repo = dirname(dirname(cwd));
+    const developerFiles = repo === realOr(expandPath(this.settings.incuratorRepoPath.trim()))
+        && !this.resolveRoots([this.vaultRoot]).includes(repo)
+      ? ["AGENTS.md", provider === "claude" ? "CLAUDE.md" : "GEMINI.md"]
+          .map(name => join(repo, name))
+          .filter(file => lstatSync(file, { throwIfNoEntry: false })?.isFile())
+      : [];
+    if (provider === "claude" && developerFiles.length) {
+      // Claude treats each absolute path as a glob. Quote its metacharacters.
+      const claudeMdExcludes = developerFiles.map(file => file.replace(/[*?[\]{}()!+@]/g, "[$&]"));
+      base.args.push("--settings", JSON.stringify({ claudeMdExcludes }));
+    }
     const plan = buildSandboxPlan({
       platform: process.platform,
       allowedRoots: roots,
+      developerFiles,
       home: realOr(homedir()),
       tmpdir: realOr(this.cliTempDir()),
       sandboxExecPath: process.platform === "darwin" ? "/usr/bin/sandbox-exec" : "",

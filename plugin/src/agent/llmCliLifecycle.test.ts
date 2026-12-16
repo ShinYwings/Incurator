@@ -4,10 +4,20 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const processMocks = vi.hoisted(() => ({
-  execFile: vi.fn(),
-  spawn: vi.fn(),
-}));
+const processMocks = vi.hoisted(() => {
+  // Node's promisified execFile exposes the child before its callback resolves.
+  const execFile = vi.fn();
+  const stdin = { end: vi.fn(), once: vi.fn() };
+  Object.assign(execFile, {
+    [Symbol.for("nodejs.util.promisify.custom")]: (...args: unknown[]) => Object.assign(
+      new Promise((resolve, reject) => {
+        execFile(...args, (error: Error | null, output: unknown) => error ? reject(error) : resolve(output));
+      }),
+      { child: { stdin } },
+    ),
+  });
+  return { execFile, stdin, spawn: vi.fn() };
+});
 
 vi.mock("child_process", () => ({
   execFile: processMocks.execFile,
@@ -27,7 +37,7 @@ import { DEFAULT_SETTINGS } from "../types";
 class FakeCliProcess extends EventEmitter {
   stdout = new EventEmitter();
   stderr = new EventEmitter();
-  stdin = { end: vi.fn() };
+  stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
   kill = vi.fn(() => true);
 }
 
@@ -122,14 +132,60 @@ describe("CLI request ownership", () => {
     });
 
     expect(capturedArgs).toContain("per-call-model");
-    const prompt = capturedArgs[capturedArgs.indexOf("-p") + 1];
-    expect(prompt).toContain("Do not run shell commands");
-    expect(prompt).toContain("ai-agent-edit");
-    expect(prompt).toContain("Use only the supplied context");
-    expect(prompt).toContain("Preserve the response format requested by the supplied instructions");
+    expect(capturedArgs).not.toContain("-p");
+    expect(capturedArgs).not.toContain("--add-dir");
+    expect(capturedArgs).not.toContain("--effort");
+    expect(capturedArgs[capturedArgs.indexOf("--input-format") + 1]).toBe("stream-json");
+    expect(processMocks.stdin.end).toHaveBeenCalledOnce();
+    const prompt = JSON.parse(processMocks.stdin.end.mock.calls[0][0]).message.content;
+    expect(prompt).toContain("No shell");
+    expect(prompt).toContain("Only supplied context");
+    expect(prompt).not.toContain("ai-agent-edit");
+    expect(prompt).toContain("hi");
     expect(capturedEnv?.PATH).not.toBe(process.env.PATH);
     expect(capturedEnv?.PATH).toContain(process.env.PATH || "");
     expect(capturedEnv?.TMPDIR).toMatch(/incurator-cli-lifecycle-.*\/tmp$/);
+  });
+
+  it("sends the full agy sidebar turn as one JSON line and EOF, outside argv", async () => {
+    const client = cliClient();
+    const child = new FakeCliProcess();
+    processMocks.spawn.mockReturnValue(child);
+    const content = '그대로 "인용"\n'.repeat(20000) + "END_OF_NOTE";
+    const pending = client.streamChat([{ role: "user", content }], vi.fn());
+    await vi.waitFor(() => expect(child.stdin.end).toHaveBeenCalledOnce());
+    const args: string[] = processMocks.spawn.mock.calls[0][1];
+    expect(args).not.toContain("-p");
+    expect(args.join(" ")).not.toContain("END_OF_NOTE");
+    expect(args).toContain("--disable-slash-commands");
+    for (const flag of ["--input-format", "--output-format"]) {
+      expect(args[args.indexOf(flag) + 1]).toBe("stream-json");
+    }
+    const line = child.stdin.end.mock.calls[0][0];
+    expect(line.split("\n")).toHaveLength(2);
+    expect(line.endsWith("\n")).toBe(true);
+    const event = JSON.parse(line);
+    expect(event.event).toBe("user");
+    expect(event.message.content).toContain(content);
+    expect(event.message.content).toContain("requested files");
+    expect(event.message.content).toContain("No shell");
+    child.stdout.emit("data", Buffer.from(agyResult("answer")));
+    child.emit("close", 0);
+    await expect(pending).resolves.toBe("answer");
+  });
+
+  it("preserves a native agy refusal on early stdin close", async () => {
+    const child = new FakeCliProcess();
+    processMocks.spawn.mockReturnValue(child);
+    const pending = cliClient().streamChat([{ role: "user", content: "hi" }], vi.fn());
+    const rejected = expect(pending).rejects.toThrow("invalid model selection");
+    await vi.waitFor(() => expect(child.stdin.end).toHaveBeenCalledOnce());
+    child.stdin.emit("error", Object.assign(new Error("broken pipe"), { code: "EPIPE" }));
+    child.stdout.emit("data", Buffer.from(JSON.stringify({
+      event: "result", result: { status: "ERROR", error: "invalid model selection" },
+    })));
+    child.emit("close", 1);
+    await rejected;
   });
 
   it("does not execute a non-streaming CLI for an already-aborted request", async () => {
@@ -142,6 +198,21 @@ describe("CLI request ownership", () => {
       { signal: owner.signal },
     )).rejects.toMatchObject({ name: "AbortError" });
     expect(processMocks.execFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps a long non-streaming Codex request out of argv", async () => {
+    const client = cliClient();
+    (client as any).settings.provider = "openai";
+    (client as any).syncCodexMcpConfig = () => undefined;
+    const prompt = "질문".repeat(40000);
+    processMocks.execFile.mockImplementation((_cmd, args, _options, cb) => {
+      writeFileSync(args[args.indexOf("--output-last-message") + 1], "reply");
+      cb(null, { stdout: "", stderr: "" });
+    });
+    await expect(client.complete([{role: "user", content: prompt}], {toolPolicy:"local-only"}))
+      .resolves.toBe("reply");
+    expect(processMocks.execFile.mock.calls[0][1].at(-1) === "-").toBe(true);
+    expect(processMocks.stdin.end).toHaveBeenCalledWith("User:\n" + prompt);
   });
 
   it("preserves an intact Codex final edit across independent items and EOF", async () => {

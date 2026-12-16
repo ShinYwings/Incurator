@@ -50,7 +50,7 @@ session/profile commits use Obsidian's atomic adapter processing API. Obsidian
 - **Sticky scroll**: While a response streams, the view follows the new text only when you are already scrolled to the bottom. If you scroll up to read earlier text, your position is preserved — completing a response no longer yanks the view down to the latest message.
 - **Context references**: Attach text, PDF pages, or image snippets to your messages.
 - **Knowledge on/off**: The composer’s **Knowledge: On / Off** button controls automatic prior-knowledge lookup and remembers your choice. On is the default. Off skips automatic vault evidence, project-note search, and PDF semantic suggestions; selected/open/pinned context, explicit document references and links, and deliberate tool requests remain available. The choice is captured when you send, so changing it affects the next turn. Chat/Plan mode has been removed, including previously saved Plan behavior.
-- **Context sent with the question**. The sidebar keeps the full conversation and live text of included tabs. It lists paths and the active tab without copying recent replies or tab bodies into system instructions. Excluded tab text does not seed link lookups.
+- **Context sent with the question**. The sidebar keeps the conversation and live text of included tabs. It sends prior answers without provider thinking blocks (including interrupted ones) or empty loading rows. Literal tags in code examples stay intact. It lists paths and the active tab without copying recent replies or tab bodies into system instructions. Excluded tab text does not seed link lookups.
 - Turning Knowledge off also skips automatic vault lookup and reuse of cached evidence from the next popup question. Selections, pins, document references, wikilinks and follow-ups remain available.
   The answering provider reuses supplied evidence and synthesizes the response directly. It requests additional evidence only for missing information; a second backend synthesis is reserved for an explicit request.
 - **Incurator integration**: When connected to a Curator backend, traceable DAG evidence is injected as context.
@@ -201,7 +201,7 @@ Where material is left out, the prompt says so.
   ride Obsidian Sync or Syncthing, which means you enter it once on each machine
   you use. It survives updates and reinstalls on that machine, not a move to a
   new one.
-- **It looks at your other notes too** (v0.62.3): before answering, the popover
+- **With Knowledge on, it looks at your other notes too** (v0.62.3). Before answering, the popover
   searches your vault for passages that bear on the question and names the note
   each one came from, so "what else have I written about this?" reaches beyond
   the file you are reading. It is one lookup done up front — the popover still
@@ -656,7 +656,8 @@ wikilinks, math formatting and a rule against writing files directly. It gives
 the answer language with the latest question and includes the detailed diff
 example and review steps only when an edit is likely. The popover asks for
 a concise answer in the question's language. It describes pinned sources,
-earlier popup questions and vault evidence only when supplied.
+earlier popup questions and vault evidence only when supplied. Short labels
+on citations, linked notes and project drafts preserve their source text.
 
 **Localized focus in long sessions (v0.19.0):** In a long chat — especially after
 earlier whole-document edits — a freshly added `Cmd+Shift+L` selection used to be
@@ -889,6 +890,10 @@ avoid command-line length limits. The plugin passes the selected `--model`
 and a supported `--effort` for that model. Custom IDs and fixed variants
 omit the effort flag.
 
+When running from the Incurator cache, Antigravity and Claude skip the
+repository's development instructions. The plugin leaves your vault rules
+and global CLI preferences in place.
+
 > [!NOTE]
 > **Built-in web search is a CLI-provider capability only.** Antigravity
 > (`agy`), Claude, and Codex run their vendor's own CLI, so those providers can
@@ -994,7 +999,7 @@ Accesses Google Gemini models via the Antigravity CLI (`agy`).
 
 ```bash
 # Login
-agy login
+agy
 # Or use the plugin command: Login to Antigravity CLI
 ```
 
@@ -1005,7 +1010,7 @@ agy login
 | `gemini-4-carbon` | Eligible paid plans |
 | `claude-sonnet-5-5`, `claude-opus-5-5` | Claude through Antigravity |
 
-Based on [Google's models](https://antigravity.google/docs/models/) and `agy models` on 2026-12-16. Default effort is `medium`. Hydrogen and Neon also support `xhigh`. The plugin and backend resolve earlier Gemini 3.6–3.8 Flash presets to Hydrogen, 3.1 Pro to Neon and Antigravity Claude 4.6 presets to their 5.5 counterparts. Valid efforts and other custom IDs are preserved. To pin a plan-specific variant use its full ID from `agy models`. No list fetch runs during chat.
+Based on [Google's models](https://antigravity.google/docs/models/) and `agy models` on 2026-12-16. Default effort is `medium`. Hydrogen and Neon also support `xhigh`. The plugin and backend resolve earlier Gemini 3.5–3.8 Flash presets to Hydrogen, 3.1 Pro to Neon and Antigravity Claude 4.6 presets to their 5.5 counterparts. Valid efforts and other custom IDs are preserved. To pin a plan-specific variant use its full ID from `agy models`. The dashboard shows the resolved presets. No list fetch runs during chat.
 
 `antigravityPrintTimeoutSec`: Maximum wait time for CLI response (default 300 seconds)
 
@@ -1021,7 +1026,7 @@ Accesses Anthropic models via Claude Code CLI (`claude`).
 
 ```bash
 # Login
-claude login
+claude auth login
 # Or use the plugin command: Login to Claude CLI
 ```
 
@@ -1050,7 +1055,7 @@ codex login
 # Or use the plugin command: Login to OpenAI Codex CLI
 ```
 
-[Codex models](https://learn.chatgpt.com/docs/models) depend on the account and CLI version. On macOS Incurator looks for the Codex binary bundled with ChatGPT before Node version manager paths. Requests skip automatic inclusion of Incurator's developer `AGENTS.md`. Codex may delegate work at `ultra`.
+[Codex models](https://learn.chatgpt.com/docs/models) depend on the account and CLI version. On macOS Incurator looks for the Codex binary bundled with ChatGPT before Node version manager paths. Requests skip automatic inclusion of Incurator's developer `AGENTS.md`. Both streaming chat and popup completions pass the request on stdin. Codex may delegate work at `ultra`.
 
 | Model | Default effort |
 | --- | --- |

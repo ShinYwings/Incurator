@@ -445,7 +445,10 @@ this does not reduce the enabled retrieval quality or cap provider generation.
 With Knowledge off, check the setting before reusing cached or pending popup
 evidence. Keep document references, selected material, pins and follow-ups.
 Sidebar conversation messages are sent once, without a second recent-message
-summary. Included tabs retain their live text and path list. Skip duplicate
+summary. Exclude empty assistant placeholders and generated thinking blocks
+from replay and continuation requests without editing persisted messages.
+Omit interrupted reasoning too. Preserve literal tags in Markdown code examples.
+Included tabs retain their live text and path list. Skip duplicate
 Markdown bodies and do not follow links automatically from an excluded tab.
 
 ```typescript
@@ -521,6 +524,9 @@ Rules:
 - `provider` and `model` must be consistent. On load and refresh,
   apply only declared provider-specific replacements, retaining valid effort.
   Keep nonempty custom IDs. Empty selections use the provider default.
+  Display the same resolved preset in dashboard provider and extraction rows.
+  Codex chat and single completions both use stdin, preserving the native
+  sandbox and omitting repository developer instructions.
 - `codexReasoningEffort`, `claudeEffort`, and `agentEffort` are persisted
   provider-specific effort slots. Empty `agentEffort` means the active
   Ollama/Antigravity backend should use its provider default.
@@ -1596,14 +1602,14 @@ Rules:
   decryption key must travel alongside it. One entry per device is the accepted
   cost; the guide states this so the behavior does not read as the update bug it
   resembles.
-- **The popover's vault evidence is bounded and cached** (v0.62.4). It waits at
+- **With Knowledge on, the popover's vault evidence is bounded and cached** (v0.62.4). It waits at
   most 4 s — measured, the fetch takes 59–99 s — and fetches once per popover
   rather than once per follow-up. An edit request skips it entirely, matching the
   sidechat. Evidence is a bonus, never the gate on an answer.
-- **The quick-query popover resolves vault evidence BEFORE the turn** (v0.62.3,
+- **With Knowledge on, the popover resolves vault evidence BEFORE the turn** (v0.62.3,
   §4.2). It issues one backend context fetch for the question, formatted by the
   same `formatCuratorContextPack` the sidechat uses, and injects it as
-  `<vault_evidence>`. This adds **no tool rounds** and grants the popover no
+  `<incurator_evidence_pack>`. This adds **no tool rounds** and grants the popover no
   tools — the zero-MCP guarantee is unchanged. The popover previously assembled
   only from the selection, the current file's outline, pinned refs and citation
   resolution, so it could never surface the reader's other notes.
@@ -2423,7 +2429,8 @@ create files, or traverse the filesystem.
     them against one ceiling in priority order — what the reader highlighted, what
     they pointed at, the document around it, what the vault volunteered — with the
     selection, the question and the invariants pinned. Dropped blocks MUST be
-    named in the prompt; a silent gap is filled by assumption.
+    named at the first omission so the final anchor still comes last.
+    Omit instructions for optional blocks the budget fully removed.
 
   - **v0.77.0 — truncation cuts from the middle, not the end.** The assembled
     system prompt is built with its attention-critical material last, so a
@@ -2431,7 +2438,7 @@ create files, or traverse the filesystem.
     decay. `truncateSystemPrompt` keeps both ends. Individual file contexts still
     cut from the head, where losing one document's tail is the lesser harm.
 
-  - `boundaryConstraints(profile, reality)` — the canonical filesystem/tool boundary text.
+  - `boundaryConstraints(profile, reality, pointers)` — the canonical filesystem/tool boundary text.
     For `toolPolicy: "none"` it declares zero tools and zero filesystem access;
     for `"local-only"` it forbids filesystem, shell and MCP use and permits
     only available local PDF readers on supported turns (§13.7). For `"auto"`
@@ -2502,12 +2509,20 @@ create files, or traverse the filesystem.
     answer only about `<primary_focus_selection>` (deferring to the existing
     pointer / `<resolved_cross_references>` rule), the read-only edit ban for
     surfaces with `allowEdits: false`, and the surface boundary. The chat sidebar
-    appends this to the latest user turn (which always survives the
-    `CONTINUITY_MESSAGE_LIMIT` history slice); the popover appends it after the
+    appends this to the latest user turn and the popover appends it after the
     question. This fixes long-session attention decay where a localized
     `Cmd+Shift+L` selection was overridden by earlier whole-document tasks.
 
 ### 13.6 CLI Tool-Scope Sandbox (v0.23.0)
+
+**Developer instructions.** The plugin runs under `<repo>/.cache/cli`.
+Exclude regular instruction files from that repository root only, after
+verifying the resolved cache location and keeping the vault separate.
+Antigravity auto-discovers AGENTS.md and GEMINI.md even without tool calls.
+Hide those exact files via Seatbelt literal read denies or read-only Linux
+binds of `/dev/null`. Claude Code uses per-launch `claudeMdExcludes` for
+CLAUDE.md and AGENTS.md. Omit absent files and symlinks. Keep global
+preferences, user vault rules, and existing write grants unchanged.
 
 **Native CLI answer streams.** Codex assistant items have independent IDs;
 completed messages must not be sliced by the length of an earlier item. Repeated
@@ -3183,6 +3198,9 @@ reported precisely that behaviour.
   PDF and document-free requests exercise both surfaces. Keep role, explicit
   document references and read-only boundaries without repeating static prose
   or shortening a reader's selection, question or history to hit the limit.
+  Use a short `note` attribute to identify linked content, citation entries,
+  unverified reader drafts and unresolved references. Keep the text of
+  source excerpts intact.
 
 - **The assistant does not narrate its own retrieval state.** What was or was
   not loaded, which blocks arrived, and whether something came from the

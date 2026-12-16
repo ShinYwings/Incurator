@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { fileURLToPath } from "url";
@@ -235,6 +235,61 @@ describe("LLM request lifecycle hardening", () => {
       name: "AbortError",
     });
     expect(obsidianMocks.requestUrl).not.toHaveBeenCalled();
+  });
+
+  it("sends the selected DeepSeek effort and a Flash image on single-response calls", async () => {
+    const client = new LLMClient({
+      ...DEFAULT_SETTINGS, provider: "deepseek", model: "deepseek-flash",
+      agentEffort: "max", deepseekApiKey: "test-key",
+    }, {} as never);
+    const image: LLMMessage[] = [{ role: "user", content: [
+      { type: "image", mimeType: "image/png", data: "aGk=" },
+    ] }];
+
+    await client.complete(image);
+    const [request] = obsidianMocks.requestUrl.mock.calls[0] as unknown as [{ body: string }];
+    expect(JSON.parse(request.body)).toMatchObject({
+      model: "deepseek-flash", stream: false, reasoning_effort: "max",
+      thinking: { type: "enabled" },
+      messages: [{ content: [{ type: "image_url", image_url: { url: "data:image/png;base64,aGk=" } }] }],
+    });
+    await expect(client.complete(image, { model: "deepseek-v4-pro" })).rejects.toThrow(/image/i);
+    expect(obsidianMocks.requestUrl).toHaveBeenCalledOnce();
+  });
+
+  it("replays DeepSeek reasoning once in its own field across streamed tool calls", async () => {
+    const client = new LLMClient({
+      ...DEFAULT_SETTINGS, provider: "deepseek", model: "deepseek-v4-pro",
+      agentEffort: "low", deepseekApiKey: "test-key",
+    }, {} as never, "", undefined, {
+      getAllTools: () => [{ serverName: "notes", name: "list", description: "List", inputSchema: {} }],
+      callTool: async () => ({ content: [{ type: "text", text: "one" }] }),
+    } as never);
+    const event = (delta: unknown) => `data: ${JSON.stringify({ choices: [{ delta }] })}`;
+    const tool = { index: 0, id: "a", type: "function", function: { name: "notes__list", arguments: "{}" } };
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response([
+        event({ reasoning_content: "part" }), event({ reasoning_content: " two" }),
+        event({ content: "Checking" }), event({ tool_calls: [tool] }),
+      ].join("\n")))
+      .mockResolvedValueOnce(new Response(event({ content: "Answer" })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onChunk = vi.fn();
+    await expect(client.streamChat(messages, onChunk)).resolves.toContain("Answer");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(body).toMatchObject({ stream: true, reasoning_effort: "low", thinking: { type: "enabled" } });
+    expect(body.messages).toMatchObject([
+      messages[0],
+      { role: "assistant", content: "Checking", reasoning_content: "part two", tool_calls: [{ id: "a" }] },
+      { role: "tool", tool_call_id: "a", content: "one" },
+    ]);
+    expect(messages).toHaveLength(1);
+    expect(onChunk.mock.calls.some(([chunk]) => chunk.reasoning_content !== undefined)).toBe(false);
+    fetchMock.mockResolvedValueOnce(new Response(event({ content: "New answer" })));
+    await client.streamChat(messages, vi.fn(), { toolPolicy: "none" });
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body)).messages).toEqual(messages);
   });
 
   it("preserves streaming Ollama cancellation instead of reporting it offline", async () => {
@@ -1139,8 +1194,43 @@ describe("Embedded fetch MCP server script", () => {
   });
 });
 
+describe("CLI repository instruction exclusions", () => {
+  it("skips regular parent instructions only, preserving linked files and vault rules", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "incurator-rules-")));
+    try {
+      const repo = join(root, "repo [copy]");
+      const vault = join(root, "vault");
+      mkdirSync(repo);
+      mkdirSync(vault);
+      writeFileSync(join(vault, "AGENTS.md"), "vault");
+      symlinkSync(join(vault, "AGENTS.md"), join(repo, "AGENTS.md"));
+      writeFileSync(join(repo, "GEMINI.md"), "developer");
+      writeFileSync(join(repo, "CLAUDE.md"), "developer");
+      const client = new LLMClient({ ...DEFAULT_SETTINGS, incuratorRepoPath: repo }, {} as never, vault) as any;
+      client.resolveBwrap = () => "/usr/bin/bwrap";
+      const command = (provider: string) => client.wrapWithOsSandbox({ command: provider, args: [] }, provider).args;
+      const agy = command("antigravity").join(" ");
+      expect(agy).toContain(join(repo, "GEMINI.md"));
+      expect(agy).not.toContain("AGENTS.md");
+      expect(agy).not.toContain("CLAUDE.md");
+      const claude = command("claude");
+      expect(JSON.parse(claude[claude.indexOf("--settings") + 1])).toEqual({
+        claudeMdExcludes: [join(root, "repo [[]copy[]]", "CLAUDE.md")],
+      });
+      rmSync(join(repo, "GEMINI.md"));
+      expect(command("antigravity").join(" ")).not.toContain("GEMINI.md");
+      client.vaultRoot = repo;
+      expect(command("claude")).not.toContain("--settings");
+      client.getCliCwd = () => join(vault, ".cache", "cli");
+      expect(command("antigravity").join(" ")).not.toContain("AGENTS.md");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("CLI model effort arguments", () => {
-  function commandFor(settings: PluginSettings): { args: string[] } {
+  function commandFor(settings: PluginSettings, modelOverride?: string): { args: string[] } {
     const client = new LLMClient(settings, {} as never) as any;
     client.syncClaudeMcpConfig = () => "/tmp/claude-mcp.json";
     client.syncCodexMcpConfig = () => undefined;
@@ -1149,7 +1239,7 @@ describe("CLI model effort arguments", () => {
     client.wrapWithOsSandbox = (base: unknown) => base;
     client._chatImagePaths = [];
     client._chatImageRunDir = null;
-    return client.buildCliCommand("hello", undefined, settings.provider, false, "auto");
+    return client.buildCliCommand("hello", undefined, settings.provider, false, "auto", modelOverride);
   }
 
   it("omits Claude --effort for a no-effort model", () => {
@@ -1162,37 +1252,58 @@ describe("CLI model effort arguments", () => {
     expect(command.args).not.toContain("--effort");
   });
 
+  it("passes Haiku 5.5 xhigh where Haiku 4.5 has no effort option", () => {
+    const command = commandFor({
+      ...DEFAULT_SETTINGS, provider: "claude", model: "claude-haiku-5-5", claudeEffort: "xhigh",
+    });
+    expect(command.args[command.args.indexOf("--effort") + 1]).toBe("xhigh");
+  });
+
   it("passes Codex ultra through the CLI config override", () => {
     const command = commandFor({
       ...DEFAULT_SETTINGS,
       provider: "openai",
-      model: "gpt-5.6-sol",
+      model: "gpt-6.2-sol",
       codexReasoningEffort: "ultra",
     });
     expect(command.args).toContain('model_reasoning_effort="ultra"');
+    expect(command.args).toContain("project_doc_max_bytes=0");
   });
 
-  it("passes Antigravity effort for base model slugs that require it", () => {
+  it("uses the override's supported effort instead of leaking the main model's level", () => {
+    const codex = commandFor({
+      ...DEFAULT_SETTINGS, provider: "openai", model: "gpt-6.2-sol", codexReasoningEffort: "ultra",
+    }, "gpt-6-luna");
+    expect(codex.args).toContain('model_reasoning_effort="medium"');
+    const claude = commandFor({
+      ...DEFAULT_SETTINGS, provider: "claude", model: "claude-opus-5-5", claudeEffort: "max",
+    }, "claude-haiku-4-5");
+    expect(claude.args).not.toContain("--effort");
+  });
+
+  it.each([
+    ["gemini-4-hydrogen", "xhigh", "xhigh"],
+    ["gemini-4-neon", "", "medium"],
+    ["gemini-4-carbon", "xhigh", "medium"],
+  ])("normalizes effort on the selected Antigravity family %s", (model, agentEffort, expected) => {
     const command = commandFor({
       ...DEFAULT_SETTINGS,
       provider: "antigravity",
-      model: "gemini-3.6-flash",
-      agentEffort: "medium",
+      model,
+      agentEffort,
     });
     expect(command.args).toContain("--model");
-    expect(command.args[command.args.indexOf("--model") + 1]).toBe(
-      "gemini-3.6-flash"
-    );
+    expect(command.args[command.args.indexOf("--model") + 1]).toBe(model);
     expect(command.args).toContain("--effort");
-    expect(command.args).toContain("medium");
+    expect(command.args[command.args.indexOf("--effort") + 1]).toBe(expected);
   });
 
   it("omits Antigravity effort when the selected model has no effort dimension", () => {
     const command = commandFor({
       ...DEFAULT_SETTINGS,
       provider: "antigravity",
-      model: "claude-sonnet-4-6",
-      agentEffort: "",
+      model: "gemini-4-hydrogen-high",
+      agentEffort: "medium",
     });
     expect(command.args).not.toContain("--effort");
   });
