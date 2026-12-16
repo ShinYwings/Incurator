@@ -1366,6 +1366,8 @@ backend. Set one (`wiki config provider --fallback ollama`) if you are on such a
 machine. `claude-code` and `codex-cli` are unaffected; they run under their own
 built-in limits.
 
+On Linux, Antigravity has a private temporary filesystem. Files created there stay separate from the same paths on the host. On macOS the profile denies writes to the host temporary directory.
+
 CLI-backed providers (`antigravity-cli`, `claude-code`, `codex-cli`) use the
 account currently logged into that CLI on the machine running the backend.
 If you need a different account, switch it in the provider CLI itself

@@ -3620,10 +3620,13 @@ OS sandbox in both cases. Each CLI is granted only its own state directory —
 contained CLI cannot overwrite another's auth state.
 
 **What that does and does not buy.** It is a *write* sandbox on both paths —
-writes outside the vault and the CLI's own state dirs are denied, and the
-refusal survives the nested shells `agy` spawns. Reads are not restricted on
-either path, because denying them breaks the CLI's ability to read its own
-binaries. So this **does not** close the standing `read_file(*)` grant that
+host writes outside the vault and the CLI's own state dirs are denied, and the
+refusal survives the nested shells `agy` spawns. Linux mounts a private
+`tmpfs` on `/tmp`. A private write can succeed while the corresponding host
+file remains untouched. Granted vault writes must still reach the host.
+macOS denies the direct host temp write. Reads generally remain available
+for the CLI's binaries and libraries. The plugin excludes the development
+instruction files specified in PLUGIN_SCHEMA §13.6. So this **does not** close the standing `read_file(*)` grant that
 PLUGIN_SCHEMA §13.6 records, on the path that handles ingested, untrusted
 material. Eliminating that remains a configuration choice: a vision model
 reached over an API needs no filesystem grant at all.

@@ -1294,6 +1294,8 @@ backend는 Obsidian 플러그인이 v0.23.0부터 해 온 것과 동일한 방�
 `claude-code`와 `codex-cli`는 영향받지 않으며, 각자의 내장 제한 아래에서
 동작합니다.
 
+Linux의 Antigravity CLI는 격리된 임시 파일 시스템을 사용합니다. 샌드박스 안의 임시 파일은 호스트의 같은 경로에 저장되지 않습니다. macOS에서는 호스트 임시 폴더에 직접 쓰는 동작을 차단합니다.
+
 CLI 기반 provider(`antigravity-cli`, `claude-code`, `codex-cli`)는 backend가 실행되는 머신에서 해당 CLI에 현재 로그인된 계정을 사용합니다. 다른 계정을 쓰려면 provider CLI 자체(`agy`, `claude`, `codex login`)에서 계정을 전환하세요. DeepSeek는 다릅니다. `DEEPSEEK_API_KEY`, 암호화된 로컬 `llm.deepseek-api.api_key_secret`, 또는 legacy plaintext `llm.deepseek-api.api_key`의 API 키를 사용하므로 계정 선택은 브라우저 로그인 세션이 아니라 키로 결정됩니다. 새로 저장하는 키는 vault sync로 유출되지 않도록 encrypted local secret path를 사용해야 합니다.
 
 ### 2. 모델 관리 (`wiki config models`)
