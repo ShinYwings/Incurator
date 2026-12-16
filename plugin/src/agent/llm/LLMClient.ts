@@ -1880,7 +1880,6 @@ export class LLMClient {
       const processNativeLine = (line: string) => {
         if (!nativeStream) return;
         const chunk = nativeStream.consume(line);
-        observedUsage = this.mergeUsage(observedUsage, this.extractUsageFromJsonLine(line));
         const status = chunk.status || (provider === "openai" ? this.summarizeCodexJsonLine(line) : "");
         if (status) emitCodexStatus(status);
         if (chunk.text) {
@@ -1987,7 +1986,7 @@ export class LLMClient {
           }
           claudeResult = (event.result as string) || "";
           claudeIsError = (event.is_error as boolean) || false;
-          observedUsage = this.mergeUsage(observedUsage, this.extractUsage(event));
+          observedUsage = this.mergeUsage(observedUsage, this.extractUsage(event, provider));
         }
       };
 
@@ -2163,6 +2162,10 @@ export class LLMClient {
         if (nativeStream && codexJsonBuffer.trim()) {
           processNativeLine(codexJsonBuffer);
         }
+
+        // Account for the complete native event stream before a Codex last-message
+        // file replaces it with answer text. Completion uses the same reducer.
+        if (nativeStream) observedUsage = this.extractUsageFromJsonLines(fullOutput, provider);
 
         if (outputFile && existsSync(outputFile)) {
           try {
@@ -2428,7 +2431,7 @@ export class LLMClient {
       if (provider === "claude") {
         const result = this.extractClaudeJsonResult(stdout);
         if (result !== null) {
-          this.recordUsage(provider, this.extractUsageFromJsonLines(stdout));
+          this.recordUsage(provider, this.extractUsageFromJsonLines(stdout, provider));
           return result;
         }
         throw new Error("claude CLI returned no result event.");
@@ -2442,7 +2445,7 @@ export class LLMClient {
         }
         if (!stream.hasFinalResult) throw new Error("Antigravity ended without a successful final result.");
         if (!stream.text.trim()) throw new Error(stderr.trim() || "Antigravity returned no answer.");
-        this.recordUsage(provider, this.extractUsageFromJsonLines(stdout));
+        this.recordUsage(provider, this.extractUsageFromJsonLines(stdout, provider));
         return stream.text;
       }
 
@@ -2451,7 +2454,7 @@ export class LLMClient {
           ? readFileSync(outputFile, "utf-8").trim()
           : this.cleanCliOutput(provider, stdout);
       if (output.length > 0) {
-        this.recordUsage(provider, this.extractUsageFromJsonLines(stdout));
+        this.recordUsage(provider, this.extractUsageFromJsonLines(stdout, provider));
         return output;
       }
 
@@ -2496,24 +2499,41 @@ export class LLMClient {
     return null;
   }
 
-  private extractUsageFromJsonLines(stdout: string): Partial<ProviderUsage> | undefined {
-    let usage: Partial<ProviderUsage> | undefined;
+  private extractUsageFromJsonLines(stdout: string, provider: LLMProvider): Partial<ProviderUsage> | undefined {
+    // One prompt per native process. The final turn totals can repeat numbers
+    // already seen in progress. Match snapshots by step identity, never value:
+    // distinct steps can consume exactly the same number of tokens.
+    const steps = new Map<number, Partial<ProviderUsage>>();
+    let terminal: Partial<ProviderUsage> | undefined;
+    let fallback: Partial<ProviderUsage> | undefined;
     for (const line of stdout.split("\n")) {
-      usage = this.mergeUsage(usage, this.extractUsageFromJsonLine(line));
+      if (!line.trim()) continue;
+      let event: Record<string, unknown>;
+      try { event = JSON.parse(line); } catch { continue; }
+      if (!event || typeof event !== "object") continue;
+      const usage = this.extractUsage(event, provider);
+      if (!usage) continue;
+      if (provider !== "antigravity" && provider !== "openai") {
+        fallback = this.mergeUsage(fallback, usage);
+        continue;
+      }
+      const final = provider === "antigravity" ? event.event === "result" : event.type === "turn.completed";
+      const index = (event.step_update as Record<string, unknown> | undefined)?.step_index;
+      if (final) {
+        terminal = { ...terminal, ...usage };
+      } else if (provider === "antigravity" && typeof index === "number" && Number.isInteger(index)) {
+        steps.set(index, { ...steps.get(index), ...usage });
+      } else {
+        // Without a step identifier, repeated progress is a single snapshot.
+        fallback = { ...fallback, ...usage };
+      }
     }
-    return usage;
+    let indexed: Partial<ProviderUsage> | undefined;
+    for (const step of steps.values()) indexed = this.mergeUsage(indexed, step);
+    return terminal || indexed ? { ...fallback, ...indexed, ...terminal } : fallback;
   }
 
-  private extractUsageFromJsonLine(line: string): Partial<ProviderUsage> | undefined {
-    if (!line.trim()) return undefined;
-    try {
-      return this.extractUsage(JSON.parse(line) as Record<string, unknown>);
-    } catch {
-      return undefined;
-    }
-  }
-
-  private extractUsage(event: Record<string, unknown>): Partial<ProviderUsage> | undefined {
+  private extractUsage(event: Record<string, unknown>, provider: LLMProvider): Partial<ProviderUsage> | undefined {
     const usageCandidate =
       event.usage ||
       (event.result as Record<string, unknown> | undefined)?.usage ||
@@ -2535,6 +2555,7 @@ export class LLMClient {
       "cachedInputTokens",
       "cache_read_input_tokens",
       "cacheReadInputTokens",
+      ...(provider === "antigravity" ? ["cache_read_tokens"] : []),
     ]);
     const outputTokens = this.readUsageNumber(usage, [
       "output_tokens",
@@ -2547,35 +2568,22 @@ export class LLMClient {
       "reasoningOutputTokens",
       "reasoning_tokens",
       "reasoningTokens",
+      ...(provider === "antigravity" ? ["thinking_tokens"] : []),
     ]);
 
-    if (
-      inputTokens === 0 &&
-      cachedInputTokens === 0 &&
-      outputTokens === 0 &&
-      reasoningOutputTokens === 0
-    ) {
-      return undefined;
-    }
-
-    return {
-      inputTokens,
-      cachedInputTokens,
-      outputTokens,
-      reasoningOutputTokens,
-    };
+    // A missing field can fall back to a step. An explicit zero supersedes it.
+    const counts = { inputTokens, cachedInputTokens, outputTokens, reasoningOutputTokens };
+    const reported = Object.entries(counts).filter(([, value]) => value !== undefined);
+    return reported.length ? Object.fromEntries(reported) : undefined;
   }
 
-  private readUsageNumber(usage: Record<string, unknown>, keys: string[]): number {
+  private readUsageNumber(usage: Record<string, unknown>, keys: string[]): number | undefined {
     for (const key of keys) {
       const value = usage[key];
-      if (typeof value === "number" && Number.isFinite(value)) return value;
-      if (typeof value === "string") {
-        const parsed = Number(value);
-        if (Number.isFinite(parsed)) return parsed;
-      }
+      const parsed = typeof value === "string" && value.trim() ? Number(value) : value;
+      if (typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
     }
-    return 0;
+    return undefined;
   }
 
   private mergeUsage(
@@ -2583,15 +2591,12 @@ export class LLMClient {
     next: Partial<ProviderUsage> | undefined
   ): Partial<ProviderUsage> | undefined {
     if (!next) return current;
-    return {
-      inputTokens: (current?.inputTokens || 0) + (next.inputTokens || 0),
-      cachedInputTokens:
-        (current?.cachedInputTokens || 0) + (next.cachedInputTokens || 0),
-      outputTokens: (current?.outputTokens || 0) + (next.outputTokens || 0),
-      reasoningOutputTokens:
-        (current?.reasoningOutputTokens || 0) +
-        (next.reasoningOutputTokens || 0),
-    };
+    // Keep unreported counts absent until all sources have been reconciled.
+    const totals = { ...current };
+    for (const key of ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens"] as const) {
+      if (next[key] !== undefined) totals[key] = (current?.[key] ?? 0) + next[key];
+    }
+    return totals;
   }
 
   private recordUsage(provider: LLMProvider, usage?: Partial<ProviderUsage>): void {

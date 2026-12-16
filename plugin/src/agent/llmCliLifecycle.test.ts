@@ -70,6 +70,98 @@ function cliClient(): LLMClient {
   return client;
 }
 
+describe("CLI usage per invocation", () => {
+  const step = (step_index: number, usage: object) => ({
+    event: "step_update", step_update: { step_index, step_type: "agent_response", usage },
+  });
+  const result = (usage?: object) => ({
+    event: "result", result: { status: "SUCCESS", response: "OK", usage },
+  });
+
+  it.each(["stream", "complete"])("counts the agy 1.5.31 final snapshot once on %s", async mode => {
+    // A real single-turn response reported the same numbers in both envelopes.
+    const usage = { input_tokens: 10705, output_tokens: 40, thinking_tokens: 38, cache_read_tokens: 0, total_tokens: 10745 };
+    const stdout = [step(1, usage), result(usage)].map(event => JSON.stringify(event)).join("\n");
+    const client = cliClient();
+    const counters: Record<string, unknown> = {};
+    (client as any).settings.providerUsage = counters;
+    if (mode === "stream") {
+      const child = new FakeCliProcess();
+      processMocks.spawn.mockReturnValue(child);
+      const pending = client.streamChat([{ role: "user", content: "hi" }], vi.fn());
+      await vi.waitFor(() => expect(child.stdin.end).toHaveBeenCalledOnce());
+      child.stdout.emit("data", Buffer.from(stdout.slice(0, -8)));
+      child.stdout.emit("data", Buffer.from(stdout.slice(-8)));
+      child.emit("close", 0);
+      await expect(pending).resolves.toBe("OK");
+    } else {
+      processMocks.execFile.mockImplementation((_cmd, _args, _opts, cb) => cb(null, { stdout, stderr: "" }));
+      await expect(client.complete([{ role: "user", content: "hi" }])).resolves.toBe("OK");
+    }
+    expect(counters.antigravity).toMatchObject({
+      requests: 1, inputTokens: 10705, outputTokens: 40, reasoningOutputTokens: 38, cachedInputTokens: 0,
+    });
+  });
+
+  it("keeps the latest step values for missing totals while preserving explicit zero", () => {
+    const client = cliClient() as any;
+    const usage = { input_tokens: "10", output_tokens: 7, cache_read_tokens: 4, thinking_tokens: 3 };
+    const steps = [step(0, { input_tokens: 2 }), step(0, usage), step(2, usage)];
+    const read = (final: object) => client.extractUsageFromJsonLines(
+      ["null", "not JSON", ...steps.map(event => JSON.stringify(event)), JSON.stringify(final)].join("\n"),
+      "antigravity",
+    );
+    expect(read(result())).toEqual({ inputTokens: 20, outputTokens: 14, cachedInputTokens: 8, reasoningOutputTokens: 6 });
+    expect(read(result({ input_tokens: 18, output_tokens: " ", cache_read_tokens: "0", thinking_tokens: "invalid" })))
+      .toEqual({ inputTokens: 18, outputTokens: 14, cachedInputTokens: 0, reasoningOutputTokens: 6 });
+    expect(read(result({ input_tokens: 0 }))).toMatchObject({ inputTokens: 0 });
+    expect(client.extractUsageFromJsonLines(JSON.stringify(result()), "antigravity")).toBeUndefined();
+  });
+
+  it("uses one unindexed progress snapshot only for otherwise unreported counts", () => {
+    const client = cliClient() as any;
+    const usage = { input_tokens: 10, output_tokens: 4 };
+    const stdout = [{ usage }, { usage }, step(1, { output_tokens: 3 }), result({ input_tokens: -1 })]
+      .map(event => JSON.stringify(event)).join("\n");
+    expect(client.extractUsageFromJsonLines(stdout, "antigravity")).toEqual({ inputTokens: 10, outputTokens: 3 });
+  });
+
+  it("keeps Claude accounting additive and independent of agy aliases", () => {
+    const client = cliClient() as any;
+    const usage = { input_tokens: 10, output_tokens: 4, cache_read_tokens: 2, thinking_tokens: 3 };
+    const stdout = [{ usage }, { usage: { ...usage, cache_read_input_tokens: 8 } }]
+      .map(event => JSON.stringify(event)).join("\n");
+    expect(client.extractUsageFromJsonLines(stdout, "claude")).toEqual({
+      inputTokens: 20, outputTokens: 8, cachedInputTokens: 8,
+    });
+  });
+
+  it("uses Codex turn totals before replacing event JSON with the last answer", async () => {
+    const client = cliClient();
+    const counters: Record<string, unknown> = {};
+    (client as any).settings.providerUsage = counters;
+    (client as any).settings.provider = "openai";
+    (client as any).syncCodexMcpConfig = () => undefined;
+    const child = new FakeCliProcess();
+    processMocks.spawn.mockReturnValue(child);
+    const pending = client.streamChat([{ role: "user", content: "hi" }], vi.fn());
+    await vi.waitFor(() => expect(child.stdin.end).toHaveBeenCalledOnce());
+    const args = processMocks.spawn.mock.calls[0][1];
+    writeFileSync(args[args.indexOf("--output-last-message") + 1], "OK");
+    const progress = { type: "event", msg: { usage_info: { input_tokens: 30, output_tokens: 1 } } };
+    const completed = { type: "turn.completed", usage: {
+      input_tokens: 12960, cached_input_tokens: 11392, output_tokens: 5, reasoning_output_tokens: 0,
+    } };
+    const stdout = [progress, completed, completed].map(event => JSON.stringify(event)).join("\n");
+    child.stdout.emit("data", Buffer.from(stdout));
+    child.emit("close", 0);
+    await expect(pending).resolves.toBe("OK");
+    expect(counters.openai).toMatchObject({
+      requests: 1, inputTokens: 12960, cachedInputTokens: 11392, outputTokens: 5, reasoningOutputTokens: 0,
+    });
+  });
+});
+
 describe("CLI request ownership", () => {
   it("does not spawn a streaming CLI for an already-aborted request", async () => {
     const client = cliClient();
