@@ -56,6 +56,24 @@ function sections(markdown: string): Section[] {
   return out;
 }
 
+/** Incidental links need a unique location. Rendered selections can differ
+ * from the Markdown source, and a repeated phrase cannot identify a section.
+ * Explicit links in the selection and question are handled independently. */
+export function localLinkContext(markdown: string, selection: string): string {
+  const at = markdown.indexOf(selection);
+  if (!selection || at < 0 || markdown.indexOf(selection, at + 1) !== -1) return "";
+  const section = sections(markdown).find(s => s.text.includes(selection));
+  if (!section) return "";
+  const local = section.heading
+    ? section.text
+    : section.text.split(/\r?\n[ \t]*\r?\n/).find(p => p.includes(selection));
+  if (!local) return "";
+  // Even one section can span a whole paper. Keep up to 1,200 characters
+  // either side of the highlight without cutting any explicit selected link.
+  const start = local.indexOf(selection);
+  return local.slice(Math.max(0, start - 1200), start + selection.length + 1200);
+}
+
 /** Content words, lowercased. Short tokens carry no signal and cost matches. */
 function terms(text: string): Set<string> {
   return new Set(
@@ -88,7 +106,11 @@ export function selectNoteWindow(
   if (markdown.length <= opts.budget) return markdown;
 
   const secs = sections(markdown);
+  // A single section needs no ranking. Keep the original, byte-exact head
+  // for early anchors and bulk edits. Shift it only for a distant highlight.
   if (secs.length <= 1) {
+    const at = opts.selection ? markdown.indexOf(opts.selection) : -1;
+    if (at > opts.budget / 2) return windowAt(markdown, at, opts.budget);
     return `${markdown.slice(0, opts.budget)}\n[...truncated]`;
   }
 
@@ -175,7 +197,10 @@ function windowAround(
       }
     }
   }
-  if (at === -1) return "";
+  return at === -1 ? "" : windowAt(text, at, room);
+}
+
+function windowAt(text: string, at: number, room: number): string {
   const half = Math.floor(room / 2);
   const start = Math.max(0, at - half);
   const end = Math.min(text.length, at + half);
