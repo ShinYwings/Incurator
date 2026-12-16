@@ -167,8 +167,6 @@ export function buildWikilinksBlock(links: ResolvedWikilink[]): string {
     })
     .join("\n");
   return (
-    `<resolved_wikilinks note="Notes the reader's own text links to. Answer ` +
-    `about a linked note from its content here rather than from its title.">\n` +
-    `${body}\n</resolved_wikilinks>`
+    `<resolved_wikilinks note="Use the linked text, not just titles.">\n${body}\n</resolved_wikilinks>`
   );
 }

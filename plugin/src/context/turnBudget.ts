@@ -76,16 +76,17 @@ export function fitTurnBudget(blocks: TurnBlock[], budget: number): string[] {
     dropped.push(b.label);
   }
 
-  const out = present
-    .filter((b) => keep.has(b))
-    .map((b) => trimmed.get(b) ?? b.text);
-
-  if (dropped.length > 0) {
-    out.push(
-      `[Omitted to fit this turn, in order of least relevance to the ` +
-        `selection: ${dropped.join(", ")}. Answer from what is present; do not ` +
-        `assume the omitted material contradicts it.]`
-    );
+  // Emit a single gap marker where content was omitted. Appending it after
+  // all blocks would push the pinned question and boundary out of last place.
+  const out: string[] = [];
+  let marked = false;
+  for (const block of present) {
+    if (keep.has(block)) {
+      out.push(trimmed.get(block) ?? block.text);
+    } else if (!marked) {
+      out.push(`[Omitted to fit this turn: ${dropped.join(", ")}. Draw no conclusions from omissions.]`);
+      marked = true;
+    }
   }
   return out;
 }

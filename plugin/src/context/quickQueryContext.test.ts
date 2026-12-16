@@ -1,3 +1,4 @@
+import { formatCuratorContextPack } from "./providerContextFormat";
 import { describe, expect, it } from "vitest";
 import {
   buildActiveBackgroundContext,
@@ -142,33 +143,50 @@ describe("quick query context builder", () => {
     // Positional intent stays inside the document, not the folder tree.
     expect(system).toContain("위쪽");
     expect(system).toContain("WITHIN the current document");
-    // No filesystem access → must not list/invent folder or file names.
-    // (v0.19.0: boundary text now sourced from the shared prompt registry.)
-    expect(system).toContain("NO filesystem access");
-    expect(system).toContain("Never list, browse, create, or execute files");
-    expect(system).toContain("never invent folder, file, or directory names");
+    const user = String(messages[1].content);
+    expect(user).toContain("NO filesystem access");
+    expect(user).toContain("Never list, browse, create, or execute files");
+    expect(user).toContain("never invent folder, file, or directory names");
   });
 
-  it("sources the popover boundary from the shared registry, not a hardcoded duplicate (v0.19.0)", () => {
-    const messages = buildQuickQueryMessages({
-      selectedText: "anything",
-      question: "what?",
-    });
-    const system = String(messages[0].content);
-    // The exact boundary string must match promptRegistry.boundaryConstraints
-    // for the popover profile, proving both surfaces share one source of truth.
-    // No provider was named, so this is the fail-closed variant. That matters: the
-      // permissive variant promises a page reader that exists only on the API path,
-      // and promising it on the CLI path is what sent the model looking for a URL
-      // tool it was not allowed to use (v0.77.0).
-      expect(system).toContain(boundaryConstraints(POPOVER_PROFILE, "cli-registry"));
-      // The boundary itself must not offer the page reader. `chatContextPriority`
-      // mentions it elsewhere, but conditionally ("where it is among the tools you
-      // were given"), which stays true on both paths.
-      expect(
-        boundaryConstraints(POPOVER_PROFILE, "cli-registry")
-      ).not.toContain("read_pdf_page_image");
+  it("keeps one canonical boundary after the question and defaults to CLI", () => {
+    const messages = buildQuickQueryMessages({ selectedText: "anything", question: "what?" });
+    const boundary = boundaryConstraints(POPOVER_PROFILE, "cli-registry", "none");
+    expect(messages[0].content).toMatch(/read-only/i);
+    expect(messages[0].content).not.toContain("NO filesystem access");
+    expect(String(messages[1].content).split(boundary)).toHaveLength(2);
+    expect(JSON.stringify(messages)).not.toContain("read_pdf_page_image");
   });
+
+  it.each(["openai", "antigravity", "ollama", "deepseek"])(
+    "keeps %s Markdown questions free of absent tools, evidence and unrelated context", (provider) => {
+      const messages = buildQuickQueryMessages({
+        selectedText: "Xi", question: "의미?", provider,
+        activeContext: { viewType: "markdown" },
+        pinnedContextRefs: [{ type: "file", label: "excluded", content: "SECRET", isPinned: true, includeInPrompt: false }],
+      });
+      const payload = messages.map(m => m.content).join("");
+      expect(payload).toContain("Xi");
+      expect(payload).toContain("의미?");
+      expect(payload).not.toMatch(/SECRET|read_pdf_page_image|resolved_cross_references|workspace_notes|incurator_evidence_pack|pinned_sources|same popover/);
+      expect(payload.length).toBeLessThan(1500); // 5637 before compression on CLI
+    }
+  );
+
+  it.each(["openai", "antigravity", "ollama", "deepseek"])(
+    "keeps %s PDF prompts scoped to the actual reader", (provider) => {
+      const messages = buildQuickQueryMessages({
+        selectedText: "Xi", question: "의미?", provider,
+        activeContext: { viewType: "pdf", pdfPage: { pageNum: 7, text: "" } },
+      });
+      const payload = messages.map(m => m.content).join("");
+      expect(payload).toContain("bibliography_lookup");
+      expect(payload).toContain("unresolved_cross_references");
+      expect(payload.includes("read_pdf_page_image")).toBe(provider === "ollama" || provider === "deepseek");
+      expect(payload).not.toMatch(/workspace_notes|incurator_evidence_pack/);
+      expect(payload.length).toBeLessThan(2400); // 7112 before compression on CLI
+    }
+  );
 
   it("appends a read-only recency anchor LAST so its invariants get strongest attention (v0.19.0)", () => {
     const messages = buildQuickQueryMessages({
@@ -180,6 +198,21 @@ describe("quick query context builder", () => {
     expect(user).toContain("read-only: do NOT output any ai-agent-edit blocks");
     // The anchor sits after the question (recency position).
     expect(user.indexOf("<critical_invariants>")).toBeGreaterThan(user.indexOf("Question:"));
+  });
+
+  it("preserves the final boundary without instructions for dropped evidence", () => {
+    const messages = buildQuickQueryMessages({
+      selectedText: "X".repeat(36_000), question: "이건?",
+      previousTurns: [{ question: "Q", answer: "A" }],
+      pinnedContextRefs: [{ type: "file", label: "pinned", content: "Draft", isPinned: true }],
+      vaultEvidenceBlock: "<incurator_evidence_pack>Notes</incurator_evidence_pack>",
+    });
+    expect(messages[0].content).not.toMatch(/incurator_evidence_pack|pinned_sources|same popover/);
+    const user = String(messages[1].content);
+    expect(user).toContain("Omitted to fit this turn");
+    expect(user).toContain("X".repeat(36_000));
+    expect(user).toContain("이건?");
+    expect(user.endsWith("</critical_invariants>")).toBe(true);
   });
 
   it("adds ephemeral popover follow-up turns without chat-sidebar history", () => {
@@ -241,14 +274,12 @@ describe("quick query context builder", () => {
     expect(user).not.toContain("<pinned_sources>");
   });
 
-  it("system prompt allows parametric fallback for popover (v0.53.2)", () => {
+  it("final boundary allows parametric fallback for popover (v0.53.2)", () => {
     const messages = buildQuickQueryMessages({
       selectedText: "camera projection",
       question: "수식 알려줘",
     });
-    const system = String(messages[0].content);
-    // The system prompt must allow the LLM to use general knowledge as a fallback.
-    expect(system).toContain("general knowledge");
+    expect(messages[1].content).toContain("general knowledge");
   });
 });
 
@@ -260,10 +291,10 @@ describe("duty 2 — the popover surfaces the reader's own notes (v0.62.3)", () 
     // Measured live, asking "내가 쓴 다른 노트 중 관련된 게 있어?" about a selected
     // passage returned only sections of the SAME note, while the vault held 21
     // published sources matching the topic.
-    const block =
-      '<vault_evidence query="Plücker" route="local">\n' +
-      "03_Notes/Vision/Silhouette Based Reconstruction.md — Plücker line coords\n" +
-      "</vault_evidence>";
+    const block = formatCuratorContextPack({
+      ok: true,
+      items: [{ kind: "source_span", record_id: "SPAN-1", summary: "03_Notes/Vision/Silhouette Based Reconstruction.md — Plücker line coords" }],
+    }, "Plücker");
     const messages = buildQuickQueryMessages({
       selectedText: "Dual Quadric Q*와 Plücker Line 사이의 대수적 손실",
       question: "내가 쓴 다른 노트 중 관련된 게 있어?",
@@ -273,10 +304,10 @@ describe("duty 2 — the popover surfaces the reader's own notes (v0.62.3)", () 
     const system = messages.find((m) => m.role === "system")!.content;
 
     expect(user).toContain("Silhouette Based Reconstruction.md");
-    expect(user).toContain("<vault_evidence");
+    expect(user).toContain("<incurator_evidence_pack");
     // The block must not be silently present-but-unexplained: the model is told
     // what it is and to name the note, which is what duty 2 asks for.
-    expect(system).toContain("<vault_evidence>");
+    expect(system).toContain("<incurator_evidence_pack>");
     expect(system).toMatch(/own vault/i);
     expect(system).toMatch(/name the note/i);
   });
@@ -286,7 +317,7 @@ describe("duty 2 — the popover surfaces the reader's own notes (v0.62.3)", () 
       selectedText: "some text",
       question: "what is this?",
     });
-    expect(messages.find((m) => m.role === "user")!.content).not.toContain("<vault_evidence");
+    expect(messages.find((m) => m.role === "user")!.content).not.toContain("<incurator_evidence_pack");
   });
 });
 

@@ -194,10 +194,7 @@ export function buildWorkspaceNotesBlock(hits: WorkspaceNoteHit[]): string {
     })
     .join("\n");
   return (
-    `<workspace_notes note="Notes the reader wrote themselves, in the project ` +
-    `they are working in. Surface what they already concluded when it bears on ` +
-    `the question, and attribute it to them — these are their working notes, ` +
-    `not established fact.">\n${body}\n</workspace_notes>`
+    `<workspace_notes note="Attribute their working notes to the reader. Drafts are not established fact.">\n${body}\n</workspace_notes>`
   );
 }
 

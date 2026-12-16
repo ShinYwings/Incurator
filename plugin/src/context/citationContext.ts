@@ -263,8 +263,6 @@ export function buildCitationsBlock(citations: ResolvedCitation[]): string {
     .map((c) => `<citation label="${c.label}">\n${c.entry}\n</citation>`)
     .join("\n");
   return (
-    `<resolved_citations note="The selection cites these works; each entry is ` +
-    `the bibliography line it resolves to. Explain the cited work when the ` +
-    `question is about it.">\n${body}\n</resolved_citations>`
+    `<resolved_citations note="Explain the cited work from its entry when asked.">\n${body}\n</resolved_citations>`
   );
 }

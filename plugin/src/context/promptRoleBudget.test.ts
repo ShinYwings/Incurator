@@ -1,3 +1,10 @@
+import { buildWikilinksBlock } from "./wikilinkResolver";
+import { buildCitationsBlock } from "./citationContext";
+import { buildWorkspaceNotesBlock } from "./workspaceNotes";
+import { buildResolvedReferencesBlock } from "./crossReferenceResolver";
+import { buildBaseSystemPrompt, wrapLatestUserMessageForLanguageBridge } from "./systemPrompt";
+import { contextPriorityInstruction, type PointerKind } from "./chatContextPriority";
+import { buildRecencyAnchor, SIDECHAT_PROFILE } from "./promptRegistry";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -68,6 +75,22 @@ const NEGATIVE =
   /\b(do not|do NOT|don't|never|must not|MUST NOT|avoid|only about|ONLY about)\b/g;
 
 describe("prompt budget", () => {
+  it("keeps source labels brief without dropping the evidence", () => {
+    const blocks = [
+      buildWikilinksBlock([{ target: "Target", path: "Target.md", text: "EVIDENCE" }]),
+      buildCitationsBlock([{ num: 1, label: "[1]", entry: "EVIDENCE" }]),
+      buildWorkspaceNotesBlock([{ path: "Draft.md", score: 1, snippet: "EVIDENCE" }]),
+      buildResolvedReferencesBlock([{
+        query: { kind: "equation", label: "EVIDENCE", raw: "Eq. (3)", index: 0 },
+        label: "EVIDENCE", confidence: 0, method: "unresolved",
+      }]),
+    ];
+    for (const block of blocks) expect(block).toContain("EVIDENCE");
+    const notes = blocks.map(block => block.match(/note="([^"]+)"/)?.[1]);
+    expect(notes.every(Boolean)).toBe(true);
+    expect(notes.join("").length).toBeLessThan(500);
+  });
+
   it("stays under the size ceiling", () => {
     // Was 20,156 chars before the v0.54.0 re-pose; 15,292 after. The ceiling
     // leaves room for real capability text without room for another wall.
@@ -79,13 +102,6 @@ describe("prompt budget", () => {
     // narration bug was a model complying perfectly with one of them. Was 24
     // before the v0.54.0 re-pose; 23 by this static count.
     //
-    // The static count is one HIGHER than what any single prompt actually
-    // carries: `wrapLatestUserMessageForLanguageBridge` has two ternary
-    // branches that each end with the same "Detect it fresh from this request;
-    // do not infer the output language" sentence, and exactly one of them
-    // reaches a given turn. Scanning source text cannot tell them apart, so the
-    // ceiling is set against the measurable number rather than an estimate of
-    // the runtime one.
     expect((promptProse().match(NEGATIVE) ?? []).length).toBeLessThanOrEqual(23);
   });
 });
@@ -124,5 +140,24 @@ describe("no provenance narration is mandated", () => {
     expect(prose).not.toContain("comes from general knowledge");
     expect(prose).not.toContain("The document does not cover this");
     expect(prose).not.toMatch(/MUST explicitly state that the information/i);
+  });
+});
+
+describe("rendered instructions with automatic knowledge off", () => {
+  it.each(["none", "markdown", "pdf"] as PointerKind[])("only emits relevant %s instructions", (pointers) => {
+    const reality = "cli-registry";
+    const automaticKnowledge = false;
+    const text = [
+      buildBaseSystemPrompt({ hasExternalIncuratorMcp: true, automaticKnowledge }),
+      contextPriorityInstruction(true, pointers, reality, automaticKnowledge),
+      wrapLatestUserMessageForLanguageBridge("이건?", "Korean"),
+      buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: true, pointers, reality, automaticKnowledge }),
+    ].join("");
+    expect(text).not.toMatch(/workspace_notes|read_pdf_page_image|curator_check_workspace|PHASE:/);
+    expect(text).toContain("이건?");
+    expect(text).toContain("Answer in Korean");
+    expect(text.includes("resolved_cross_references")).toBe(pointers === "pdf");
+    expect(text.includes("resolved_wikilinks")).toBe(pointers === "markdown");
+    expect(text.length).toBeLessThan(pointers === "pdf" ? 3000 : 2400);
   });
 });

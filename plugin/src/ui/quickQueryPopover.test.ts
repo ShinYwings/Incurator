@@ -1,9 +1,10 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 import { fileURLToPath } from "url";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   buildQuickQueryMessages,
+  QuickQueryPopover,
   computeFloatingPosition,
   stripThinkingForDisplay,
 } from "./quickQueryPopover";
@@ -253,5 +254,23 @@ describe("quick query: persistent popover lifecycle (v0.15.0)", () => {
     expect(source).toContain("is-minimized");
     expect(source).toContain("startDrag");
     expect(source).toContain("detachDragListeners");
+  });
+});
+
+describe("popup Knowledge switch", () => {
+  it("guards both automatic fetch and a cached follow-up before any wait", async () => {
+    const popup = Object.create(QuickQueryPopover.prototype);
+    const fetchContext = vi.fn(async () => ({ok: false}));
+    const settings = {sidechatKnowledgeEnabled: false};
+    popup.plugin = {settings, incuratorClient: {available: true, fetchContext}};
+    popup.capturedSelection = "selected text";
+    popup.vaultWorkspacePath = () => undefined;
+    await expect(popup.vaultEvidenceFor("What is this?")).resolves.toBeUndefined();
+    expect(fetchContext).not.toHaveBeenCalled();
+    popup.vaultEvidenceCache = "stored evidence";
+    settings.sidechatKnowledgeEnabled = true;
+    await expect(popup.vaultEvidenceFor("What is this?")).resolves.toBe("stored evidence");
+    settings.sidechatKnowledgeEnabled = false;
+    await expect(popup.vaultEvidenceFor("What about this?")).resolves.toBeUndefined();
   });
 });

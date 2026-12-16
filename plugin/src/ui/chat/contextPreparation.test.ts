@@ -136,3 +136,77 @@ describe("canonical edit review target", () => {
     expect(view.reviewFileEditProposals).not.toHaveBeenCalled();
   });
 });
+
+describe("assembled Knowledge-off chat", () => {
+  const tabs = ["Writing", "Notes", "Hidden"].map((name, i) => ({
+    label: name, filePath: `Lab/${name}.md`, viewType: "markdown",
+    isActive: i === 0, isVisible: i !== 2, content: `# Section ${i}\nDraftBody${i}`,
+  }));
+  function turn(question: string) {
+    const { view, fetchContext } = harness();
+    // Exercise the real tab inclusion and message assembly paths, including the
+    // empty assistant row inserted by Send before preparation starts.
+    delete view.getPromptIncludedTabs;
+    delete view.getOpenTabKey;
+    Object.assign(view, {
+      activeContextIncludedKeys: new Set(), activeContextExcludedKeys: new Set(),
+      loadCursorStyleRules: () => "", pendingContextRefs: [],
+      messages: [
+        { role: "user", content: "First question" },
+        { role: "assistant", content: "<think>private-state</think>PriorAnswer" },
+        { role: "user", content: question },
+        { role: "assistant", content: "", isStreaming: true },
+      ],
+    });
+    Object.assign(view.plugin, {
+      sessionData: { chatSessions: [] }, getAvailableModels: () => ({}),
+      readVaultNote: vi.fn(async () => null),
+    });
+    view.plugin.settings.sidechatKnowledgeEnabled = false;
+    const ctx = { ...tabs[0], fileContent: tabs[0].content, openTabs: tabs };
+    return { view, ctx, fetchContext };
+  }
+
+  it.each(["antigravity", "openai"])("sends included drafts and history once to %s", async (provider) => {
+    const {view, ctx, fetchContext} = turn("지금 작성 중인 문서 목록 알려줘");
+    view.plugin.settings.provider = provider;
+    const messages = await view.buildLLMMessages(ctx);
+    const text = JSON.stringify(messages);
+    expect(messages.at(-1).role).toBe("user");
+    expect(text).toContain("* Writing [markdown] (Lab/Writing.md)");
+    expect(text).toContain("Lab/Notes.md");
+    for (const word of ["DraftBody0", "DraftBody1", "PriorAnswer", "First question"]) {
+      expect(text.split(word)).toHaveLength(2);
+    }
+    expect(text).not.toMatch(/Hidden|DraftBody2|private-state|edit_review_loop|workspace_notes/);
+    expect(text.length).toBeLessThan(3500);
+    expect(view.messages[1].content).toContain("private-state");
+    expect(fetchContext).not.toHaveBeenCalled();
+  });
+
+  it("keeps the live Markdown as an edit target once for Korean edits", async () => {
+    const {view, ctx} = turn("이 문장을 고쳐줘");
+    const text = JSON.stringify(await view.buildLLMMessages(ctx));
+    expect(text).toContain("<edit_review_loop>");
+    expect(text).toContain("<open_markdown_edit_targets>");
+    expect(text).toContain("<<<< SEARCH");
+    expect(text.split("DraftBody1")).toHaveLength(2);
+  });
+
+  it("does not follow links from an excluded editor but resolves user links", async () => {
+    const {view, ctx} = turn("[[Requested]] 링크가 뭐야?");
+    ctx.fileContent = "[[Excluded]]";
+    view.activeContextExcludedKeys.add(view.getOpenTabKey(tabs[0]));
+    const text = JSON.stringify(await view.buildLLMMessages(ctx));
+    expect(view.plugin.readVaultNote.mock.calls.map((call: string[]) => call[0])).toEqual(["Requested"]);
+    expect(text).not.toMatch(/DraftBody0|<edit_review_loop>/);
+  });
+
+  it("keeps pinned PDF pointer guidance on a Markdown turn", async () => {
+    const {view, ctx} = turn("Explain this");
+    view.messages[2].contextRefs = [{type:"pdf-page", label:"Crop", isPinned:true, content:"Eq. (3)"}];
+    const text = JSON.stringify(await view.buildLLMMessages(ctx));
+    expect(text).toContain("<resolved_cross_references>");
+    expect(text).not.toContain("read_pdf_page_image");
+  });
+});

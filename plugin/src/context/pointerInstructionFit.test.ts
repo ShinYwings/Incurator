@@ -17,40 +17,42 @@ import { contextPriorityInstruction } from "./chatContextPriority";
  */
 describe("the pointer instruction matches the document in hand", () => {
   it("tells a PDF turn about the blocks a PDF turn actually gets", () => {
-    const pdf = contextPriorityInstruction(true, "pdf");
+    const pdf = contextPriorityInstruction(true, "pdf", "plugin-injected");
     expect(pdf).toContain("resolved_cross_references");
     expect(pdf).toContain("read_pdf_page_image");
   });
 
   it("does not name PDF-only blocks on a markdown turn", () => {
-    const md = contextPriorityInstruction(true, "markdown");
+    const md = contextPriorityInstruction(true, "markdown", "plugin-injected");
     expect(md).not.toContain("read_pdf_page_image");
     expect(md).not.toContain("resolved_cross_references");
     expect(md).not.toContain("unresolved_cross_references");
   });
 
   it("tells a markdown turn about the pointer it does have", () => {
-    expect(contextPriorityInstruction(true, "markdown")).toContain(
+    expect(contextPriorityInstruction(true, "markdown", "plugin-injected")).toContain(
       "resolved_wikilinks"
     );
   });
 
   it("says nothing about pointers when there is no document", () => {
-    const none = contextPriorityInstruction(true, "none");
+    const none = contextPriorityInstruction(true, "none", "plugin-injected");
     expect(none).not.toContain("POINTER SELECTIONS");
   });
 
   it("keeps the primary-focus rule on every kind, because it always applies", () => {
     for (const kind of ["pdf", "markdown", "none"] as const) {
-      expect(contextPriorityInstruction(true, kind), kind).toContain(
+      expect(contextPriorityInstruction(true, kind, "plugin-injected"), kind).toContain(
         "primary_focus_selection"
       );
     }
   });
 
   it("makes a markdown turn materially shorter than a PDF turn", () => {
-    const pdf = contextPriorityInstruction(true, "pdf").length;
-    const md = contextPriorityInstruction(true, "markdown").length;
-    expect(pdf - md).toBeGreaterThan(1000);
+    const pdf = contextPriorityInstruction(true, "pdf", "plugin-injected").length;
+    const md = contextPriorityInstruction(true, "markdown", "plugin-injected").length;
+    expect(md).toBeLessThan(pdf);
+    expect(md).toBeLessThan(400);
+    expect(pdf).toBeLessThan(800);
   });
 });
