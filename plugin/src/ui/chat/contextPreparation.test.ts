@@ -202,6 +202,46 @@ describe("assembled Knowledge-off chat", () => {
     expect(text.split("DraftBody1")).toHaveLength(2);
   });
 
+  it.each(["Remove all links in this note", "Delete every image from this Markdown file",
+    "Convert all Markdown image links to HTML.", "모든 이미지 링크를 상대 경로로 변환해줘",
+    "노트의 모든 링크 지워줘", "Could you please delete these links?"])("keeps bulk edit instructions for %s", async (request) => {
+    const {view, ctx} = turn(request);
+    view.messages[2].contextRefs = [{type:"line-range", label:"Lines", filePath:"Lab/Writing.md", lineStart:1, lineEnd:1, content:"Link"}];
+    const text = JSON.stringify(await view.buildLLMMessages(ctx));
+    expect(text).toContain("<edit_review_loop>");
+    expect(text).toContain("every match");
+  });
+
+  it.each(["Why does the Jacobian change sign?", "How does the algorithm fix this error?",
+    "What does this fix?", "How does this change the result?", "모든 링크의 경로가 뭐야?"])("omits edit examples for %s", async (request) => {
+    const {view, ctx} = turn(request);
+    expect(JSON.stringify(await view.buildLLMMessages(ctx))).not.toContain("<edit_review_loop>");
+  });
+
+  it("keeps an exact budget-sized source line for SEARCH with an inline LaTeX selection", async () => {
+    const {view, ctx} = turn("수식 고쳐줘");
+    const source = "    Equation: $$x=1$$ remains.  ";
+    const selectedText = "$$x=1$$";
+    view.plugin.settings.maxContextLength = source.length;
+    const tab = { ...tabs[0], content: source, selectedText };
+    const parts = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, true);
+    const text = parts[0].text;
+    expect(text).toContain("Lab/Writing.md");
+    expect(text.split(source)).toHaveLength(2);
+    expect(text).toContain("<primary_focus_selection>");
+    expect(text).toContain("</open_markdown_edit_targets>");
+  });
+
+  it("preserves literal dollar sequences in reading highlights", async () => {
+    const {view, ctx} = turn("Explain this");
+    const selectedText = "$$x=1$$";
+    const tab = { ...tabs[0], content: "See " + selectedText, selectedText };
+    const parts = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, false);
+    expect(parts[0].text).toContain(selectedText);
+    const pdf = { ...tab, viewType: "pdf", filePath: "Paper.pdf", pdfPage: { pageNum: 1, text: tab.content } };
+    expect(view.buildActiveContextParts({ ...ctx, openTabs: [pdf] }, false)[0].text).toContain(selectedText);
+  });
+
   it("does not follow links from an excluded editor but resolves user links", async () => {
     const {view, ctx} = turn("[[Requested]] 링크가 뭐야?");
     ctx.fileContent = "[[Excluded]]";

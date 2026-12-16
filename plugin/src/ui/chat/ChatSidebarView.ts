@@ -1601,15 +1601,14 @@ export class ChatSidebarView extends ItemView {
       this.plugin.settings.model
     );
 
-    for (const ref of this.buildAutoContextRefs(activeCtx)) {
+    for (const ref of this.buildAutoContextRefs(activeCtx, editMarkdown)) {
       if (!shouldIncludeContext(ref)) continue;
       if (ref.content) {
-        const body = `[${contextPromptLabel(ref)}]\n${ref.content}`;
-        // Mark the same editor snapshot for SEARCH/REPLACE instead of adding
-        // a second, independently clipped copy to the system instructions.
+        // Edit targets already name the source path. A background label would
+        // contradict the request to edit that file.
         const text = editMarkdown && ref.type === "file"
-          ? `<open_markdown_edit_targets>\n${body}\n</open_markdown_edit_targets>`
-          : body;
+          ? ref.content
+          : `[${contextPromptLabel(ref)}]\n${ref.content}`;
         parts.push({ type: "text", text });
       }
       if (ref.imageBase64 && canSendImages) {
@@ -1621,8 +1620,10 @@ export class ChatSidebarView extends ItemView {
   }
 
   private isMarkdownEditRequest(content: string): boolean {
-    // A path, link or quantifier alone is not an instruction to edit.
-    return /바꿔|고쳐|수정|변경|치환|교체|통일|다듬|다시\s*써|추가해|삭제해|\b(?:replace|change|edit|fix|rewrite|rename|relink|rephrase|reword|polish|proofread)\b/i.test(content);
+    // Match actions, not quantifiers or neutral questions like "why does
+    // the sign change?". Korean requests typically end with the action.
+    return /바꿔|고쳐|수정|변경|치환|교체|통일|다듬|다시\s*써|추가해|삭제해|지워|변환해/.test(content)
+      || /(?:^|[.?!:,]|\b(?:please|pls|can you|could you|would you|want you to)\b)\s*(?:remove|delete|add|insert|convert|replace|change|edit|fix|rewrite|rename|relink|rephrase|reword|polish|proofread)\b/im.test(content);
   }
 
   /**
@@ -2083,7 +2084,8 @@ export class ChatSidebarView extends ItemView {
   }
 
   private buildAutoContextRefs(
-    activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>
+    activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
+    editMarkdown = false
   ): ContextRef[] {
     if (!activeCtx?.openTabs) return [];
 
@@ -2105,10 +2107,18 @@ export class ChatSidebarView extends ItemView {
               selection: tab.selectedText,
             })
           : "";
-        if (tab.selectedText && tab.selectedText.trim()) {
+        if (editMarkdown) {
+          // SEARCH needs the exact editor lines, including inline math and
+          // indentation. Put focus and path outside the budgeted source.
+          const selection = tab.selectedText;
+          const focus = selection?.trim()
+            ? `<primary_focus_selection>\n${selection === finalContent ? "Entire target" : selection}\n</primary_focus_selection>\n`
+            : "";
+          finalContent = `${focus}<open_markdown_edit_targets>\n<file path="${escapeAttribute(tab.filePath)}">\n${finalContent}\n</file>\n</open_markdown_edit_targets>`;
+        } else if (tab.selectedText && tab.selectedText.trim()) {
           const sel = tab.selectedText;
           if (finalContent.includes(sel)) {
-            finalContent = finalContent.replace(sel, `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n`);
+            finalContent = finalContent.replace(sel, () => `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n`);
             finalContent = `<background_reference_only>\n${finalContent}\n</background_reference_only>`;
           } else {
             finalContent = `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n\n<background_reference_only>\n${finalContent}\n</background_reference_only>`;
@@ -2119,7 +2129,7 @@ export class ChatSidebarView extends ItemView {
         ref = {
           type: "file",
           label: tab.filePath.split("/").pop() || tab.label,
-          content: this.truncateContext(finalContent),
+          content: editMarkdown ? finalContent : this.truncateContext(finalContent),
           filePath: tab.filePath,
           sourceViewType: "auto",
           openTabKey,
@@ -2151,7 +2161,7 @@ export class ChatSidebarView extends ItemView {
           if (hasTextSelection) {
             const sel = tab.selectedText || "";
             if (finalContent.includes(sel)) {
-              finalContent = finalContent.replace(sel, `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n`);
+              finalContent = finalContent.replace(sel, () => `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n`);
               finalContent = `<background_reference_only>\n${finalContent}\n</background_reference_only>`;
             } else {
               finalContent = `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n\n<background_reference_only>\n${finalContent}\n</background_reference_only>`;
