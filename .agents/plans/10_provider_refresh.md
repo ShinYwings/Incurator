@@ -40,3 +40,39 @@ and excess input on current interfaces as a patch independent of v0.83 WIP.
 - **P3 — Core Logic**: red transport and model tests, fix, pytest and ruff.
 - **P4 — Integration**: red assembled-turn and launcher tests, fix, review.
 - **P5 — Testbed Smoke**: rerun status, external/PDF checks, build and CI.
+
+## Review amendment to P3 and P4, 2026-12-16
+
+From [USER_REPORT.md](../USER_REPORT.md), PR #211, using the objective,
+rollback, scope and all gates above. Original cases follow.
+
+- PR #211 review, 2026-12-16 — [10_provider_refresh](plans/10_provider_refresh.md).
+  An offline `build_client(...)._body(...)` reproduced both `deepseek-v4-flash`
+  and `deepseek-v4-flash-vision-exp` sent unchanged while the catalogue resolves
+  to `deepseek-flash`. Resolve the model in the factory, preserve custom names,
+  test both aliases and unchanged config.
+- PR #211 review, 2026-12-16 — [10_provider_refresh](plans/10_provider_refresh.md).
+  Reproduced with `Equation: $$x=1$$ remains.` and selected `$$x=1$$` → only
+  payload has `$x=1$` on its own line, with no original line left for exact SEARCH.
+  Send one unmodified editor window inside the edit target and carry the
+  selection separately (or as offsets).
+- PR #211 review, 2026-12-16 — [10_provider_refresh](plans/10_provider_refresh.md).
+  The tighter intent regex drops genuine edit requests like `Remove all links
+  in this note`, `Delete every image from this Markdown file` and `노트의 모든
+  링크 지워줘`. A fresh selection now suppresses `<editable_selection>`,
+  `<edit_review_loop>`, and the `every match` target guidance for explicit bulk deletion.
+  The prior catalogue defaulted to `medium` for BOTH Flash and V4 Pro, current
+  allows `low/high/max` default `high`. Normalize unsupported saved efforts for
+  known models only. Exercise the outgoing body as well as the client.
+
+The model and history reviewers separately identified the client mismatch.
+The sidebar reviewer checked that fallback and explicit clients use the same
+factory. Resolve aliases at construction, leave config and custom models
+untouched, and test outgoing effort for both Flash and Pro.
+The sidebar reviewer reproduced the corrupted exact match and missing bulk
+edit affordance. The provider reviewer challenged the selection design for
+whitespace, metadata overhead, literal dollar escapes and excluded tabs.
+Keep one raw editor window per target, with path and selection outside the
+editable lines. Preserve the current note budget before adding labels.
+Match deletion commands but keep neutral link questions free of edit examples.
+Red tests then repeat the gates and independent review. No scope expansion.
