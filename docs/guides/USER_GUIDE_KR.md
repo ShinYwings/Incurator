@@ -1235,10 +1235,10 @@ Incurator의 지능을 담당하는 LLM 백엔드를 설정합니다. 시스템�
 | 프로바이더 | 유형 | 특징 |
 | :--- | :--- | :--- |
 | `ollama` | 로컬 | DeepSeek, Llama 3 등 로컬 모델 사용 (비용 무료, 오프라인 가능) |
-| `antigravity-cli` | CLI | Google Antigravity CLI (`agy`)를 통한 추론 (가장 빠르고 안정적인 무료 옵션). Gemini 3.8 / 3.7 / 3.6 Flash / 3.1 Pro 외에 Claude·GPT-OSS 모델도 노출됩니다 |
-| `claude-code` | CLI | Anthropic 공식 `claude` 명령어를 통한 추론 (Opus 5 / Sonnet 5 / Fable 5.1 / Sonnet 4.6 / Fable 5 / Opus 4.8 / Haiku 4.5) |
-| `codex-cli` | CLI | OpenAI 공식 `codex` 명령어를 통한 추론 (GPT-6 Astra / GPT-5.6 Sol / Terra / Luna 및 노출되는 GPT-5.5 호환 모델) |
-| `deepseek-api` | API key | DeepSeek의 OpenAI 호환 API를 통한 추론 (`DEEPSEEK_API_KEY` 또는 암호화된 로컬 backend secret; 현재 모델 `deepseek-v4-flash` / `deepseek-v4-pro` / `deepseek-v4-flash-vision-exp`, 모두 1M 토큰 컨텍스트) |
+| `antigravity-cli` | CLI | Gemini 4 Hydrogen / Neon / Carbon, Claude Sonnet / Opus 5.5 |
+| `claude-code` | CLI | Opus / Sonnet / Haiku 5.5, Fable 5.2 |
+| `codex-cli` | CLI | GPT-6.2 Sol, GPT-6.3 / 6.2 Astra, GPT-6.1 Sol / Terra, GPT-6 Astra / Sol / Luna, GPT-5.6 Luna |
+| `deepseek-api` | API key | `DEEPSEEK_API_KEY`, `deepseek-flash` / `deepseek-v4-pro`, 1M |
 
 ```bash
 # 위자드를 따라 Primary와 Fallback을 한 번에 설정
@@ -1251,15 +1251,15 @@ wiki config provider
 
 - `claude-code` → `claude --effort <low|medium|high|xhigh|max>`
 - `codex-cli` → `codex -c model_reasoning_effort=<low|medium|high|xhigh|max|ultra>` (모델별 지원 범위가 다르며, `ultra`에서는 작업이 자동 위임될 수 있음)
-- `antigravity-cli` → `agy --model <base-slug> --effort <low|medium|high>`
+- `antigravity-cli` → `agy --model <base-slug> --effort <low|medium|high|xhigh>`
   (Antigravity CLI 1.1.5 이상이며 지원 강도는 모델마다 다름)
 
-위자드는 모델별로 사용 가능한 강도만 보여주며 (예: Gemini 3.1 Pro 는 `low`/`high`), 강도가 하나뿐인 모델은 자동 선택됩니다. 플래그로 직접 지정할 수도 있습니다:
+위자드는 모델별로 사용 가능한 강도만 보여주며 (예: Gemini 4 Neon은 `low`부터 `xhigh`까지), 강도가 하나뿐인 모델은 자동 선택됩니다. 플래그로 직접 지정할 수도 있습니다:
 
 ```bash
-# Primary 를 GPT-5.6 Sol + high effort 로 즉시 설정
-wiki config provider --primary codex-cli --model gpt-5.6-sol --effort high
-wiki config provider --primary deepseek-api --model deepseek-v4-flash
+# Primary 를 GPT-6.2 Sol + high effort 로 즉시 설정
+wiki config provider --primary codex-cli --model gpt-6.2-sol --effort high
+wiki config provider --primary deepseek-api --model deepseek-flash
 wiki config provider --primary deepseek-api --model deepseek-v4-pro --api-key-env DEEPSEEK_API_KEY
 ```
 

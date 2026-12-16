@@ -91,8 +91,9 @@ query traces belong to the search-engine spec.
 
 ```yaml
 llm:
-  antigravity_flash_model: gemini-3.8-flash
-  antigravity_think_model: gemini-3.1-pro
+  primary: antigravity-cli::gemini-4-hydrogen
+  primary_effort: medium
+  vision_model: antigravity-cli::gemini-4-neon
 ```
 
 
@@ -2219,7 +2220,7 @@ reserved key `formula_recovery`:
       "page_hash": "<sha256 of the rendered page image>",
       "crop_hash": "<sha256 of the cropped region image>",
       "provider": "antigravity",
-      "model": "gemini-3.8-flash",
+      "model": "gemini-4-hydrogen",
       "confidence": 0.91,
       "latex": "\\\\nabla_W L = \\\\delta x^T",
       "validator_trace_id": "PTR-...",  // null until reviewed

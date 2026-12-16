@@ -1306,10 +1306,10 @@ Configure the LLM backends that power Incurator's intelligence. The system maint
 | Provider | Type | Key Features |
 | :--- | :--- | :--- |
 | `ollama` | Local | Use local models like DeepSeek or Llama 3 (Free, offline capable) |
-| `antigravity-cli` | CLI | Inference via Google Antigravity CLI (`agy`) (Fast, reliable free option). Also exposes Claude / GPT-OSS models alongside Gemini 3.8 / 3.7 / 3.6 Flash / 3.1 Pro |
-| `claude-code` | CLI | Inference via official Anthropic `claude` command (Opus 5 / Sonnet 5 / Fable 5.1 / Sonnet 4.6 / Fable 5 / Opus 4.8 / Haiku 4.5) |
-| `codex-cli` | CLI | Inference via official OpenAI `codex` command (GPT-6 Astra / GPT-5.6 Sol / Terra / Luna, plus visible GPT-5.5 compatibility) |
-| `deepseek-api` | API key | Inference via DeepSeek's OpenAI-compatible API (`DEEPSEEK_API_KEY` or an encrypted local backend secret; current models `deepseek-v4-flash` / `deepseek-v4-pro` / `deepseek-v4-flash-vision-exp`, all with a 1M-token context window) |
+| `antigravity-cli` | CLI | Gemini 4 Hydrogen / Neon / Carbon, Claude Sonnet / Opus 5.5 |
+| `claude-code` | CLI | Opus / Sonnet / Haiku 5.5, Fable 5.2 |
+| `codex-cli` | CLI | GPT-6.2 Sol, GPT-6.3 / 6.2 Astra, GPT-6.1 Sol / Terra, GPT-6 Astra / Sol / Luna, GPT-5.6 Luna |
+| `deepseek-api` | API key | `DEEPSEEK_API_KEY`, `deepseek-flash` / `deepseek-v4-pro`, 1M |
 
 ```bash
 # Set up both Primary and Fallback at once via the wizard
@@ -1322,15 +1322,15 @@ After choosing a model you can also pick a **reasoning effort**, which maps 1:1 
 
 - `claude-code` → `claude --effort <low|medium|high|xhigh|max>`
 - `codex-cli` → `codex -c model_reasoning_effort=<low|medium|high|xhigh|max|ultra>` (model-specific; `ultra` may automatically delegate work)
-- `antigravity-cli` → `agy --model <base-slug> --effort <low|medium|high>`
+- `antigravity-cli` → `agy --model <base-slug> --effort <low|medium|high|xhigh>`
   (Antigravity CLI 1.1.5+; the available levels remain model-specific).
 
-The wizard only shows the efforts a model actually supports (e.g. Gemini 3.1 Pro offers `low`/`high`); models with a single effort are auto-selected. You can also set it directly:
+The wizard only shows the efforts a model actually supports (e.g. Gemini 4 Neon offers `low` through `xhigh`); models with a single effort are auto-selected. You can also set it directly:
 
 ```bash
-# Set Primary to GPT-5.6 Sol with high effort
-wiki config provider --primary codex-cli --model gpt-5.6-sol --effort high
-wiki config provider --primary deepseek-api --model deepseek-v4-flash
+# Set Primary to GPT-6.2 Sol with high effort
+wiki config provider --primary codex-cli --model gpt-6.2-sol --effort high
+wiki config provider --primary deepseek-api --model deepseek-flash
 wiki config provider --primary deepseek-api --model deepseek-v4-pro --api-key-env DEEPSEEK_API_KEY
 ```
 
