@@ -182,3 +182,8 @@ lifetime worktree and queue remain independent.
 Side task on release/v0.82.11 from 19335073. See plans/11_lean_input.md.
 Preserve the separate lifetime worktree and the original prompt replay guarantees.
 No Keychain access. Use isolated synthetic evidence, no real notes or settings changes.
+
+Local fixtures confirm the zero-call list path, duplicate paper and pin
+coverage, popup relevance, recency and single-entry billing correction.
+Awaiting independent review and CI. Prior CLI review waiver applies when
+authenticated execution would require Keychain. Backend checks green.

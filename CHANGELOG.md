@@ -2,6 +2,23 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.82.11] - 2026-12-16
+
+### Fixed
+
+- Answer plain open-document lists locally from included tabs. Keep writing
+  judgments and compound requests on the model path. Reuse identical long
+  plain replies within a request while preserving saved conversation history.
+- Send unchanged pins and covered PDF passages once, with source pointers.
+  Respect the eye on a whole-document pin even when its tab is visible.
+  Preserve distinct revisions, crops and edit targets.
+- Limit popup link discovery to the question, selection and nearby text.
+  Keep recent follow-ups, distant highlights and physical PDF page attribution.
+  Reuse identical figure excerpts and send only a complete, unambiguous
+  numbered reference when the question targets that entry alone.
+- Count Gemini and Codex final CLI usage once. Retain cache and reasoning
+  subcounts where available. Existing totals are unchanged.
+
 ## [0.82.10] - 2026-12-16
 
 ### Fixed
