@@ -1308,8 +1308,10 @@ Configure the LLM backends that power Incurator's intelligence. The system maint
 | `ollama` | Local | Use local models like DeepSeek or Llama 3 (Free, offline capable) |
 | `antigravity-cli` | CLI | Gemini 4 Hydrogen / Neon / Carbon, Claude Sonnet / Opus 5.5 |
 | `claude-code` | CLI | Opus / Sonnet / Haiku 5.5, Fable 5.2 |
-| `codex-cli` | CLI | GPT-6.2 Sol, GPT-6.3 / 6.2 Astra, GPT-6.1 Sol / Terra, GPT-6 Astra / Sol / Luna, GPT-5.6 Luna |
+| `codex-cli` | CLI | GPT-6.2 Sol, GPT-6.3 / 6.2 Astra, GPT-6.1 Sol / Terra, GPT-6 Astra / Sol / Luna, GPT-5.6 Luna, legacy GPT-5.6 Sol / Terra |
 | `deepseek-api` | API key | `DEEPSEEK_API_KEY`, `deepseek-flash` / `deepseek-v4-pro`, 1M |
+
+The backend resolves saved `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` presets to `deepseek-flash` when sending a request. For current Flash and Pro, legacy `medium` effort maps to `high`. Custom IDs and saved configuration stay intact.
 
 ```bash
 # Set up both Primary and Fallback at once via the wizard

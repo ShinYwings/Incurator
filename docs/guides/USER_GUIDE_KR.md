@@ -1237,8 +1237,10 @@ Incurator의 지능을 담당하는 LLM 백엔드를 설정합니다. 시스템�
 | `ollama` | 로컬 | DeepSeek, Llama 3 등 로컬 모델 사용 (비용 무료, 오프라인 가능) |
 | `antigravity-cli` | CLI | Gemini 4 Hydrogen / Neon / Carbon, Claude Sonnet / Opus 5.5 |
 | `claude-code` | CLI | Opus / Sonnet / Haiku 5.5, Fable 5.2 |
-| `codex-cli` | CLI | GPT-6.2 Sol, GPT-6.3 / 6.2 Astra, GPT-6.1 Sol / Terra, GPT-6 Astra / Sol / Luna, GPT-5.6 Luna |
+| `codex-cli` | CLI | GPT-6.2 Sol, GPT-6.3 / 6.2 Astra, GPT-6.1 Sol / Terra, GPT-6 Astra / Sol / Luna, GPT-5.6 Luna, 기존 설정용 GPT-5.6 Sol / Terra |
 | `deepseek-api` | API key | `DEEPSEEK_API_KEY`, `deepseek-flash` / `deepseek-v4-pro`, 1M |
+
+백엔드는 요청을 보낼 때 기존 `deepseek-v4-flash`와 `deepseek-v4-flash-vision-exp` 설정을 `deepseek-flash`로 해석합니다. 현재 Flash와 Pro에서 기존 추론 강도 `medium`은 `high`로 적용합니다. 사용자 지정 ID와 저장된 설정은 그대로 유지합니다.
 
 ```bash
 # 위자드를 따라 Primary와 Fallback을 한 번에 설정

@@ -1054,6 +1054,7 @@ The first entry per provider is the default. CLI access depends on plan and vers
 | Codex CLI | `gpt-6.3-astra`, `gpt-6-astra`, `gpt-6-sol` | 272,000 | low, medium, high, xhigh, max, ultra | medium |
 | Codex CLI | `gpt-6.2-astra` | 272,000 | low, medium, high, xhigh, max, ultra | low |
 | Codex CLI | `gpt-6-luna`, `gpt-5.6-luna` | 272,000 | low, medium, high, xhigh, max | medium |
+| Codex CLI (legacy) | `gpt-5.6-sol`, `gpt-5.6-terra` | 272,000 | low, medium, high, xhigh, max, ultra | low (Sol), medium (Terra) |
 
 Only provider-scoped `replacements` in the bundled catalogue resolve obsolete
 presets. The backend resolves these before client creation and extraction effort

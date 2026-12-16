@@ -76,3 +76,19 @@ Keep one raw editor window per target, with path and selection outside the
 editable lines. Preserve the current note budget before adding labels.
 Match deletion commands but keep neutral link questions free of edit examples.
 Red tests then repeat the gates and independent review. No scope expansion.
+
+### Additional fixtures from the same review
+
+- PR #211, [10_provider_refresh](plans/10_provider_refresh.md). Installed Codex
+  metadata confirms both `gpt-5.6-sol` and `gpt-5.6-terra` are hidden, still
+  declared at 272000 with low through ultra. Offline executing the real
+  `getLaunchEffort` gave `""` for each saved `ultra` vs `"ultra"` for 6.2 Sol.
+  The dashboard can also overwrite the matching saved slot with an empty
+  effort on Apply. Preserve valid effort for these exact legacy IDs.
+  `Convert all Markdown image links to HTML.` and `모든 이미지 링크를 상대 경로로 변환해줘` both
+  changed true→false. `Why does the Jacobian change sign?` and `How does the
+  algorithm fix this error?` both changed false→true.
+
+Verify previous catalogue against CLI metadata. Retain the two older
+supported entries as labeled legacy options at the end and test launch.
+Cover both conversion commands and neutral mathematical questions in P4.

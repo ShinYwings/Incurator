@@ -450,6 +450,8 @@ from replay and continuation requests without editing persisted messages.
 Omit interrupted reasoning too. Preserve literal tags in Markdown code examples.
 Included tabs retain their live text and path list. Skip duplicate
 Markdown bodies and do not follow links automatically from an excluded tab.
+For edits, including explicit bulk deletion, budget the source window before
+adding the file path and selection. Keep the source lines unmodified for SEARCH.
 
 ```typescript
 interface PluginSettings {

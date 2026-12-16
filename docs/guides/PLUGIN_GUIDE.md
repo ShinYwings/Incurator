@@ -50,7 +50,7 @@ session/profile commits use Obsidian's atomic adapter processing API. Obsidian
 - **Sticky scroll**: While a response streams, the view follows the new text only when you are already scrolled to the bottom. If you scroll up to read earlier text, your position is preserved — completing a response no longer yanks the view down to the latest message.
 - **Context references**: Attach text, PDF pages, or image snippets to your messages.
 - **Knowledge on/off**: The composer’s **Knowledge: On / Off** button controls automatic prior-knowledge lookup and remembers your choice. On is the default. Off skips automatic vault evidence, project-note search, and PDF semantic suggestions; selected/open/pinned context, explicit document references and links, and deliberate tool requests remain available. The choice is captured when you send, so changing it affects the next turn. Chat/Plan mode has been removed, including previously saved Plan behavior.
-- **Context sent with the question**. The sidebar keeps the conversation and live text of included tabs. It sends prior answers without provider thinking blocks (including interrupted ones) or empty loading rows. Literal tags in code examples stay intact. It lists paths and the active tab without copying recent replies or tab bodies into system instructions. Excluded tab text does not seed link lookups.
+- **Context sent with the question**. The sidebar keeps the conversation and live text of included tabs. It sends prior answers without provider thinking blocks (including interrupted ones) or empty loading rows. Literal tags in code examples stay intact. It lists paths and the active tab without copying recent replies or tab bodies into system instructions. Excluded tab text does not seed link lookups. Edit requests, including bulk link removal, keep selection labels outside the source lines to preserve equations and indentation.
 - Turning Knowledge off also skips automatic vault lookup and reuse of cached evidence from the next popup question. Selections, pins, document references, wikilinks and follow-ups remain available.
   The answering provider reuses supplied evidence and synthesizes the response directly. It requests additional evidence only for missing information; a second backend synthesis is reserved for an explicit request.
 - **Incurator integration**: When connected to a Curator backend, traceable DAG evidence is injected as context.
@@ -1063,6 +1063,8 @@ codex login
 | `gpt-6.3-astra` | `medium` |
 | `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra` | `low` |
 | `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna` | `medium` |
+| `gpt-5.6-sol` (legacy) | `low` |
+| `gpt-5.6-terra` (legacy) | `medium` |
 
 ### 7.4 Ollama (Local)
 
