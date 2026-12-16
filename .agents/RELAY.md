@@ -179,9 +179,11 @@ lifetime worktree and queue remain independent.
 
 ### Update (2026-12-16, Codex) — input audit follow-up
 
-Side task on release/v0.82.11 from 19335073. The plan and review are in Git history.
-Preserve the separate lifetime worktree and the original prompt replay guarantees.
-No Keychain access. Use isolated synthetic evidence, no real notes or settings changes.
-
-Local validation complete. PR #212 reviewed, fixes verified. Awaiting CI
-and deployment. Independent review fallback used per recorded user waiver.
+v0.82.11 merged to master via PR #212 at bafee7a7. Runtime metadata and
+Obsidian plugin installed. Ready for Obsidian reload. All six PR and push
+checks green. Backend 2052 passed, plugin 1438 passed. The independent
+review fallback covered five lenses. No authenticated review CLI after the
+user excluded Keychain access. Two pin regressions and one guide issue fixed.
+Evidence at e27f7d99. Inert MCP sizes measured, live enabled/disabled cost
+delta unverified. No changes to vault data, settings or prior counters.
+Separate lifetime worktree and direct-read follow-up remain independent.

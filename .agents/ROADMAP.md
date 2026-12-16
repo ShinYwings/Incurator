@@ -8,9 +8,11 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.82.11 — verified locally, Obsidian input audit follow-up** (PR #212 in CI).
-  Eliminate repeated PDF/pin evidence, serve exact open-list requests locally,
-  preserve relevant popup sources and recent follow-ups, measure CLI overhead.
+- **v0.82.11 — DONE, Obsidian input audit follow-up.**
+  PR #212 merged at bafee7a7 on 2026-12-16 and deployed. Verified local tab
+  lists, PDF and pin reuse, popup evidence and follow-ups, exact reply reuse
+  and corrected CLI counters. Arena and review in history at e27f7d99.
+  MCP metadata estimates only. Enabled/disabled billing delta unverified.
 
 - **v0.82.10 — DONE, provider compatibility and compact Obsidian prompts.**
   PR #211 merged at 9d6ae733 on 2026-12-16. Runtime and plugin deployed.
