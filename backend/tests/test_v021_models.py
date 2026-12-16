@@ -253,9 +253,10 @@ class TestModelEfforts(unittest.TestCase):
         self.assertEqual(
             [model["id"] for model in available["openai"]],
             ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-sol",
-             "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna"],
+             "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna",
+             "gpt-5.6-sol", "gpt-5.6-terra"],
         )
-        self.assertEqual([model["context_window"] for model in available["openai"]], [500000, 272000, 272000, 500000, 500000] + [272000] * 4)
+        self.assertEqual([model["context_window"] for model in available["openai"]], [500000, 272000, 272000, 500000, 500000] + [272000] * 6)
         self.assertEqual(consts.DEFAULT_CLAUDE_MODEL, available["claude"][0]["id"])
         self.assertEqual(consts.DEFAULT_CODEX_MODEL, available["openai"][0]["id"])
         self.assertEqual(consts.DEFAULT_CLAUDE_EFFORT, "medium")

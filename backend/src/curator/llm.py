@@ -2126,7 +2126,15 @@ def _make_codex_cli(cfg: dict) -> CodexCliClient:
 
 
 def _make_deepseek_api(cfg: dict) -> DeepSeekApiClient:
-    model = cfg.get("model") or consts.DEFAULT_DEEPSEEK_MODEL
+    from .models import get_default_effort, get_model_efforts, resolve_model_id
+
+    # Old Flash presets and their saved medium effort predate the current API.
+    # Resolve them for this request without altering custom endpoint settings.
+    model = resolve_model_id("deepseek", cfg.get("model") or consts.DEFAULT_DEEPSEEK_MODEL)
+    effort = cfg.get("effort", "")
+    efforts = get_model_efforts("deepseek", model)
+    if effort and efforts and effort not in efforts:
+        effort = get_default_effort("deepseek", model)
     api_key = (cfg.get("api_key", "") or "").strip()
     api_key_secret = (cfg.get("api_key_secret", "") or "").strip()
     api_key_env = (cfg.get("api_key_env", "DEEPSEEK_API_KEY") or "DEEPSEEK_API_KEY").strip()
@@ -2145,7 +2153,7 @@ def _make_deepseek_api(cfg: dict) -> DeepSeekApiClient:
         api_key=api_key,
         api_key_env=api_key_env,
         timeout=float(cfg.get("timeout", consts.DEFAULT_TIMEOUT)),
-        effort=cfg.get("effort", ""),
+        effort=effort,
     )
 
 

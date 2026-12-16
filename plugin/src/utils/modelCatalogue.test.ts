@@ -7,8 +7,9 @@ import {
   normalizeModelEffort,
   normalizePluginModelEffort,
   type ModelCatalogue,
+  type PluginSettings,
 } from "../types";
-import { getBundledModelCatalogue, resolveBundledModel } from "./bundledModelCatalogue";
+import { getBundledModelCatalogue, getLaunchEffort, resolveBundledModel } from "./bundledModelCatalogue";
 
 const catalogue: ModelCatalogue = {
   antigravity: [
@@ -51,7 +52,7 @@ describe("model catalogue helpers", () => {
     expect(getDefaultModel(bundled, "antigravity")).toBe("gemini-4-hydrogen");
     expect(bundled.openai?.map((model) => model.id)).toEqual([
       "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra",
-      "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna",
+      "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
     ]);
     expect(bundled.openai?.[0]).toMatchObject({
       contextWindow: 500000, efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
@@ -66,6 +67,12 @@ describe("model catalogue helpers", () => {
     }
     expect(DEFAULT_SETTINGS.codexReasoningEffort).toBe("low");
     expect(DEFAULT_SETTINGS.claudeEffort).toBe("medium");
+  });
+
+  it.each(["gpt-5.6-sol", "gpt-5.6-terra"])("preserves saved effort for %s", (model) => {
+    const settings: PluginSettings = { ...DEFAULT_SETTINGS, provider: "openai", model, codexReasoningEffort: "ultra" };
+    expect(normalizePluginModelEffort(settings, getBundledModelCatalogue(), false)).toBe(false);
+    expect(getLaunchEffort("openai", model, settings)).toBe("ultra");
   });
 
   it("replaces only previous presets and preserves current effort and custom IDs", () => {
