@@ -88,12 +88,11 @@ describe("G17-4: model default migration must be catalogue-based", () => {
     expect(src).toContain("normalizePluginModelEffort(");
   });
 
-  it("never resets a non-empty custom model for providers with open-ended ids (Ollama)", () => {
+  it("applies the same preset-only mapping on startup and refresh for every provider", () => {
     const src = mainSource();
-
-    expect(src).toContain(
-      'if (this.settings.model && this.settings.provider === "ollama") return false;'
-    );
+    expect(src).toContain("resolveBundledModel(provider, model) || getDefaultModel(");
+    expect(src).toContain("if (target === model) return false;");
+    expect(src).toContain("if (this.migrateUnavailableModelDefaults()) await this.saveSettings()");
   });
 });
 

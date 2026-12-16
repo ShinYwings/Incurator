@@ -149,3 +149,24 @@ CLI config unchanged; last_root still second_brain. Private probe environment
 snapshots and auth symlink removed. Arena/evidence/reviews remain in Git5a20a43d.
 Current user's configured Codex sandbox incident complete; other provider read
 parity and prior timeout report remain queued, not claimed implemented.
+
+### Update (2026-12-16, Codex provider compatibility)
+
+Release branch `release/v0.82.10` from 912d6fe1. PR #211 updates all five
+provider catalogues and trims sidebar and Quick Query prompts with Knowledge
+off. Verified the live Gemini and Codex open-document and popup fixtures.
+All local checks passed, 2051 backend and 1364 plugin tests. The Claude review
+command failed expired OAuth. Recorded user waiver applied, three independent
+reviews and follow-up fixes complete. Plans and evidence archived at ed687541.
+Merge only after both CI events pass. Deploy verified bundle and prune this
+release branch. The separate lifetime worktree and output.md remain untouched.
+
+Initial remote CI selected an empty PyMuPDF4LLM transition package. Fix and
+plan at 1a7372d8. The generated one-page PDF passes on 1.27.2.3 and Linux
+Python 3.10 resolves to 1.28.2. Dependency re-review found no further blockers.
+Previous installed bundle backed up in .cache/provider-refresh/plugin-backup-0.82.9.
+
+Both clean Linux PDF jobs passed. The original sandbox regression treated
+private Linux temp files as host writes. Review and correction in f78a72fe.
+Real macOS tests passed, with vault readback and a visible disposable home
+for direct and nested denial. No production access or sandbox policy changes.

@@ -50,6 +50,8 @@ session/profile commits use Obsidian's atomic adapter processing API. Obsidian
 - **Sticky scroll**: While a response streams, the view follows the new text only when you are already scrolled to the bottom. If you scroll up to read earlier text, your position is preserved — completing a response no longer yanks the view down to the latest message.
 - **Context references**: Attach text, PDF pages, or image snippets to your messages.
 - **Knowledge on/off**: The composer’s **Knowledge: On / Off** button controls automatic prior-knowledge lookup and remembers your choice. On is the default. Off skips automatic vault evidence, project-note search, and PDF semantic suggestions; selected/open/pinned context, explicit document references and links, and deliberate tool requests remain available. The choice is captured when you send, so changing it affects the next turn. Chat/Plan mode has been removed, including previously saved Plan behavior.
+- **Context sent with the question**. The sidebar keeps the conversation and live text of included tabs. It sends prior answers without provider thinking blocks (including interrupted ones) or empty loading rows. Literal tags in code examples stay intact. It lists paths and the active tab without copying recent replies or tab bodies into system instructions. Excluded tab text does not seed link lookups. Edit requests, including bulk link removal, keep selection labels outside the source lines to preserve equations and indentation. A whole-file selection needs only a label. For a long selection already present or too large for the window, only its beginning and end are repeated as a cue.
+- Turning Knowledge off also skips automatic vault lookup and reuse of cached evidence from the next popup question. Selections, pins, document references, wikilinks and follow-ups remain available.
   The answering provider reuses supplied evidence and synthesizes the response directly. It requests additional evidence only for missing information; a second backend synthesis is reserved for an explicit request.
 - **Incurator integration**: When connected to a Curator backend, traceable DAG evidence is injected as context.
 
@@ -199,7 +201,7 @@ Where material is left out, the prompt says so.
   ride Obsidian Sync or Syncthing, which means you enter it once on each machine
   you use. It survives updates and reinstalls on that machine, not a move to a
   new one.
-- **It looks at your other notes too** (v0.62.3): before answering, the popover
+- **With Knowledge on, it looks at your other notes too** (v0.62.3). Before answering, the popover
   searches your vault for passages that bear on the question and names the note
   each one came from, so "what else have I written about this?" reaches beyond
   the file you are reading. It is one lookup done up front — the popover still
@@ -360,12 +362,13 @@ Where material is left out, the prompt says so.
   The popover has no filesystem access, so it never lists or invents folder/file
   names — asking for the "top of the document" summarizes that region's text
   instead of browsing the parent directory.
-- **Tool-isolated (v0.19.0)**: The popover is hard-isolated from MCP tools — even
-  if you have MCP servers (including Incurator) enabled for the chat sidebar, the
-  popover injects **zero** MCP tools. It can never run a script, create a file, or
-  reach the filesystem, your vault, or your Zotero library. If you want full agent
-  capabilities (RAG over the knowledge base, file edits, MCP tools), use the chat
-  sidebar instead of the popover.
+- **Read-only questions**. The popover sends one final reminder to focus on
+  the selected text or its reference, answer without editing and avoid file
+  or shell operations. The plugin injects **zero** MCP tools. CLI providers
+  can have their own registry, so this prompt does not revoke CLI permissions.
+  Only API providers can receive the plugin's local PDF reader, and the
+  instructions mention it only for PDF questions. Use the sidebar for edits
+  and explicit tool requests.
 - **Page-turning without you (v0.41.0)**: the popover can now turn pages of the
   PDF you already have open. The assistant always receives the document's table
   of contents with page numbers, so it can reason "that result is in Appendix 4,
@@ -648,6 +651,14 @@ PDF outline/window context is included when available. These outline/page blocks
 are supplementary; the selected text, line range, or crop remains the answer's
 target.
 
+**Shorter instructions.** The sidebar keeps the reading role, grounded
+wikilinks, math formatting and a rule against writing files directly. It gives
+the answer language with the latest question and includes the detailed diff
+example and review steps only when an edit is likely. The popover asks for
+a concise answer in the question's language. It describes pinned sources,
+earlier popup questions and vault evidence only when supplied. Short labels
+on citations, linked notes and project drafts preserve their source text.
+
 **Localized focus in long sessions (v0.19.0):** In a long chat — especially after
 earlier whole-document edits — a freshly added `Cmd+Shift+L` selection used to be
 ignored, with the agent reverting to modifying the whole file. The plugin now
@@ -873,9 +884,15 @@ Treat PDF chat and PDF knowledge refinement as separate workflows:
 ## 7. AI Provider Settings
 
 The plugin supports Antigravity, Claude, OpenAI Codex, Ollama, and DeepSeek. In settings, provider and model can be adjusted separately. In the chat sidebar footer, a single model menu switches both at once using `Provider · Model` labels. Reasoning/effort appears only for models whose backend catalogue entry declares effort levels.
-For Antigravity CLI 1.1.5+, chat passes the selected model with `--model` and
-the selected level with `--effort`; the latter is required for a base slug such
-as `gemini-3.6-flash`.
+Use an Antigravity CLI that supports `--input-format stream-json` (verified
+on 1.2.11). Chat and popup questions send the full request through stdin to
+avoid command-line length limits. The plugin passes the selected `--model`
+and a supported `--effort` for that model. Custom IDs and fixed variants
+omit the effort flag.
+
+When running from the Incurator cache, Antigravity and Claude skip the
+repository's development instructions. The plugin leaves your vault rules
+and global CLI preferences in place.
 
 > [!NOTE]
 > **Built-in web search is a CLI-provider capability only.** Antigravity
@@ -959,6 +976,10 @@ numbers converts instead of coming back empty.
 Ingest vision runs on your existing provider's **CLI subscription** (Ollama, or the
 `claude`/`agy`/`codex` CLIs) — **no extra API keys**. Only vision-capable models
 appear in the dropdowns. This replaces the v0.21.0 `latexModel` plugin setting.
+DeepSeek Flash accepts images directly in chat. For PDF ingest and region
+extraction, choose a vision model from Ollama or one of the three CLIs.
+If a saved extraction model is unavailable, the Dashboard retains its ID
+until you select another model or clear the field.
 
 > [!NOTE]
 > The **Incurator Dashboard → Overview → LLM Provider** card edits the current
@@ -978,21 +999,18 @@ Accesses Google Gemini models via the Antigravity CLI (`agy`).
 
 ```bash
 # Login
-agy login
+agy
 # Or use the plugin command: Login to Antigravity CLI
 ```
 
 | Model | Description |
 |-------|-------------|
-| `gemini-3.8-flash` | Default. Fast Gemini vision model |
-| `gemini-3.7-flash` | Supported earlier Flash model |
-| `gemini-3.6-flash` | Current fast Gemini vision model |
-| `gemini-3.1-pro` | High-quality reasoning |
-| `claude-sonnet-4-6` | Fixed-thinking Claude variant exposed by `agy` |
-| `claude-opus-4-6-thinking` | Fixed-thinking Opus variant exposed by `agy` |
-| `gpt-oss-120b` | Text-only medium-effort model |
+| `gemini-4-hydrogen` | Default, available on all plans |
+| `gemini-4-neon` | Eligible paid plans |
+| `gemini-4-carbon` | Eligible paid plans |
+| `claude-sonnet-5-5`, `claude-opus-5-5` | Claude through Antigravity |
 
-The catalogue was verified on 2026-09-10 against the [Antigravity model list](https://antigravity.google/docs/models/), [Claude Fable 5.1 documentation](https://platform.claude.com/docs/en/models/fable-5-1/overview), and the installed Codex model inventory ([GPT-6 Astra](https://developers.openai.com/api/docs/models/gpt-6-astra)). Gemini 3.5 Flash is retired; loading a saved plugin selection of that model uses Gemini 3.8 Flash through the existing unavailable-model normalization. Still-supported choices remain selected. No model discovery runs during chat.
+Based on [Google's models](https://antigravity.google/docs/models/) and `agy models` on 2026-12-16. Default effort is `medium`. Hydrogen and Neon also support `xhigh`. The plugin and backend resolve earlier Gemini 3.5–3.8 Flash presets to Hydrogen, 3.1 Pro to Neon and Antigravity Claude 4.6 presets to their 5.5 counterparts. Valid efforts and other custom IDs are preserved. To pin a plan-specific variant use its full ID from `agy models`. The dashboard shows the resolved presets. No list fetch runs during chat.
 
 `antigravityPrintTimeoutSec`: Maximum wait time for CLI response (default 300 seconds)
 
@@ -1008,16 +1026,18 @@ Accesses Anthropic models via Claude Code CLI (`claude`).
 
 ```bash
 # Login
-claude login
+claude auth login
 # Or use the plugin command: Login to Claude CLI
 ```
 
-Effort is model-specific. Sonnet 4.6 supports `low` / `medium` / `high` / `max`;
+[Claude Code](https://code.claude.com/docs/en/model-config) requires 2.1.280+ for Opus 5.5, 2.1.284+ for Sonnet 5.5 and 2.1.293+ for Haiku 5.5. These and Fable 5.2 support `low` through `max`. Sonnet 4.6 supports `low` / `medium` / `high` / `max`;
 Fable 5.1, Fable 5, Opus 5 and Opus 4.8 also support `xhigh`; Haiku 4.5 has no effort control.
 
 | Model | Default effort |
 | --- | --- |
-| `claude-opus-5` | `high` (plugin default) |
+| `claude-opus-5-5` | `medium` (default) |
+| `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | `medium` |
+| `claude-opus-5` | `high` |
 | `claude-sonnet-5` | `high` |
 | `claude-sonnet-4-6` | `high` |
 | `claude-fable-5-1` | `high` |
@@ -1035,17 +1055,16 @@ codex login
 # Or use the plugin command: Login to OpenAI Codex CLI
 ```
 
-`codexReasoningEffort` is model-specific. Astra, Sol and Terra support `low` /
-`medium` / `high` / `xhigh` / `max` / `ultra`; Luna stops at `max`; GPT-5.5
-stops at `xhigh`. `ultra` may automatically delegate work in Codex.
+[Codex models](https://learn.chatgpt.com/docs/models) depend on the account and CLI version. On macOS Incurator looks for the Codex binary bundled with ChatGPT before Node version manager paths. Requests skip automatic inclusion of Incurator's developer `AGENTS.md`. Both streaming chat and popup completions pass the request on stdin. Codex may delegate work at `ultra`.
 
-| Model | Description |
+| Model | Default effort |
 | --- | --- |
-| `gpt-6-astra` | Default; complex reasoning and agentic work (`low` default effort) |
-| `gpt-5.6-sol` | Agentic coding (`low` default effort) |
-| `gpt-5.6-terra` | Balanced everyday agentic coding (`medium` default) |
-| `gpt-5.6-luna` | Lighter-weight agentic coding (`medium` default) |
-| `gpt-5.5` | Visible compatibility model (`medium` default) |
+| `gpt-6.2-sol` | `low` (default model) |
+| `gpt-6.3-astra` | `medium` |
+| `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra` | `low` |
+| `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna` | `medium` |
+| `gpt-5.6-sol` (legacy) | `low` |
+| `gpt-5.6-terra` (legacy) | `medium` |
 
 ### 7.4 Ollama (Local)
 
@@ -1065,10 +1084,16 @@ Settings:
 - **Model**: Type a model name directly or click **Fetch models** to list installed models
 - Vision support varies by model (e.g. `gemma3:12b` supports vision, `qwen2.5:7b` does not)
 
+- Local vision suggestions include [Gemma 4](https://ollama.com/library/gemma4) (`e4b`, `12b`) and [Qwen 3.5](https://ollama.com/library/qwen3.5) (`4b`, `9b`).
+
 ### 7.5 DeepSeek API
 
 Connects to DeepSeek's OpenAI-compatible API with an API key. It does not use
 OAuth or a browser CLI login.
+
+The effort picker controls both streaming chat and single-response requests.
+During tool calls the plugin passes DeepSeek's reasoning separately from the
+answer so the next round receives each part once.
 
 Settings:
 
@@ -1077,13 +1102,7 @@ Settings:
   settings is saved when the field loses focus, encrypted under the machine-local
   `.cache/config/secrets/` — never in the vault, so it is not synced and must be
   entered once per device.
-- **Model**: Choose from the backend catalogue. As of 2026-08-23 the current
-  DeepSeek API model ids are `deepseek-v4-flash`, `deepseek-v4-pro`, and
-  `deepseek-v4-flash-vision-exp` (experimental, vision-capable). All three carry
-  a **1M-token context window** — the catalogue previously recorded 128K, which
-  under-reported the window on the Model row by a factor of eight.
-- Legacy aliases `deepseek-chat` and `deepseek-reasoner` are not preferred
-  because DeepSeek schedules them for deprecation on 2026-07-24.
+- [DeepSeek models](https://api-docs.deepseek.com/quick_start/pricing/) include `deepseek-flash` with vision and text-only `deepseek-v4-pro`. Both have a 1M context window and support `low`, `high` and `max`. Both previous Flash IDs resolve to `deepseek-flash`.
 
 Quota or capacity errors from any provider are rendered directly in sidechat so
 the user can switch provider/model or configure a fallback instead of seeing an

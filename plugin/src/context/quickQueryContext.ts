@@ -9,7 +9,6 @@ import { resolveSelectionReferencesBlock } from "./pdfReferenceContext";
 import { selectNoteWindow } from "./noteWindow";
 import { fitTurnBudget } from "./turnBudget";
 import {
-  boundaryConstraints,
   buildRecencyAnchor,
   POPOVER_PROFILE,
   surfaceToolReality,
@@ -183,7 +182,7 @@ const PINNED_SOURCE_LIMIT = 6000;
  * Each pinned source is wrapped with its label so the LLM can cite it.
  */
 export function buildPinnedSourcesBlock(refs: ContextRef[] | undefined): string {
-  const pinned = (refs ?? []).filter((r) => r.isPinned && r.content?.trim());
+  const pinned = (refs ?? []).filter((r) => r.isPinned && r.includeInPrompt !== false && r.content?.trim());
   if (pinned.length === 0) return "";
   const entries = pinned.map((ref) => {
     const label = escapeAttribute(ref.label || ref.filePath || "pinned source");
@@ -232,46 +231,13 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
 
   const pinnedBlock = buildPinnedSourcesBlock(args.pinnedContextRefs);
 
-  const systemText =
-    "You are a reading assistant embedded in Obsidian. The user selected a " +
-    "passage while reading and asks a quick question about it. Answer " +
-    "concisely and directly, in the same language as the question. The " +
-    "primary selected passage is the main focus. Use current page, document " +
-    "outline/ToC, pinned sources from the sidebar, and prior quick-query " +
-    "turns from the same popover as background to resolve references, " +
-    "equations, and citations. If pinned sources (wrapped in " +
-    "<pinned_sources>) are provided, actively use them to enrich your " +
-    "answer. When <vault_evidence> is provided it holds passages from the " +
-    "reader's OWN vault — their earlier notes and the sources they have " +
-    "ingested. Surface what bears on the question and name the note it came " +
-    "from, so they can return to what they already wrote. When the " +
-    "selection is itself a POINTER (e.g. \"see Section A4.2\", \"Figure 19.1\", " +
-    "\"Eq. (3)\"), answer about the referenced TARGET shown in " +
-    "<resolved_cross_references>, using the selection only to identify which " +
-    "reference to follow — do not explain the visible page. " +
-    "Positional or locational phrases in the question (e.g. \"위쪽\", \"아래쪽\", " +
-    "\"앞부분\", \"뒷부분\", \"상단\", \"하단\", \"top\", \"above\", \"beginning\", " +
-    "\"start\", \"end\", \"below\", \"later in the document\") refer to positions " +
-    "WITHIN the current document's content and outline, NOT to the file system " +
-    "or surrounding folders. " +
-    boundaryConstraints(POPOVER_PROFILE, reality) +
-    " Source page labels describe only the text actually supplied in that block. " +
-    "A truncation marker applies only to its own page or source block, never to an unsent page. " +
-    "Previous assistant answers are not evidence that a page was retrieved. " +
-    "Use the retrieved bibliography text to answer reference questions. " +
-    " When asked about a region of the document, summarize or quote that " +
-    "region's actual content. Do not add " +
-    "preamble, sign-off, or restate the question.\n\n<context_priority>\n" +
-    contextPriorityInstruction(
-      true,
-      args.activeContext?.pdfPage
-        ? "pdf"
-        : args.activeContext?.viewType === "markdown"
-          ? "markdown"
-          : "none"
-    ) +
-    "\n</context_priority>";
-
+  // A pre-resolved reference can outlive its viewer. Select the instruction
+  // from the captured material, and leave the tool boundary to the pinned end.
+  const pointers = args.activeContext?.pdfPage || resolvedReferencesBlock
+    ? "pdf"
+    : args.activeContext?.viewType === "markdown" || args.resolvedWikilinksBlock
+      ? "markdown"
+      : "none";
   // Fitted against ONE budget, in priority order. Every block used to carry its
   // own independent cap and know about no other, so stacking them near their
   // limits put a measured 102-character selection inside a 53,000-character turn
@@ -282,7 +248,7 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
   // Priority is by how directly the reader asked for the thing: what they
   // highlighted, then what they pointed at, then the document around it, then
   // what the vault volunteered without being asked.
-  const content = fitTurnBudget(
+  const blocks = fitTurnBudget(
     [
       {
         text: buildPrimarySelectionBlock(args.selectedText),
@@ -309,23 +275,29 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
         label: "question",
       },
       {
-        // Emitted LAST so the read-only / selection-focus invariants sit at the
-        // position of strongest attention, and pinned so a tight budget can never
-        // be the thing that removes them.
-        text: buildRecencyAnchor(POPOVER_PROFILE, {
-          hasPrimarySelection: true,
-          reality,
-        }),
+        text: buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: true, pointers, reality }),
         priority: 0,
         pinned: true,
         label: "invariants",
       },
     ],
     DEFAULT_TURN_BUDGET
-  ).join("\n\n");
+  );
+
+  // Inspect only plugin-generated block prefixes, including clipped blocks.
+  // A note containing a tag in its body cannot insert a policy instruction.
+  const systemText = [
+    "Read-only Obsidian assistant. Answer briefly in the question's language, focusing on the primary selected passage.",
+    "Positions (위쪽, below) refer to content WITHIN the current document.",
+    blocks.some(block => block.startsWith("<pinned_sources>")) && "Use relevant <pinned_sources>.",
+    blocks.some(block => block.startsWith("<quick_query_followups>")) && "Follow-ups belong to the same popover.",
+    blocks.some(block => block.startsWith("<incurator_evidence_pack")) && "Use relevant <incurator_evidence_pack> from the reader's own vault and name the note.",
+    // Quick Query can carry a vault pack, never the sidebar workspace-note block.
+    `<context_priority>\n${contextPriorityInstruction(true, pointers, reality, false)}\n</context_priority>`,
+  ].filter(Boolean).join("\n");
 
   return [
     { role: "system", content: systemText },
-    { role: "user", content },
+    { role: "user", content: blocks.join("\n\n") },
   ];
 }

@@ -50,6 +50,8 @@ Obsidian 1.0.x에서는 `versions.json`을 통해 호환되는 Incurator v0.39.2
 - **스크롤 고정**: 답변이 스트리밍되는 동안에는 이미 맨 아래에 있을 때만 새 텍스트를 따라 내려갑니다. 위로 스크롤해 이전 내용을 읽고 있으면 현재 위치가 유지되며, 답변 생성이 끝나도 더 이상 화면이 맨 아래로 강제 이동하지 않습니다.
 - **컨텍스트 참조**: 텍스트, PDF 페이지, 이미지 스니펫을 메시지에 첨부해 질문합니다.
 - **Knowledge 켜기/끄기**: 입력창의 **Knowledge: On / Off** 버튼으로 자동 사전지식 검색을 설정하며 선택은 저장됩니다. 기본값은 On입니다. Off에서는 자동 vault 근거 검색, 프로젝트 노트 검색, PDF 의미 기반 추천을 건너뜁니다. 선택한/열린/고정한 문맥, 명시적인 문서 참조와 링크, 직접 요청한 도구 작업은 계속 사용할 수 있습니다. 전송 시 선택을 고정하므로 진행 중 변경은 다음 질문에 적용됩니다. Chat/Plan 모드와 이전에 저장한 Plan 동작은 제거되었습니다.
+- **전송하는 문맥**. 사이드바는 대화와 포함한 탭의 편집 중인 본문을 유지합니다. 이전 답변에서 중간에 끊긴 추론 블록을 포함한 모델의 추론과 빈 로딩 행을 빼고 전송합니다. 코드 예시 안에 있는 추론 태그는 그대로 둡니다. 최근 답변과 탭 본문을 시스템 지시에 다시 복사하지 않습니다. 문서 목록에는 활성 탭과 경로가 표시됩니다. 제외한 탭의 본문에서 링크를 가져오지 않습니다. 링크 일괄 삭제 등 편집을 요청하면 선택 표시를 원문 밖에 두어 수식과 들여쓰기를 보존합니다. 전체 선택은 다시 복사하지 않고 표시하며, 긴 선택이 원문에 이미 있거나 전송 한도를 넘으면 시작과 끝만 선택 단서로 덧붙입니다.
+- Knowledge를 끄면 팝업도 새 질문부터 자동 vault 검색과 이전 검색 결과 재사용을 건너뜁니다. 선택 영역, 고정한 자료, 문서 내 참조, 위키링크, 팝업 후속 질문은 그대로 사용할 수 있습니다.
   답변 제공자는 이미 전달된 근거를 재사용해 직접 답변을 종합합니다. 정보가 부족할 때만 근거를 추가로 요청하며, 백엔드에 다시 답변 종합을 맡기는 것은 명시적으로 요청한 경우로 한정합니다.
 - **Incurator 연동**: Curator 백엔드가 연결된 경우 추적 가능한 DAG 근거를 컨텍스트로 주입합니다.
 
@@ -188,7 +190,7 @@ LLM이 제안 생성 → Diff 표시 → Accept / Reject
   Syncthing을 타지 않도록 일부러 vault 바깥에 두기 때문에, 사용하는 기기마다 한
   번씩 입력해야 합니다. 해당 기기에서는 업데이트와 재설치를 넘어 유지되지만, 새
   기기로 옮겨가지는 않습니다.
-- **다른 노트도 함께 봅니다** (v0.62.3): 답변하기 전에 팝업이 질문과 관련된 구절을
+- **Knowledge를 켜면 다른 노트도 함께 봅니다** (v0.62.3). 답변하기 전에 팝업이 질문과 관련된 구절을
   vault 전체에서 찾아, 각 구절이 어느 노트에서 왔는지 함께 알려줍니다. 그래서 "이거
   관련해서 내가 쓴 다른 게 있어?"가 지금 읽고 있는 파일을 넘어섭니다. 미리 한 번
   조회하는 방식이라 팝업에 도구가 생기는 것도, 왕복이 늘어나는 것도 아닙니다.
@@ -333,12 +335,12 @@ LLM이 제안 생성 → Diff 표시 → Accept / Reject
   내용/outline 안에서의 위치**로 해석됩니다. 팝오버는 파일 시스템에 접근하지
   않으므로 폴더·파일 이름을 나열하거나 지어내지 않으며, "문서 위쪽"을 물으면 상위
   디렉터리를 뒤지는 대신 그 영역의 텍스트를 요약합니다.
-- **도구 격리 (v0.19.0)**: 팝오버는 MCP 도구로부터 완전히 격리됩니다 — 채팅
-  사이드바용으로 MCP 서버(Incurator 포함)를 켜 두었더라도 팝오버에는 MCP 도구가
-  **하나도** 주입되지 않습니다. 스크립트를 실행하거나 파일을 만들거나 파일 시스템·
-  vault·Zotero 라이브러리에 접근하는 일은 절대 없습니다. 지식 베이스 RAG, 파일 편집,
-  MCP 도구 같은 완전한 에이전트 기능이 필요하면 팝오버 대신 채팅 사이드바를
-  사용하세요.
+- **읽기 전용 질문**. 팝오버는 요청 끝에서 선택한 글이나 그 글이 가리키는 대상을
+  중심으로 답하고 편집이나 파일·셸 작업을 하지 말라는 지시를 한 번 보냅니다.
+  플러그인은 MCP 도구를 **하나도** 주입하지 않습니다. CLI 제공자는 자체 도구
+  목록을 쓸 수 있으므로 이 지시가 CLI 권한을 회수하지는 않습니다. 플러그인의
+  로컬 PDF 읽기 도구는 API 제공자만 받을 수 있고, PDF 질문에서만 이 도구를
+  안내합니다. 편집이나 명시적인 도구 요청에는 사이드바를 사용하세요.
 - **사용자 대신 페이지 넘기기 (v0.41.0)**: 이제 팝오버가 이미 열려 있는 PDF의
   페이지를 직접 넘길 수 있습니다. 어시스턴트는 항상 문서의 목차를 페이지 번호와
   함께 전달받으므로 "그 결과는 Appendix 4, 617쪽쯤이겠군"까지 추론할 수 있었지만,
@@ -588,6 +590,13 @@ group에서 선택되지 않아 뒤에 숨은 탭을 포함해, 열린 Markdown/
 PDF의 서로 다른 page는 별도 context로 유지됩니다.
 
 선택 영역 중심 질문에서는 현재 페이지 구조도 배경 grounding으로 함께 전달됩니다. Markdown heading은 compact outline으로, PDF는 가능한 경우 outline/window context로 전달됩니다. 이 outline/page 블록은 보조 자료일 뿐이며, 선택한 텍스트, line range, crop이 여전히 답변의 대상입니다.
+
+**짧아진 지시문.** 사이드바는 읽기 보조 역할, 확인된 경로의 위키링크, 수식
+표기법, 파일 직접 쓰기 금지 규칙을 유지합니다. 최신 질문에 답변 언어를 함께
+보내고, 편집이 예상될 때만 상세한 변경 예시와 검토 단계를 포함합니다. 팝오버는
+질문한 언어로 간결하게 답하도록 요청합니다. 고정 자료, 이전 팝업 질문, vault
+근거는 실제로 제공할 때만 안내합니다. 인용, 링크된 노트, 프로젝트 초안에는
+짧은 설명을 붙이고 원문을 그대로 전달합니다.
 
 **긴 세션에서의 국소적 초점 (v0.19.0):** 긴 대화에서 — 특히 앞서 문서 전체를 편집한 뒤 — 새로 추가한 `Cmd+Shift+L` 선택이 무시되고 에이전트가 다시 파일 전체를 수정하려는 문제가 있었습니다. 이제 플러그인은 각 요청의 맨 끝(모델 attention이 가장 강한 위치)에 고우선순위 invariant 블록을 덧붙여 "현재 선택 영역에 대해서만 답하고, 명시적으로 요청하지 않는 한 문서 전체를 편집하지 말 것"을 재확인합니다. 따라서 긴 세션 후반의 국소적 질문도 앞선 턴과 무관하게 존중됩니다.
 
@@ -857,11 +866,18 @@ image…` 메시지가 뜬 뒤 평소와 같은 결과가 나옵니다.
 ingest 비전은 기존 제공자의 **CLI 구독**(Ollama, 또는 `claude`/`agy`/`codex` CLI)으로
 동작 — **추가 API 키 불필요**. 드롭다운에는 비전 가능 모델만 표시됩니다. v0.21.0의
 `latexModel` 플러그인 설정을 대체합니다.
+DeepSeek Flash는 채팅에서 이미지를 직접 받습니다. PDF 가져오기와 영역 추출에는
+Ollama 또는 위 세 CLI의 비전 모델을 선택하세요. 저장한 추출 모델을 사용할 수 없으면
+대시보드는 다른 모델을 선택하거나 필드를 비울 때까지 해당 ID를 유지합니다.
 
 플러그인은 Antigravity, Claude, OpenAI Codex, Ollama, DeepSeek를 지원합니다. 설정 탭에서는 제공자와 모델을 따로 조정할 수 있고, 채팅 사이드바 하단에서는 하나의 모델 선택 메뉴에서 `Provider · Model` 형식으로 함께 전환합니다. reasoning/effort 메뉴는 백엔드 카탈로그에서 effort 단계가 선언된 모델에만 표시됩니다.
-Antigravity CLI 1.1.5 이상에서 채팅은 선택한 모델을 `--model`로, 선택한
-강도를 `--effort`로 전달합니다. 후자는 `gemini-3.6-flash` 같은 base slug를
-사용할 때 필수입니다.
+`--input-format stream-json`을 지원하는 Antigravity CLI를 사용하세요(1.2.11에서
+검증). 채팅과 팝업 질문은 명령줄 길이 제한을 피하기 위해 전체 요청을 표준 입력으로
+보냅니다. 플러그인은 선택한 `--model`과 해당 모델이 지원하는 `--effort`를
+전달합니다. 사용자 지정 ID와 강도가 고정된 모델은 강도 옵션을 생략합니다.
+
+Incurator 캐시에서 실행할 때 Antigravity와 Claude는 저장소의 개발 지침을
+건너뜁니다. 볼트 규칙과 전역 CLI 환경설정은 그대로 유지합니다.
 
 > [!NOTE]
 > **Incurator Dashboard → Overview → LLM Provider** 카드는 현재 기기의 캐시 설정(`.cache/config/config.yml`)에 Primary/Fallback 모델을 저장합니다. 각 모델 드롭다운 옆에는 **effort 드롭다운**이 함께 표시되며, 선택한 모델이 노출하는 강도만 보여줍니다(강도가 없는 모델은 `—`). Apply 시 Primary/Fallback과 effort 값은 `wiki config`를 통해 저장되므로, 기기별 모델 선택이 동기화되는 vault의 `.curator/settings.yml`로 새지 않습니다. 모델 목록은 플러그인 빌드 시 백엔드의 `data/models.json` 카탈로그(단일 소스)에서 번들링되므로, 모델 이름 표시가 MCP 시작 여부에 의존하지 않습니다.
@@ -874,21 +890,18 @@ Antigravity CLI (`agy`)를 통해 Google Gemini 모델에 접근합니다.
 
 ```bash
 # 로그인
-agy login
+agy
 # 또는 플러그인 내 명령: Login to Antigravity CLI
 ```
 
 | 모델 | 설명 |
 | --- | --- |
-| `gemini-3.8-flash` | 기본값. 빠른 Gemini 비전 모델 |
-| `gemini-3.7-flash` | 계속 지원되는 이전 Flash 모델 |
-| `gemini-3.6-flash` | 현재의 빠른 Gemini 비전 모델 |
-| `gemini-3.1-pro` | 고품질 추론 |
-| `claude-sonnet-4-6` | `agy`가 제공하는 고정-thinking Claude variant |
-| `claude-opus-4-6-thinking` | `agy`가 제공하는 고정-thinking Opus variant |
-| `gpt-oss-120b` | 텍스트 전용 medium-effort 모델 |
+| `gemini-4-hydrogen` | 기본 모델. 모든 요금제에서 사용 가능 |
+| `gemini-4-neon` | 지원되는 유료 요금제 |
+| `gemini-4-carbon` | 지원되는 유료 요금제 |
+| `claude-sonnet-5-5`, `claude-opus-5-5` | Antigravity에서 제공하는 Claude 모델 |
 
-2026-09-10에 [Antigravity 모델 목록](https://antigravity.google/docs/models/), [Claude Fable 5.1 문서](https://platform.claude.com/docs/en/models/fable-5-1/overview), 설치된 Codex 모델 목록([GPT-6 Astra](https://developers.openai.com/api/docs/models/gpt-6-astra))으로 카탈로그를 확인했습니다. Gemini 3.5 Flash는 지원 종료되어, 기존 플러그인 선택값을 로드하면 기존의 미지원 모델 정규화 과정을 통해 Gemini 3.8 Flash를 사용합니다. 계속 지원되는 선택값은 유지됩니다. 채팅 중에는 모델 목록을 조회하지 않습니다.
+[Google 모델 안내](https://antigravity.google/docs/models/)와 2026-12-16의 `agy models`를 기준으로 합니다. 기본 추론 강도는 `medium`입니다. Hydrogen과 Neon은 `xhigh`도 지원합니다. 플러그인과 백엔드는 기존 Gemini 3.5~3.8 Flash 선택값을 Hydrogen으로, 3.1 Pro를 Neon으로, Antigravity의 Claude 4.6 선택값을 같은 계열 5.5로 해석합니다. 유효한 강도와 직접 입력한 다른 모델 ID는 유지됩니다. 특정 요금제의 변형은 `agy models`의 전체 ID로 지정할 수 있습니다. 대시보드에는 변경이 반영된 모델이 표시됩니다. 매 질문마다 목록을 조회하지 않습니다.
 
 `antigravityPrintTimeoutSec`: CLI 응답 최대 대기 시간 (기본 300초)
 
@@ -903,17 +916,19 @@ Claude Code CLI (`claude`)를 통해 Anthropic 모델에 접근합니다.
 
 ```bash
 # 로그인
-claude login
+claude auth login
 # 또는 플러그인 내 명령: Login to Claude CLI
 ```
 
-effort 지원 범위는 모델별로 다릅니다. Sonnet 4.6은 `low` / `medium` /
+[Claude Code](https://code.claude.com/docs/en/model-config)에서 Opus 5.5는 2.1.280 이상, Sonnet 5.5는 2.1.284 이상, Haiku 5.5는 2.1.293 이상이 필요합니다. 이 세 모델과 Fable 5.2는 `low`부터 `max`까지 지원합니다. Sonnet 4.6은 `low` / `medium` /
 `high` / `max`, Fable 5.1, Fable 5, Opus 5와 Opus 4.8은 여기에 `xhigh`를 추가로 지원하며,
 Haiku 4.5에는 effort 조절 기능이 없습니다.
 
 | 모델 | 기본 effort |
 | --- | --- |
-| `claude-opus-5` | `high` (플러그인 기본값) |
+| `claude-opus-5-5` | `medium` (기본값) |
+| `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | `medium` |
+| `claude-opus-5` | `high` |
 | `claude-sonnet-5` | `high` |
 | `claude-sonnet-4-6` | `high` |
 | `claude-fable-5-1` | `high` |
@@ -931,17 +946,16 @@ codex login
 # 또는 플러그인 내 명령: Login to OpenAI Codex CLI
 ```
 
-`codexReasoningEffort` 지원 범위도 모델별로 다릅니다. Astra, Sol과 Terra는 `low` /
-`medium` / `high` / `xhigh` / `max` / `ultra`, Luna는 `max`까지, GPT-5.5는
-`xhigh`까지 지원합니다. Codex의 `ultra`에서는 작업이 자동 위임될 수 있습니다.
+[Codex 모델](https://learn.chatgpt.com/docs/models)은 계정과 CLI 버전에 따라 다릅니다. macOS에서는 ChatGPT 앱에 포함된 Codex를 Node 버전 관리자 경로보다 먼저 찾습니다. Incurator의 개발용 `AGENTS.md`는 요청에 자동 첨부하지 않습니다. 스트리밍 채팅과 팝업 모두 표준 입력으로 요청을 전달합니다. `ultra`에서는 작업이 자동 위임될 수 있습니다.
 
-| 모델 | 설명 |
+| 모델 | 기본 추론 강도 |
 | --- | --- |
-| `gpt-6-astra` | 기본값. 복잡한 추론과 에이전트 작업 (`low` 기본 effort) |
-| `gpt-5.6-sol` | 에이전트 코딩 (`low` 기본 effort) |
-| `gpt-5.6-terra` | 균형 잡힌 일상 agentic coding (`medium` 기본값) |
-| `gpt-5.6-luna` | 경량 agentic coding (`medium` 기본값) |
-| `gpt-5.5` | 노출되는 호환 모델 (`medium` 기본값) |
+| `gpt-6.2-sol` | `low` (기본 모델) |
+| `gpt-6.3-astra` | `medium` |
+| `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra` | `low` |
+| `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna` | `medium` |
+| `gpt-5.6-sol` (기존 설정 호환용) | `low` |
+| `gpt-5.6-terra` (기존 설정 호환용) | `medium` |
 
 ### 7.4 Ollama (로컬)
 
@@ -961,15 +975,19 @@ ollama pull qwen2.5:7b
 - **Model**: 설치된 모델 이름 직접 입력 또는 **Fetch models** 버튼으로 목록 조회
 - Vision 지원 여부는 모델에 따라 다름 (예: `gemma3:12b` 지원, `qwen2.5:7b` 미지원)
 
+- 로컬 비전 모델 추천 목록에 [Gemma 4](https://ollama.com/library/gemma4) (`e4b`, `12b`) 및 [Qwen 3.5](https://ollama.com/library/qwen3.5) (`4b`, `9b`)가 포함됩니다.
+
 ### 7.5 DeepSeek API
 
 DeepSeek의 OpenAI 호환 API에 API 키로 연결합니다. OAuth 또는 브라우저 CLI 로그인은 사용하지 않습니다.
 
+선택한 추론 강도는 스트리밍 채팅과 단일 응답 요청에 모두 적용됩니다. 도구를 호출할 때
+플러그인은 DeepSeek의 추론 내용과 답변을 분리해 다음 요청에 각각 한 번씩 전달합니다.
+
 설정:
 
 - **API key**: 플러그인 설정에 기기 로컬 키를 저장하거나, 비워둔 뒤 Obsidian 프로세스 환경의 `DEEPSEEK_API_KEY`를 사용합니다. 설정에 입력한 키는 입력란에서 포커스가 빠질 때 저장되며, 기기 로컬 `.cache/config/secrets/`에 암호화되어 보관됩니다 — vault에는 절대 들어가지 않으므로 동기화되지 않고, 기기마다 한 번씩 입력해야 합니다.
-- **Model**: 백엔드 카탈로그에서 선택합니다. 2026-08-23 기준 현재 DeepSeek API 모델 ID는 `deepseek-v4-flash`, `deepseek-v4-pro`, `deepseek-v4-flash-vision-exp`(실험적, 비전 지원)입니다. 세 모델 모두 **컨텍스트 윈도우가 1M 토큰**입니다 — 카탈로그에 128K로 잘못 기록돼 있어 Model 행에 8분의 1로 표시되고 있었습니다.
-- `deepseek-chat`, `deepseek-reasoner`는 DeepSeek가 2026-07-24 폐기 예정으로 안내한 legacy alias이므로 기본 선택지로 권장하지 않습니다.
+- [DeepSeek 모델](https://api-docs.deepseek.com/quick_start/pricing/)은 이미지 입력이 가능한 `deepseek-flash`와 텍스트 전용 `deepseek-v4-pro`입니다. 둘 다 1M 문맥과 `low`, `high`, `max` 추론 강도를 지원합니다. 기존 Flash 두 ID는 `deepseek-flash`로 연결됩니다.
 
 어떤 provider에서든 quota 또는 capacity 오류가 발생하면 sidechat에 명확히 표시되어 사용자가 provider/model을 바꾸거나 fallback을 설정할 수 있습니다. **quota 오류 여부는 CLI의 에러 출력으로만 판정하며, 답변 본문은 절대 보지 않습니다** (v0.62.5). 판정기는 "capacity", "quota", "429", "rate limit"을 찾는 키워드 매처인데 이 단어들은 CUDA·컴퓨터 비전 문서에서 일상적으로 쓰이므로, 답변 텍스트를 검사하면 멀쩡한 답변을 버리고 quota 실패로 보고하게 됩니다. stdout은 실행이 **답변을 전혀 내놓지 못했을 때만** 참고합니다 — 일부 CLI가 거부 메시지를 그쪽에 출력하기 때문입니다. 또한 판정기는 맨 단어가 아니라 **provider가 실제로 내뱉는 구절**(`RESOURCE_EXHAUSTED`, `No capacity available`, `Individual quota reached`, `insufficient balance`, `rate limit`, 단어 경계가 있는 `429`)을 매칭하므로 일반 문장으로는 발화하지 않습니다. CLI provider(예: Antigravity `agy`)가 **답변 없이** 끝나는 경우 — 예를 들어 `Thinking…` 이후 토큰/quota 소진이나 타임아웃 — 이제 무한 스피너나 빈 말풍선 대신 **명확한 에러**를 표시합니다.
 

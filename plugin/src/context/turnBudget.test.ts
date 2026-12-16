@@ -58,6 +58,14 @@ describe("fitting a turn around what the reader pointed at", () => {
     expect(out).toContain("evidence");
   });
 
+  it("places one omission notice where context was dropped, before pinned instructions", () => {
+    const out = fitTurnBudget(
+      [sel("focus"), block("pins", 3, 5000), block("evidence", 4, 5000), sel("question"), sel("boundary")],
+      300
+    );
+    expect(out).toEqual(["focus", expect.stringMatching(/Omitted.*pins, evidence/), "question", "boundary"]);
+  });
+
   it("keeps a straddling block in part when there is real room", () => {
     const out = fitTurnBudget([sel("s"), block("evidence", 4, 5000)], 2000).join(
       "\n"

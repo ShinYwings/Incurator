@@ -33,7 +33,7 @@ class TestSharedModelsCatalogue(unittest.TestCase):
         # a deliberate behavioural choice, not cosmetic ordering.
         self.assertEqual(
             models.get_default_model("antigravity"),
-            "gemini-3.8-flash",
+            "gemini-4-hydrogen",
         )
 
     def test_models_json_is_single_source_and_well_formed(self) -> None:
@@ -83,13 +83,13 @@ class TestAntigravityConfig(unittest.TestCase):
     def test_antigravity_client_factory_keeps_selected_model(self) -> None:
         client = make_client_by_key(
             "antigravity-cli",
-            {"llm": {"primary": "antigravity-cli::gemini-3.5-flash"}},
+            {"llm": {"primary": "antigravity-cli::gemini-4-neon-xhigh"}},
         )
         self.assertIsInstance(client, AntigravityCliClient)
-        self.assertEqual(client.model, "gemini-3.5-flash")
+        self.assertEqual(client.model, "gemini-4-neon-xhigh")
 
     def test_antigravity_empty_stdout_with_quota_log_raises_capacity_error(self) -> None:
-        client = AntigravityCliClient(model="gemini-3.5-flash")
+        client = AntigravityCliClient(model="gemini-4-neon-xhigh")
         captured: dict = {}
 
         def fake_run(cmd, **kwargs):  # noqa: ARG001
@@ -118,7 +118,7 @@ class TestAntigravityConfig(unittest.TestCase):
     def test_antigravity_run_passes_full_prompt_model_and_catalogue_default_effort(
         self,
     ) -> None:
-        client = AntigravityCliClient(model="gemini-3.6-flash")
+        client = AntigravityCliClient(model="gemini-4-hydrogen")
         prompt = (
             "Return exactly one <transcription> block. "
             "The reconstruction loss is L = sum_i (x_i - y_i)^2."
@@ -141,13 +141,13 @@ class TestAntigravityConfig(unittest.TestCase):
 
         cmd = captured["cmd"]
         self.assertEqual(cmd[cmd.index("--print") + 1], prompt)
-        self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-3.6-flash")
+        self.assertEqual(cmd[cmd.index("--model") + 1], "gemini-4-hydrogen")
         self.assertEqual(cmd[cmd.index("--effort") + 1], "medium")
         self.assertNotIn("input", captured["kwargs"])
         self.assertIn("<transcription>", result)
 
     def test_antigravity_run_preserves_explicit_effort(self) -> None:
-        client = AntigravityCliClient(model="gemini-3.6-flash", effort="high")
+        client = AntigravityCliClient(model="gemini-4-hydrogen", effort="xhigh")
         captured: dict = {}
 
         def fake_run(cmd, **kwargs):  # noqa: ARG001
@@ -164,12 +164,12 @@ class TestAntigravityConfig(unittest.TestCase):
             client._run("Return OK")
 
         cmd = captured["cmd"]
-        self.assertEqual(cmd[cmd.index("--effort") + 1], "high")
+        self.assertEqual(cmd[cmd.index("--effort") + 1], "xhigh")
 
     def test_antigravity_run_omits_effort_for_model_without_effort_dimension(
         self,
     ) -> None:
-        client = AntigravityCliClient(model="custom-model-without-catalogue-effort")
+        client = AntigravityCliClient(model="gemini-4-neon-xhigh", effort="medium")
         captured: dict = {}
 
         def fake_run(cmd, **kwargs):  # noqa: ARG001
@@ -187,6 +187,16 @@ class TestAntigravityConfig(unittest.TestCase):
 
         self.assertNotIn("--effort", captured["cmd"])
 
+    def test_antigravity_run_normalizes_effort_for_selected_family(self) -> None:
+        client = AntigravityCliClient(model="gemini-4-carbon", effort="xhigh")
+        with patch("curator.llm.subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "ok"
+            run.return_value.stderr = ""
+            client._run("Return OK")
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--effort") + 1], "medium")
+
     def test_start_client_primary_without_fallback_returns_primary(self) -> None:
         from curator import cli
 
@@ -198,7 +208,7 @@ class TestAntigravityConfig(unittest.TestCase):
                 self.ready = True
 
         ready_client = ReadyClient()
-        config = {"llm": {"primary": "antigravity-cli::gemini-3.5-flash", "fallback": ""}}
+        config = {"llm": {"primary": "antigravity-cli::gemini-4-neon-xhigh", "fallback": ""}}
 
         with patch("curator.cli.make_client_by_key", return_value=ready_client), patch(
             "curator.cli.build_client"
@@ -218,7 +228,7 @@ class TestModelEfforts(unittest.TestCase):
         sonnet = next(m for m in available["claude"] if m["id"] == "claude-sonnet-4-6")
         self.assertEqual(sonnet["efforts"], ["low", "medium", "high", "max"])
         self.assertEqual(sonnet["default_effort"], "high")
-        sol = next(m for m in available["openai"] if m["id"] == "gpt-5.6-sol")
+        sol = next(m for m in available["openai"] if m["id"] == "gpt-6.2-sol")
         self.assertEqual(sol["efforts"], ["low", "medium", "high", "xhigh", "max", "ultra"])
         self.assertEqual(sol["default_effort"], "low")
 
@@ -227,6 +237,10 @@ class TestModelEfforts(unittest.TestCase):
         self.assertEqual(
             [model["id"] for model in available["claude"]],
             [
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
+                "claude-fable-5-2",
                 "claude-opus-5",
                 "claude-sonnet-5",
                 "claude-sonnet-4-6",
@@ -238,17 +252,19 @@ class TestModelEfforts(unittest.TestCase):
         )
         self.assertEqual(
             [model["id"] for model in available["openai"]],
-            ["gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
+            ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-sol",
+             "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna",
+             "gpt-5.6-sol", "gpt-5.6-terra"],
         )
-        self.assertEqual([model["context_window"] for model in available["openai"]], [272000] * 5)
+        self.assertEqual([model["context_window"] for model in available["openai"]], [500000, 272000, 272000, 500000, 500000] + [272000] * 6)
         self.assertEqual(consts.DEFAULT_CLAUDE_MODEL, available["claude"][0]["id"])
         self.assertEqual(consts.DEFAULT_CODEX_MODEL, available["openai"][0]["id"])
-        self.assertEqual(consts.DEFAULT_CLAUDE_EFFORT, "high")
+        self.assertEqual(consts.DEFAULT_CLAUDE_EFFORT, "medium")
         self.assertEqual(consts.DEFAULT_CODEX_EFFORT, "low")
 
     def test_effort_helpers(self) -> None:
         self.assertEqual(
-            models.get_model_efforts("openai", "gpt-5.6-terra"),
+            models.get_model_efforts("openai", "gpt-6.1-terra"),
             ["low", "medium", "high", "xhigh", "max", "ultra"],
         )
         self.assertEqual(models.get_default_effort("claude", "claude-sonnet-4-6"), "high")
@@ -257,38 +273,48 @@ class TestModelEfforts(unittest.TestCase):
         self.assertEqual(models.get_model_efforts("ollama", "qwen2.5:7b"), [])
         self.assertEqual(
             models.get_backend_model_efforts(
-                "antigravity-cli", "gemini-3.6-flash"
+                "antigravity-cli", "gemini-4-carbon"
             ),
             ["low", "medium", "high"],
         )
         self.assertEqual(
             models.get_backend_model_efforts(
-                "antigravity-cli", "claude-opus-4-6-thinking"
+                "antigravity-cli", "gemini-4-neon-xhigh"
             ),
             [],
         )
 
-    def test_no_phantom_models(self) -> None:
-        """Models that the live CLIs do not expose must not be in the catalogue."""
-        catalogue = models.load_models_catalogue()
-        agy_ids = {m["id"] for m in catalogue["providers"]["antigravity"]["models"]}
-        self.assertNotIn("gemini-3.5-pro", agy_ids)
-        self.assertNotIn("gemini-3.5-flash", agy_ids)
-        self.assertIn("gemini-3.8-flash", agy_ids)
-        self.assertIn("gemini-3.7-flash", agy_ids)
-        self.assertIn("gpt-oss-120b", agy_ids)
-        self.assertNotIn("claude-opus-4-6", agy_ids)
-        self.assertIn("claude-opus-4-6-thinking", agy_ids)
+    def test_current_vision_and_effort_metadata(self) -> None:
+        catalogue = models.get_available_models()
+        self.assertEqual([m["id"] for m in catalogue["antigravity"]], [
+            "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon",
+            "claude-sonnet-5-5", "claude-opus-5-5",
+        ])
+        self.assertEqual(consts.DEFAULT_ANTIGRAVITY_MODEL, catalogue["antigravity"][0]["id"])
+        self.assertEqual(consts.DEFAULT_DEEPSEEK_MODEL, catalogue["deepseek"][0]["id"])
+        self.assertEqual([(m["id"], m["supports_vision"]) for m in catalogue["deepseek"]],
+                         [("deepseek-flash", True), ("deepseek-v4-pro", False)])
+        for m in catalogue["deepseek"]:
+            self.assertEqual(m["efforts"], ["low", "high", "max"])
+        for m in catalogue["antigravity"]:
+            self.assertEqual("xhigh" in m["efforts"], m["id"] in {"gemini-4-neon", "gemini-4-hydrogen"})
+        for provider in models.load_models_catalogue()["providers"].values():
+            ids = {m["id"] for m in provider["models"]}
+            for old, new in provider.get("replacements", {}).items():
+                self.assertNotIn(old, ids)
+                self.assertIn(new, ids)
 
-        agy_models = catalogue["providers"]["antigravity"]["models"]
-        fixed_sonnet = next(m for m in agy_models if m["id"] == "claude-sonnet-4-6")
-        fixed_opus = next(
-            m for m in agy_models if m["id"] == "claude-opus-4-6-thinking"
-        )
-        self.assertNotIn("efforts", fixed_sonnet)
-        self.assertNotIn("default_effort", fixed_sonnet)
-        self.assertNotIn("efforts", fixed_opus)
-        self.assertNotIn("default_effort", fixed_opus)
+    def test_old_flash_reaches_current_chat_and_extraction_without_config_write(self) -> None:
+        from curator.llm import make_client_for
+
+        saved = "antigravity-cli::gemini-3.8-flash"
+        config = {"llm": {"primary": saved, "primary_effort": "high", "fallback": ""}}
+        primary = build_client(config)
+        self.assertEqual((primary.model, primary.effort), ("gemini-4-hydrogen", "high"))
+        self.assertEqual(make_client_for(saved, config).model, "gemini-4-hydrogen")
+        self.assertIn("low", models.get_backend_model_efforts("antigravity-cli", "gemini-3.8-flash"))
+        self.assertEqual(config["llm"]["primary"], saved)
+        self.assertEqual(make_client_for("ollama::gemini-3.8-flash", config).model, "gemini-3.8-flash")
 
     def test_codex_client_injects_reasoning_effort(self) -> None:
         client = CodexCliClient(model="gpt-5.6-sol", effort="ultra")
@@ -308,6 +334,7 @@ class TestModelEfforts(unittest.TestCase):
 
         with patch("curator.llm.subprocess.run", fake_run):
             client._run("hi")
+        self.assertIn("project_doc_max_bytes=0", captured["cmd"])
         self.assertIn("-c", captured["cmd"])
         self.assertIn("model_reasoning_effort=ultra", captured["cmd"])
 

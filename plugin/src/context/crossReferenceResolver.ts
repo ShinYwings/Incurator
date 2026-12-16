@@ -705,7 +705,7 @@ function escapeAttr(value: string): string {
  * "go read it yourself" is answered by the runtime with an auto-denial and the
  * user sees no answer at all.
  *
- * It says "could not be retrieved", never "confirmed absent". How hard the
+ * It scopes the gap to the supplied text. How hard the
  * plugin actually looked varies by call site: the quick-query popover passes no
  * `locatePages` at all, so nothing beyond the adjacent-page probe is ever
  * searched, and even where it IS wired the locator returns no pages when the
@@ -714,15 +714,8 @@ function escapeAttr(value: string): string {
  * failure this block exists to avoid, relocated from the snippet to the note.
  */
 const UNRESOLVED_NOTE =
-  "The verbatim text behind these references is not in this context (commonly " +
-  "a rasterized equation or figure, or a page outside the loaded range). " +
-  "A rasterized target is not missing from the paper, only from its text " +
-  "layer: if `read_pdf_page_image` is among the tools you were given, that " +
-  "is what it is for, so call it on the page the reference points to before " +
-  "settling for less. If you were not given that tool, describe these targets " +
-  "from what the supplied material establishes about them. This note is " +
-  "addressed to you, not to the reader: the answer describes the document, " +
-  "never the context or what it does or does not contain.";
+  "Target text is not in this context. For rasterized targets call `read_pdf_page_image` on the referenced page if available, otherwise use supporting evidence. " +
+  "This is addressed to you, not the reader. The answer describes the document.";
 
 /**
  * Render cross-references as first-class context blocks.

@@ -73,6 +73,25 @@ def test_backend_tooling_is_pinned_to_repo_root_state() -> None:
     assert '$ROOT_DIR/.cache/mypy' in helper
 
 
+def test_pdf_runtime_dependencies_support_the_parser(tmp_path: Path) -> None:
+    # A previously populated environment can hide missing runtime dependencies.
+    # Verify the declared pair and exercise both imports with the actual OCR flag.
+    project = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    runtime = project.split("[project.optional-dependencies]", 1)[0]
+    assert '"pymupdf>=1.27.2.3,<2"' in runtime
+    assert '"pymupdf4llm>=1.27.2.3,<2"' in runtime
+
+    import fitz
+    import pymupdf4llm
+
+    path = tmp_path / "sample.pdf"
+    with fitz.open() as pdf:
+        pdf.new_page().insert_text((72, 100), "Incurator PDF sample")
+        pdf.save(str(path))
+    chunks = pymupdf4llm.to_markdown(str(path), page_chunks=True, use_ocr=False)
+    assert "Incurator PDF sample" in chunks[0]["text"]
+
+
 def test_backend_validation_docs_do_not_reintroduce_active_uv_exports() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     checked_paths = [

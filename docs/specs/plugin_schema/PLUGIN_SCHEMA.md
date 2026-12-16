@@ -439,9 +439,21 @@ are removed; a legacy stored `chatMode` key has no behavioral effect.
 
 Evidence lookup runs concurrently with document preparation, with immediate
 rejection handling. Workspace notes are consulted once per turn outside the PDF
-loop, also for Markdown. The popover starts its existing four-second evidence
+loop, also for Markdown. With Knowledge on, the popover starts its existing four-second evidence
 wait alongside reference preparation and retains the result for follow-ups;
 this does not reduce the enabled retrieval quality or cap provider generation.
+With Knowledge off, check the setting before reusing cached or pending popup
+evidence. Keep document references, selected material, pins and follow-ups.
+Sidebar conversation messages are sent once, without a second recent-message
+summary. Exclude empty assistant placeholders and generated thinking blocks
+from replay and continuation requests without editing persisted messages.
+Omit interrupted reasoning too. Preserve literal tags in Markdown code examples.
+Included tabs retain their live text and path list. Skip duplicate
+Markdown bodies and do not follow links automatically from an excluded tab.
+For edits, including explicit bulk deletion, budget the source window before
+adding the file path and selection. Keep the source lines unmodified for SEARCH.
+Compare select-all against the original editor snapshot before clipping. Bound
+long selection hints when the text is present or exceeds the source budget.
 
 ```typescript
 interface PluginSettings {
@@ -513,8 +525,12 @@ interface PluginSettings {
 
 Rules:
 
-- `provider` and `model` must be consistent. If the backend catalogue changes a model ID,
-  the plugin should fall back to the provider default rather than breaking settings.
+- `provider` and `model` must be consistent. On load and refresh,
+  apply only declared provider-specific replacements, retaining valid effort.
+  Keep nonempty custom IDs. Empty selections use the provider default.
+  Display the same resolved preset in dashboard provider and extraction rows.
+  Codex chat and single completions both use stdin, preserving the native
+  sandbox and omitting repository developer instructions.
 - `codexReasoningEffort`, `claudeEffort`, and `agentEffort` are persisted
   provider-specific effort slots. Empty `agentEffort` means the active
   Ollama/Antigravity backend should use its provider default.
@@ -758,7 +774,8 @@ Rules:
   can populate the data-directory or linked-attachment-root field. The plugin
   should not require the user to manually copy long filesystem paths from an
   error message.
-- Chat system prompts must instruct the model to use English as the internal
+- The latest chat request carries one language bridge. It must instruct the
+  model to use English as the internal
   working language for every question: translate the latest user request to
   English for reasoning, search terms, MCP/tool arguments, and synthesis, then
   postprocess the final answer back into the original input language unless the
@@ -905,6 +922,10 @@ Primary/Fallback rows and persisting through `wiki config set llm.<key>`:
   vision-only dropdown plus "— (use PDF ingest model)". When empty, the row's
   status MUST show the EFFECTIVE resolved model (e.g. "↳ using <vision_model>") so
   the fallback is visible, never implicit.
+
+DeepSeek Flash supports plugin chat images only. Neither extraction row offers
+DeepSeek for new selections. Show a saved ID missing from the extraction
+options as unavailable and preserve it when applying unrelated changes.
 
 These are backend config values, set in the Dashboard and consumed by the backend
 `add source` ingest path. Both rows filter to vision-capable models so a text-only
@@ -1110,7 +1131,10 @@ still-valid stored effort and otherwise normalizes it. There is no parallel
 DeepSeek appears in the catalogue under plugin provider key `deepseek` and maps
 to backend key `deepseek-api`. The plugin must call the API directly with a
 Bearer key from `deepseekApiKey` or `DEEPSEEK_API_KEY`; it must not attempt a
-CLI/OAuth login flow for DeepSeek.
+CLI/OAuth login flow for DeepSeek. Both streamed and single-response calls send
+the model's selected `reasoning_effort` with thinking enabled. On a tool round,
+replay DeepSeek's `reasoning_content` separately from assistant `content` within
+the same request loop. Never embed the displayed thinking markup in tool replay.
 
 ## 4. Source Status Schema
 
@@ -1582,14 +1606,14 @@ Rules:
   decryption key must travel alongside it. One entry per device is the accepted
   cost; the guide states this so the behavior does not read as the update bug it
   resembles.
-- **The popover's vault evidence is bounded and cached** (v0.62.4). It waits at
+- **With Knowledge on, the popover's vault evidence is bounded and cached** (v0.62.4). It waits at
   most 4 s — measured, the fetch takes 59–99 s — and fetches once per popover
   rather than once per follow-up. An edit request skips it entirely, matching the
   sidechat. Evidence is a bonus, never the gate on an answer.
-- **The quick-query popover resolves vault evidence BEFORE the turn** (v0.62.3,
+- **With Knowledge on, the popover resolves vault evidence BEFORE the turn** (v0.62.3,
   §4.2). It issues one backend context fetch for the question, formatted by the
   same `formatCuratorContextPack` the sidechat uses, and injects it as
-  `<vault_evidence>`. This adds **no tool rounds** and grants the popover no
+  `<incurator_evidence_pack>`. This adds **no tool rounds** and grants the popover no
   tools — the zero-MCP guarantee is unchanged. The popover previously assembled
   only from the selection, the current file's outline, pinned refs and citation
   resolution, so it could never surface the reader's other notes.
@@ -1700,7 +1724,9 @@ non-conforming answer now renders the diff pills plus a soft, non-blocking hint.
   `ai-agent-edit` stripping passes. The first `REVIEWED` precedes `UPDATED`; the
   second follows it.
 - **Prompt contract (`getEditLoopContract()`).** A single composable system-prompt
-  block instructs the agent to emit the markers. It is anchored as the LAST system
+  block gives the fenced SEARCH/REPLACE example and instructs the agent to
+  emit the markers. The base keeps only a compact syntax fallback and bars
+  direct file edits. The detailed block is anchored as the LAST system
   block (strongest attention) and is appended whenever a turn is likely to produce
   a mutation: the latest message is a Markdown edit request, OR an editable
   line-range selection exists, OR an open Markdown edit target exists, OR the
@@ -2374,9 +2400,9 @@ create files, or traverse the filesystem.
     wording, resolved by one function that mirrors `shouldUseCli` and lives beside
     the text it governs. It is a REQUIRED parameter on both `boundaryConstraints`
     and `RecencyAnchorOptions`, so a missed call site is a compile error rather
-    than a prompt that quietly lies. Both emission sites MUST carry it — the
-    anchor re-emits the boundary at the end of the payload, so fixing only the
-    direct call leaves the stale claim as the last thing the model reads.
+    than a prompt that quietly lies. The popover emits the full boundary once,
+    in the final pinned anchor. Its brief system role identifies a read-only
+    reading task even before untrusted document content is attached.
 
     The popover's zero-MCP guarantee therefore holds for API providers and does
     NOT hold for CLI providers. Documenting that is the contract; there is no
@@ -2385,13 +2411,12 @@ create files, or traverse the filesystem.
     every invocation reads at startup).
 
   - **v0.77.0 — pointer instruction is chosen by document kind.**
-    `contextPriorityInstruction(hasPrimaryContext, pointers)` takes a required
-    `PointerKind` = `"pdf" | "markdown" | "none"`. The POINTER SELECTIONS
-    paragraph names `<resolved_cross_references>`, `<resolved_citations>` and
-    `read_pdf_page_image`; on a markdown turn none of those can exist, so ~1,700
-    characters described blocks the model would never see. That is the shape
-    v0.54.1 removed a universal rule for, and it is not merely wasteful — naming
-    a tool primes the model to reach for it, which is the failure above.
+    Both `contextPriorityInstruction` and `buildRecencyAnchor` take the
+    pointer kind, provider tool reality and automatic knowledge state. Reserve
+    PDF rules for PDF material. On Markdown turns use `resolved_wikilinks`.
+    Omit workspace-note guidance when automatic knowledge is off. The
+    popover names pins, follow-ups and vault evidence only when present.
+    The final anchor always preserves focus, surface scope and edit policy.
 
   - **v0.77.0 — a note's `[[link]]` is a pointer, and is resolved before the
     turn.** `wikilinkResolver.ts` follows plain, aliased, sectioned, same-note
@@ -2408,7 +2433,8 @@ create files, or traverse the filesystem.
     them against one ceiling in priority order — what the reader highlighted, what
     they pointed at, the document around it, what the vault volunteered — with the
     selection, the question and the invariants pinned. Dropped blocks MUST be
-    named in the prompt; a silent gap is filled by assumption.
+    named at the first omission so the final anchor still comes last.
+    Omit instructions for optional blocks the budget fully removed.
 
   - **v0.77.0 — truncation cuts from the middle, not the end.** The assembled
     system prompt is built with its attention-critical material last, so a
@@ -2416,14 +2442,13 @@ create files, or traverse the filesystem.
     decay. `truncateSystemPrompt` keeps both ends. Individual file contexts still
     cut from the head, where losing one document's tail is the lesser harm.
 
-  - `boundaryConstraints(profile, reality)` — the canonical filesystem/tool boundary text.
+  - `boundaryConstraints(profile, reality, pointers)` — the canonical filesystem/tool boundary text.
     For `toolPolicy: "none"` it declares zero tools and zero filesystem access;
-    for `"local-only"` it declares zero MCP tools, no model-reachable
-    filesystem or shell surface, and the read-only PDF page reader of §13.7
-    (three tools as of v0.55.0); for `"auto"` it limits access
-    to the allowed roots (vault, configured Zotero folder, Zotero library). The
-    popover's system prompt sources its boundary line
-    from this function — it MUST NOT re-declare a hardcoded duplicate.
+    for `"local-only"` it forbids filesystem, shell and MCP use and permits
+    only available local PDF readers on supported turns (§13.7). For `"auto"`
+    it limits access to the allowed roots (vault, configured Zotero folder,
+    Zotero library). The popover MUST source the boundary from this function
+    without a second copy in its system prompt.
     This text is **documentation of** the boundary, not the enforcement of it:
     per §13.7 the enforcement is behavioral and independently tested.
 
@@ -2483,17 +2508,25 @@ create files, or traverse the filesystem.
   permission and left the gap. The removal in §13.6 MUST NOT be read as
   permission to reintroduce `*_TRUST_WORKSPACE` at either site. The backend's
   own trust model is in `SYSTEM_BEHAVIOR.md` §26.8.
-  - `buildRecencyAnchor(profile, { hasPrimarySelection })` — a `<critical_invariants>`
+  - `buildRecencyAnchor(profile, options)` — a `<critical_invariants>`
     block appended LAST in the payload (recency-effect position) that re-asserts:
     answer only about `<primary_focus_selection>` (deferring to the existing
     pointer / `<resolved_cross_references>` rule), the read-only edit ban for
     surfaces with `allowEdits: false`, and the surface boundary. The chat sidebar
-    appends this to the latest user turn (which always survives the
-    `CONTINUITY_MESSAGE_LIMIT` history slice); the popover appends it after the
+    appends this to the latest user turn and the popover appends it after the
     question. This fixes long-session attention decay where a localized
     `Cmd+Shift+L` selection was overridden by earlier whole-document tasks.
 
 ### 13.6 CLI Tool-Scope Sandbox (v0.23.0)
+
+**Developer instructions.** The plugin runs under `<repo>/.cache/cli`.
+Exclude regular instruction files from that repository root only, after
+verifying the resolved cache location and keeping the vault separate.
+Antigravity auto-discovers AGENTS.md and GEMINI.md even without tool calls.
+Hide those exact files via Seatbelt literal read denies or read-only Linux
+binds of `/dev/null`. Claude Code uses per-launch `claudeMdExcludes` for
+CLAUDE.md and AGENTS.md. Omit absent files and symlinks. Keep global
+preferences, user vault rules, and existing write grants unchanged.
 
 **Native CLI answer streams.** Codex assistant items have independent IDs;
 completed messages must not be sliced by the length of an earlier item. Repeated
@@ -2502,8 +2535,13 @@ reconciled with the last item so an edit proposal is emitted intact exactly once
 Non-answer JSON events are never used as fallback answer prose. Diff auto-open
 compares the resolved vault-relative target with the active note.
 
-Antigravity uses native `stream-json` response deltas and tool status events in
-both streaming and completion calls. A timeout or failed result retains any
+Antigravity chat and completion use `--input-format stream-json` and
+`--output-format stream-json` (verified on agy 1.2.11). Send one UTF-8
+newline-terminated `{"event":"user","message":{"content":"…"}}` on stdin,
+then EOF. Encode the full request as a single JSON string including embedded
+newlines. Omit `-p` so long document context stays out of argv. Disable slash
+command expansion and retain the CLI sandbox, OS containment and timeout.
+Use native response deltas and tool status events. A timeout or failed result retains any
 already-visible answer and reports the incomplete turn; it is never treated as a
 completed answer or automatically retried. Completion callers reject incomplete
 results. Each agy invocation monitors its own temporary CLI diagnostic log for
@@ -2521,9 +2559,11 @@ caller cancellation disposes the log watcher and precedes unsettled diagnostics.
 Timeout detection matches complete native agy diagnostic lines only on agy
 invocations; ordinary quoted timeout prose is not a failed turn.
 Watchers and temporary logs are removed on every
-terminal path. The invocation explicitly directs document explanations to supplied
-context and requested research to available MCP tools, with no shell computation
-or transcript recovery. This instruction does not claim to remove native tools:
+terminal path. The invocation prioritizes supplied context. Sidechat permits
+native reads of requested documents and attached images and permits MCP
+research under the supplied knowledge policy. Ephemeral prompts restrict
+answers to supplied context and attached images. Both forbid shell use, file
+writes and transcript recovery. This instruction does not claim to remove native tools:
 the existing narrow permission grants and OS containment remain enforced.
 The invocation policy preserves each caller's response format: Sidechat follows
 its edit-proposal contract, while inline replacements and JSON completions keep
@@ -2661,11 +2701,10 @@ the `find_mvg_text.py`-style exploit). This section governs the CLI path.
     matches the installed bundle. Once active, the invocation-time atomic merge
     remains the compatibility boundary for Antigravity releases that require the
     explicit headless read approval.
-    Antigravity CLI 1.1.5+ also requires `--effort <level>` when a base model
-    slug with declared effort levels is passed through `--model`; every plugin
-    chat invocation passes the selected non-empty model through `--model`,
-    forwards the normalized `agentEffort`, and omits `--effort` only for
-    catalogue models without an effort dimension.
+    Pass the selected non-empty model through `--model`. Normalize
+    `--effort` for the model used on that invocation. A per-call model
+    override uses that model's default. Omit the flag for custom IDs,
+    fixed variants, and families with no declared effort dimension.
   - **claude** — controlled by its tool surface (no deny-without-prompt dir sandbox):
     popover `--tools ""` (no tools); sidechat `--disallowedTools Bash Read Write Edit
     WebFetch` (only the DB-scoped MCP curator tools remain; the plugin's
@@ -2824,31 +2863,17 @@ boundary closed by §13.5/§13.6.
      its own headline case. Each site must name the image read and must not
      instruct the model to settle for the supplied blocks.
 
-     The two *per-turn* sites — `UNRESOLVED_NOTE` and the pointer paragraph —
-     hedge on availability ("if a tool for reading a page as an image is
-     available to you"), because they are emitted alongside context whose tool
-     set varies: a CLI-routed provider gets no local tools at all (§13.6).
-     `boundaryConstraints` does not hedge, matching how it already describes
-     `fetch_pdf_page`: it is static policy prose describing the surface, and a
-     model cannot invoke a function it was never handed regardless of what that
-     prose says.
+     On API PDF turns, name `read_pdf_page_image` literally at these
+     three sites and in the final `buildRecencyAnchor`. Make use conditional
+     on actual availability. A generic instruction to read a page as an image
+     can send a headless provider to an unrelated file tool, as seen in the
+     v0.48.4 empty-answer failure.
 
-     **All four sites MUST name `read_pdf_page_image` literally, never "a tool
-     for reading a page as an image".** The generic phrasing is what caused the
-     v0.48.4 `no output produced` failure: a CLI-routed model, told to go fetch
-     a rasterized equation, reached for its *own* file-reading capability, and
-     headless mode auto-denied a permission it could not prompt for. That risk
-     is live — `shouldInjectLocalTools` withholds every local tool from
-     CLI-routed providers (§13.6), while the agy path holds a persistent
-     `read_file(*)` grant — so those runs see this prompt text with no tool
-     behind it. A named tool has nothing to substitute for; a described
-     capability does. The fourth site is `buildRecencyAnchor`, which is emitted
-     LAST at the recency position and is the easiest to forget precisely
-     because it duplicates the pointer rule.
-
-     Prompt assembly is still not CLI-aware — the text is built before the
-     provider is known. Naming the tool bounds the failure; scoping the
-     instruction to runs that actually receive tools is the open follow-up.
+     CLI launches do not receive the local reader. Omit its invocation from
+     the CLI boundary, pointer instruction and anchor, grounding unresolved
+     targets in supplied evidence. The provider-independent
+     `UNRESOLVED_NOTE` inside source data remains conditional on having
+     the named tool. A prompt cannot grant a missing capability.
 
 - **Identity pinning covers the image read too (v0.55.0).** The rule below is
   not limited to text fetches. `readPageImage` crosses **two** awaits — the
@@ -3172,6 +3197,14 @@ reported precisely that behaviour.
   targets: a prompt that grows without bound dilutes every instruction in it,
   including the ones that matter. Wording may change freely underneath them;
   only drift back toward a wall of prohibitions fails.
+
+- **Measure rendered overhead as well as source text.** Synthetic Markdown,
+  PDF and document-free requests exercise both surfaces. Keep role, explicit
+  document references and read-only boundaries without repeating static prose
+  or shortening a reader's selection, question or history to hit the limit.
+  Use a short `note` attribute to identify linked content, citation entries,
+  unverified reader drafts and unresolved references. Keep the text of
+  source excerpts intact.
 
 - **The assistant does not narrate its own retrieval state.** What was or was
   not loaded, which blocks arrived, and whether something came from the

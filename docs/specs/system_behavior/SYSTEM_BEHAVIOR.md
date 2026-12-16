@@ -993,17 +993,17 @@ provider-native control:
   (`low|medium|high|xhigh|max|ultra`; availability is model-specific). Codex
   `ultra` is not merely a deeper scalar level: the CLI may automatically
   delegate tasks while it is selected.
-- `antigravity-cli` → Antigravity CLI 1.1.5+ receives
-  `agy --model <base-slug> --effort <level>`. Base slugs such as
-  `gemini-3.6-flash` require an explicit supported effort (`low|medium|high`);
-  normal chat and ingest calls use their explicit or catalogue-default effort.
+- `antigravity-cli` → `agy --model <base-slug> --effort <level>`. Supported
+  levels are model-specific, including `xhigh` on Neon and Hydrogen.
+  Normal chat and ingest calls use their explicit or catalogue-default effort.
   Interactive Convert-to-LaTeX is a task-scoped exception: an explicit
   `latex_extract_model` or `vision_model` fallback uses `low` when supported,
   otherwise omits the flag. Its final main-model fallback retains the
   user-selected effort. Fixed-thinking variants encode thinking in their model
-  slug and expose no selectable effort. The actual request is the value of
-  `agy --print`; it MUST NOT be replaced by a generic placeholder with the
-  request supplied only on stdin.
+  slug and expose no selectable effort. Backend calls pass the full request
+  as the value of `agy --print` because plain stdin is ignored in print mode.
+  The Obsidian plugin instead sends one newline-delimited JSON user message
+  on stdin with both formats set to `stream-json` (PLUGIN_SCHEMA §13.6).
 - `deepseek-api` → OpenAI-compatible `https://api.deepseek.com/chat/completions`
   with `DEEPSEEK_API_KEY`, `llm.deepseek-api.api_key_secret`, or the legacy
   plaintext `llm.deepseek-api.api_key`. Environment variables take precedence.
@@ -1029,38 +1029,39 @@ provider-native control:
   than being tightened only after credential data is written, so
   concurrent writers cannot lose unrelated credentials and interrupted writes
   leave the prior store intact.
-  Current catalogue
-  entries are `deepseek-v4-flash` and `deepseek-v4-pro`; legacy aliases
-  `deepseek-chat` and `deepseek-reasoner` are not preferred because DeepSeek
-  schedules them for deprecation on 2026-07-24.
+  Current models are vision-capable `deepseek-flash` for chat and text-only
+  `deepseek-v4-pro`. Both support 1M tokens and `low`, `high` or `max` effort
+  (default `high`). Former V4 Flash and Flash Vision Experimental IDs alias Flash.
 
 The interactive `wiki config provider` wizard and the plugin dashboard LLM card
 must offer only the efforts a chosen model declares, and changing the model must
 reset its effort to that model's `default_effort`.
 
-The CLI-backed catalogue (verified 2026-09-10) follows the installed runtime contract:
+The 2026-12-16 inventory uses the following effective context budgets. The
+Antigravity limits are conservative when the account supplies no window size.
+The first entry per provider is the default. CLI access depends on plan and version.
 
 | Provider | Model | Context | Efforts | Default |
 | --- | --- | ---: | --- | --- |
-| Antigravity | `gemini-3.8-flash` | 1,000,000 | `low`, `medium`, `high` | `medium` |
-| Antigravity | `gemini-3.7-flash` | 1,000,000 | `low`, `medium`, `high` | `medium` |
-| Antigravity | `gemini-3.6-flash` | 1,000,000 | `low`, `medium`, `high` | `medium` |
-| Antigravity | `gemini-3.1-pro` | 1,000,000 | `low`, `high` | `high` |
-| Antigravity | `claude-sonnet-4-6` | 200,000 | none (fixed thinking variant) | none |
-| Antigravity | `claude-opus-4-6-thinking` | 200,000 | none (fixed thinking variant) | none |
-| Antigravity | `gpt-oss-120b` | 128,000 | `medium` | `medium` |
-| Claude Code | `claude-sonnet-4-6` | 1,000,000 | `low`, `medium`, `high`, `max` | `high` |
-| Claude Code | `claude-opus-5` | 1,000,000 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
-| Claude Code | `claude-sonnet-5` | 1,000,000 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
-| Claude Code | `claude-fable-5-1` | 1,000,000 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
-| Claude Code | `claude-fable-5` | 1,000,000 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
-| Claude Code | `claude-opus-4-8` | 1,000,000 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
+| Antigravity | `gemini-4-hydrogen`, `gemini-4-neon` | 512,000 | low, medium, high, xhigh | medium |
+| Antigravity | `gemini-4-carbon` | 512,000 | low, medium, high | medium |
+| Antigravity | `claude-sonnet-5-5`, `claude-opus-5-5` | 200,000 | low, medium, high | medium |
+| Claude Code | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | 1,000,000 | low, medium, high, xhigh, max | medium |
+| Claude Code | `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5-1`, `claude-fable-5`, `claude-opus-4-8` | 1,000,000 | low, medium, high, xhigh, max | high |
+| Claude Code | `claude-sonnet-4-6` | 1,000,000 | low, medium, high, max | high |
 | Claude Code | `claude-haiku-4-5` | 200,000 | none | none |
-| Codex CLI | `gpt-6-astra` | 272,000 | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `low` |
-| Codex CLI | `gpt-5.6-sol` | 272,000 | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `low` |
-| Codex CLI | `gpt-5.6-terra` | 272,000 | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `medium` |
-| Codex CLI | `gpt-5.6-luna` | 272,000 | `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
-| Codex CLI | `gpt-5.5` | 272,000 | `low`, `medium`, `high`, `xhigh` | `medium` |
+| Codex CLI | `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra` | 500,000 | low, medium, high, xhigh, max, ultra | low |
+| Codex CLI | `gpt-6.3-astra`, `gpt-6-astra`, `gpt-6-sol` | 272,000 | low, medium, high, xhigh, max, ultra | medium |
+| Codex CLI | `gpt-6.2-astra` | 272,000 | low, medium, high, xhigh, max, ultra | low |
+| Codex CLI | `gpt-6-luna`, `gpt-5.6-luna` | 272,000 | low, medium, high, xhigh, max | medium |
+| Codex CLI (legacy) | `gpt-5.6-sol`, `gpt-5.6-terra` | 272,000 | low, medium, high, xhigh, max, ultra | low (Sol), medium (Terra) |
+
+Only provider-scoped `replacements` in the bundled catalogue resolve obsolete
+presets. The backend resolves these before client creation and extraction effort
+lookup without rewriting stored provider strings. Custom identifiers, including
+fixed-effort variants, pass through. On macOS, include the ChatGPT app CLI before
+Node manager paths in GUI discovery. Codex requests set `project_doc_max_bytes=0`
+to avoid loading the Incurator development rules into generated prompts.
 
 These Codex context values are the installed CLI's effective window, not the
 larger public API limit. A deliberate model change resets to the target model's
@@ -3051,6 +3052,7 @@ rendered page instead.
     (v0.28.0: the Cmd+Shift+X **chat snip** no longer routes here when the main
     chat model is vision-capable — see Interactive routing below.)
   - Both empty = pre-v0.22.0 behavior (pymupdf4llm ingest, main-model snip vision).
+- **PDF dependencies.** The runtime requires both PyMuPDF and PyMuPDF4LLM below 2 for `fitz.open` and `pymupdf4llm.to_markdown`.
 - **No implicit host OCR.** pymupdf4llm calls set `use_ocr=false`; missing
   Tesseract language data must not fail a text-layer PDF. OCR/vision work runs
   only through the explicitly configured slots above.
@@ -3166,7 +3168,12 @@ rendered page instead.
   falls back to that page's parser text (logged + provenance-visible, never silent).
   The formula token cross-check (§26.1) still applies to VLM-authored L1; a VLM-only
   formula is never auto-promoted to `verified` outside the §26.2 evidence gate.
-- **Cloud vision uses CLI subscription auth — NO provider API keys.** Transport:
+- **Cloud vision uses CLI subscription auth — NO provider API keys.** DeepSeek
+  Flash accepts images in plugin chat only. The backend has no DeepSeek image
+  extractor, so the Dashboard excludes it from new PDF ingest and region
+  selections. A previously configured, unavailable ID stays visible until the
+  user changes it. The backend still rejects unsupported extraction models.
+  Transport:
   Ollama sends in-memory base64 (no disk); the agentic CLIs (claude, agy, codex —
   all live-verified) transcribe a temp PNG written under
   `.cache/vision_render/<run-id>/` and referenced by path to the CLI's vision-capable
@@ -3613,10 +3620,13 @@ OS sandbox in both cases. Each CLI is granted only its own state directory —
 contained CLI cannot overwrite another's auth state.
 
 **What that does and does not buy.** It is a *write* sandbox on both paths —
-writes outside the vault and the CLI's own state dirs are denied, and the
-refusal survives the nested shells `agy` spawns. Reads are not restricted on
-either path, because denying them breaks the CLI's ability to read its own
-binaries. So this **does not** close the standing `read_file(*)` grant that
+host writes outside the vault and the CLI's own state dirs are denied, and the
+refusal survives the nested shells `agy` spawns. Linux mounts a private
+`tmpfs` on `/tmp`. A private write can succeed while the corresponding host
+file remains untouched. Granted vault writes must still reach the host.
+macOS denies the direct host temp write. Reads generally remain available
+for the CLI's binaries and libraries. The plugin excludes the development
+instruction files specified in PLUGIN_SCHEMA §13.6. So this **does not** close the standing `read_file(*)` grant that
 PLUGIN_SCHEMA §13.6 records, on the path that handles ingested, untrusted
 material. Eliminating that remains a configuration choice: a vision model
 reached over an API needs no filesystem grant at all.

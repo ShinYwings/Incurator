@@ -175,7 +175,7 @@ def config_provider(
     model: str = typer.Option(
         "",
         "--model", "-m",
-        help="Model name (e.g. qwen2.5:7b, gpt-5.6-sol, claude-sonnet-4-6).",
+        help="Model name (e.g. qwen2.5:7b, gpt-6.2-sol, claude-sonnet-5-5).",
     ),
     effort: str = typer.Option(
         "",
@@ -209,8 +209,8 @@ def config_provider(
 
     \b
       wiki config provider --primary ollama --model qwen2.5:7b
-      wiki config provider --primary codex-cli --model gpt-5.6-sol --effort high
-      wiki config provider --primary deepseek-api --model deepseek-v4-flash
+      wiki config provider --primary codex-cli --model gpt-6.2-sol --effort high
+      wiki config provider --primary deepseek-api --model deepseek-flash
       wiki config provider --primary deepseek-api --model deepseek-v4-pro --api-key-env DEEPSEEK_API_KEY
       wiki config provider --primary antigravity-cli
       wiki config provider --primary claude-code

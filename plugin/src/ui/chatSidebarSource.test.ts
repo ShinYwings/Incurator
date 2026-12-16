@@ -90,11 +90,9 @@ describe("chat sidebar context chip source contract", () => {
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
 
     expect(source).toContain("isMarkdownEditRequest");
-    expect(source).toContain("buildOpenMarkdownEditTargetContext");
+    expect(source).toContain("this.buildActiveContextParts(activeCtx, openMarkdownEditTargets)");
     expect(source).toContain("<open_markdown_edit_targets>");
-    expect(source).toContain("Full Markdown file content:");
-    expect(source).toContain("Use this full file content to find every similar occurrence");
-    expect(source).toContain("tab.selectedText?.trim()");
+    expect(source).toContain("editMarkdown && ref.type === \"file\"");
   });
 
   it("injects Markdown outlines as background structure for selected-context answers", () => {
@@ -347,7 +345,7 @@ describe("chat sidebar context chip source contract", () => {
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
 
     expect(source).toContain("const promptTabs = this.getPromptIncludedTabs(activeCtx);");
-    expect(source).toContain("const tabs = this.getPromptIncludedTabs(activeCtx);");
+    expect(source).toContain("const hasMarkdown = promptTabs.some(");
     expect(source).toContain("const pdfTabs = this.getPromptIncludedTabs(activeCtx).filter(");
   });
 

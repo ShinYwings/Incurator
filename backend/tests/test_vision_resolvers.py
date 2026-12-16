@@ -37,12 +37,12 @@ def test_make_client_for_empty_is_none() -> None:
 
 def test_make_client_for_applies_explicit_task_effort() -> None:
     client = llm.make_client_for(
-        "antigravity-cli::gemini-3.6-flash",
+        "antigravity-cli::gemini-4-hydrogen",
         cfg.DEFAULT_CONFIG,
         effort="low",
     )
     assert isinstance(client, AntigravityCliClient)
-    assert client.model == "gemini-3.6-flash"
+    assert client.model == "gemini-4-hydrogen"
     assert client.effort == "low"
 
 
@@ -102,13 +102,13 @@ def test_resolve_extract_falls_to_vision_chain_on_empty(monkeypatch) -> None:
     c = ingest_raw._resolve_extract_client(
         {
             "llm": {
-                "latex_extract_model": "antigravity-cli::gemini-3.6-flash"
+                "latex_extract_model": "antigravity-cli::gemini-4-hydrogen"
             }
         },
         main,
     )
-    assert c.model == "antigravity-cli::gemini-3.6-flash"
-    assert calls == [("antigravity-cli::gemini-3.6-flash", "low")]
+    assert c.model == "antigravity-cli::gemini-4-hydrogen"
+    assert calls == [("antigravity-cli::gemini-4-hydrogen", "low")]
 
 
 def test_resolve_extract_uses_low_for_explicit_vision_fallback(monkeypatch) -> None:
@@ -122,12 +122,12 @@ def test_resolve_extract_uses_low_for_explicit_vision_fallback(monkeypatch) -> N
     main = _FakeClient(True, "main")
 
     client = ingest_raw._resolve_extract_client(
-        {"llm": {"vision_model": "codex-cli::gpt-5.6-terra"}},
+        {"llm": {"vision_model": "codex-cli::gpt-6.1-terra"}},
         main,
     )
 
-    assert client.model == "codex-cli::gpt-5.6-terra"
-    assert calls == [("codex-cli::gpt-5.6-terra", "low")]
+    assert client.model == "codex-cli::gpt-6.1-terra"
+    assert calls == [("codex-cli::gpt-6.1-terra", "low")]
 
 
 def test_resolve_extract_omits_unsupported_effort_and_preserves_main(
@@ -147,14 +147,14 @@ def test_resolve_extract_omits_unsupported_effort_and_preserves_main(
         {
             "llm": {
                 "latex_extract_model":
-                    "antigravity-cli::claude-opus-4-6-thinking"
+                    "antigravity-cli::gemini-4-neon-xhigh"
             }
         },
         main,
     )
-    assert fixed.model == "antigravity-cli::claude-opus-4-6-thinking"
+    assert fixed.model == "antigravity-cli::gemini-4-neon-xhigh"
     assert calls == [
-        ("antigravity-cli::claude-opus-4-6-thinking", "")
+        ("antigravity-cli::gemini-4-neon-xhigh", "")
     ]
 
     calls.clear()

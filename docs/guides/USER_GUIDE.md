@@ -173,6 +173,8 @@ wiki add
 
 With this command, the Curator parses the raw data and immediately records structural L1 state in `state.sqlite`. L1 adds an English `Source Guide` with section/page previews for quick recall, inlines raw `Source Sections` for small/medium documents, and uses on-demand raw-source reads for large documents. It also emits a derived CTX Markdown projection under `.curator/Collections/01_Contexts/` for inspection; parser-generated same-document heading links are rendered as plain text there so generated CTX pages do not create broken wikilinks. That projection is disposable; the DB remains authoritative. Run `wiki build` separately to queue or compile L2 Atomic Facts and L3 Concepts.
 
+The backend installs PyMuPDF and PyMuPDF4LLM below 2.0 to open PDF pages and convert them to Markdown. [PyMuPDF4LLM 2.0](https://pypi.org/project/pymupdf4llm/2.0/) is an empty transition package.
+
 PDF text parsing does not invoke pymupdf4llm's implicit host Tesseract OCR;
 image/scanned-page extraction uses the explicitly configured vision model.
 
@@ -1306,10 +1308,12 @@ Configure the LLM backends that power Incurator's intelligence. The system maint
 | Provider | Type | Key Features |
 | :--- | :--- | :--- |
 | `ollama` | Local | Use local models like DeepSeek or Llama 3 (Free, offline capable) |
-| `antigravity-cli` | CLI | Inference via Google Antigravity CLI (`agy`) (Fast, reliable free option). Also exposes Claude / GPT-OSS models alongside Gemini 3.8 / 3.7 / 3.6 Flash / 3.1 Pro |
-| `claude-code` | CLI | Inference via official Anthropic `claude` command (Opus 5 / Sonnet 5 / Fable 5.1 / Sonnet 4.6 / Fable 5 / Opus 4.8 / Haiku 4.5) |
-| `codex-cli` | CLI | Inference via official OpenAI `codex` command (GPT-6 Astra / GPT-5.6 Sol / Terra / Luna, plus visible GPT-5.5 compatibility) |
-| `deepseek-api` | API key | Inference via DeepSeek's OpenAI-compatible API (`DEEPSEEK_API_KEY` or an encrypted local backend secret; current models `deepseek-v4-flash` / `deepseek-v4-pro` / `deepseek-v4-flash-vision-exp`, all with a 1M-token context window) |
+| `antigravity-cli` | CLI | Gemini 4 Hydrogen / Neon / Carbon, Claude Sonnet / Opus 5.5 |
+| `claude-code` | CLI | Opus / Sonnet / Haiku 5.5, Fable 5.2 |
+| `codex-cli` | CLI | GPT-6.2 Sol, GPT-6.3 / 6.2 Astra, GPT-6.1 Sol / Terra, GPT-6 Astra / Sol / Luna, GPT-5.6 Luna, legacy GPT-5.6 Sol / Terra |
+| `deepseek-api` | API key | `DEEPSEEK_API_KEY`, `deepseek-flash` / `deepseek-v4-pro`, 1M |
+
+The backend resolves saved `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` presets to `deepseek-flash` when sending a request. For current Flash and Pro, legacy `medium` effort maps to `high`. Custom IDs and saved configuration stay intact.
 
 ```bash
 # Set up both Primary and Fallback at once via the wizard
@@ -1322,15 +1326,15 @@ After choosing a model you can also pick a **reasoning effort**, which maps 1:1 
 
 - `claude-code` → `claude --effort <low|medium|high|xhigh|max>`
 - `codex-cli` → `codex -c model_reasoning_effort=<low|medium|high|xhigh|max|ultra>` (model-specific; `ultra` may automatically delegate work)
-- `antigravity-cli` → `agy --model <base-slug> --effort <low|medium|high>`
+- `antigravity-cli` → `agy --model <base-slug> --effort <low|medium|high|xhigh>`
   (Antigravity CLI 1.1.5+; the available levels remain model-specific).
 
-The wizard only shows the efforts a model actually supports (e.g. Gemini 3.1 Pro offers `low`/`high`); models with a single effort are auto-selected. You can also set it directly:
+The wizard only shows the efforts a model actually supports (e.g. Gemini 4 Neon offers `low` through `xhigh`); models with a single effort are auto-selected. You can also set it directly:
 
 ```bash
-# Set Primary to GPT-5.6 Sol with high effort
-wiki config provider --primary codex-cli --model gpt-5.6-sol --effort high
-wiki config provider --primary deepseek-api --model deepseek-v4-flash
+# Set Primary to GPT-6.2 Sol with high effort
+wiki config provider --primary codex-cli --model gpt-6.2-sol --effort high
+wiki config provider --primary deepseek-api --model deepseek-flash
 wiki config provider --primary deepseek-api --model deepseek-v4-pro --api-key-env DEEPSEEK_API_KEY
 ```
 
@@ -1361,6 +1365,8 @@ rather than run it uncontained, and fails over to your configured Fallback
 backend. Set one (`wiki config provider --fallback ollama`) if you are on such a
 machine. `claude-code` and `codex-cli` are unaffected; they run under their own
 built-in limits.
+
+On Linux, Antigravity has a private temporary filesystem. Files created there stay separate from the same paths on the host. On macOS the profile denies writes to the host temporary directory.
 
 CLI-backed providers (`antigravity-cli`, `claude-code`, `codex-cli`) use the
 account currently logged into that CLI on the machine running the backend.

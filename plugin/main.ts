@@ -83,7 +83,7 @@ import {
   normalizeFileScrollPosition,
   upsertFileScrollPosition,
 } from "./src/utils/scrollPositions";
-import { getBundledModelCatalogue } from "./src/utils/bundledModelCatalogue";
+import { getBundledModelCatalogue, resolveBundledModel } from "./src/utils/bundledModelCatalogue";
 import { hashFileSha256 } from "./src/utils/fileHash";
 import { assessPluginActivation } from "./src/utils/pluginActivation";
 import { isSelectionRelevantKey } from "./src/utils/selectionKeys";
@@ -1807,22 +1807,13 @@ export default class ObsidianAIAgent extends Plugin {
     if (this.settings.model && knownModel) {
       return normalizePluginModelEffort(this.settings, this.availableModels, false);
     }
-    // Ollama serves arbitrary user-pulled model ids the bundled catalogue
-    // cannot enumerate; never reset a non-empty custom Ollama model.
-    if (this.settings.model && this.settings.provider === "ollama") return false;
-
-    const backendDefault = getDefaultModel(this.availableModels, this.settings.provider) || "";
-    let modelChanged = false;
-    if (this.settings.model !== backendDefault) {
-      this.settings.model = backendDefault;
-      modelChanged = true;
-    }
-    const effortChanged = normalizePluginModelEffort(
-      this.settings,
-      this.availableModels,
-      modelChanged
-    );
-    return modelChanged || effortChanged;
+    const { provider, model } = this.settings;
+    const target = resolveBundledModel(provider, model) || getDefaultModel(this.availableModels, provider);
+    if (target === model) return false;
+    this.settings.model = target;
+    // A preset refresh preserves valid effort. An explicit menu switch resets it.
+    normalizePluginModelEffort(this.settings, this.availableModels, !model);
+    return true;
   }
 
   getAvailableModels(): ModelCatalogue {
@@ -1833,23 +1824,7 @@ export default class ObsidianAIAgent extends Plugin {
     const catalogue = getBundledModelCatalogue();
     if (Object.keys(catalogue).length === 0) return false;
     this.availableModels = catalogue;
-    let modelChanged = false;
-    if (!this.settings.model) {
-      this.settings.model = getDefaultModel(catalogue, this.settings.provider);
-      modelChanged = true;
-    } else if (!getModelOption(catalogue, this.settings.provider, this.settings.model)) {
-      const fallback = getDefaultModel(catalogue, this.settings.provider);
-      if (fallback) {
-        this.settings.model = fallback;
-        modelChanged = true;
-      }
-    }
-    const effortChanged = normalizePluginModelEffort(
-      this.settings,
-      catalogue,
-      modelChanged
-    );
-    if (modelChanged || effortChanged) await this.saveSettings();
+    if (this.migrateUnavailableModelDefaults()) await this.saveSettings();
     return true;
   }
 

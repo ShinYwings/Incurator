@@ -142,7 +142,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   model: "",
   sidechatKnowledgeEnabled: true,
   codexReasoningEffort: "low",
-  claudeEffort: "high",
+  claudeEffort: "medium",
   agentEffort: "",
   antigravityPrintTimeoutSec: 300,
   providerUsage: {
@@ -850,6 +850,8 @@ export interface MCPToolResult {
 export interface LLMMessage {
   role: "user" | "assistant" | "system" | "tool";
   content: string | LLMContentPart[];
+  /** DeepSeek tool replay only. Never part of the saved chat session. */
+  reasoning_content?: string;
   name?: string;
   tool_calls?: Array<{
     id: string;

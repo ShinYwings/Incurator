@@ -264,46 +264,66 @@ def test_the_backend_keeps_the_flag_that_stops_print_mode_hanging() -> None:
     reason="no working OS sandbox on this machine; the argv tests still cover the plan",
 )
 def test_the_real_profile_allows_the_vault_and_refuses_everything_else(
-    tmp_path,  # type: ignore[no-untyped-def]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Runs the generated profile instead of asserting on its text.
-
-    The CHANGELOG claims a write inside the vault succeeds, a write to `$HOME` or
-    the system temp dir is refused, reads still work, and the refusal survives the
-    nested shells `agy` spawns. Those claims were checked by hand and not shipped,
-    which is how a profile that looks right and behaves wrong gets released. They
-    are assertions now.
-    """
+    """Verify the host effect of each write, including nested shell writes."""
     import subprocess
     import sys
+    import tempfile
 
     from curator import llm
 
     vault = tmp_path / "vault"
     vault.mkdir()
-    prefix = llm.os_sandbox_prefix([str(vault)], provider="antigravity")
+    linux = sys.platform.startswith("linux")
+    # On Linux pytest's fake HOME normally lives under /tmp, hidden by
+    # bubblewrap's private mount. A missing parent would mimic write denial.
+    with tempfile.TemporaryDirectory(dir="/var/tmp" if linux else tmp_path) as directory:
+        home = Path(directory)
+        monkeypatch.setenv("HOME", directory)
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+        sentinel = home / "sentinel"
+        sentinel.write_text("host")
+        prefix = llm.os_sandbox_prefix([str(vault)], provider="antigravity")
 
-    def run(code: str) -> int:
-        return subprocess.run(
-            [*prefix, sys.executable, "-c", code], capture_output=True, timeout=60
-        ).returncode
+        def run(code: str) -> int:
+            return subprocess.run(
+                [*prefix, sys.executable, "-c", code], capture_output=True, timeout=60
+            ).returncode
 
-    assert run(f"open({str(vault / 'note.md')!r}, 'w').write('x')") == 0, (
-        "the CLI cannot write into the vault it was granted"
-    )
-    assert run(f"open({str(Path.home() / '.sandbox-probe')!r}, 'w').write('x')") != 0, (
-        "the CLI escaped into $HOME"
-    )
-    assert run("open('/tmp/.incurator-sandbox-probe', 'w').write('x')") != 0, (
-        "the CLI escaped into the system temp dir"
-    )
-    assert run("open('/etc/hosts').read()") == 0, (
-        "reads are deliberately not restricted; denying them breaks the CLI"
-    )
-    assert (
-        run(
-            "import subprocess; subprocess.run("
-            "['sh','-c','sh -c \\'sh -c \"echo x > /tmp/.incurator-nested\"\\''], check=True)"
-        )
-        != 0
-    ), "the refusal did not survive nested shells, which is how agy runs tools"
+        def nested_write(path: Path) -> int:
+            # Pass the path as an argument through three shells. The positive
+            # control below ensures a quoting error cannot count as denial.
+            chain = ["sh", "-c", '"$@"', "sh"] * 2
+            command = [*chain, "sh", "-c", 'echo x > "$1"', "sh", str(path)]
+            return subprocess.run([*prefix, *command], capture_output=True, timeout=60).returncode
+
+        note = vault / "note.md"
+        assert run(f"open({str(note)!r}, 'w').write('x')") == 0
+        assert note.read_text() == "x"
+        assert nested_write(vault / "nested.md") == 0
+        assert (vault / "nested.md").read_text().strip() == "x"
+
+        assert run("open('/etc/hosts').read()") == 0
+        assert run(f"assert open({str(sentinel)!r}).read() == 'host'") == 0
+        assert run(f"open({str(home / 'new')!r}, 'x').close()") != 0
+        assert not (home / "new").exists()
+        assert run(f"open({str(sentinel)!r}, 'w').write('x')") != 0
+        assert nested_write(sentinel) != 0
+        assert sentinel.read_text() == "host"
+
+        # A successful Linux write is expected inside private tmpfs. Verify
+        # that the child reads its own bytes and the host still has its own.
+        with tempfile.NamedTemporaryFile(dir="/tmp") as host:
+            host.write(b"host")
+            host.flush()
+            result = run(
+                f"from pathlib import Path; p = Path({host.name!r}); "
+                f"assert not ({linux!r} and p.exists()); "
+                "p.write_text('private'); assert p.read_text() == 'private'"
+            )
+            if linux:
+                assert result == 0
+            else:
+                assert result != 0
+            assert Path(host.name).read_bytes() == b"host"

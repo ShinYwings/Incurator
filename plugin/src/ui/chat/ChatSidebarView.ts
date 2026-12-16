@@ -131,7 +131,6 @@ function leafContainerEl(leaf: WorkspaceLeaf): HTMLElement {
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
 const CUSTOM_MODEL_VALUE = "__custom__";
 const RULES_CONTEXT_LIMIT = 12000;
-const CONTINUITY_MESSAGE_LIMIT = 6;
 
 
 export class ChatSidebarView extends ItemView {
@@ -1226,10 +1225,11 @@ export class ChatSidebarView extends ItemView {
       if (!this.isGenerating) break;
       rounds++;
       const base = assistantMsg.content;
+      const answer = this.stripThinkingBlocks(base);
       const continuationMessages: LLMMessage[] = [
         ...llmMessages,
-        { role: "assistant", content: base },
-        { role: "user", content: buildContinuationPrompt(base) },
+        { role: "assistant", content: answer },
+        { role: "user", content: buildContinuationPrompt(answer) },
       ];
       truncated = await this.streamOneRound(continuationMessages, assistantMsg, false, base);
       assistantMsg.continuationsDone = rounds;
@@ -1338,21 +1338,20 @@ export class ChatSidebarView extends ItemView {
       systemText += `\n\n<cursor_style_rules>\n${rulesContext}\n</cursor_style_rules>`;
     }
 
-    const continuity = this.buildProviderSharedContext(activeCtx);
-    if (continuity) {
-      systemText += `\n\n<provider_shared_context>\n${continuity}\n</provider_shared_context>`;
-    }
-
-    const lastUserHasPrimaryContext = hasPrimaryUserContext(lastUserMessage?.contextRefs);
+    // Full message history already travels below. Select instructions from
+    // included material only, including PDF pins on a Markdown editor turn.
+    const promptTabs = this.getPromptIncludedTabs(activeCtx);
+    const activeTabIncluded = promptTabs.some((tab) => tab.isActive);
+    const latestRefs = includedContextRefs(lastUserMessage?.contextRefs);
+    const lastUserHasPrimaryContext = hasPrimaryUserContext(latestRefs);
+    const hasMarkdown = promptTabs.some((tab) => tab.viewType === "markdown" && tab.filePath);
+    const pointers = latestRefs.some((ref) => ref.type === "pdf-page") || promptTabs.some((tab) => tab.pdfPage)
+      ? "pdf" : hasMarkdown ? "markdown" : "none";
+    const reality = surfaceToolReality(this.plugin.settings.provider);
     systemText += `\n\n<context_priority>\n${contextPriorityInstruction(
-      lastUserHasPrimaryContext,
-      activeCtx?.pdfPage
-        ? "pdf"
-        : activeCtx?.viewType === "markdown"
-          ? "markdown"
-          : "none"
+      lastUserHasPrimaryContext, pointers, reality, automaticKnowledge
     )}\n</context_priority>`;
-    const editableRefs = includedContextRefs(lastUserMessage?.contextRefs).filter(
+    const editableRefs = latestRefs.filter(
       (ref) =>
         ref.type === "line-range" &&
         Boolean(ref.filePath) &&
@@ -1360,9 +1359,7 @@ export class ChatSidebarView extends ItemView {
         typeof ref.lineEnd === "number"
     );
     const latestIsMarkdownEditRequest = this.isMarkdownEditRequest(lastUserMessage?.content || "");
-    const openMarkdownEditTargets = latestIsMarkdownEditRequest
-      ? this.buildOpenMarkdownEditTargetContext(activeCtx)
-      : "";
+    const openMarkdownEditTargets = latestIsMarkdownEditRequest && hasMarkdown;
     // Localized-question edit-affordance suppression (v0.21.0): when the latest
     // turn is a primary-focus selection asked as a question (not an edit request),
     // omit BOTH the editable-selection affordance and the edit-review-loop contract
@@ -1375,15 +1372,11 @@ export class ChatSidebarView extends ItemView {
       ? ""
       : editableSelectionInstruction(
           editableRefs.length > 0,
-          Boolean(openMarkdownEditTargets)
+          openMarkdownEditTargets
         );
     if (editInstruction) {
       systemText += `\n\n<editable_selection>\n${editInstruction}\n</editable_selection>`;
     }
-    if (openMarkdownEditTargets) {
-      systemText += `\n\n<open_markdown_edit_targets>\n${openMarkdownEditTargets}\n</open_markdown_edit_targets>`;
-    }
-
     const incuratorContext = await this.buildIncuratorProviderContext(
       activeCtx,
       lastUserMessage?.content || "",
@@ -1394,7 +1387,6 @@ export class ChatSidebarView extends ItemView {
       systemText += `\n\n<obsidian_incurator_context>\n${incuratorContext}\n</obsidian_incurator_context>`;
     }
 
-    const promptTabs = this.getPromptIncludedTabs(activeCtx);
     if (promptTabs.length > 0) {
       const tabLines = promptTabs
         .map((tab) => {
@@ -1405,24 +1397,7 @@ export class ChatSidebarView extends ItemView {
         .join("\n");
       systemText += `\n\nOpen Obsidian tabs (* = active):\n${tabLines}`;
 
-      const nonActiveMdTabs = promptTabs.filter(
-        (tab) => !tab.isActive && tab.viewType === "markdown" && tab.content
-      );
-      if (nonActiveMdTabs.length > 0) {
-        const TAB_CONTENT_LIMIT = 8000;
-        const tabContents = nonActiveMdTabs
-          .map((tab) => {
-            const truncated =
-              tab.content!.length > TAB_CONTENT_LIMIT
-                ? tab.content!.slice(0, TAB_CONTENT_LIMIT) +
-                  `\n[...truncated at ${TAB_CONTENT_LIMIT} chars]`
-                : tab.content!;
-            return `### ${tab.label} (${tab.filePath})\n${truncated}`;
-          })
-          .join("\n\n---\n\n");
-        systemText += `\n\n<open_tabs_content>\n${tabContents}\n</open_tabs_content>`;
-      }
-
+      // Live bodies (and edit targets) accompany the latest user turn once.
       const markdownOutlines = promptTabs
         .filter((tab) => tab.viewType === "markdown" && tab.content)
         .map((tab) => {
@@ -1445,7 +1420,7 @@ export class ChatSidebarView extends ItemView {
     // the CLI path injects no tools and cannot fetch one mid-answer.
     const wikilinkSource = [
       lastUserMessage?.content || "",
-      activeCtx?.viewType === "markdown" ? activeCtx.fileContent ?? "" : "",
+      activeTabIncluded && activeCtx?.viewType === "markdown" ? activeCtx.fileContent ?? "" : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -1456,7 +1431,7 @@ export class ChatSidebarView extends ItemView {
           // `[[#Heading]]` points into the note being read; there is no other
           // note to ask for. Everyday Obsidian, and the resolver matched none of
           // them until the vault was actually opened.
-          activeCtx?.filePath && activeCtx?.fileContent
+          activeTabIncluded && activeCtx?.filePath && activeCtx?.fileContent
             ? { selfPath: activeCtx.filePath, selfText: activeCtx.fileContent }
             : undefined
         )
@@ -1464,7 +1439,6 @@ export class ChatSidebarView extends ItemView {
       if (wikilinksBlock) systemText += `\n\n${wikilinksBlock}`;
     }
 
-    const activeTabIncluded = promptTabs.some((tab) => tab.isActive);
     if (activeCtx?.filePath && activeTabIncluded) {
       const displayPath = activeCtx.absolutePath || activeCtx.filePath;
       systemText += `\n\nCurrently active file: ${displayPath}`;
@@ -1480,7 +1454,7 @@ export class ChatSidebarView extends ItemView {
     const priorAnswerOpenedEditLoop = (() => {
       for (let i = this.messages.length - 1; i >= 0; i--) {
         const msg = this.messages[i];
-        if (msg.role === "assistant") return validateEditLoop(msg.content).hasEdits;
+        if (msg.role === "assistant" && msg.content.trim()) return validateEditLoop(msg.content).hasEdits;
       }
       return false;
     })();
@@ -1488,7 +1462,6 @@ export class ChatSidebarView extends ItemView {
       !suppressEditAffordances &&
       (latestIsMarkdownEditRequest ||
         editableRefs.length > 0 ||
-        Boolean(openMarkdownEditTargets) ||
         priorAnswerOpenedEditLoop);
     if (editLoopLikely) {
       systemText += `\n\n<edit_review_loop>\n${getEditLoopContract()}\n</edit_review_loop>`;
@@ -1505,10 +1478,14 @@ export class ChatSidebarView extends ItemView {
       content: truncateSystemPrompt(systemText, this.contextLimit()),
     });
 
-    const activeContextParts = this.buildActiveContextParts(activeCtx);
+    const activeContextParts = this.buildActiveContextParts(activeCtx, openMarkdownEditTargets);
 
     for (const msg of this.messages) {
       if (msg.role === "system") continue;
+      // The in-flight assistant placeholder is UI state, not a reply. Keep
+      // saved history intact and replay only the answer, never model thinking.
+      const content = msg.role === "assistant" ? this.stripThinkingBlocks(msg.content) : msg.content;
+      if (msg.role === "assistant" && !content.trim()) continue;
 
       const contentParts: LLMContentPart[] = [];
       const canSendImages = modelSupportsVision(
@@ -1592,18 +1569,14 @@ export class ChatSidebarView extends ItemView {
       let textContent =
         msg === lastUserMessage
           ? wrapLatestUserMessageForLanguageBridge(msg.content, detectLanguage(msg.content))
-          : msg.content;
+          : content;
       if (msg === lastUserMessage) {
-        // Recency anchor (v0.19.0): re-assert the surface invariants at the very
-        // end of the payload so a localized selection (e.g. Cmd+Shift+L) asked
-        // about late in a long session is not overridden by earlier whole-file
-        // tasks. Appended to the latest user turn, which always survives the
-        // CONTINUITY_MESSAGE_LIMIT history slice.
+        // Keep surface boundaries after the latest question.
         textContent +=
           "\n\n" +
           buildRecencyAnchor(SIDECHAT_PROFILE, {
             hasPrimarySelection: lastUserHasPrimaryContext,
-            reality: surfaceToolReality(this.plugin.settings.provider),
+            reality, pointers, automaticKnowledge,
           });
       }
       contentParts.push({ type: "text", text: textContent });
@@ -1618,7 +1591,8 @@ export class ChatSidebarView extends ItemView {
   }
 
   private buildActiveContextParts(
-    activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>
+    activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
+    editMarkdown: boolean
   ): LLMContentPart[] {
     const parts: LLMContentPart[] = [];
     const canSendImages = modelSupportsVision(
@@ -1627,13 +1601,15 @@ export class ChatSidebarView extends ItemView {
       this.plugin.settings.model
     );
 
-    for (const ref of this.buildAutoContextRefs(activeCtx)) {
+    for (const ref of this.buildAutoContextRefs(activeCtx, editMarkdown)) {
       if (!shouldIncludeContext(ref)) continue;
       if (ref.content) {
-        parts.push({
-          type: "text",
-          text: `[${contextPromptLabel(ref)}]\n${ref.content}`,
-        });
+        // Edit targets already name the source path. A background label would
+        // contradict the request to edit that file.
+        const text = editMarkdown && ref.type === "file"
+          ? ref.content
+          : `[${contextPromptLabel(ref)}]\n${ref.content}`;
+        parts.push({ type: "text", text });
       }
       if (ref.imageBase64 && canSendImages) {
         parts.push({ type: "image", mimeType: "image/png", data: ref.imageBase64 });
@@ -1644,91 +1620,15 @@ export class ChatSidebarView extends ItemView {
   }
 
   private isMarkdownEditRequest(content: string): boolean {
-    const text = content.toLowerCase();
-    const editIntent =
-      /바꿔|고쳐|수정|변경|치환|교체|통일|링크|경로|유사|비슷|전체|모든|replace|change|edit|fix|rewrite|rename|relink|path|link|all|similar|every/.test(text);
-    const markdownTarget =
-      /md|markdown|마크다운|파일|note|노트|html|img|image|이미지|링크|경로|path|link/.test(text);
-    return editIntent && markdownTarget;
+    // Match actions, not quantifiers or neutral questions like "why does
+    // the sign change?". Korean requests typically end with the action.
+    return /바꿔|고쳐|수정|변경|치환|교체|통일|다듬|다시\s*써|추가해|삭제해|지워|변환해/.test(content)
+      || /(?:^|[.?!:,]|\b(?:please|pls|can you|could you|would you|want you to)\b)\s*(?:remove|delete|add|insert|convert|replace|change|edit|fix|rewrite|rename|relink|rephrase|reword|polish|proofread)\b/im.test(content);
   }
 
-  private buildOpenMarkdownEditTargetContext(
-    activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>
-  ): string {
-    const tabs = this.getPromptIncludedTabs(activeCtx);
-    const markdownTabs = tabs.filter((tab) => tab.viewType === "markdown" && tab.filePath && tab.content);
-    if (markdownTabs.length === 0) return "";
-
-    const TARGET_LIMIT = 50000;
-    let remaining = TARGET_LIMIT;
-    const sections: string[] = [];
-    for (const tab of markdownTabs) {
-      if (remaining <= 0) break;
-      const content = tab.content || "";
-      const selected = tab.selectedText?.trim()
-        ? `\nSelected clue in this file:\n${tab.selectedText.trim()}\n`
-        : "";
-      const header =
-        `### ${tab.label} (${tab.filePath})${tab.isActive ? " [active]" : ""}\n` +
-        "Use this full file content to find every similar occurrence before proposing ai-agent-edit blocks.\n" +
-        selected +
-        "Full Markdown file content:\n";
-      const sliceLimit = Math.max(0, remaining - header.length - 32);
-      const body =
-        content.length > sliceLimit
-          ? content.slice(0, sliceLimit) + `\n[...truncated at ${sliceLimit} chars]`
-          : content;
-      const section = `${header}${body}`;
-      sections.push(section);
-      remaining -= section.length;
-    }
-    return sections.join("\n\n---\n\n");
-  }
-
-  private buildProviderSharedContext(
-    activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>
-  ): string {
-    const lines: string[] = [
-      "This chat session is provider-independent. If the user switches between Antigravity, Claude, Codex, Ollama, and DeepSeek, preserve the same task state, conversation decisions, pinned context, open tabs, and edit-review workflow.",
-      `Current provider/model: ${this.plugin.settings.provider} / ${this.plugin.settings.model}`,
-    ];
-
-    const activeSession = this.plugin.sessionData.chatSessions.find(
-      (session) => session.id === this.plugin.sessionData.activeChatSessionId
-    );
-    if (activeSession) {
-      lines.push(`Active chat: ${activeSession.title}`);
-    }
-
-    const pinnedRefs = this.pendingContextRefs.filter((ref) => ref.isPinned && shouldIncludeContext(ref));
-    if (pinnedRefs.length > 0) {
-      lines.push(`Pinned context: ${pinnedRefs.map((ref) => ref.label).join(", ")}`);
-    }
-
-    const autoRefs = includedContextRefs(this.buildAutoContextRefs(activeCtx));
-    if (autoRefs.length > 0) {
-      lines.push(`Prompt-included context: ${autoRefs.map((ref) => ref.label).join(", ")}`);
-    }
-
-    const recentMessages = this.messages
-      .filter((msg) => msg.role === "user" || msg.role === "assistant")
-      .slice(-CONTINUITY_MESSAGE_LIMIT);
-    if (recentMessages.length > 0) {
-      lines.push("Recent session flow:");
-      for (const msg of recentMessages) {
-        const text = this.stripThinkingBlocks(msg.content)
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 700);
-        if (text) {
-          lines.push(`- ${msg.role}: ${text}`);
-        }
-      }
-    }
-
-    return lines.join("\n");
-  }
-
+  /**
+   * Build document evidence independently of automatic knowledge retrieval.
+   */
   private async buildIncuratorProviderContext(
     activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
     query: string,
@@ -2106,10 +2006,12 @@ export class ChatSidebarView extends ItemView {
   }
 
   private stripThinkingBlocks(content: string): string {
-    return content
-      .replace(/<thinking>[\s\S]*?<\/thinking>/gi, "")
-      .replace(/<thought>[\s\S]*?<\/thought>/gi, "")
-      .replace(/<details class="ai-agent-thought-block"[\s\S]*?<\/details>/gi, "");
+    // Match Markdown examples first so a literal tag inside one never starts
+    // a reasoning block. Interrupted streams can end before its closing tag.
+    return content.replace(
+      /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)|<(think|thinking|thought)>[\s\S]*?(?:<\/\2>|$)|<details class="ai-agent-thought-block"[\s\S]*?(?:<\/details>|$)/gi,
+      (_, code) => code ?? "",
+    );
   }
 
   /** The character budget one message may occupy. */
@@ -2182,7 +2084,8 @@ export class ChatSidebarView extends ItemView {
   }
 
   private buildAutoContextRefs(
-    activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>
+    activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
+    editMarkdown = false
   ): ContextRef[] {
     if (!activeCtx?.openTabs) return [];
 
@@ -2204,10 +2107,24 @@ export class ChatSidebarView extends ItemView {
               selection: tab.selectedText,
             })
           : "";
-        if (tab.selectedText && tab.selectedText.trim()) {
+        if (editMarkdown) {
+          // SEARCH needs the exact editor lines, including inline math and
+          // indentation. Put focus and path outside the budgeted source.
+          // Compare select-all before windowing. A partial highlight can
+          // straddle the window, so its cue must not duplicate a second file.
+          let cue = tab.selectedText ?? "";
+          if (cue && cue === tab.content) {
+            cue = "Entire file selected";
+          } else if (cue.length > 160 &&
+              (cue.length + finalContent.length > this.contextLimit() || finalContent.includes(cue))) {
+            cue = `${cue.slice(0, 80)} [... selection middle omitted ...] ${cue.slice(-80)}`;
+          }
+          const focus = cue.trim() ? `<primary_focus_selection>\n${cue}\n</primary_focus_selection>\n` : "";
+          finalContent = `${focus}<open_markdown_edit_targets>\n<file path="${escapeAttribute(tab.filePath)}">\n${finalContent}\n</file>\n</open_markdown_edit_targets>`;
+        } else if (tab.selectedText && tab.selectedText.trim()) {
           const sel = tab.selectedText;
           if (finalContent.includes(sel)) {
-            finalContent = finalContent.replace(sel, `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n`);
+            finalContent = finalContent.replace(sel, () => `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n`);
             finalContent = `<background_reference_only>\n${finalContent}\n</background_reference_only>`;
           } else {
             finalContent = `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n\n<background_reference_only>\n${finalContent}\n</background_reference_only>`;
@@ -2218,7 +2135,7 @@ export class ChatSidebarView extends ItemView {
         ref = {
           type: "file",
           label: tab.filePath.split("/").pop() || tab.label,
-          content: this.truncateContext(finalContent),
+          content: editMarkdown ? finalContent : this.truncateContext(finalContent),
           filePath: tab.filePath,
           sourceViewType: "auto",
           openTabKey,
@@ -2250,7 +2167,7 @@ export class ChatSidebarView extends ItemView {
           if (hasTextSelection) {
             const sel = tab.selectedText || "";
             if (finalContent.includes(sel)) {
-              finalContent = finalContent.replace(sel, `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n`);
+              finalContent = finalContent.replace(sel, () => `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n`);
               finalContent = `<background_reference_only>\n${finalContent}\n</background_reference_only>`;
             } else {
               finalContent = `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n\n<background_reference_only>\n${finalContent}\n</background_reference_only>`;

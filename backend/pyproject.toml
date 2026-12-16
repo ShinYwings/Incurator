@@ -1,6 +1,6 @@
 [project]
 name = "incurator"
-version = "0.82.9"
+version = "0.82.10"
 description = "An LLM-maintained personal wiki, per Karpathy's pattern. Local-first, enterprise-grade."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,7 +15,10 @@ dependencies = [
     "pyyaml>=6.0.1",
     # Stage 2 — parsers
     "onnxruntime<1.24.0",
-    "pymupdf4llm>=0.0.17",
+    # The parser uses fitz and the separate 4LLM API with use_ocr=False.
+    # pymupdf4llm 2.0 is an empty transition package.
+    "pymupdf>=1.27.2.3,<2",
+    "pymupdf4llm>=1.27.2.3,<2",
     "python-docx>=1.1.0",
     "beautifulsoup4>=4.12.0",
     "lxml>=5.0.0",

@@ -776,6 +776,8 @@ export class QuickQueryPopover {
     // knew only about edit requests — so a bare "again" / "다시 해줘" still paid
     // the vault round-trip the sidebar skips outright. One decision, one
     // implementation; a second copy of a policy drifts by construction.
+    // Check before the cache and any in-flight lookup from a previous turn.
+    if (this.plugin.settings.sidechatKnowledgeEnabled === false) return undefined;
     if (!shouldRunCuratorDomainQuery({ query: question })) return undefined;
     if (this.vaultEvidenceCache !== undefined) return this.vaultEvidenceCache || undefined;
 

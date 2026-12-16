@@ -79,7 +79,9 @@ _common_bins = [
     os.path.expanduser("~/.local/bin"),
     os.path.expanduser("~/bin"),
     "/opt/homebrew/bin",
-    "/usr/local/bin"
+    "/usr/local/bin",
+    # The ChatGPT bundle can support models missing from a standalone Node CLI.
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
 ]
 _current_path = os.environ.get("PATH", "")
 for _p in _common_bins:
@@ -1236,7 +1238,7 @@ class AntigravityCliClient:
         ]
 
     def _run(self, prompt: str, json_schema: dict | None = None) -> str:
-        from .models import get_default_effort
+        from .models import get_default_effort, get_model_efforts
 
         log_path = ""
         try:
@@ -1260,12 +1262,14 @@ class AntigravityCliClient:
             cmd.extend(["--log-file", log_path])
         if self.model:
             cmd.extend(["--model", self.model])
-        effective_effort = self.effort or get_default_effort(
-            "antigravity", self.model
-        )
-        # Fixed thinking variants encode that choice in their model slug; agy
-        # accepts only these three native values through --effort.
-        if effective_effort in {"low", "medium", "high"}:
+        # Only pass efforts declared by this family. Fixed variants already
+        # encode the choice in their slug, and xhigh is model-specific.
+        efforts = get_model_efforts("antigravity", self.model)
+        if efforts:
+            effective_effort = (
+                self.effort if self.effort in efforts
+                else get_default_effort("antigravity", self.model)
+            )
             cmd.extend(["--effort", effective_effort])
         if json_schema is not None:
             cmd.extend(self._structured_args(json_schema))
@@ -1485,7 +1489,8 @@ class CodexCliClient:
         )
         out_file = out.name
         out.close()
-        cmd = [self.CLI, "--profile", "incurator"]
+        # Generated requests must not inherit developer instructions from the repo.
+        cmd = [self.CLI, "--profile", "incurator", "-c", "project_doc_max_bytes=0"]
         # codex exposes reasoning depth through the config override
         # `model_reasoning_effort` (model-specific, through max/ultra).
         if self.effort:
@@ -2109,7 +2114,9 @@ def _make_claude_code(cfg: dict) -> ClaudeCodeClient:
 
 
 def _make_antigravity_cli(cfg: dict) -> AntigravityCliClient:
-    model = cfg.get("model") or consts.DEFAULT_ANTIGRAVITY_MODEL
+    from .models import resolve_model_id
+
+    model = resolve_model_id("antigravity", cfg.get("model") or consts.DEFAULT_ANTIGRAVITY_MODEL)
     return AntigravityCliClient(model=model, effort=cfg.get("effort", ""))
 
 
@@ -2119,7 +2126,15 @@ def _make_codex_cli(cfg: dict) -> CodexCliClient:
 
 
 def _make_deepseek_api(cfg: dict) -> DeepSeekApiClient:
-    model = cfg.get("model") or consts.DEFAULT_DEEPSEEK_MODEL
+    from .models import get_default_effort, get_model_efforts, resolve_model_id
+
+    # Old Flash presets and their saved medium effort predate the current API.
+    # Resolve them for this request without altering custom endpoint settings.
+    model = resolve_model_id("deepseek", cfg.get("model") or consts.DEFAULT_DEEPSEEK_MODEL)
+    effort = cfg.get("effort", "")
+    efforts = get_model_efforts("deepseek", model)
+    if effort and efforts and effort not in efforts:
+        effort = get_default_effort("deepseek", model)
     api_key = (cfg.get("api_key", "") or "").strip()
     api_key_secret = (cfg.get("api_key_secret", "") or "").strip()
     api_key_env = (cfg.get("api_key_env", "DEEPSEEK_API_KEY") or "DEEPSEEK_API_KEY").strip()
@@ -2138,7 +2153,7 @@ def _make_deepseek_api(cfg: dict) -> DeepSeekApiClient:
         api_key=api_key,
         api_key_env=api_key_env,
         timeout=float(cfg.get("timeout", consts.DEFAULT_TIMEOUT)),
-        effort=cfg.get("effort", ""),
+        effort=effort,
     )
 
 
