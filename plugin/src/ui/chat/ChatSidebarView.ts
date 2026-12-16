@@ -1,4 +1,5 @@
 import { logger } from "../../utils/logger";
+import { formatOpenList, openListLanguage } from "../../context/localDocumentList";
 import {
   ItemView,
   WorkspaceLeaf,
@@ -1066,6 +1067,23 @@ export class ChatSidebarView extends ItemView {
       return;
     }
 
+    // A plain inventory needs no model, trace, attachment or copy of a draft.
+    // Keep both turns together so a later question can refer to this list.
+    const listLanguage = openListLanguage(content);
+    if (listLanguage && !hasPrimaryUserContext(this.pendingContextRefs)) {
+      const tabs = this.getPromptIncludedTabs(this.plugin.refreshActiveContext());
+      this.lastQueryTrace = null;
+      this.messages.push(
+        { id: this.generateId(), role: "user", content, timestamp: Date.now() },
+        { id: this.generateId(), role: "assistant", content: formatOpenList(tabs, listLanguage), timestamp: Date.now() }
+      );
+      this.inputEl.value = "";
+      this.inputEl.style.height = "auto";
+      this.renderMessages();
+      await this.persistCurrentSession();
+      return;
+    }
+
     // Guard: Ollama requires a model name before sending
     if (this.plugin.settings.provider === "ollama" && !this.plugin.settings.model.trim()) {
       new Notice("Ollama: no model selected. Go to Settings → AI Provider and enter a model name (e.g. qwen2.5:7b).");
@@ -1587,6 +1605,20 @@ export class ChatSidebarView extends ItemView {
       });
     }
 
+    // Count only assistant replies actually present in this request, after
+    // dropping empty placeholders. Keep the first full copy as the target.
+    const firstReply = new Map<string, number>();
+    let replyNumber = 0;
+    for (const message of llmMessages) {
+      if (message.role !== "assistant") continue;
+      replyNumber++;
+      const text = message.content;
+      if (typeof text !== "string" || text.length < 1024
+          || /[`$]|~~~|<<<|ai-agent-edit|^ {4}/m.test(text)) continue;
+      const first = firstReply.get(text);
+      if (first) message.content = `[Identical to assistant reply #${first} above.]`;
+      else firstReply.set(text, replyNumber);
+    }
     return llmMessages;
   }
 
