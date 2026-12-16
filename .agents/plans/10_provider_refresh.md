@@ -92,3 +92,15 @@ Red tests then repeat the gates and independent review. No scope expansion.
 Verify previous catalogue against CLI metadata. Retain the two older
 supported entries as labeled legacy options at the end and test launch.
 Cover both conversion commands and neutral mathematical questions in P4.
+
+### Source-budget recheck
+
+- PR #211 [10_provider_refresh](plans/10_provider_refresh.md) recheck. Select-all
+  of a 600,000-char note with a 500,000-char limit produced 1,100,158 chars in
+  the actual code, including the entire original outside the source. Compare
+  with tab.content and bound oversized partial selections or use positions.
+
+For the existing P4 raw edit target, compare select-all with the original.
+Long selections already in the window or larger than its budget get a
+bounded cue. Keep a short highlight literal and preserve the source and
+omission labels. Red tests for select-all and oversized partial highlights.

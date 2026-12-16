@@ -452,6 +452,8 @@ Included tabs retain their live text and path list. Skip duplicate
 Markdown bodies and do not follow links automatically from an excluded tab.
 For edits, including explicit bulk deletion, budget the source window before
 adding the file path and selection. Keep the source lines unmodified for SEARCH.
+Compare select-all against the original editor snapshot before clipping. Bound
+long selection hints when the text is present or exceeds the source budget.
 
 ```typescript
 interface PluginSettings {

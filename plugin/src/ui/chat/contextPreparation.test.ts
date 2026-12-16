@@ -232,6 +232,19 @@ describe("assembled Knowledge-off chat", () => {
     expect(text).toContain("</open_markdown_edit_targets>");
   });
 
+  it.each([0, 10, 150000])("bounds edit hints when the source exceeds the window (offset %i)", (offset) => {
+    const {view, ctx} = turn("수식 고쳐줘");
+    const source = "A".repeat(500000) + "OMITTED_MIDDLE" + "B".repeat(99986);
+    view.plugin.settings.maxContextLength = 500000;
+    const tab = { ...tabs[0], content: source, selectedText: source.slice(offset) };
+    const text = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, true)[0].text;
+    expect(text.length).toBeLessThan(501000);
+    expect(text.split(source.slice(0, 500000) + "\n[...truncated]")).toHaveLength(2);
+    expect(text).not.toContain("OMITTED_MIDDLE");
+    expect(text).toContain(offset === 0 ? "Entire file" : "BBBBBBBB");
+    expect(text).toContain("</open_markdown_edit_targets>");
+  });
+
   it("preserves literal dollar sequences in reading highlights", async () => {
     const {view, ctx} = turn("Explain this");
     const selectedText = "$$x=1$$";

@@ -2110,10 +2110,16 @@ export class ChatSidebarView extends ItemView {
         if (editMarkdown) {
           // SEARCH needs the exact editor lines, including inline math and
           // indentation. Put focus and path outside the budgeted source.
-          const selection = tab.selectedText;
-          const focus = selection?.trim()
-            ? `<primary_focus_selection>\n${selection === finalContent ? "Entire target" : selection}\n</primary_focus_selection>\n`
-            : "";
+          // Compare select-all before windowing. A partial highlight can
+          // straddle the window, so its cue must not duplicate a second file.
+          let cue = tab.selectedText ?? "";
+          if (cue && cue === tab.content) {
+            cue = "Entire file selected";
+          } else if (cue.length > 160 &&
+              (cue.length + finalContent.length > this.contextLimit() || finalContent.includes(cue))) {
+            cue = `${cue.slice(0, 80)} [... selection middle omitted ...] ${cue.slice(-80)}`;
+          }
+          const focus = cue.trim() ? `<primary_focus_selection>\n${cue}\n</primary_focus_selection>\n` : "";
           finalContent = `${focus}<open_markdown_edit_targets>\n<file path="${escapeAttribute(tab.filePath)}">\n${finalContent}\n</file>\n</open_markdown_edit_targets>`;
         } else if (tab.selectedText && tab.selectedText.trim()) {
           const sel = tab.selectedText;
