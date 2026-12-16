@@ -28,7 +28,7 @@ function harness(question: string) {
       assertActivePluginBundle: vi.fn(), refreshActiveContext: vi.fn(() => ctx),
       saveSessionData: vi.fn(), getAvailableModels: () => ({}),
     },
-    pendingContextRefs: [{ type: "file", isPinned: true, content: "PRIVATE PIN" }],
+    pendingContextRefs: [{ type: "file", label: "Pinned.md", filePath: "Pinned.md", isPinned: true, content: "PRIVATE PIN" }],
     activeContextIncludedKeys: new Set([view.getOpenTabKey(tabs[2])]),
     activeContextExcludedKeys: new Set(), messages: [],
     inputEl: { value: question, style: {} }, lastQueryTrace: "stale",
@@ -74,6 +74,45 @@ describe("open document list", () => {
     view.inputEl.value = "open tabs";
     await view.handleSend();
     expect(view.messages[3].content).toMatch(/no .*included/i);
+  });
+
+  it("lists ready pinned tabs by path and page even when the title contains Selection or Crop", async () => {
+    const { view, tabs } = harness("list open tabs");
+    const file = "Lab/Model Selection.md";
+    tabs[1].sourceIdentity = tabs[1].filePath = file;
+    tabs.push({ ...tabs[1], sourceIdentity: "Other/Model Selection.md", filePath: "Other/Model Selection.md" });
+    tabs[3].label = "Crop Yield";
+    const pin = { type: "file", label: "Model Selection.md", isPinned: true, filePath: file };
+    view.pendingContextRefs = [pin, view.createPinnedPdfRef(tabs[3]), { ...pin, filePath: "Closed.md" }];
+    await view.handleSend();
+    const first = view.messages[1].content;
+    expect(first).toContain(file);
+    expect(first).not.toMatch(/Other|Closed/);
+    expect(first.split("Paper.pdf")).toHaveLength(2);
+    view.pendingContextRefs[0] = { ...pin, includeInPrompt: false };
+    view.inputEl.value = "list open tabs";
+    await view.handleSend();
+    expect(view.messages[3].content).not.toContain(file);
+    view.pendingContextRefs[0] = pin;
+    delete (tabs[1] as {content?: string}).content;
+    view.inputEl.value = "list open tabs";
+    await view.handleSend();
+    expect(view.messages[5].content).not.toContain(file);
+  });
+
+  it("includes a ready hidden pin without adding a hidden automatic body", async () => {
+    const { view, ctx } = harness("list open documents");
+    view.pendingContextRefs = [{ type: "file", label: "Hidden.md", isPinned: true, filePath: "Hidden.md" }];
+    await view.handleSend();
+    expect(view.messages[1].content).toContain("Hidden.md");
+    expect(view.getPromptIncludedTabs(ctx).map((t: any) => t.filePath)).not.toContain("Hidden.md");
+  });
+
+  it("keeps a real pinned crop on the provider path", async () => {
+    const { view } = harness("list open tabs");
+    view.pendingContextRefs = [{ type: "pdf-page", label: "Book p.7 (Crop)", isPinned: true }];
+    await view.handleSend();
+    expect(view.messages).toEqual([]);
   });
 
   it.each(["지금 작성 중인 문서 목록 알려줘", "열린 문서 목록 알려주고 비교해줘",

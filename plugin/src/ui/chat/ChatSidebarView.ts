@@ -1070,8 +1070,15 @@ export class ChatSidebarView extends ItemView {
     // A plain inventory needs no model, trace, attachment or copy of a draft.
     // Keep both turns together so a later question can refer to this list.
     const listLanguage = openListLanguage(content);
-    if (listLanguage && !hasPrimaryUserContext(this.pendingContextRefs)) {
-      const tabs = this.getPromptIncludedTabs(this.plugin.refreshActiveContext());
+    const pins = listLanguage && includedContextRefs(this.pendingContextRefs);
+    if (listLanguage && pins?.every((ref) => ref.isPinned && this.coversWholeTab(ref))) {
+      // A whole pin replaces the automatic chip, even in a hidden tab group.
+      // Only enumerate live, ready sources. Never expand the model's tab set.
+      const pinned = new Set(pins.map((ref) => this.getAutoContextKey(ref)));
+      const tabs = (this.plugin.refreshActiveContext().openTabs ?? []).filter((tab) =>
+        this.shouldIncludeOpenTabContext(tab) ||
+        (this.isOpenTabReady(tab) && pinned.has(this.getOpenTabKey(tab)))
+      );
       this.lastQueryTrace = null;
       this.messages.push(
         { id: this.generateId(), role: "user", content, timestamp: Date.now() },
