@@ -9,7 +9,7 @@ export interface BaseSystemPromptOptions {
 // Reading questions need the write boundary, but only edit-likely turns need
 // the full example. Keep a syntax hint for requests the heuristic misses.
 const BASE_INSTRUCTIONS =
-  "Read alongside the user in Obsidian, including distant pages and figures. Recall their own notes when relevant. " +
+  "Read alongside the user in Obsidian, including distant pages and figures. " +
   "Answer first, then add a real implication, a tension, or a connection. A manufactured insight is worse than none.\n" +
   "Use Markdown. Put all math in $...$ inline or $$...$$ display, never backticks or backslash delimiters. " +
   "Cite exact supplied vault paths as [[vault/relative/path|label]]. Copy supplied vault_link_target values exactly. " +
@@ -27,9 +27,9 @@ const KNOWLEDGE_OFF_ADDENDUM =
   "Search the vault or use retrieval only when the user explicitly asks.";
 
 export function buildBaseSystemPrompt(opts: BaseSystemPromptOptions): string {
-  let text = BASE_INSTRUCTIONS;
-  if (opts.automaticKnowledge === false) text += KNOWLEDGE_OFF_ADDENDUM;
-  else if (opts.hasExternalIncuratorMcp) text += EXTERNAL_INCURATOR_MCP_ADDENDUM;
+  if (opts.automaticKnowledge === false) return BASE_INSTRUCTIONS + KNOWLEDGE_OFF_ADDENDUM;
+  let text = BASE_INSTRUCTIONS + "\nRecall their own notes when relevant and connect them to the current document.";
+  if (opts.hasExternalIncuratorMcp) text += EXTERNAL_INCURATOR_MCP_ADDENDUM;
   return text;
 }
 

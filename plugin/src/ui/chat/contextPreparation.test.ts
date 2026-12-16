@@ -184,6 +184,15 @@ describe("assembled Knowledge-off chat", () => {
     expect(fetchContext).not.toHaveBeenCalled();
   });
 
+  it("omits interrupted reasoning without deleting literal tags from code examples", async () => {
+    const {view, ctx} = turn("Show the example again");
+    view.messages[1].content = "Example `<think>inline</think>`\n```xml\n<thinking>literal</thinking>\n```\n<think>interrupted";
+    const text = JSON.stringify(await view.buildLLMMessages(ctx));
+    expect(text).toContain("<think>inline</think>");
+    expect(text).toContain("<thinking>literal</thinking>");
+    expect(text).not.toContain("interrupted");
+  });
+
   it("keeps the live Markdown as an edit target once for Korean edits", async () => {
     const {view, ctx} = turn("이 문장을 고쳐줘");
     const text = JSON.stringify(await view.buildLLMMessages(ctx));

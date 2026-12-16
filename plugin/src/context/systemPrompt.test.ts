@@ -47,6 +47,8 @@ describe("buildBaseSystemPrompt", () => {
     const text = buildBaseSystemPrompt({ hasExternalIncuratorMcp: true, automaticKnowledge: false });
     expect(text).not.toContain("curator_check_workspace");
     expect(text).toContain("Automatic prior-knowledge lookup is off");
+    expect(text).not.toContain("Recall their own notes");
+    expect(buildBaseSystemPrompt({ hasExternalIncuratorMcp: false })).toContain("Recall their own notes");
     expect(text).toContain("explicitly asks");
   });
 

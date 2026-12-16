@@ -2005,11 +2005,12 @@ export class ChatSidebarView extends ItemView {
   }
 
   private stripThinkingBlocks(content: string): string {
-    return content
-      .replace(/<think>[\s\S]*?<\/think>/gi, "")
-      .replace(/<thinking>[\s\S]*?<\/thinking>/gi, "")
-      .replace(/<thought>[\s\S]*?<\/thought>/gi, "")
-      .replace(/<details class="ai-agent-thought-block"[\s\S]*?<\/details>/gi, "");
+    // Match Markdown examples first so a literal tag inside one never starts
+    // a reasoning block. Interrupted streams can end before its closing tag.
+    return content.replace(
+      /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)|<(think|thinking|thought)>[\s\S]*?(?:<\/\2>|$)|<details class="ai-agent-thought-block"[\s\S]*?(?:<\/details>|$)/gi,
+      (_, code) => code ?? "",
+    );
   }
 
   /** The character budget one message may occupy. */
