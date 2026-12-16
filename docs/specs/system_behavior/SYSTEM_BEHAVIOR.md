@@ -12,6 +12,8 @@ of a fetched page. The prompt identifies actual received pages and scopes any
 truncation marker to its source block. Retrieval is required before reporting
 that requested reference content could not be obtained.
 
+Obsidian CLI usage (v0.82.11). Streaming and completion read Gemini and Codex terminal usage once per invocation, falling back to progress only for missing fields. Explicit zero is authoritative. Track cache reads and thinking separately. No saved counter rewrite.
+
 Obsidian input reuse (v0.82.11). A plain request to enumerate open documents
 can be answered locally from included ready tabs and recorded as an ordinary
 exchange. Writing-status judgments, filters, explicit one-off attachments and

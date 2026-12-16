@@ -46,3 +46,12 @@ and restore the previous three plugin distribution files from a local backup.
 4. Verify exact wire payloads, fallback behavior and CLI measurement limits.
 5. Run local gates, testbed status and review. Release as a compatibility
    patch with no new public operation or stored contract. Verify deployment.
+
+### Usage correction from [audit feedback](../USER_REPORT.md)
+
+Apply the same gates to the in-memory CLI usage reducer. Prefer per-field
+terminal counts, preserving explicit zero. Recover absent fields from observed
+steps with a stable identity, never deduplicate by equal numbers alone. Retain
+cache and thinking subcounts separately. No historical rewrite, authentication
+or charge estimate. Test real-shape fragmented replay, malformed and missing
+values, partial results, independent steps, stream and completion.
