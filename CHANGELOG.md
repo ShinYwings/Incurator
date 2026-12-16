@@ -19,6 +19,8 @@ All notable changes to Incurator are documented here.
   Knowledge off, Quick Query also skips cached automatic retrieval results.
 - Keep DeepSeek tool reasoning separate from answer text, handle the last
   stream event without a newline and check model support for image requests.
+- Restore PDF rendering and Markdown extraction on fresh installations by
+  requiring both PyMuPDF and PyMuPDF4LLM below 2.0.
 
 ## [0.82.9] - 2026-09-21
 

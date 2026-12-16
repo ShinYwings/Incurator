@@ -173,6 +173,8 @@ wiki add
 
 With this command, the Curator parses the raw data and immediately records structural L1 state in `state.sqlite`. L1 adds an English `Source Guide` with section/page previews for quick recall, inlines raw `Source Sections` for small/medium documents, and uses on-demand raw-source reads for large documents. It also emits a derived CTX Markdown projection under `.curator/Collections/01_Contexts/` for inspection; parser-generated same-document heading links are rendered as plain text there so generated CTX pages do not create broken wikilinks. That projection is disposable; the DB remains authoritative. Run `wiki build` separately to queue or compile L2 Atomic Facts and L3 Concepts.
 
+The backend installs PyMuPDF and PyMuPDF4LLM below 2.0 to open PDF pages and convert them to Markdown. [PyMuPDF4LLM 2.0](https://pypi.org/project/pymupdf4llm/2.0/) is an empty transition package.
+
 PDF text parsing does not invoke pymupdf4llm's implicit host Tesseract OCR;
 image/scanned-page extraction uses the explicitly configured vision model.
 

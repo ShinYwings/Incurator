@@ -27,8 +27,9 @@ CI installations. Repeat the local suite and all six remote checks.
 transition package. The provider reviewer showed that adding PyMuPDF alone
 still permits an empty 4LLM. The history reviewer noted direct fitz usage
 in both the parser and vision, and the package-guard precedent c670954a.
-Require both current APIs below 2, including the existing PyMuPDF floor
-from 4LLM 0.0.17. Validate both callable surfaces with a generated PDF.
+Both reviewers checked the original 4LLM 0.0.17 wheel and found no support
+for the required use_ocr argument. Use the locally verified pair 1.27.2.3
+as the floor and stay below 2. Exercise both APIs with a generated PDF.
 
 ## 5. Scope Exclusions & Stop Conditions
 

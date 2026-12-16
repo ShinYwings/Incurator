@@ -140,6 +140,8 @@ wiki add
 
 이 명령을 통해 Curator는 원본 데이터를 파싱하고 L1 권위 상태를 `state.sqlite`에 즉시 기록합니다. 작은/중간 문서는 CTX projection의 `Source Sections`에 원문을 inline으로 포함하고, 책이나 긴 PDF 같은 대형 문서는 원본 파일에서 필요한 구간만 on-demand로 읽습니다. 점검용 CTX 마크다운은 `.curator/Collections/01_Contexts/`에 emit되며, parser가 만든 같은 문서 heading 링크는 broken wikilink가 되지 않도록 평문으로 렌더링합니다. 이 projection은 폐기 가능하며 DB가 권위 상태입니다. L2 원자적 사실과 L3 개념을 queue에 넣거나 컴파일하려면 `wiki build`를 별도로 실행합니다.
 
+백엔드는 PDF 페이지를 열고 Markdown으로 변환하기 위해 PyMuPDF와 PyMuPDF4LLM을 모두 2.0 미만으로 설치합니다. [PyMuPDF4LLM 2.0](https://pypi.org/project/pymupdf4llm/2.0/)은 전환용 빈 패키지입니다.
+
 PDF text parsing은 pymupdf4llm의 host Tesseract OCR을 암묵적으로 실행하지
 않으며, image/scanned page 추출은 명시적으로 설정한 vision model을 사용합니다.
 

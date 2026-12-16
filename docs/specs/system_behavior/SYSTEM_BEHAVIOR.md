@@ -3052,6 +3052,7 @@ rendered page instead.
     (v0.28.0: the Cmd+Shift+X **chat snip** no longer routes here when the main
     chat model is vision-capable — see Interactive routing below.)
   - Both empty = pre-v0.22.0 behavior (pymupdf4llm ingest, main-model snip vision).
+- **PDF dependencies.** The runtime requires both PyMuPDF and PyMuPDF4LLM below 2 for `fitz.open` and `pymupdf4llm.to_markdown`.
 - **No implicit host OCR.** pymupdf4llm calls set `use_ocr=false`; missing
   Tesseract language data must not fail a text-layer PDF. OCR/vision work runs
   only through the explicitly configured slots above.
