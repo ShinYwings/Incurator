@@ -17,6 +17,8 @@ import {
   stampMathSourceData,
 } from "../utils/textUtils";
 import { resolveSelectionContextAsync } from "../context/pdfReferenceContext";
+import type { quotedPagePrefixes } from "../context/crossReferenceResolver";
+import { localLinkContext } from "../context/noteWindow";
 import {
   buildWikilinksBlock,
   resolveWikilinks,
@@ -543,6 +545,7 @@ export class QuickQueryPopover {
     // building the LLM messages. Falls back to sync inline resolution when the
     // PDF is not open or the fetch returns nothing.
     let resolvedReferencesBlock: string | undefined;
+    let quotedPages: ReturnType<typeof quotedPagePrefixes> | undefined;
     // §13.9: provenance is built from the resolution record, here, and shown as
     // UI state. It is never recovered by scanning the model's answer.
     let provenance: ProvenanceRecord | undefined;
@@ -554,25 +557,27 @@ export class QuickQueryPopover {
     // path injects no tools and cannot fetch it mid-answer. Never fatal — an
     // unresolvable link is dropped, not raised.
     let resolvedWikilinksBlock = "";
+    let quotedSections: string[] = [];
     if (activeContext?.viewType === "markdown") {
+      // Spend the four slots on explicit requests first. Only incidental
+      // discovery is local. A same-note target still needs the full source.
       const linkSource = [
-        this.capturedSelection,
         question,
-        activeContext.fileContent ?? "",
+        this.capturedSelection,
+        localLinkContext(activeContext.fileContent ?? "", this.capturedSelection),
       ]
         .filter(Boolean)
         .join("\n");
-      resolvedWikilinksBlock = buildWikilinksBlock(
-        await resolveWikilinks(linkSource, (target) =>
-          this.plugin.readVaultNote(target, activeContext.filePath),
-          // `[[#Heading]]` points into the note being read; there is no other
-          // note to ask for. Everyday Obsidian, and the resolver matched none of
-          // them until the vault was actually opened.
-          activeContext?.filePath && activeContext?.fileContent
-            ? { selfPath: activeContext.filePath, selfText: activeContext.fileContent }
-            : undefined
-        )
+      const links = await resolveWikilinks(
+        linkSource,
+        target => this.plugin.readVaultNote(target, activeContext.filePath),
+        activeContext.filePath && activeContext.fileContent
+          ? { selfPath: activeContext.filePath, selfText: activeContext.fileContent }
+          : undefined
       );
+      resolvedWikilinksBlock = buildWikilinksBlock(links);
+      // Only [[#Heading]] came directly from this same live editor snapshot.
+      quotedSections = links.filter(link => !link.target).map(link => link.text);
     }
 
     if (activeContext?.pdfPage) {
@@ -623,6 +628,7 @@ export class QuickQueryPopover {
           referenceQuestion
         );
         resolvedReferencesBlock = resolution.block;
+        quotedPages = resolution.quotedPages;
         provenance = resolution.provenance;
       } catch {
         // Cross-page resolution failed; fall back to sync inline resolution via buildQuickQueryContextMessages.
@@ -646,11 +652,13 @@ export class QuickQueryPopover {
       // sends the model hunting for a substitute it is not allowed to use.
       provider: this.plugin.settings.provider,
       resolvedWikilinksBlock,
+      quotedSections,
       selectedText: this.capturedSelection,
       question,
       activeContext,
       previousTurns: this.turns,
       resolvedReferencesBlock,
+      quotedPages,
       pinnedContextRefs: this.plugin.getPinnedContextRefs(),
       vaultEvidenceBlock,
     });

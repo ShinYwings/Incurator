@@ -29,6 +29,9 @@ export interface TurnBlock {
   priority: number;
   /** A block that must never be trimmed, however tight the budget. */
   pinned?: boolean;
+  /** Structured blocks may need to select their contents again at the final
+   * budget. A prefix cut would discard the newest part of a conversation. */
+  fit?: (room: number) => string;
   /** Shown in the elision marker so the model knows what is missing. */
   label: string;
 }
@@ -68,7 +71,7 @@ export function fitTurnBudget(blocks: TurnBlock[], budget: number): string[] {
       keep.add(b);
       trimmed.set(
         b,
-        `${b.text.slice(0, room)}\n[${b.label} truncated to fit this turn]`
+        `${b.fit ? b.fit(room) : b.text.slice(0, room)}\n[${b.label} truncated to fit this turn]`
       );
       room = 0;
       continue;

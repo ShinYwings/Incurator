@@ -1,4 +1,5 @@
 import { logger } from "../../utils/logger";
+import { formatOpenList, openListLanguage } from "../../context/localDocumentList";
 import {
   ItemView,
   WorkspaceLeaf,
@@ -32,7 +33,7 @@ import {
 } from "../../context/assetSource";
 import { isAddedState } from "../../context/sourceStatus";
 import { IngestDestinationModal } from "../ingestDestinationModal";
-import { getPdfContext, withVisionFallback } from "../../context/pdfCapture";
+import { composePdfContextText, getPdfContext, withVisionFallback } from "../../context/pdfCapture";
 import { attachLatexCopyHandler, collapseStreamingEditBlocks, normalizeLatexDelimiters, stampMathSourceData, stripDanglingEditMarkers, truncateToLength } from "../../utils/textUtils";
 import { inferIngestDestination } from "../../utils/pathUtils";
 import { hashFileSha256 } from "../../utils/fileHash";
@@ -526,7 +527,7 @@ export class ChatSidebarView extends ItemView {
   addContextRef(ref: ContextRef): void {
     const existing = this.pendingContextRefs.find(
       (r) =>
-        r.type === ref.type &&
+        this.contextSourceKey(r) === this.contextSourceKey(ref) &&
         r.label === ref.label &&
         r.content === ref.content &&
         // Two refs with identical labels but different images are distinct
@@ -1066,6 +1067,30 @@ export class ChatSidebarView extends ItemView {
       return;
     }
 
+    // A plain inventory needs no model, trace, attachment or copy of a draft.
+    // Keep both turns together so a later question can refer to this list.
+    const listLanguage = openListLanguage(content);
+    const pins = listLanguage && includedContextRefs(this.pendingContextRefs);
+    if (listLanguage && pins?.every((ref) => ref.isPinned && this.coversWholeTab(ref))) {
+      // A whole pin replaces the automatic chip, even in a hidden tab group.
+      // Only enumerate live, ready sources. Never expand the model's tab set.
+      const pinned = new Set(pins.map((ref) => this.getAutoContextKey(ref)));
+      const tabs = (this.plugin.refreshActiveContext().openTabs ?? []).filter((tab) =>
+        this.shouldIncludeOpenTabContext(tab) ||
+        (this.isOpenTabReady(tab) && pinned.has(this.getOpenTabKey(tab)))
+      );
+      this.lastQueryTrace = null;
+      this.messages.push(
+        { id: this.generateId(), role: "user", content, timestamp: Date.now() },
+        { id: this.generateId(), role: "assistant", content: formatOpenList(tabs, listLanguage), timestamp: Date.now() }
+      );
+      this.inputEl.value = "";
+      this.inputEl.style.height = "auto";
+      this.renderMessages();
+      await this.persistCurrentSession();
+      return;
+    }
+
     // Guard: Ollama requires a model name before sending
     if (this.plugin.settings.provider === "ollama" && !this.plugin.settings.model.trim()) {
       new Notice("Ollama: no model selected. Go to Settings → AI Provider and enter a model name (e.g. qwen2.5:7b).");
@@ -1075,7 +1100,7 @@ export class ChatSidebarView extends ItemView {
     this.lastQueryTrace = null;
     // Capture before materialization awaits: the composer can change for the next turn.
     const automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false;
-    const capturedActiveCtx = this.plugin.refreshActiveContext();
+    const capturedActiveCtx = this.capturePromptContext(this.plugin.refreshActiveContext());
     // v0.28.0: snapshot the refs to send THIS turn before non-pinned ones are
     // cleared below, but DON'T materialize (crop VLM / image work) yet — that is
     // deferred to AFTER the thinking indicator renders so Send never freezes
@@ -1138,7 +1163,7 @@ export class ChatSidebarView extends ItemView {
       // transcribe). Refresh the user message's refs with the materialized
       // content before building the LLM payload.
       this.setPrepareStatus("Preparing context...");
-      const materialized = await this.materializeContextRefs(pendingForSend);
+      const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs);
       const finalRefs = [
         ...this.buildAutoContextRefs(capturedActiveCtx),
         ...materialized,
@@ -1377,11 +1402,16 @@ export class ChatSidebarView extends ItemView {
     if (editInstruction) {
       systemText += `\n\n<editable_selection>\n${editInstruction}\n</editable_selection>`;
     }
+    // Choose owners before awaiting other evidence. A windowed edit target
+    // cannot stand in for a full pin, even if their paths are identical.
+    const visibleBodies: ContextRef[] = [];
+    const activeContextParts = this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies);
     const incuratorContext = await this.buildIncuratorProviderContext(
       activeCtx,
       lastUserMessage?.content || "",
       lastUserMessage?.contextRefs,
-      automaticKnowledge
+      automaticKnowledge,
+      visibleBodies
     );
     if (incuratorContext) {
       systemText += `\n\n<obsidian_incurator_context>\n${incuratorContext}\n</obsidian_incurator_context>`;
@@ -1478,7 +1508,8 @@ export class ChatSidebarView extends ItemView {
       content: truncateSystemPrompt(systemText, this.contextLimit()),
     });
 
-    const activeContextParts = this.buildActiveContextParts(activeCtx, openMarkdownEditTargets);
+    const canSendImages = this.mainChatModelSupportsVision();
+    const attachments = this.projectAttachments(visibleBodies, canSendImages);
 
     for (const msg of this.messages) {
       if (msg.role === "system") continue;
@@ -1488,24 +1519,17 @@ export class ChatSidebarView extends ItemView {
       if (msg.role === "assistant" && !content.trim()) continue;
 
       const contentParts: LLMContentPart[] = [];
-      const canSendImages = modelSupportsVision(
-        this.plugin.getAvailableModels(),
-        this.plugin.settings.provider,
-        this.plugin.settings.model
-      );
-
       if (msg === lastUserMessage) {
         contentParts.push(...activeContextParts);
       }
 
       if (msg.contextRefs && msg.contextRefs.length > 0) {
-        for (const ref of includedContextRefs(msg.contextRefs)) {
-          if (ref.sourceViewType === "auto") continue;
-          if (ref.content || ref.imageBase64) {
+        for (const {ref, body, imageAt} of attachments.get(msg) ?? []) {
+          if (body || ref.imageBase64) {
             let textToPush = `[${contextPromptLabel(ref)}]\n`;
-            if (ref.content) {
+            if (body) {
               if (isPrimaryUserContext(ref)) {
-                textToPush += `<primary_focus_selection>\n${ref.content}\n</primary_focus_selection>`;
+                textToPush += `<primary_focus_selection>\n${body}\n</primary_focus_selection>`;
                 // Follow any cross-reference (crop caption or dragged "see §X")
                 // to the target page/section so the model explains the referent,
                 // not the visible page. (report items 3/4/6/7)
@@ -1518,7 +1542,7 @@ export class ChatSidebarView extends ItemView {
                 // depending on where the text happened to live, so pinning a
                 // passage quietly cost the reader the ability to follow a distant
                 // pointer inside it.
-                const resolvedBlock = await resolveSelectionReferencesBlockAsync(
+                const resolvedBlock = ref.content && await resolveSelectionReferencesBlockAsync(
                   ref.content,
                   {
                     outline: ref.outline,
@@ -1534,7 +1558,7 @@ export class ChatSidebarView extends ItemView {
                 );
                 if (resolvedBlock) textToPush += `\n${resolvedBlock}`;
               } else {
-                textToPush += ref.content;
+                textToPush += body;
               }
             } else if (ref.imageBase64 && isPrimaryUserContext(ref)) {
               // Image-only primary focus (e.g. a scanned-PDF crop with no
@@ -1551,7 +1575,7 @@ export class ChatSidebarView extends ItemView {
               text: textToPush,
             });
           }
-          if (ref.imageBase64 && canSendImages) {
+          if (ref.imageBase64 && canSendImages && !imageAt) {
             contentParts.push({
               type: "image",
               mimeType: "image/png",
@@ -1587,12 +1611,72 @@ export class ChatSidebarView extends ItemView {
       });
     }
 
+    // Count only assistant replies actually present in this request, after
+    // dropping empty placeholders. Keep the first full copy as the target.
+    const firstReply = new Map<string, number>();
+    let replyNumber = 0;
+    for (const message of llmMessages) {
+      if (message.role !== "assistant") continue;
+      replyNumber++;
+      const text = message.content;
+      if (typeof text !== "string" || text.length < 1024
+          || /[`$]|~~~|<<<|ai-agent-edit|^ {4}/m.test(text)) continue;
+      const first = firstReply.get(text);
+      if (first) message.content = `[Identical to assistant reply #${first} above.]`;
+      else firstReply.set(text, replyNumber);
+    }
     return llmMessages;
+  }
+
+  private projectAttachments(visibleBodies: ContextRef[], canSendImages: boolean) {
+    // Keep the newest instance of each attachment beside its request unless
+    // the complete body is already in the live context. Compare exact strings
+    // within a single source and revision without serializing large images.
+    const owners = new Map<string, Map<string, string>>();
+    const claim = (key: string, body: string | undefined, location: string) => {
+      if (!body) return;
+      const matches = owners.get(key) ?? new Map<string, string>();
+      const previous = matches.get(body);
+      if (!previous) {
+        matches.set(body, location);
+        owners.set(key, matches);
+      }
+      return previous;
+    };
+    const project = (ref: ContextRef, location: string) => {
+      const source = this.contextSourceKey(ref);
+      const textAt = claim(source, ref.content, location);
+      const imageAt = canSendImages ? claim("image:" + source, ref.imageBase64, location) : undefined;
+      let body = ref.content ?? "";
+      const pointer = `[See ${textAt}]`;
+      if (textAt && pointer.length < body.length) body = pointer;
+      if (imageAt) body += `${body ? "\n" : ""}[Same image as ${imageAt}]`;
+      return {ref, body, imageAt};
+    };
+    for (const ref of visibleBodies) project(ref, "live tab");
+
+    const attachments = new Map<ChatMessage, ReturnType<typeof project>[]>();
+    let turn = this.messages.filter((msg) => msg.role === "user").length;
+    for (const msg of [...this.messages].reverse()) {
+      const explicit = includedContextRefs(msg.contextRefs).filter((ref) => ref.sourceViewType !== "auto");
+      if (msg.role !== "user") {
+        // Assistant/tool turns are not numbered user requests and cannot
+        // own pointers. Preserve any existing payload attached to them.
+        if (explicit.length) attachments.set(msg, explicit.map((ref) =>
+          ({ref, body: ref.content, imageAt: undefined})));
+        continue;
+      }
+      if (explicit.length) attachments.set(msg, explicit.map((ref, index) =>
+        project(ref, `user turn ${turn}, attachment ${index + 1}`)));
+      turn--;
+    }
+    return attachments;
   }
 
   private buildActiveContextParts(
     activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
-    editMarkdown: boolean
+    editMarkdown: boolean,
+    visibleBodies?: ContextRef[]
   ): LLMContentPart[] {
     const parts: LLMContentPart[] = [];
     const canSendImages = modelSupportsVision(
@@ -1601,7 +1685,7 @@ export class ChatSidebarView extends ItemView {
       this.plugin.settings.model
     );
 
-    for (const ref of this.buildAutoContextRefs(activeCtx, editMarkdown)) {
+    for (const ref of this.buildAutoContextRefs(activeCtx, editMarkdown, visibleBodies)) {
       if (!shouldIncludeContext(ref)) continue;
       if (ref.content) {
         // Edit targets already name the source path. A background label would
@@ -1633,7 +1717,8 @@ export class ChatSidebarView extends ItemView {
     activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
     query: string,
     userContextRefs: ContextRef[] | undefined = undefined,
-    automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false
+    automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false,
+    visibleBodies: ContextRef[] = []
   ): Promise<string> {
     if (this.plugin.settings.incuratorEnabled === false) return "";
 
@@ -1834,8 +1919,25 @@ export class ChatSidebarView extends ItemView {
           ? backendCtx?.contextSource ?? "ephemeral_parse"
           : "local_viewer";
         const degradedReason = useBackendPdfContext ? backendCtx?.degradedReason : undefined;
+        // Native captures concatenate numbered neighbors. External captures
+        // may append related hits instead. Reproduce the capture exactly
+        // before redirecting any numbered excerpt to the surviving user body.
+        const current = windowPages.find((page) => page.pageNum === pdf.pageNum);
+        const visible = !useBackendPdfContext && visibleBodies.some((ref) =>
+          ref.openTabKey === this.getOpenTabKey(tab) && ref.content && ref.content === pdf.text);
+        const composed = visible && current &&
+          pdf.text === composePdfContextText(pdf.pageNum, current.text, windowPages, pdf.ragHits);
+        const windowText = formatPdfWindow(windowPages, (page, excerpt) => {
+          const covered = page.pageNum === pdf.pageNum
+            ? visible && page === current && (pdf.text === page.text || (composed && page.text === page.text.trim()))
+            : composed;
+          if (!covered || !page.text.trim()) return excerpt;
+          const extent = page.text === excerpt ? "" : page === current ? " (full page)" : " (truncated)";
+          const pointer = `[See visible PDF${extent}]`;
+          return pointer.length < excerpt.length ? pointer : excerpt;
+        });
         sections.push(
-          `<pdf_window document="${escapeAttribute(tab.label)}" current_page="${pdf.pageNum}" context_source="${contextSource}"${degradedReason ? ` degraded_reason="${escapeAttribute(degradedReason)}"` : ""}>\n${formatPdfWindow(windowPages)}\n</pdf_window>`
+          `<pdf_window document="${escapeAttribute(tab.label)}" current_page="${pdf.pageNum}" context_source="${contextSource}"${degradedReason ? ` degraded_reason="${escapeAttribute(degradedReason)}"` : ""}>\n${windowText}\n</pdf_window>`
         );
       }
 
@@ -2050,6 +2152,24 @@ export class ChatSidebarView extends ItemView {
     });
   }
 
+  // A page crop and its page can share a tab key. Only a full document
+  // chip replaces the tab's eye and therefore controls its automatic body.
+  private coversWholeTab(ref: ContextRef): boolean {
+    return ref.type === "file" || (ref.type === "pdf-page" &&
+      !ref.pendingCropBase64 && !/\((Crop|Selection)\)$/i.test(ref.label));
+  }
+
+  // Labels alone collide across folders. Keep revision, page, line range
+  // and crop identity separate even when the text happens to be identical.
+  private contextSourceKey(ref: ContextRef): string {
+    return JSON.stringify([
+      ref.type, ref.filePath, ref.zoteroAttachmentKey,
+      ref.filePath || ref.zoteroAttachmentKey ? undefined : ref.openTabKey || ref.label,
+      ref.fileHash, ref.pageNum, ref.lineStart, ref.lineEnd,
+      this.coversWholeTab(ref) ? undefined : ref.label,
+    ]);
+  }
+
   private getOpenTabKey(tab: OpenTabContext): string {
     return buildOpenTabContextKey({
       viewType: tab.viewType,
@@ -2065,8 +2185,11 @@ export class ChatSidebarView extends ItemView {
     return Boolean(tab.pdfPage);
   }
 
-  private shouldIncludeOpenTabContext(tab: OpenTabContext): boolean {
+  private shouldIncludeOpenTabContext(tab: OpenTabContext & { includedAtSend?: true }): boolean {
+    if (tab.includedAtSend) return true;
     const key = this.getOpenTabKey(tab);
+    if (this.pendingContextRefs.some((ref) => !shouldIncludeContext(ref) &&
+        this.coversWholeTab(ref) && this.getAutoContextKey(ref) === key)) return false;
     return shouldIncludeOpenTab({
       isVisible: tab.isVisible,
       isReady: this.isOpenTabReady(tab),
@@ -2083,9 +2206,19 @@ export class ChatSidebarView extends ItemView {
     );
   }
 
+  // Deferred materialization can outlive the chip that hid a tab. Freeze
+  // inclusion on request-local copies without changing Obsidian's tab cache.
+  private capturePromptContext(activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>) {
+    return {
+      ...activeCtx,
+      openTabs: this.getPromptIncludedTabs(activeCtx).map((tab) => ({ ...tab, includedAtSend: true as const })),
+    };
+  }
+
   private buildAutoContextRefs(
     activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
-    editMarkdown = false
+    editMarkdown = false,
+    visibleBodies?: ContextRef[]
   ): ContextRef[] {
     if (!activeCtx?.openTabs) return [];
 
@@ -2094,6 +2227,7 @@ export class ChatSidebarView extends ItemView {
 
     for (const tab of activeCtx.openTabs) {
       let ref: ContextRef | null = null;
+      let fullBody = "";
       const openTabKey = this.getOpenTabKey(tab);
       const autoContextReady = this.isOpenTabReady(tab);
       if (tab.viewType === "markdown" && tab.filePath) {
@@ -2141,6 +2275,11 @@ export class ChatSidebarView extends ItemView {
           openTabKey,
           autoContextReady,
         };
+        // A selection can insert markup into the source. Test completeness
+        // before the insertion and after any final wrapper truncation.
+        if (tab.content && tab.content.length <= this.contextLimit() && ref.content === finalContent) {
+          fullBody = tab.content;
+        }
       } else if (tab.viewType === "pdf" || tab.viewType === EXTERNAL_PDF_VIEW_TYPE) {
         if (!tab.pdfPage) {
           ref = {
@@ -2157,6 +2296,7 @@ export class ChatSidebarView extends ItemView {
           let finalContent = tab.pdfPage.text
             ? this.truncateContext(tab.pdfPage.text)
             : "(No extractable text on this page. If you need visual information, please attach the image manually.)";
+          if (finalContent === tab.pdfPage.text) fullBody = finalContent;
 
           const hasTextSelection = tab.selectedText && tab.selectedText.trim();
           const hasImageSelection = Boolean(
@@ -2208,6 +2348,9 @@ export class ChatSidebarView extends ItemView {
       const key = this.getAutoContextKey(ref);
       if (seen.has(key)) continue;
       ref.includeInPrompt = this.shouldIncludeOpenTabContext(tab);
+      if (visibleBodies && ref.includeInPrompt && (fullBody || ref.imageBase64)) {
+        visibleBodies.push({ ...ref, content: fullBody });
+      }
       seen.add(key);
       refs.push(ref);
     }
@@ -2239,6 +2382,8 @@ export class ChatSidebarView extends ItemView {
       content: pdfCtx.text,
       imageBase64: pdfCtx.imageBase64,
       filePath: tab.filePath,
+      fileHash: pdfCtx.fileHash,
+      zoteroAttachmentKey: pdfCtx.zoteroAttachmentKey,
       pageNum: pdfCtx.pageNum,
       pageLabels: pdfCtx.pageLabels,
       isPinned: true,
@@ -2256,10 +2401,12 @@ export class ChatSidebarView extends ItemView {
     );
   }
 
-  private async materializeContextRefs(refs: ContextRef[]): Promise<ContextRef[]> {
+  private async materializeContextRefs(refs: ContextRef[], tabs: OpenTabContext[] = []): Promise<ContextRef[]> {
     return Promise.all(
-      refs.map(async (ref) => {
-        let out = ref.isPinned ? await this.refreshPinnedContextRef(ref) : { ...ref };
+      includedContextRefs(refs).map(async (ref) => {
+        // A visible pin belongs to the captured revision, even if the
+        // reader changes tabs or edits the source while the spinner renders.
+        let out = ref.isPinned ? await this.refreshPinnedContextRef(ref, tabs) : { ...ref };
 
         // Deferred handling for PDF crops captured instantly via Cmd+Shift+X.
         // v0.28.0: when the MAIN chat model is vision-capable, pass the crop image
@@ -2288,8 +2435,10 @@ export class ChatSidebarView extends ItemView {
     );
   }
 
-  private async refreshPinnedContextRef(ref: ContextRef): Promise<ContextRef> {
+  private async refreshPinnedContextRef(ref: ContextRef, tabs: OpenTabContext[] = []): Promise<ContextRef> {
+    const captured = tabs.find((tab) => this.getOpenTabKey(tab) === this.getAutoContextKey(ref));
     if (ref.type === "file" && ref.filePath) {
+      if (captured?.content !== undefined) return { ...ref, content: this.truncateContext(captured.content) };
       const vaultFile = this.app.vault.getAbstractFileByPath(ref.filePath);
       if (vaultFile instanceof TFile) {
         return {
@@ -2299,14 +2448,16 @@ export class ChatSidebarView extends ItemView {
       }
     }
 
-    if (ref.type === "pdf-page") {
-      const pdfCtx = this.capturePinnedPdfContext(ref);
+    if (ref.type === "pdf-page" && this.coversWholeTab(ref)) {
+      const pdfCtx = captured?.pdfPage ?? this.capturePinnedPdfContext(ref);
       if (pdfCtx) {
         return {
           ...ref,
           label: ref.label.replace(/ p\.\d+$/, ` p.${pdfCtx.pageNum}`),
           content: pdfCtx.text,
           imageBase64: pdfCtx.imageBase64,
+          fileHash: pdfCtx.fileHash,
+          zoteroAttachmentKey: pdfCtx.zoteroAttachmentKey,
           pageNum: pdfCtx.pageNum,
           pageLabels: pdfCtx.pageLabels,
         };
@@ -2330,11 +2481,18 @@ export class ChatSidebarView extends ItemView {
   }
 
   private capturePinnedPdfContext(ref: ContextRef): PdfPageContext | null {
-    const baseLabel = ref.label.replace(/ p\.\d+$/, "");
-
-    for (const leaf of this.app.workspace.getLeavesOfType(EXTERNAL_PDF_VIEW_TYPE)) {
-      const view = leaf.view as ExternalPdfView;
-      if (view.getDisplayText() === baseLabel) {
+    // A hidden pin may still be refreshable. Compare the same portable
+    // document identity used by the tab inventory, never a matching title.
+    if (ref.sourceViewType === EXTERNAL_PDF_VIEW_TYPE && ref.openTabKey) {
+      for (const leaf of this.app.workspace.getLeavesOfType(EXTERNAL_PDF_VIEW_TYPE)) {
+        const view = leaf.view as ExternalPdfView;
+        if (typeof view.getActivePdfContext !== "function") continue;
+        const state = view.getState();
+        const sourceIdentity = state.zoteroAttachmentKey ? `zotero:${state.zoteroAttachmentKey}`
+          : state.externalRef ? `external:${state.externalRef}` : `document:${state.docId}`;
+        if (ref.openTabKey !== buildOpenTabContextKey({
+          viewType: EXTERNAL_PDF_VIEW_TYPE, sourceIdentity, label: ref.label, pageNum: ref.pageNum,
+        })) continue;
         return withVisionFallback(
           view.getActivePdfContext(this.plugin.settings.pdfCaptureMode),
           this.plugin.settings.pdfCaptureMode,
@@ -2342,9 +2500,7 @@ export class ChatSidebarView extends ItemView {
           () => view.getActivePdfContext("image")?.imageBase64
         );
       }
-    }
-
-    if (ref.filePath) {
+    } else if (ref.filePath) {
       for (const leaf of this.app.workspace.getLeavesOfType("pdf")) {
         const view = leaf.view as unknown as { file?: TFile };
         if (view.file?.path === ref.filePath) {
@@ -4357,25 +4513,10 @@ export class ChatSidebarView extends ItemView {
 
     // Auto context chips show every open Markdown/PDF tab, including hidden leaves.
     for (const ref of autoRefs) {
-      let isSuppressed = false;
-      for (const pinned of this.pendingContextRefs) {
-        // Text/line-range/selections never suppress the full file auto chip
-        if (pinned.type === "line-range" || pinned.type === "text" || pinned.type === "selection") continue;
-        
-        // Explicit PDF crops/selections never suppress the full PDF page auto chip
-        if (pinned.type === "pdf-page" && pinned.label && (pinned.label.includes("(Crop)") || pinned.label.includes("(Selection)"))) continue;
-
-        // If it's a full file or full PDF page pin, check if it matches this auto chip
-        if (this.getAutoContextKey(pinned) === this.getAutoContextKey(ref)) {
-          isSuppressed = true;
-          break;
-        }
-      }
-      if (isSuppressed) {
-        continue;
-      }
-
       const activeKey = this.getAutoContextKey(ref);
+      if (this.pendingContextRefs.some((pending) =>
+        this.coversWholeTab(pending) && this.getAutoContextKey(pending) === activeKey
+      )) continue;
       const chip = this.contextChipsContainer.createDiv(
         "ai-agent-context-chip ai-agent-context-chip-auto"
       );
@@ -4451,7 +4592,8 @@ export class ChatSidebarView extends ItemView {
       setIcon(visibilityBtn, shouldIncludeContext(ref) ? "eye" : "eye-off");
       visibilityBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        ref.includeInPrompt = shouldIncludeContext(ref) ? false : true;
+        // The previous Send may still be materializing this exact object.
+        this.pendingContextRefs[i] = { ...ref, includeInPrompt: !shouldIncludeContext(ref) };
         this.renderContextChips();
       });
 

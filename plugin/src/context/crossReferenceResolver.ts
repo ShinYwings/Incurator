@@ -20,7 +20,7 @@
  * knowledge (outline, page search, current page) as an explicit context object
  * so it works for both the in-memory plugin index and (later) a backend index.
  */
-import type { PdfOutlineItem, PdfRagHit } from "../types";
+import type { PdfOutlineItem, PdfRagHit, PdfWindowPage } from "../types";
 
 export type ReferenceKind =
   | "page"
@@ -467,9 +467,26 @@ export function resolveObjectOwningSection(
 
 function snippetFor(ctx: ResolveContext, pageNum: number, fallback?: string): string | undefined {
   const text = ctx.getPageText?.(pageNum) ?? fallback;
-  if (!text) return undefined;
+  return text ? pageSnippet(text) : undefined;
+}
+
+function pageSnippet(text: string): string {
   const trimmed = text.trim();
   return trimmed.length > SNIPPET_LIMIT ? `${trimmed.slice(0, SNIPPET_LIMIT)}…` : trimmed;
+}
+
+/** Only a verbatim page prefix counts. A search hit, user-authored ellipsis
+ * or matching caption cannot establish a range in a different PDF extraction. */
+export function quotedPagePrefixes(resolved: ResolvedReference[], pages: PdfWindowPage[] = []) {
+  const quoted = new Map<number, { text: string; prefix: string }>();
+  for (const page of pages) {
+    const snippet = pageSnippet(page.text);
+    if (snippet && resolved.some(r => !r.consumedBySibling && r.method !== "unresolved"
+      && r.targetPage === page.pageNum && r.snippet === snippet)) {
+      quoted.set(page.pageNum, { text: page.text, prefix: page.text.trim().slice(0, SNIPPET_LIMIT) });
+    }
+  }
+  return quoted;
 }
 
 /** Confidence from a BM25 hit's score relative to the best hit in the set. */
@@ -740,18 +757,25 @@ export function buildResolvedReferencesBlock(resolved: ResolvedReference[]): str
     reportable.filter((r) => r.method !== "unresolved" && (r.snippet || r.sectionTitle))
   );
 
+  // Each call resolves one document. Keep every citation label and its own
+  // confidence, but let identical quotations on one physical page share text.
+  const excerpts = new Map<string, number>();
   const resolvedBody = reportable
     .filter((r) => usable.has(r))
-    .map((r) => {
+    .map((r, index) => {
+      const key = r.snippet && r.targetPage ? `${r.targetPage}:${r.snippet}` : "";
+      const owner = key && excerpts.get(key);
+      if (key && !owner) excerpts.set(key, index + 1);
       const attrs = [
         `label="${escapeAttr(r.label)}"`,
         typeof r.targetPage === "number" ? `target_page="${r.targetPage}"` : "",
         r.sectionTitle ? `section="${escapeAttr(r.sectionTitle)}"` : "",
         `confidence="${r.confidence.toFixed(2)}"`,
+        key ? (owner ? `same_text_as="${owner}"` : `id="${index + 1}"`) : "",
       ]
         .filter(Boolean)
         .join(" ");
-      const inner = r.snippet ? `\n${r.snippet}\n` : "\n";
+      const inner = r.snippet && !owner ? `\n${r.snippet}\n` : "\n";
       return `  <reference ${attrs}>${inner}  </reference>`;
     })
     .join("\n");

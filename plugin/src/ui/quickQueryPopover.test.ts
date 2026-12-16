@@ -18,6 +18,59 @@ const dir = fileURLToPath(new URL(".", import.meta.url));
 const source = readFileSync(join(dir, "quickQueryPopover.ts"), "utf8");
 
 describe("quick query: message building", () => {
+  // Drive the actual pre-turn vault reader. Inspecting just the prompt misses
+  // a speculative note read whose result is discarded later by the budget.
+  async function markdownQuery(fileContent: string, capturedSelection: string, question: string) {
+    const readVaultNote = vi.fn(async (name: string) => ({ path: name + ".md", text: "body of " + name }));
+    const streamChat = vi.fn(async (_messages: unknown) => undefined);
+    const popup = Object.assign(Object.create(QuickQueryPopover.prototype), {
+      capturedSelection, turns: [], popoverEl: null, vaultEvidenceFor: async () => "",
+      startThinkingTimer: vi.fn(), stopThinkingTimer: vi.fn(),
+      plugin: {
+        refreshActiveContext: () => ({ viewType: "markdown", filePath: "M.md", fileContent }),
+        createActivePdfReader: vi.fn(), getActivePdfDocumentId: vi.fn(),
+        getPinnedContextRefs: () => [], readVaultNote,
+        settings: { provider: "openai", streamingEnabled: true }, llmClient: { streamChat },
+      },
+    });
+    await popup.runQuery(question, { empty: vi.fn(), createSpan: vi.fn() }, {}, {});
+    return { reads: readVaultNote.mock.calls.map(([target]) => target), prompt: JSON.stringify(streamChat.mock.calls[0]) };
+  }
+
+  it("prioritizes explicit links, preserves distant self links and reads only local suggestions", async () => {
+    const note = "# Elsewhere\n[[Unrelated]]\n## Here\n[[Nearby]]\nFocus [[Chosen]]\n## Remote\nDistant body";
+    const result = await markdownQuery(note, "Focus [[Chosen]]", "Explain [[Typed]] and [[#Remote]]");
+    expect(result.reads).toEqual(["Typed", "Chosen", "Nearby"]);
+    expect(result.prompt).toContain("Distant body");
+    expect(result.prompt).toContain("#Remote");
+    const saturated = await markdownQuery(note, "[[Chosen]] [[B]] [[C]] [[D]]", "[[Typed]]");
+    expect(saturated.reads).toEqual(["Typed", "Chosen", "B", "C"]);
+  });
+
+  it("does not guess a section for missing or ambiguous selections", async () => {
+    const note = "# First\nFocus [[A]]\n# Next\nFocus [[B]]";
+    for (const selection of ["Focus", "Other"]) {
+      expect((await markdownQuery(note, selection, "[[Typed]]")).reads).toEqual(["Typed"]);
+    }
+  });
+
+  it("shares exact same-note sections while preserving the explicit target", async () => {
+    const note = "# First\nFocus\n## Remote\nDistant body " + "source ".repeat(80);
+    const { prompt } = await markdownQuery(note, "Focus", "Explain [[#Remote]]");
+    expect(prompt.match(/Distant body/g)).toHaveLength(1);
+    expect(prompt).toContain("#Remote");
+  });
+
+  it("never joins a partial wikilink in one source to the next", async () => {
+    const result = await markdownQuery("end]]", "end]]", "Explain [[start");
+    expect(result.reads).toEqual([]);
+  });
+
+  it("scopes unheaded discovery to the selected paragraph and nearby text", async () => {
+    const note = "[[A]]\n\nFocus [[B]]" + "x".repeat(10_000) + "[[C]]";
+    expect((await markdownQuery(note, "Focus", "Explain")).reads).toEqual(["B"]);
+  });
+
   it("includes the selected passage and question as separate roles", () => {
     const messages = buildQuickQueryMessages("E = mc^2", "What does this mean?");
     expect(messages).toHaveLength(2);

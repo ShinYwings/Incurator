@@ -2,15 +2,88 @@ import { formatCuratorContextPack } from "./providerContextFormat";
 import { describe, expect, it } from "vitest";
 import {
   buildActiveBackgroundContext,
+  buildEphemeralFollowupContext,
   buildPrimarySelectionBlock,
   buildQuickQueryMessages,
   buildQuickQueryRetrievalQuery,
   QUICK_QUERY_RETRIEVAL_SELECTION_CHARS,
 } from "./quickQueryContext";
 import { boundaryConstraints, POPOVER_PROFILE } from "./promptRegistry";
+import { resolveSelectionContextAsync } from "./pdfReferenceContext";
 import type { ActiveContext } from "../types";
 
 describe("quick query context builder", () => {
+  it("allocates long follow-ups newest first but renders them chronologically", () => {
+    const turns = [1, 2, 3].map(n => ({
+      question: "Q" + n + "x".repeat(798),
+      answer: "A" + n + "y".repeat(1198),
+    }));
+    const history = buildEphemeralFollowupContext(turns);
+    expect(history.length).toBeLessThanOrEqual(4000);
+    expect(history).toContain(turns[2].answer);
+    expect(history).toContain("Q2");
+    expect(history.indexOf("Q2")).toBeLessThan(history.indexOf("Q3"));
+    expect(history).not.toContain("Q1");
+    const user = String(buildQuickQueryMessages({
+      selectedText: "X", question: "why?", previousTurns: turns,
+      resolvedReferencesBlock: "R".repeat(34_000), vaultEvidenceBlock: "V".repeat(30_000),
+    })[1].content);
+    expect(user).toContain("Q3");
+    expect(user).toContain("A3");
+    expect(user).toContain("</quick_query_followups>");
+    expect(user.endsWith("</critical_invariants>")).toBe(true);
+  });
+
+  it("keeps one copy of a repeated figure prefix and preserves the rest of the page", () => {
+    const page = "Figure 4. UNIQUE\n" + "x".repeat(1900) + "TAIL" + "y".repeat(2000);
+    const user = String(buildQuickQueryMessages({
+      selectedText: "Figure 4", question: "Explain Figure 4",
+      activeContext: { viewType: "pdf", pdfPage: {
+        pageNum: 7, text: page, windowPages: [{ pageNum: 7, text: page }],
+      } },
+    })[1].content);
+    expect(user.match(/UNIQUE/g)).toHaveLength(1);
+    expect(user).toContain('target_page="7"');
+    expect(user).toContain("### Page 7");
+    expect(user).toContain("TAIL");
+    expect(user).toContain("[...truncated]");
+  });
+
+  it("never replaces a different extraction or a different physical page with a pointer", async () => {
+    const text = "Figure 4. EXACT\n" + "x".repeat(1900) + "SOURCE";
+    const { block, quotedPages } = await resolveSelectionContextAsync("Figure 4", {
+      pageNum: 7, windowPages: [{ pageNum: 7, text }],
+    }, async () => "", undefined, "Figure 4");
+    const revised = text.replace("SOURCE", "REVISED");
+    const user = String(buildQuickQueryMessages({
+      selectedText: "Figure 4", question: "Figure 4", resolvedReferencesBlock: block, quotedPages,
+      activeContext: { viewType: "pdf", pdfPage: {
+        pageNum: 7, text: revised, windowPages: [{ pageNum: 7, text: revised }, { pageNum: 8, text }],
+      } },
+    })[1].content);
+    expect(user.match(/EXACT/g)).toHaveLength(3);
+    expect(user).toContain("REVISED");
+    expect(user).toContain("SOURCE");
+  });
+
+  it("keeps the short background intact when a large reference block cannot fit", () => {
+    const text = "Figure 4. ORIGINAL";
+    const base = { selectedText: "", question: "Why?", activeContext: {
+      viewType: "pdf" as const, pdfPage: { pageNum: 4, text },
+    } };
+    // Leave enough room for this page but not a partial reference block.
+    const empty = String(buildQuickQueryMessages(base)[1].content);
+    const pinned = empty.length - empty.match(/<quick_query_background>[\s\S]*?<\/quick_query_background>/)![0].length;
+    const user = String(buildQuickQueryMessages({
+      ...base, selectedText: "x".repeat(36_000 - pinned - 500),
+      resolvedReferencesBlock: "R".repeat(2000) + text,
+      quotedPages: new Map([[4, { text, prefix: text }]]),
+    })[1].content);
+    expect(user).toContain("Omitted to fit this turn: resolved references");
+    expect(user).toContain("ORIGINAL");
+    expect(user).not.toContain("Opening quoted");
+  });
+
   it("wraps selected text as the primary focus", () => {
     expect(buildPrimarySelectionBlock("Eq. (3)")).toBe(
       "<primary_focus_selection>\nEq. (3)\n</primary_focus_selection>"

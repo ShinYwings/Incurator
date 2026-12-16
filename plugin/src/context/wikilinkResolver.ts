@@ -46,7 +46,9 @@ const MAX_LINKS = 4;
  * required a character before the hash and so matched none of them. Found by
  * opening the vault rather than by writing another fixture.
  */
-const WIKILINK = /\[\[([^\]\[|#]*)(?:#([^\]\[|]+))?(?:\|[^\]\[]*)?\]\]/g;
+// Each input occupies its own line. An unfinished link in a question must
+// never consume a closing bracket from the selection or the active note.
+const WIKILINK = /\[\[([^\]\[|#\r\n]*)(?:#([^\]\[|\r\n]+))?(?:\|[^\]\[\r\n]*)?\]\]/g;
 
 /**
  * Targets that are not prose. A wikilink can point at anything in the vault, and

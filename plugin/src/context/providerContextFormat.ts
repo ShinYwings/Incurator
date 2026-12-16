@@ -23,11 +23,16 @@ export function escapeAttribute(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
-export function formatPdfWindow(pages: PdfWindowPage[]): string {
+export function formatPdfWindow(
+  pages: PdfWindowPage[],
+  project?: (page: PdfWindowPage, excerpt: string) => string
+): string {
   return pages
     .map((page) => {
+      // Reuse a span only after the original cut. Removing a prefix before
+      // clipping would expose an extra page tail and lose its clipping marker.
       const text = truncateForProviderContext(page.text, 3000);
-      return `### Page ${page.pageNum}\n${text}`;
+      return `### Page ${page.pageNum}\n${project ? project(page, text) : text}`;
     })
     .join("\n\n");
 }

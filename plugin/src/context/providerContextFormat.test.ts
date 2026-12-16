@@ -29,6 +29,15 @@ describe("providerContextFormat", () => {
     expect(out).toBe("### Page 3\nalpha\n\n### Page 4\nbeta");
   });
 
+  it("projects a page only after clipping its original visible excerpt", () => {
+    const page = { pageNum: 8, text: "x".repeat(3000) + "HIDDEN" };
+    const out = formatPdfWindow([page], (source, excerpt) => {
+      expect(source).toBe(page);
+      return "[prefix quoted]" + excerpt.slice(2999);
+    });
+    expect(out).toBe("### Page 8\n[prefix quoted]x\n[...truncated]");
+  });
+
   it("formatOutline indents by level and includes page", () => {
     const out = formatOutline([
       { title: "Intro", level: 0, pageNum: 1 },

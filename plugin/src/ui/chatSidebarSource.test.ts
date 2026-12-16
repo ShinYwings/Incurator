@@ -90,7 +90,7 @@ describe("chat sidebar context chip source contract", () => {
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
 
     expect(source).toContain("isMarkdownEditRequest");
-    expect(source).toContain("this.buildActiveContextParts(activeCtx, openMarkdownEditTargets)");
+    expect(source).toContain("this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies)");
     expect(source).toContain("<open_markdown_edit_targets>");
     expect(source).toContain("editMarkdown && ref.type === \"file\"");
   });
@@ -561,7 +561,7 @@ describe("chat sidebar context chip source contract", () => {
     const tryIdx = source.indexOf("try {\n      // Deferred crop materialization");
     expect(tryIdx).toBeGreaterThan(-1);
     const materializeIdx = source.indexOf(
-      "const materialized = await this.materializeContextRefs(pendingForSend);",
+      "const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs);",
       tryIdx
     );
     const buildIdx = source.indexOf(

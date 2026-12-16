@@ -176,3 +176,12 @@ include live editor text. A standalone metadata-only path and any reduction
 of history or implicit link coverage would require separate scope. No product
 code, settings or stored conversations changed. No live inference. Existing
 lifetime worktree and queue remain independent.
+
+### Update (2026-12-16, Codex) — input audit follow-up
+
+Side task on release/v0.82.11 from 19335073. The plan and review are in Git history.
+Preserve the separate lifetime worktree and the original prompt replay guarantees.
+No Keychain access. Use isolated synthetic evidence, no real notes or settings changes.
+
+Local validation complete. PR #212 reviewed, fixes verified. Awaiting CI
+and deployment. Independent review fallback used per recorded user waiver.

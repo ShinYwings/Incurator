@@ -21,6 +21,7 @@ import {
   asksAboutBibliography,
   BIBLIOGRAPHY_HEADING,
   collectBibliography,
+  extractCitationNumbers,
   resolveCitations,
   type ResolvedCitation,
 } from "./citationResolver";
@@ -91,6 +92,8 @@ export interface CitationSource {
 export interface BibliographyResolution {
   citations: ResolvedCitation[];
   block: string;
+  /** Physical page of the one complete entry delivered without raw excerpts. */
+  citationPage?: number;
   pages: Array<{ pageNum: number; text: string }>;
   attemptedPages: number[];
   failedPages: number[];
@@ -106,6 +109,51 @@ export interface BibliographyResolution {
  */
 /** Entries returned when the question asks for the reference list wholesale. */
 const MAX_WHOLE_BIBLIOGRAPHY_ENTRIES = 40;
+
+const NAMED_NUMBER = /(?:\b(?:references?|citations?|ref)\s*\.?\s*(?:no\.?\s*)?|참\s*고\s*문\s*헌\s*|参考文献\s*の?\s*)\[?(\d{1,3})(?!\d)\]?/gi;
+
+/** Narrow only explicit single-entry questions. Unknown wording, negation,
+ * ranges and combined requests all keep the existing page evidence. A second
+ * requested number matters even if it failed to resolve in this bibliography. */
+function asksForOneEntry(question: string, selectedText: string, num: number): boolean {
+  const names = Array.from(question.matchAll(NAMED_NUMBER));
+  if (names.length !== 1 || Number(names[0][1]) !== num) return false;
+  if (extractCitationNumbers(selectedText).some(m => m.num !== num)) return false;
+  const rest = question.replace(NAMED_NUMBER, "").replace(/\nFollow-up: /g, " ");
+  return !rest
+    .replace(/\b(?:what(?:'s)?|which|who|is|are|the|of|for|please|give|show|tell|me|its|title|paper|authors?|full|names?|year|venue|publisher|doi|link)\b/gi, "")
+    .replace(/전체\s*이름|제목|논문명|저자|이름|연도|학회|출판사|링크|뭐야|누구|알려줘|보여줘|번|의|은|는|이|가|을|를|番|は/g, "")
+    .replace(/[\s?.!,？。]/g, "");
+}
+
+/** Verify the parsed entry against its source lines. A map alone loses page
+ * boundaries and repeated labels. Only compact if the raw span agrees, the
+ * numbering is unambiguous and a continuation cannot have been cut off. */
+function completeEntryPage(
+  loaded: CacheEntry, cite: ResolvedCitation, pageCount: number | undefined
+): number | undefined {
+  if (loaded.failedPages.length) return;
+  let previous = 0;
+  let sourcePage: number | undefined;
+  for (const [index, page] of loaded.pages.entries()) {
+    const starts = Array.from(page.text.matchAll(/^[ \t]*\[(\d{1,3})\][ \t]*/gm));
+    for (const [i, start] of starts.entries()) {
+      const number = Number(start[1]);
+      if (number <= previous) return;
+      previous = number;
+      if (number !== cite.num) continue;
+      const end = starts[i + 1]?.index;
+      if (end === undefined && page.pageNum !== pageCount) {
+        const next = loaded.pages[index + 1];
+        if (next?.pageNum !== page.pageNum + 1 || !/^\s*\[\d{1,3}\]/.test(next.text)) return;
+      }
+      const body = page.text.slice(start.index! + start[0].length, end).replace(/\s+/g, " ").trim();
+      if (body !== cite.entry || /\[\.\.\.truncated\]|…$/i.test(body)) return;
+      sourcePage = page.pageNum;
+    }
+  }
+  return sourcePage;
+}
 
 export async function resolveSelectionCitations(
   selectedText: string,
@@ -146,9 +194,7 @@ export async function resolveSelectionBibliography(
 
   // Explicit prose numbers identify the requested entry before the general-list
   // cap. Ordinary bracket/code collision handling remains in resolveCitations.
-  const named = Array.from((question ?? "").matchAll(
-    /(?:\b(?:references?|citations?|ref)\s*\.?\s*(?:no\.?\s*)?|참\s*고\s*문\s*헌\s*|参考文献\s*の?\s*)\[?(\d{1,3})(?!\d)/gi
-  ), match => `[${match[1]}]`).join(" ");
+  const named = Array.from((question ?? "").matchAll(NAMED_NUMBER), match => `[${match[1]}]`).join(" ");
   const matched = resolveCitations([searchText, named].join("\n"), bibliography);
 
   // Asked about the reference list, named no bracket. Hand over the list itself
@@ -159,8 +205,11 @@ export async function resolveSelectionBibliography(
     .sort((a, b) => a[0] - b[0])
     .slice(0, MAX_WHOLE_BIBLIOGRAPHY_ENTRIES)
     .map(([num, entry]) => ({ num, label: `[${num}]`, entry }));
-  const raw = asksForList ? buildBibliographyPagesBlock(loaded) : "";
-  return { citations, block: [buildCitationsBlock(citations), raw].filter(Boolean).join("\n"),
+  const citationPage = matched.length === 1
+      && (!asksForList || asksForOneEntry(question ?? "", selectedText, matched[0].num))
+    ? completeEntryPage(loaded, matched[0], source.pageCount) : undefined;
+  const raw = asksForList && !citationPage ? buildBibliographyPagesBlock(loaded) : "";
+  return { citations, citationPage, block: [buildCitationsBlock(citations, citationPage), raw].filter(Boolean).join("\n"),
     pages: loaded.pages, attemptedPages: loaded.attemptedPages, failedPages: loaded.failedPages };
 }
 
@@ -257,10 +306,11 @@ function buildBibliographyPagesBlock(result: CacheEntry): string {
 }
 
 /** Render resolved citations as a context block for the model. */
-export function buildCitationsBlock(citations: ResolvedCitation[]): string {
+export function buildCitationsBlock(citations: ResolvedCitation[], citationPage?: number): string {
   if (citations.length === 0) return "";
+  const page = citationPage ? ` page="${citationPage}"` : "";
   const body = citations
-    .map((c) => `<citation label="${c.label}">\n${c.entry}\n</citation>`)
+    .map((c) => `<citation label="${c.label}"${page}>\n${c.entry}\n</citation>`)
     .join("\n");
   return (
     `<resolved_citations note="Explain the cited work from its entry when asked.">\n${body}\n</resolved_citations>`

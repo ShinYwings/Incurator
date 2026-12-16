@@ -126,6 +126,51 @@ describe("buildCitationsBlock", () => {
 });
 
 describe("bibliography recovery", () => {
+  it.each(["reference 12의 제목이 뭐야?", "what is the title of reference 12?",
+    "참고문헌 12번 제목 알려줘", "reference 12\nFollow-up: 저자 전체 이름은?"])(
+    "sends one complete multi-line entry and physical page for %s", async question => {
+      const result = await resolveSelectionBibliography("as shown in [12]", SOURCE, async n =>
+        n === 25 ? "References\n[11] Earlier.\n[12] Author.\nFull title. 2020.\n[13] Later."
+          : n === 26 ? "[14] Next page." : "Body", question);
+      expect(result.block).toContain('label="[12]"');
+      expect(result.block).toContain('page="25"');
+      expect(result.block.match(/Full title/g)).toHaveLength(1);
+      expect(result.block).not.toMatch(/Earlier|Later|Next page|<bibliography_page/);
+    });
+
+  it.each(["reference 12 and 13", "reference 12 and [77]", "reference 12–15",
+    "show the bibliography including reference 12", "not reference 12", "reference 12 말고 전체 목록",
+    "reference 12 and all the others", "reference 77", "references"])(
+    "retains raw evidence for broad, negated or uncertain requests like %s", async question => {
+      const result = await resolveSelectionBibliography("[12]", SOURCE, async n =>
+        n === 26 ? "References\n[12] First.\n[13] Second." : "Body", question);
+      expect(result.block).toContain('<bibliography_page page="26"');
+      expect(result.block).toContain("Second.");
+    });
+
+  it.each(["continued title.\n[13] Another.", "[12] Conflicting entry.",
+    "[1] Numbering restarted.", undefined])(
+    "keeps page excerpts for incomplete or ambiguous continuation %s", async next => {
+      const result = await resolveSelectionBibliography("", SOURCE, async n =>
+        n === 25 ? "References\n[12] First line" : n === 26 ? next : "Body", "reference 12");
+      expect(result.block).toContain('<bibliography_page page="25"');
+      if (next) expect(result.block).toContain(next);
+      else expect(result.block).toContain('failed_pages="26"');
+    });
+
+  it("keeps excerpts when a section-like author initial interrupted the parser", async () => {
+    const result = await resolveSelectionBibliography("", SOURCE, async n =>
+      n === 26 ? "References\n[12] First author,\nA. Second. Full title.\n[13] Other." : "Body", "reference 12");
+    expect(result.block).toContain("A. Second. Full title.");
+    expect(result.block).toContain('<bibliography_page page="26"');
+  });
+
+  it("labels a direct bracket lookup with the same verified physical page", async () => {
+    const result = await resolveSelectionBibliography("", SOURCE, async n =>
+      n === 26 ? "References\n[12] Author. Title. 2024.\n[13] Other." : "Body", "title of [12]?");
+    expect(result.block).toContain('label="[12]" page="26"');
+    expect(result.block).not.toContain("Other.");
+  });
   it("retries a cached negative when document extent becomes authoritative", async () => {
     const source = { documentId: "extent7to11", pageCount: 7 };
     await resolveSelectionBibliography("", source, async () => "Body", "References");

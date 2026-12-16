@@ -51,6 +51,20 @@ describe("choosing which part of a long note to carry", () => {
     expect(out).toContain("Buried section");
   });
 
+  it("centres an oversized unheaded note on the literal selection", () => {
+    const note = "first ".repeat(4000) + "focus nearby" + " later".repeat(4000);
+    const out = selectNoteWindow(note, { selection: "focus", budget: 500 });
+    expect(out).toContain("focus nearby");
+    expect(out).toContain("earlier in this section omitted");
+    expect(out).toContain("rest of this section omitted");
+  });
+
+  it("does not move a unique selection to an earlier duplicate prefix", () => {
+    const opening = "Repeated words. ".repeat(8);
+    const note = opening + "old" + " ".repeat(2000) + opening + "new";
+    expect(selectNoteWindow(note, { selection: opening + "new", budget: 500 })).toContain("new");
+  });
+
   it("stays within budget", () => {
     const out = selectNoteWindow(LONG, { budget: 600, question: "rasterisation" });
     expect(out.length).toBeLessThanOrEqual(900); // budget plus the elision markers
