@@ -17,6 +17,7 @@ vi.mock("../../context/pdfReferenceContext", () => ({ resolveSelectionReferences
 
 import { ChatSidebarView } from "./ChatSidebarView";
 import { DEFAULT_SETTINGS } from "../../types";
+import { composePdfContextText } from "../../context/pdfCapture";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -270,5 +271,175 @@ describe("assembled Knowledge-off chat", () => {
     const text = JSON.stringify(await view.buildLLMMessages(ctx));
     expect(text).toContain("<resolved_cross_references>");
     expect(text).not.toContain("read_pdf_page_image");
+  });
+
+  it.each(["pdf", "external-pdf"])("reuses covered %s pages with their locators, tail, focus and related text intact", async (viewType) => {
+    const {view} = turn("Explain the selected idea");
+    const current = "CURRENT_START " + "x".repeat(3600) + " selected words CURRENT_TAIL";
+    const windowPages = [{pageNum: 8, text: current}];
+    const ragHits = [{pageNum: 31, snippet: "DISTANT", score: 1}];
+    if (viewType === "pdf") {
+      windowPages.push({pageNum: 7, text: "BEFORE " + "z".repeat(3200)}, {pageNum: 9, text: "AFTER " + "y".repeat(80)});
+      ragHits.length = 0;
+    }
+    const pdfPage = {pageNum: 8, text: composePdfContextText(8, current, windowPages, ragHits),
+      windowPages, ragHits, selectedImageBase64: "CROP_BYTES"};
+    const tab = {label: "Paper", filePath: "Lab/Paper.pdf", isVisible: true, isActive: true,
+      viewType, pageNum: 8, pdfPage, selectedText: "selected words"};
+    const text = JSON.stringify(await view.buildLLMMessages({ ...tab, openTabs: [tab] }));
+    for (const word of ["CURRENT_START", "CURRENT_TAIL", "selected words", "CROP_BYTES",
+      ...(viewType === "pdf" ? ["BEFORE", "AFTER", "[...truncated]"] : ["DISTANT"])]) {
+      expect(text.split(word)).toHaveLength(2);
+    }
+    expect(text).toContain("<primary_focus_selection>");
+    expect(text).toContain("### Page 8");
+    expect(text).toContain("local_viewer");
+    expect(text).toContain("Paper.pdf");
+  });
+
+  it("keeps additional pages and conflicting captures, including literal page labels", async () => {
+    const {view} = turn("Explain this page");
+    const pdfPage = {pageNum: 2, text: "VIEWER_ONLY\n\n[Nearby PDF pages]\n\nPage 1:\nOTHER_PAGE",
+      windowPages: [{pageNum: 2, text: "DIFFERENT_CAPTURE"}, {pageNum: 1, text: "OTHER_PAGE"}]};
+    const tab = {label: "P", filePath: "P.pdf", isVisible: true, isActive: true, viewType: "pdf", pageNum: 2, pdfPage};
+    const text = JSON.stringify(await view.buildLLMMessages({ ...tab, openTabs: [tab] }));
+    expect(text).toContain("DIFFERENT_CAPTURE");
+    expect(text).toContain("VIEWER_ONLY");
+    expect(text.split("OTHER_PAGE")).toHaveLength(3);
+  });
+
+  it("keeps every question and version while sending a repeated pin and live edit target once", async () => {
+    const {view, ctx} = turn("Please rewrite this");
+    const pin = {type: "file", label: "Writing.md", filePath: tabs[0].filePath, isPinned: true,
+      sourceViewType: "markdown", content: tabs[0].content};
+    const old = "OLD_VERSION before the user rewrote the draft and updated the heading.";
+    view.messages = [old, old, pin.content, pin.content, pin.content].map((content, i) => ({
+      role: "user", content: i === 4 ? "Please rewrite this" : "Question " + i, contextRefs: [{ ...pin, content }],
+    }));
+    const original = JSON.stringify(view.messages);
+    const payload = await view.buildLLMMessages(ctx);
+    const text = JSON.stringify(payload);
+    for (const word of ["DraftBody0", "OLD_VERSION", "Question 0", "Question 3", "Please rewrite this"]) {
+      expect(text.split(word)).toHaveLength(2);
+    }
+    expect(payload.filter((msg: any) => msg.role === "user")).toHaveLength(5);
+    expect(text).toContain("<open_markdown_edit_targets>");
+    expect(text.match(/Pinned background context: Writing.md/g)).toHaveLength(5);
+    expect(JSON.stringify(view.messages)).toBe(original);
+  });
+
+  it("retains full pins when the visible note is windowed and keeps equal bodies from other files", async () => {
+    const {view} = turn("Explain");
+    view.plugin.settings.maxContextLength = 256;
+    const tab = { ...tabs[0], content: "A".repeat(260) + "FILE_TAIL" };
+    const pin = {type: "file", label: "Writing.md", content: tab.content, filePath: tab.filePath, isPinned: true};
+    view.messages[2].contextRefs = [pin, {...pin, filePath: "Elsewhere/Writing.md"}];
+    const text = JSON.stringify(await view.buildLLMMessages({...tab, openTabs: [tab]}));
+    expect(text.split("FILE_TAIL")).toHaveLength(3);
+  });
+
+  it("shares exact PDF pin text and images, preserving separate page revisions and primary crops", async () => {
+    const {view} = turn("Discuss this image");
+    const pdfPage = {pageNum: 3, text: "PAGE_BODY " + "p".repeat(90), fileHash: "revision-A", imageBase64: "SCAN", isScannedLike: true};
+    const tab = {label: "P", filePath: "P.pdf", isVisible: true, isActive: true, viewType: "pdf", pageNum: 3, pdfPage};
+    const pin = view.createPinnedPdfRef(tab);
+    const crop = {type: "pdf-page", label: "P p.3 (Crop)", content: "CAPTION", pageNum: 3, imageBase64: "FIRST_CROP"};
+    view.messages[0].contextRefs = [pin, {...pin, fileHash: "revision-B", imageBase64: "OLD_SCAN_BYTES"}, crop];
+    view.messages[2].contextRefs = [pin, crop, {...crop, imageBase64: "SECOND_CROP", content: "OTHER_CAPTION"}];
+    const payload = await view.buildLLMMessages({ ...tab, openTabs: [tab] });
+    const text = JSON.stringify(payload);
+    expect(text.split("PAGE_BODY")).toHaveLength(3);
+    for (const image of ["SCAN", "OLD_SCAN_BYTES", "FIRST_CROP", "SECOND_CROP"]) {
+      expect(text.split('"' + image + '"')).toHaveLength(2);
+    }
+    expect(JSON.stringify(payload.at(-1))).toContain("<primary_focus_selection>");
+    expect(JSON.stringify(payload.at(-1))).toContain("FIRST_CROP");
+  });
+
+  it("retains a distinct capture for the same page number and preserves competing clipping boundaries", async () => {
+    const {view} = turn("Explain");
+    const current = {pageNum: 3, text: "CURRENT " + "c".repeat(100)};
+    const alternate = {pageNum: 3, text: "ALTERNATE " + "a".repeat(80)};
+    const tab = {label: "P", filePath: "P.pdf", isVisible: true, isActive: true, viewType: "pdf", pageNum: 3,
+      pdfPage: { ...current, windowPages: [current, alternate]}};
+    const ctx = { ...tab, openTabs: [tab] };
+    const payload = JSON.stringify(await view.buildLLMMessages(ctx));
+    expect(payload.split("CURRENT")).toHaveLength(2);
+    expect(payload).toContain("ALTERNATE");
+    view.plugin.settings.maxContextLength = 200;
+    view.messages[2].contextRefs = [{...view.createPinnedPdfRef(tab), imageBase64: "FULL_PAGE_CAPTURE"}];
+    const clipped = await view.buildLLMMessages(ctx);
+    expect(clipped[0].content).toContain("[Context truncated");
+    expect(JSON.stringify(clipped.at(-1))).toContain("FULL_PAGE_CAPTURE");
+    expect(JSON.stringify(clipped).split("CURRENT")).toHaveLength(2);
+  });
+
+  it("preserves tiny text and repeated image-only focus without serializing missing fields", async () => {
+    const {view} = turn("Explain");
+    const image = {type: "image", label: "Illustration", imageBase64: "PICTURE_ONLY"};
+    const tiny = {type: "text", label: "Value", content: "A"};
+    view.messages[0].contextRefs = [image, tiny];
+    view.messages[2].contextRefs = [image, tiny];
+    const messages = await view.buildLLMMessages({openTabs: []});
+    expect(JSON.stringify(messages)).not.toContain("undefined");
+    expect(JSON.stringify(messages).split("PICTURE_ONLY")).toHaveLength(2);
+    expect(JSON.stringify(messages[1])).not.toContain("Same text");
+    expect(JSON.stringify(messages.at(-1))).toContain("primary_focus_selection");
+  });
+
+  it("refreshes external pins using the document identity even when another PDF has the same title", async () => {
+    const {view} = turn("Explain");
+    const tab = {label: "P", sourceIdentity: "document:target", isVisible: true, isActive: true, viewType: "external-pdf",
+      pageNum: 3, pdfPage: {pageNum: 3, text: "old"}};
+    const pin = view.createPinnedPdfRef(tab);
+    const leaves = ["other", "target"].map((docId) => ({view: {
+      getDisplayText: () => "P", getState: () => ({docId}),
+      getActivePdfContext: vi.fn(() => ({pageNum: 3, text: docId, fileHash: "new"})),
+    }}));
+    view.app.workspace.getLeavesOfType = () => leaves;
+    expect(await view.refreshPinnedContextRef(pin)).toMatchObject({content: "target", fileHash: "new"});
+    expect(leaves[0].view.getActivePdfContext).not.toHaveBeenCalled();
+    const captured = {...tab, pdfPage: {...tab.pdfPage, text: "captured at send"}};
+    expect(await view.materializeContextRefs([pin], [captured])).toMatchObject([{content: "captured at send"}]);
+  });
+
+  it("honors the suppressed tab's single eye across capture, lists, links, bodies and chip changes", async () => {
+    const {view, ctx} = turn("Explain this");
+    const excluded = {type: "file", label: "Writing.md", filePath: tabs[0].filePath, content: tabs[0].content,
+      isPinned: true, sourceViewType: "markdown", includeInPrompt: false};
+    view.pendingContextRefs = [excluded];
+    ctx.fileContent = "[[HiddenLink]]";
+    expect(view.getPromptIncludedTabs(ctx)).toEqual([tabs[1]]);
+    const captured = view.capturePromptContext(ctx);
+    excluded.includeInPrompt = true;
+    expect(view.getPromptIncludedTabs(ctx)).toEqual(tabs.slice(0, 2));
+    const text = JSON.stringify(await view.buildLLMMessages(captured));
+    expect(text).not.toMatch(/Writing|DraftBody0|HiddenLink/);
+    expect(view.plugin.readVaultNote).not.toHaveBeenCalled();
+    view.pendingContextRefs = [{...excluded, type: "selection", includeInPrompt: false}];
+    expect(view.getPromptIncludedTabs(ctx)).toEqual(tabs.slice(0, 2));
+  });
+
+  it("leaves an independently disabled crop out of preparation without excluding its page", async () => {
+    const {view} = turn("Explain");
+    const tab = {label: "P", filePath: "P.pdf", isVisible: true, isActive: true, viewType: "pdf", pageNum: 3,
+      pdfPage: {pageNum: 3, text: "LIVE_PDF"}};
+    const pin = {...view.createPinnedPdfRef(tab), includeInPrompt: false};
+    view.pendingContextRefs = [pin];
+    expect(view.getPromptIncludedTabs({openTabs: [tab]})).toEqual([]);
+    const crop = {...pin, label: "P p.3 (Crop)", pendingCropBase64: "CROP", content: "Caption"};
+    view.pendingContextRefs = [crop];
+    expect(view.getPromptIncludedTabs({openTabs: [tab]})).toEqual([tab]);
+    expect(await view.materializeContextRefs([crop])).toEqual([]);
+  });
+
+  it("does not discard equal attachments from distinct paths, ranges or revisions in the composer", () => {
+    const {view} = turn("Explain");
+    const orig = {type: "file", label: "Draft", content: "word", filePath: "A/Draft.md"};
+    for (const ref of [orig, orig, {...orig, filePath: "B/Draft.md"}, {...orig, fileHash: "new"},
+      {...orig, type: "line-range", lineStart: 1}, {...orig, type: "line-range", lineStart: 2}]) {
+      view.addContextRef(ref);
+    }
+    expect(view.pendingContextRefs).toHaveLength(5);
   });
 });
