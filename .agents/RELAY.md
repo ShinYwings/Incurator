@@ -167,3 +167,12 @@ passed, lint, typing, build and testbed checks green. Claude review command
 failed expired OAuth. The recorded user waiver applied. Three independent
 reviewers checked the release and fixes. Evidence at ed687541, 1a7372d8 and
 f78a72fe. No change to separate queued work.
+
+### Update (2026-12-16, Codex token audit)
+
+Audit only on master, v0.82.10. Offline fixtures show repeated PDF spans,
+pinned bodies and bibliography excerpts in some turns. Tab-list questions
+include live editor text. A standalone metadata-only path and any reduction
+of history or implicit link coverage would require separate scope. No product
+code, settings or stored conversations changed. No live inference. Existing
+lifetime worktree and queue remain independent.
