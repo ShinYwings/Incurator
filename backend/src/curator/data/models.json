@@ -7,9 +7,35 @@
       "install_cmd": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
       "models": [
         {
-          "id": "gemini-3.8-flash",
-          "label": "Gemini 3.8 Flash",
-          "context_window": 1000000,
+          "id": "gemini-4-hydrogen",
+          "label": "Gemini 4 Hydrogen",
+          "context_window": 512000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "default_effort": "medium"
+        },
+        {
+          "id": "gemini-4-neon",
+          "label": "Gemini 4 Neon",
+          "context_window": 512000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "default_effort": "medium"
+        },
+        {
+          "id": "gemini-4-carbon",
+          "label": "Gemini 4 Carbon",
+          "context_window": 512000,
           "supports_vision": true,
           "efforts": [
             "low",
@@ -19,71 +45,101 @@
           "default_effort": "medium"
         },
         {
-          "id": "gemini-3.7-flash",
-          "label": "Gemini 3.7 Flash",
-          "context_window": 1000000,
-          "supports_vision": true,
-          "efforts": [
-            "low",
-            "medium",
-            "high"
-          ],
-          "default_effort": "medium"
-        },
-        {
-          "id": "gemini-3.6-flash",
-          "label": "Gemini 3.6 Flash",
-          "context_window": 1000000,
-          "supports_vision": true,
-          "efforts": [
-            "low",
-            "medium",
-            "high"
-          ],
-          "default_effort": "medium"
-        },
-        {
-          "id": "gemini-3.1-pro",
-          "label": "Gemini 3.1 Pro",
-          "context_window": 1000000,
-          "supports_vision": true,
-          "efforts": [
-            "low",
-            "high"
-          ],
-          "default_effort": "high"
-        },
-        {
-          "id": "claude-sonnet-4-6",
-          "label": "Claude Sonnet 4.6 (Thinking)",
+          "id": "claude-sonnet-5-5",
+          "label": "Claude Sonnet 5.5",
           "context_window": 200000,
           "supports_vision": true,
-          "supports_thinking": true
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default_effort": "medium"
         },
         {
-          "id": "claude-opus-4-6-thinking",
-          "label": "Claude Opus 4.6 (Thinking)",
+          "id": "claude-opus-5-5",
+          "label": "Claude Opus 5.5",
           "context_window": 200000,
           "supports_vision": true,
-          "supports_thinking": true
-        },
-        {
-          "id": "gpt-oss-120b",
-          "label": "GPT-OSS 120B",
-          "context_window": 128000,
-          "supports_vision": false,
           "efforts": [
-            "medium"
+            "low",
+            "medium",
+            "high"
           ],
           "default_effort": "medium"
         }
-      ]
+      ],
+      "replacements": {
+        "gemini-3.5-flash": "gemini-4-hydrogen",
+        "gemini-3.6-flash": "gemini-4-hydrogen",
+        "gemini-3.7-flash": "gemini-4-hydrogen",
+        "gemini-3.8-flash": "gemini-4-hydrogen",
+        "gemini-3.1-pro": "gemini-4-neon",
+        "claude-sonnet-4-6": "claude-sonnet-5-5",
+        "claude-opus-4-6-thinking": "claude-opus-5-5"
+      }
     },
     "claude": {
       "backend_key": "claude-code",
       "cli_cmd": "claude",
       "install_cmd": "npm install -g @anthropic-ai/claude-code",
       "models": [
+        {
+          "id": "claude-opus-5-5",
+          "label": "Claude Opus 5.5",
+          "context_window": 1000000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default_effort": "medium"
+        },
+        {
+          "id": "claude-sonnet-5-5",
+          "label": "Claude Sonnet 5.5",
+          "context_window": 1000000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default_effort": "medium"
+        },
+        {
+          "id": "claude-haiku-5-5",
+          "label": "Claude Haiku 5.5",
+          "context_window": 1000000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default_effort": "medium"
+        },
+        {
+          "id": "claude-fable-5-2",
+          "label": "Claude Fable 5.2",
+          "context_window": 1000000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default_effort": "medium"
+        },
         {
           "id": "claude-opus-5",
           "label": "Claude Opus 5",
@@ -181,6 +237,81 @@
       "install_cmd": "npm install -g @openai/codex",
       "models": [
         {
+          "id": "gpt-6.2-sol",
+          "label": "GPT-6.2 Sol",
+          "context_window": 500000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ],
+          "default_effort": "low"
+        },
+        {
+          "id": "gpt-6.3-astra",
+          "label": "GPT-6.3 Astra",
+          "context_window": 272000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ],
+          "default_effort": "medium"
+        },
+        {
+          "id": "gpt-6.2-astra",
+          "label": "GPT-6.2 Astra",
+          "context_window": 272000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ],
+          "default_effort": "low"
+        },
+        {
+          "id": "gpt-6.1-sol",
+          "label": "GPT-6.1 Sol",
+          "context_window": 500000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ],
+          "default_effort": "low"
+        },
+        {
+          "id": "gpt-6.1-terra",
+          "label": "GPT-6.1 Terra",
+          "context_window": 500000,
+          "supports_vision": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ],
+          "default_effort": "low"
+        },
+        {
           "id": "gpt-6-astra",
           "label": "GPT-6 Astra",
           "context_window": 272000,
@@ -193,11 +324,11 @@
             "max",
             "ultra"
           ],
-          "default_effort": "low"
+          "default_effort": "medium"
         },
         {
-          "id": "gpt-5.6-sol",
-          "label": "GPT-5.6 Sol",
+          "id": "gpt-6-sol",
+          "label": "GPT-6 Sol",
           "context_window": 272000,
           "supports_vision": true,
           "efforts": [
@@ -208,11 +339,11 @@
             "max",
             "ultra"
           ],
-          "default_effort": "low"
+          "default_effort": "medium"
         },
         {
-          "id": "gpt-5.6-terra",
-          "label": "GPT-5.6 Terra",
+          "id": "gpt-6-luna",
+          "label": "GPT-6 Luna",
           "context_window": 272000,
           "supports_vision": true,
           "efforts": [
@@ -220,8 +351,7 @@
             "medium",
             "high",
             "xhigh",
-            "max",
-            "ultra"
+            "max"
           ],
           "default_effort": "medium"
         },
@@ -238,19 +368,6 @@
             "max"
           ],
           "default_effort": "medium"
-        },
-        {
-          "id": "gpt-5.5",
-          "label": "GPT-5.5",
-          "context_window": 272000,
-          "supports_vision": true,
-          "efforts": [
-            "low",
-            "medium",
-            "high",
-            "xhigh"
-          ],
-          "default_effort": "medium"
         }
       ]
     },
@@ -260,16 +377,16 @@
       "install_cmd": "Set DEEPSEEK_API_KEY in your environment or Curator config.",
       "models": [
         {
-          "id": "deepseek-v4-flash",
-          "label": "DeepSeek V4 Flash",
+          "id": "deepseek-flash",
+          "label": "DeepSeek Flash",
           "context_window": 1000000,
-          "supports_vision": false,
+          "supports_vision": true,
           "efforts": [
             "low",
-            "medium",
-            "high"
+            "high",
+            "max"
           ],
-          "default_effort": "medium",
+          "default_effort": "high",
           "supports_thinking": true
         },
         {
@@ -280,25 +397,16 @@
           "supports_thinking": true,
           "efforts": [
             "low",
-            "medium",
-            "high"
+            "high",
+            "max"
           ],
-          "default_effort": "medium"
-        },
-        {
-          "id": "deepseek-v4-flash-vision-exp",
-          "label": "DeepSeek V4 Flash Vision (Experimental)",
-          "context_window": 1000000,
-          "supports_vision": true,
-          "supports_thinking": true,
-          "efforts": [
-            "low",
-            "medium",
-            "high"
-          ],
-          "default_effort": "medium"
+          "default_effort": "high"
         }
-      ]
+      ],
+      "replacements": {
+        "deepseek-v4-flash": "deepseek-flash",
+        "deepseek-v4-flash-vision-exp": "deepseek-flash"
+      }
     },
     "ollama": {
       "backend_key": "ollama",
@@ -352,6 +460,34 @@
           "label": "Gemma 3 27B",
           "context_window": 32768,
           "vram_gb": 18,
+          "supports_vision": true
+        },
+        {
+          "id": "qwen3.5:4b",
+          "label": "Qwen 3.5 4B",
+          "context_window": 262144,
+          "vram_gb": 4,
+          "supports_vision": true
+        },
+        {
+          "id": "qwen3.5:9b",
+          "label": "Qwen 3.5 9B",
+          "context_window": 262144,
+          "vram_gb": 8,
+          "supports_vision": true
+        },
+        {
+          "id": "gemma4:e4b",
+          "label": "Gemma 4 E4B",
+          "context_window": 131072,
+          "vram_gb": 10,
+          "supports_vision": true
+        },
+        {
+          "id": "gemma4:12b",
+          "label": "Gemma 4 12B",
+          "context_window": 262144,
+          "vram_gb": 8,
           "supports_vision": true
         }
       ]
