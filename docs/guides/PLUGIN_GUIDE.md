@@ -45,6 +45,8 @@ session/profile commits use Obsidian's atomic adapter processing API. Obsidian
 ### Features
 
 - **Multi-turn conversation**: Session history is preserved. Create and switch between multiple sessions.
+- **Open document list**. Ask “list my open documents” or “열린 문서 목록 보여줘” to see included tabs and the active tab locally. The chat saves the exchange without attaching document bodies or calling a model. Questions about what you are writing, filtered lists, combined requests and explicit one-off attachments use the usual model path.
+- **Repeated context**. The model can receive one copy of an unchanged pin or PDF passage with source pointers for repeats. Hiding a full pin excludes its matching automatic tab. Different revisions, explicit selections and edits stay distinct. An identical long plain reply repeated in history can refer back to its first copy. The saved messages remain complete.
 - **Codex-style sidebar**: New chat and conversation history live in the top thread header; history opens as an in-sidebar searchable drawer.
 - **Streaming responses**: Enabled by default; can be turned off in settings.
 - **Sticky scroll**: While a response streams, the view follows the new text only when you are already scrolled to the bottom. If you scroll up to read earlier text, your position is preserved — completing a response no longer yanks the view down to the latest message.
@@ -174,6 +176,10 @@ fetch anything mid-answer:
   `[[#A heading in this note]]` and `![[embeds]]` are followed and read, so
   "what did I conclude in [[X]]?" is answered from X, not from its title.
   Attachments are skipped — an image is not prose.
+  Links in the question and selection have priority. Nearby discovery stays
+  within a bounded part of the selection's section or unheaded paragraph.
+  Explicit heading links still search the full captured note. Identical PDF
+  passages can share one excerpt while retaining their page and labels.
 
 Nothing here goes to the network. If a pointer cannot be resolved it is named
 rather than dropped, so the answer says what it could not reach instead of
@@ -224,7 +230,9 @@ Where material is left out, the prompt says so.
   follow-up input returns in the same popover.
 - **Follow-up questions**: Follow-ups in the same popover keep a short
   in-memory trace of the prior quick-query turns. Closing the popover discards
-  that trace; it is never written to chat history.
+  that trace; it is never written to chat history. The latest exchange
+  gets space first within the three-turn, 4,000-character allowance. The
+  retained exchanges appear in chronological order.
 - **Current page + ToC context**: The selected passage is always the primary
   focus. The active Markdown/PDF page, nearby PDF window text, and available
   Markdown/PDF outline are sent as background context so references like
@@ -280,6 +288,8 @@ Where material is left out, the prompt says so.
   scan. Author-year lists are supplied as actual page excerpts. A typed request
   such as “reference 90” retrieves that matching entry before general-list
   limits, and same-document followups keep the bibliography evidence available.
+  When one numbered entry is complete and unambiguous, the popup can send
+  just that entry and its page. Broad or uncertain requests retain excerpts.
   Temporary failed reads are retried. Source page labels distinguish retrieved
   excerpts, failed reads, and text clipped for the prompt; the scan does not
   claim to have searched every page.

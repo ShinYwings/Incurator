@@ -2260,6 +2260,15 @@ nodes directly.
 
 ## 13. In-line Copilot Quick Query (v0.4.0)
 
+**Evidence reuse and follow-ups (v0.82.11).** Resolve links in the question
+and selection first. Restrict incidental discovery to a bounded local section
+or paragraph of a uniquely anchored selection. Keep the full note available
+for explicit heading lookup. Center long unheaded context on the selection.
+A single source span can serve multiple identical references on the same PDF
+page. Preserve labels, provenance, suffixes and clipping state. Allocate
+the last three exchanges newest first within 4,000 characters and the overall
+prompt budget. Emit the retained exchanges in chronological order.
+
 The plugin provides a drag-to-select quick query surface ("In-line Copilot") for
 one-off questions about a selected passage. It is gated by
 `PluginSettings.quickQueryEnabled` (default `true`).
@@ -3097,6 +3106,9 @@ bibliography entry in its first prompt and spends no tool round chasing it.
   section headings stop raw bibliography excerpts. Same-document popover
   followups retain bibliography retrieval intent and source evidence; previous
   assistant claims never establish that another page was read.
+  For a single unambiguous number, a complete heading-anchored entry and its
+  physical page can replace the raw bibliography block. Keep excerpts for
+  ambiguous or incomplete evidence and for broader requests.
 
 ### 13.7c Workspace Notes Are Consulted, Never Ingested (v0.57.0)
 

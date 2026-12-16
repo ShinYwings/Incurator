@@ -8,6 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **v0.82.11 — ACTIVE, Obsidian input audit follow-up** ([plan](plans/11_lean_input.md)).
+  Eliminate repeated PDF/pin evidence, serve exact open-list requests locally,
+  preserve relevant popup sources and recent follow-ups, measure CLI overhead.
+
 - **v0.82.10 — DONE, provider compatibility and compact Obsidian prompts.**
   PR #211 merged at 9d6ae733 on 2026-12-16. Runtime and plugin deployed.
   Clean install PDF dependency fix and review plan archived at 1a7372d8.

@@ -12,6 +12,16 @@ of a fetched page. The prompt identifies actual received pages and scopes any
 truncation marker to its source block. Retrieval is required before reporting
 that requested reference content could not be obtained.
 
+Obsidian input reuse (v0.82.11). A plain request to enumerate open documents
+can be answered locally from included ready tabs and recorded as an ordinary
+exchange. Writing-status judgments, filters, explicit one-off attachments and
+mixed asks use the regular path. Hiding a full pin suppresses its matching
+automatic tab at capture. Reuse identical retained PDF and pinned evidence
+only within the request. Preserve revision, source, page and clipping identity.
+Historical long identical plain assistant replies can refer to an earlier
+complete copy. Retain all user turns, edits and full saved replies. Popup
+source resolution and recency follow the plugin specification.
+
 Implementation plans under `.agents/plans/` are transient and strictly subordinate to this document. If a plan conflicts with this behavior contract, update the plan or bring the conflict back to review before coding.
 
 Sections 1-22 below define the behavior contract. The system uses DB-native search, query expansion, chunk vectors, RRF, configured reranking, and durable query traces. Historical behavior definitions are tracked via git history.
