@@ -187,3 +187,13 @@ user excluded Keychain access. Two pin regressions and one guide issue fixed.
 Evidence at e27f7d99. Inert MCP sizes measured, live enabled/disabled cost
 delta unverified. No changes to vault data, settings or prior counters.
 Separate lifetime worktree and direct-read follow-up remain independent.
+
+### Update (2026-12-16, Codex) — MCP input audit
+
+Audit only on master after PR #212. No provider CLI execution, Keychain access,
+product code or configuration change. CLI tool schemas and actual input usage
+must be distinguished. Codex profiles layer over user config. Check per-launch
+MCP exclusions for Quick Query while retaining explicit sidebar requests.
+Antigravity normally loads tool definitions on demand. Large HTML results
+are a separate potential cost when URL tools are used. Billing delta unknown.
+The separate lifetime worktree has an unfinished merge. Leave it untouched.
