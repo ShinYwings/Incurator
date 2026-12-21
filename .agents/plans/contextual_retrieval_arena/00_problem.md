@@ -9,3 +9,8 @@ targeted changes. Respect Knowledge off, unsaved edits, L1–L4 authority,
 trace and citation integrity. No actual user notes in model requests.
 No production data edits, reindex, holdout use, schema or external service
 dependencies. Include testable counterexamples, alternatives and pseudocode.
+
+User clarification. .curator에서 LLM Wiki라는게 우리의 RAG 시스템임. cursor와 다른점은 우리는 사용자의 노트와 수식들을 이해하는게 중심
+
+Compare syntactic chunks plus semantic/grep search with typed note links,
+ordered equation tokens and evidence. Preserve original vs derived authority.

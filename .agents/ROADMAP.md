@@ -8,7 +8,7 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **Contextual retrieval — in Arena.** 2026-12-21. Cursor IDE랑 비교해서 우리 RAG 시스템 개선할만한거 있는지 체크한다음에 개편해줘. 멀티에이전트 써도 좋아
+- **v0.84.0 — ACTIVE, contextual retrieval.** 2026-12-21. Cursor IDE랑 비교해서 우리 RAG 시스템 개선할만한거 있는지 체크한다음에 개편해줘. 멀티에이전트 써도 좋아
   Compare current retrieval and evidence assembly with documented Cursor
   behavior. Measure the gaps on private fixtures before implementation.
 

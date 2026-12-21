@@ -318,3 +318,7 @@ Branch feature/contextual-retrieval from 5bda040e. Reviewing search and
 evidence against public Cursor behavior. Knowledge currently off on the
 user's v0.83.0 plugin. Preserve this choice, schema 14, evaluation isolation,
 output.md and the independent lifetime worktree. No production reindex.
+
+User clarified the focus on LLM Wiki note and formula understanding.
+Plan 14_contextual_retrieval.md agreed. Baseline 9/40 and 23/40 top-one
+on private lexical source probes. No actual content leaves this machine.
