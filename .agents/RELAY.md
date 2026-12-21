@@ -231,3 +231,7 @@ content sent to a provider. The unrelated lifetime worktree is untouched.
 Plan 11_markdown_neighbors.md approved after independent cross-review.
 The user asked for a multi-agent system audit and improvements to context
 and answers after the Markdown work. Queued immediately after this check.
+
+v0.82.13 PR #214 implementation verified locally. Archive fbbbc98b.
+Backend 2052 passed, plugin 1480 passed. All three reviews clear after
+expired Claude OAuth. Remote checks then merge and verify in Obsidian.
