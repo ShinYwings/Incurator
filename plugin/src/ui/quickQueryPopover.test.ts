@@ -2,6 +2,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { fileURLToPath } from "url";
 import { describe, it, expect, vi } from "vitest";
+import type { LLMMessage, StreamChunk } from "../types";
 import {
   buildQuickQueryMessages,
   QuickQueryPopover,
@@ -16,6 +17,82 @@ import {
 
 const dir = fileURLToPath(new URL(".", import.meta.url));
 const source = readFileSync(join(dir, "quickQueryPopover.ts"), "utf8");
+
+describe("quick query: explicit whole Markdown", () => {
+  function setup(text: string, onRead?: () => void) {
+    const calls: Array<{messages: LLMMessage[]; policy: string; signal: AbortSignal}> = [];
+    const streamChat = vi.fn(async (messages: LLMMessage[], emit: (chunk: StreamChunk) => void,
+      options: {toolPolicy: string; signal: AbortSignal}) => {
+      calls.push({messages, policy: options.toolPolicy, signal: options.signal});
+      const answer = options.toolPolicy === "none" ? "UNIT_FINDING" : "Final answer";
+      if (options.toolPolicy === "none") onRead?.();
+      emit({ text: answer, done: true });
+      return answer;
+    });
+    const plugin = {
+      settings: { provider: "openai", model: "test", maxContextLength: 900000,
+        streamingEnabled: true, sidechatKnowledgeEnabled: false },
+      getAvailableModels: () => ({openai: [{id: "test", contextWindow: 32768}]}),
+      refreshActiveContext: () => ({viewType: "markdown", filePath: "B/Note.md", fileContent: "OTHER_FILE"}),
+      createActivePdfReader: vi.fn(), getPinnedContextRefs: () => [], readVaultNote: vi.fn(),
+      llmClient: { streamChat, complete: vi.fn(async () => "Final answer") },
+    };
+    const popup = Object.assign(Object.create(QuickQueryPopover.prototype), {
+      capturedSelection: "FOCUS", turns: [], plugin, popoverEl: { remove: vi.fn() },
+      startThinkingTimer: vi.fn(), stopThinkingTimer: vi.fn(),
+    });
+    popup.captureSource({viewType: "markdown", filePath: "A/Note.md", fileContent: text});
+    const answer = {empty: vi.fn(), createSpan: vi.fn(() => ({setText: vi.fn()})), createEl: vi.fn()};
+    const ask = () => popup.runQuery("이 노트 전체를 분석해줘", answer, {show: vi.fn()}, {});
+    return {calls, plugin, popup, ask, answer};
+  }
+
+  const largeNote = "FOCUS FIRST_MARK" + "전".repeat(30000) + "MIDDLE_MARK" + "후".repeat(30000) + "LAST_MARK";
+
+  it("reads the verified original note through its tail, then streams only the answer", async () => {
+    const {calls, popup, ask} = setup(largeNote);
+    await ask();
+    expect(calls.length).toBeGreaterThan(2);
+    const serialized = calls.slice(0, -1).map(call => JSON.stringify(call.messages)).join("");
+    expect(serialized).toMatch(/FIRST_MARK.*MIDDLE_MARK.*LAST_MARK/);
+    expect(serialized).not.toContain("OTHER_FILE");
+    expect(calls.slice(0, -1).every(call => call.policy === "none" && call.signal === calls[0].signal)).toBe(true);
+    const final = calls[calls.length - 1];
+    expect(final.policy).toBe(POPOVER_PROFILE.toolPolicy);
+    expect(JSON.stringify(final.messages)).toContain("UNIT_FINDING");
+    expect(JSON.stringify(final.messages)).toContain("FOCUS");
+    expect(JSON.stringify(final.messages)).not.toContain("OTHER_FILE");
+    expect(popup.turns).toEqual([{question: "이 노트 전체를 분석해줘", answer: "Final answer", filePath: "A/Note.md"}]);
+    expect(popup.startThinkingTimer).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/Reading context 1\//));
+  });
+
+  it("sends a fitting whole document once even when final streaming is off", async () => {
+    const text = "FOCUS\n" + "a".repeat(16000) + "TAIL";
+    const {calls, plugin, ask} = setup(text);
+    plugin.settings.streamingEnabled = false;
+    await ask();
+    expect(calls).toHaveLength(0);
+    expect(plugin.llmClient.complete).toHaveBeenCalledOnce();
+    expect(JSON.stringify(plugin.llmClient.complete.mock.calls)).toContain("TAIL");
+  });
+
+  it("stops all later reads and the answer when closed during a read", async () => {
+    const {calls, popup, ask} = setup(largeNote, () => popup.removePopover());
+    await ask();
+    expect(calls.map(call => call.policy)).toEqual(["none"]);
+    expect(calls[0].signal.aborted).toBe(true);
+    expect(popup.turns).toHaveLength(0);
+  });
+
+  it("cannot promote an unverified selection to the currently active note", async () => {
+    const {calls, popup, ask} = setup(largeNote);
+    popup.source = {activeContext: {viewType: "other"}};
+    await ask();
+    expect(calls.map(call => call.policy)).toEqual([POPOVER_PROFILE.toolPolicy]);
+    expect(JSON.stringify(calls[0].messages)).toContain("FOCUS");
+    expect(JSON.stringify(calls[0].messages)).not.toMatch(/OTHER_FILE|LAST_MARK/);
+  });
+});
 
 describe("quick query: message building", () => {
   it("keeps the popup's original document and workspace when focus changes before the question", async () => {
