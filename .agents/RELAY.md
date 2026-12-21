@@ -417,3 +417,8 @@ the affected answer and all 12 complete assembled prompts under the installed
 release. All 12 inputs contain the target expression and exact source ID.
 Answers cite the requested note via path or heading. 1704 plugin tests passed,
 three skipped, TypeScript and production build green. Waiting on PR #219 CI.
+
+P4g final Unicode follow-up ac734b1f. When the raw path was decomposed,
+Obsidian recognized only its NFC spelling. Retain the verified spelling in
+the presentation copy. All twelve prompts NFC-equivalent. Vitest 1705 green
+plus TypeScript and production build. Await final release gates.

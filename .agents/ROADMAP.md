@@ -9,9 +9,8 @@ phase, order is free; across phases it is not.
 ## To-Do (Queuing)
 
 - **v0.85.1 — verified, scoped graph retry and Knowledge grounding.**
-  PR 219 P4g. Same Unicode issue on the outgoing path. Real Obsidian getFirstLinkpathDest resolved only 14 of 15 emitted wikilinks. If exact path metadata is absent and the NFC spelling was verified instead, emit that verified spelling, preserving source records and any original matching filename.
-  PR #219. Review, verification and live citation follow-up archived at
-  a534ceac and a4604546. Release checks pending.
+  PR #219. Review and Unicode follow-ups archived in a534ceac, a4604546
+  and ac734b1f. Final release checks pending.
   그럼 지식그래프 생성 실패했던 26개 다시 돌려보고 Knowledge 켜서 gpt-6-astra로 아까 질문 12개 다시 테스트해줘. 여전히 수식 못 찾거나 답변 틀리는 경우는 원인 찾아서 개선해줘
 
 - **v0.85.0 — DONE, natural questions and long-document graph construction.**
