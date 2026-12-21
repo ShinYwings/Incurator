@@ -4231,6 +4231,10 @@ Use distinct evidence ids for spans or units sharing a projection. Preserve
 verification and expansion of old packs. Carry the indexed formula status
 when available, without inferring one from source linkage. Both the query
 synthesis input and plugin must distinguish unchecked and verified claims.
+Keep the focused passage when a longer, healthy graph copy would bury it.
+Preserve loss and stale status. Code examples and textual annotations are
+not symbol definitions. Carry safe single-source vault locations into
+synthesis without exposing external absolute paths.
 
 Every route enforces explicit per-route limits:
 

@@ -102,6 +102,9 @@ In lexical and hybrid modes, include a registered note reference such as
 references survive translation. Use `curator_fetch_context` for source
 locators, claim support and optional `formula_state`. The local context
 can pair an expression with a separately identified definition in its section.
+With a source filter, search results need permitted backing spans.
+Canonically equivalent Unicode paths match the same source patterns.
+A retry in the original language leaves one final workspace trace.
 
 - **Role**: Search the entire vault using DB-native hybrid search: FTS5 lexical
   retrieval, chunk-level vectors, typed query expansion, RRF, and configured

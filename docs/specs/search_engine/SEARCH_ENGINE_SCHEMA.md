@@ -80,6 +80,12 @@ Respect family and workspace scope. Vector-only mode keeps its original
 semantics. Record the final search result once. Context fetches keep their
 single parent trace. Do not persist raw expressions in ranking diagnostics.
 No changes to the D2 lexical ranker, embeddings or index format.
+Apply heading restrictions before ranking a formula. Use the last two
+distinct expressions or numbered tags together, including letter suffixes.
+Compare source globs and paths in NFC. For restricted searches, exclude
+hits lacking backing spans or using any disallowed source, including on
+non-persisting reads. Preserve counts without out-of-scope identifiers.
+Persist a single MCP trace in the selected workspace after language fallback.
 
 Search reads authoritative DB records materialized into `search_documents`;
 `.curator/Collections/` markdown projection pages are not the canonical search

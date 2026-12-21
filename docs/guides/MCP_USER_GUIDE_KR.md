@@ -101,6 +101,9 @@ L1 구절이 우선됩니다. 번역을 거쳐도 명시한 원문 참조를 유
 출처 위치와 주장의 검증 상태, 선택적 `formula_state`는 `curator_fetch_context`에서
 확인할 수 있습니다. 로컬 문맥에는 식과 같은 절에서 찾은 정의가 별도의
 식별자로 함께 제공될 수 있습니다.
+출처 필터를 사용하면 검색 결과에 허용된 원문 근거가 있어야 합니다.
+유니코드 정규화 방식만 다른 경로에는 같은 출처 패턴을 적용합니다.
+원래 언어로 재시도해도 해당 작업 공간에는 최종 검색 기록 하나만 남습니다.
 
 - **역할**: DB-native hybrid search로 저장소 전체를 검색합니다: FTS5 lexical
   retrieval, chunk-level vector, typed query expansion, RRF, configured reranking.

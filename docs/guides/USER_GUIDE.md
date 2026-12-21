@@ -607,6 +607,9 @@ from the same section. Graph explanations and semantic matches remain
 available. Check the source and the claim's verification status separately.
 A formula preserved in a generated claim is not proof of the derivation.
 Only material already indexed in the Wiki is available to this lookup.
+You can also ask about Equation (29a) if the indexed LaTeX uses
+`\tag{29a}`. The last two distinct expressions or labels take priority.
+A code example alone does not establish a symbol's meaning.
 
 
 
