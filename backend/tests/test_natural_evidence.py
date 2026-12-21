@@ -108,6 +108,23 @@ def test_graph_hit_promotes_only_explicitly_cited_displays(paths, relation):
     assert pack.retrieval_trace["natural_equations"] == {"graph": 2}
 
 
+@pytest.mark.parametrize("relation", [False, True])
+def test_duplicate_index_row_cannot_stand_in_for_a_filtered_graph_citation(paths, relation):
+    code = span(paths, "~~~text\nexample\n~~~", kind="code")
+    display = span(paths, "$$d=x-y$$")
+    graph_hit(paths, [code, display], relation=relation)
+    # Filtering the code span still leaves two rows in the joined result.
+    db.upsert_search_document(
+        paths.state_db, doc_id="extra", record_type="source_span", record_id=display,
+        source_id=1, body="$$d=x-y$$", content_hash="h", dependency_hash="d",
+        provenance={"source_span_ids": [display]},
+    )
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    assert pack.items[0].id.startswith("graph/")
+    assert display not in [item.id for item in pack.items]
+    assert "natural_equations" not in pack.retrieval_trace
+
+
 @pytest.mark.parametrize("fault", [
     "inactive", "redirected", "changed", "membership", "weak", "missing", "stale", "section",
     "source", "policy", "code", "oversized", "unsupported format",

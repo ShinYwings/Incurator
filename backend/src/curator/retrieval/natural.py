@@ -151,8 +151,12 @@ def _graph(
             WHERE s.id IN ({marks}) AND src.file_type='md' AND s.toc_id<>''
               AND s.span_type IN ('paragraph','equation')""", refs,
     ).fetchall()
+    # A second indexed copy of one display can numerically replace a filtered
+    # citation. Every cited span must resolve exactly once before promotion.
+    if len(rows) != len(refs) or {row["id"] for row in rows} != set(refs):
+        return []
     sections = {(r["source_id"], r["toc_id"], r["section_title"], r["page_number"]) for r in rows}
-    if len(rows) != len(refs) or len(sections) != 1 or any(not _usable(r, policy, moved) for r in rows):
+    if len(sections) != 1 or any(not _usable(r, policy, moved) for r in rows):
         return []
     items = [
         _item(row, moved[row["id"]].text if row["id"] in moved else row["body"], "Graph equation candidate")
