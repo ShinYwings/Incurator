@@ -63,3 +63,9 @@ the original selection on any ambiguous identity. Do not reload while busy.
 - P4. Run both test suites, static checks, build and cross-review, then CI.
 - P5. Smoke-test synthetic question chains, testbed status and the deployed
   plugin without sending any user draft. Record evidence before cleanup.
+
+## Additional verification of displayed evidence
+A successful fetchContext pack carries root identifiers. The synthetic
+legacy trace attributed zero latency and L3 completeness without a measured
+value. Keep the root IDs for rendering and require absence of unsupported
+metrics on fetch and refetch. Preserve genuine legacy traces where provided.

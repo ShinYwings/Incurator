@@ -222,6 +222,7 @@ With Knowledge on, an included selection can supply up to 600 UTF-16 units
 to project and vault search, including the configured query processing
 provider. A refreshed result uses the same search and workspace. Knowledge
 off keeps automatic lookup disabled. The original question stays visible.
+Sources & Trace shows latency and L3 completeness only when reported.
 
 
 

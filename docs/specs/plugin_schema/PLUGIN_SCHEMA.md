@@ -489,6 +489,7 @@ an included selection can contribute up to 600 UTF-16 units to project and
 vault searches. Refetch uses the captured query and workspace. Render the
 matching passage in the workspace note. Disabled Knowledge skips automatic
 retrieval. Preserve original source labels and edit coordinates.
+Only show latency and L3 completeness when the result includes those metrics.
 
 Resolve fresh PDF references only against the captured matching document.
 Historical attachments retain their text without a new page lookup. Keep
