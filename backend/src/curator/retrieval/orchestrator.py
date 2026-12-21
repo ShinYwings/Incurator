@@ -8,6 +8,7 @@ the full QTR trace (route, evidence ids, prompt trace ids).
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from typing import Any
@@ -18,6 +19,37 @@ from ..llm import LLMError
 from .models import QueryRequest, QueryResultV031
 
 __all__ = ["QueryOrchestrator"]
+
+
+def _vault_source(locator: dict[str, Any] | None) -> str:
+    """Identify a vault document without passing external open targets to synthesis."""
+    if not locator or locator.get("external_uri"):
+        return ""
+    kind = locator.get("source_kind")
+    status = locator.get("locator_status")
+    if kind not in ("vault_markdown", "promoted_wiki", "vault_pdf") or status not in (
+        "exact", "fallback_file",
+    ):
+        return ""
+    path = locator.get("relpath")
+    suffix = ".pdf" if kind == "vault_pdf" else ".md"
+    if (not isinstance(path, str) or not path.lower().endswith(suffix)
+            or path != path.strip() or not path.isprintable()
+            or any(c in path for c in "\\:[]|#")
+            or any(part in ("", ".", "..", "~") for part in path.split("/"))):
+        return ""
+    if status == "fallback_file":
+        return path
+    if kind == "vault_pdf":
+        page = locator.get("page_number")
+        return f"{path}#page={page}" if type(page) is int and page > 0 else path
+    heading = locator.get("heading")
+    if (isinstance(heading, str) and heading.isprintable() and heading.strip()
+            and not re.match(r"(?:[a-zA-Z][\w+.-]*:\S|/|~/|\.\./)", heading.strip())
+            and not any(c in heading for c in "\\[]|")):
+        return f"{path}#{heading.strip()}"
+    return path
+
 
 def _context_evidence_block(items: list[dict[str, Any]]) -> str:
     chunks: list[str] = []
@@ -39,6 +71,10 @@ def _context_evidence_block(items: list[dict[str, Any]]) -> str:
         if spans:
             more = f" (+{len(spans) - 8} more)" if len(spans) > 8 else ""
             lines.append("source_spans: " + ", ".join(spans[:8]) + more)
+        # A multi-span item carries only the first available locator. It
+        # cannot establish that all of its evidence came from that file.
+        if len(spans) == 1 and (source := _vault_source(item.get("locator"))):
+            lines.append("vault_source: " + source)
         lines.append(item.get("detail") or "")
         chunks.append("\n".join(lines).strip())
     return sep.join(chunks)
