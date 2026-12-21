@@ -88,6 +88,31 @@ describe("LLM request lifecycle hardening", () => {
     expect(resolveCredential).not.toHaveBeenCalled();
   });
 
+  it.each(["stream", "complete"])("pins the recipient of a %s while the bundle is checked", async mode => {
+    const resolveCredential = vi.fn(async () => ({ type: "bearer" as const, token: "token" }));
+    const client = httpClient({resolveCredential});
+    const fetchMock = vi.fn(async () => emptyStreamingResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    // The plugin mutates the settings object in place on model selection.
+    (client as any).beforeProviderLaunch = async () => { (client as any).settings.model = "other"; };
+    const request = mode === "stream" ? client.streamChat(messages, vi.fn()) : client.complete(messages);
+    await expect(request).rejects.toThrow(/provider or model changed/i);
+    expect(resolveCredential).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(obsidianMocks.requestUrl).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the recipient after authentication", async () => {
+    const client = httpClient({resolveCredential: async () => {
+      (client as any).settings.model = "other";
+      return {type:"bearer", token:"token"};
+    }});
+    const fetchMock = vi.fn(async () => emptyStreamingResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(client.streamChat(messages, vi.fn())).rejects.toThrow(/provider or model changed/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("does not launch a provider after cancellation during the async launch guard", async () => {
     let releaseGuard!: () => void;
     const guard = new Promise<void>((resolve) => {
