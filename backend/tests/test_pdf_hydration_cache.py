@@ -100,12 +100,18 @@ def test_pdf_sweeps_are_bounded_and_reference_specific(tmp_path, decoder):
     assert decoder.call_count == 12
 
 
-def test_fresh_process_uses_only_verified_pdf_map(tmp_path, decoder):
+@pytest.fixture
+def configured_pdf(tmp_path):
     paths = config.WikiPaths(tmp_path)
     paths.config_file.parent.mkdir(parents=True, exist_ok=True)
     paths.config_file.write_text("version: 2")
     paper = tmp_path / "sensitive.pdf"
     paper.write_text("original  content")
+    return paths, paper
+
+
+def test_fresh_process_uses_only_verified_pdf_map(configured_pdf, decoder):
+    paths, paper = configured_pdf
     expected = compiler._reparse_hash_index(paths, paper.name)
     compiler._pdf_span_index.cache_clear()
     assert compiler._reparse_hash_index(paths, paper.name) == expected
@@ -123,3 +129,50 @@ def test_fresh_process_uses_only_verified_pdf_map(tmp_path, decoder):
     assert compiler._reparse_hash_index(paths, paper.name) != expected
     assert decoder.call_count == 5
     assert list(files[0].parent.glob("*.json")) == files
+
+
+def test_pdf_edit_during_disk_hit_rejects_old_map(configured_pdf, decoder, monkeypatch):
+    paths, paper = configured_pdf
+    original = compiler._reparse_hash_index(paths, paper.name)
+    compiler._pdf_span_index.cache_clear()
+    read = compiler._read_pdf_map
+
+    def edit_during_read(cache, identity):
+        index = read(cache, identity)
+        assert index == original
+        paper.write_text("modified  content")
+        return index
+
+    with monkeypatch.context() as m:
+        m.setattr(compiler, "_read_pdf_map", edit_during_read)
+        with pytest.raises(compiler.SpanTextUnavailable):
+            compiler._reparse_hash_index(paths, paper.name)
+    assert decoder.call_count == 1
+    assert list(compiler._reparse_hash_index(paths, paper.name).values()) == ["modified  content"]
+
+
+@pytest.mark.parametrize("version", [PermissionError(), KeyError(), None, "", "invalid"])
+def test_unavailable_parser_version_bypasses_both_caches(configured_pdf, decoder, monkeypatch, version):
+    paths, paper = configured_pdf
+    original = compiler._reparse_hash_index(paths, paper.name)
+    cache = next((paths.pdf_pages / "spans").glob("*.json"))
+    data = cache.read_bytes()
+    bad = Mock(side_effect=version) if isinstance(version, Exception) else Mock(return_value=version)
+    with monkeypatch.context() as m:
+        m.setattr(compiler.metadata, "version", bad)
+        assert compiler._reparse_hash_index(paths, paper.name) == original
+        compiler._pdf_span_index.cache_clear()
+        assert compiler._reparse_hash_index(paths, paper.name) == original
+    assert decoder.call_count == 3
+    assert cache.read_bytes() == data
+
+
+def test_parser_upgrade_invalidates_both_caches(configured_pdf, decoder, monkeypatch):
+    paths, paper = configured_pdf
+    compiler._reparse_hash_index(paths, paper.name)
+    monkeypatch.setattr(compiler.metadata, "version", lambda _: "99.9")
+    compiler._reparse_hash_index(paths, paper.name)
+    assert decoder.call_count == 2
+    compiler._pdf_span_index.cache_clear()
+    compiler._reparse_hash_index(paths, paper.name)
+    assert decoder.call_count == 2

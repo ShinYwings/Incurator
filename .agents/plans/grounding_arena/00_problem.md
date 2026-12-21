@@ -5,3 +5,5 @@
 Check true provider-visible sources, exact formulas and mathematical correctness independently. No tuning on individual answers. Only failed sources and the Obsidian Knowledge setting are in scope for operational changes. Preserve human notes, history and unrelated work.
 
 P4 live incident from USER_REPORT. Three real Knowledge calls cut off at 120 seconds, leaving the answer model without evidence. Compare using supported native Apple Silicon Metal offload for rank pooling against shortening retrieval. Preserve 40 reranked items, scores, CPU compatibility and timeout visibility. No new model, reindex or persistent config.
+
+P4c review, 16_grounding.md. PDF byte edit while reading a valid cache can return the prior body. Unreadable dist metadata must disable reuse. A moved source can lose a collapsed multiline equation, reintroduce an obsolete graph preview, or have a competing NFC owner of an NFD path. Live probe #3 translation retrieved the book but the user's Korean original was absent. Retain a separately grounded native lexical candidate without duplicating model calls.

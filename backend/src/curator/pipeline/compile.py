@@ -252,13 +252,20 @@ def _pdf_digest(target: Path) -> bytes:
 
 
 def _pdf_cache_identity(target: Path, digest: bytes) -> str:
-    # Bump the segmentation revision if the parser or span boundaries change.
+    # An unreadable or malformed distribution must disable reuse, not parsing.
     versions = []
-    for package in ("pymupdf", "pymupdf4llm"):
-        try:
-            versions.append(metadata.version(package))
-        except metadata.PackageNotFoundError:
-            return ""
+    try:
+        from packaging.version import Version
+
+        for package in ("pymupdf", "pymupdf4llm"):
+            version = metadata.version(package)
+            if not isinstance(version, str):
+                return ""
+            Version(version)  # Validate but retain the exact version in the key.
+            versions.append(version)
+    except (ImportError, OSError, KeyError, ValueError):
+        return ""
+    # Bump the segmentation revision if the parser or span boundaries change.
     key = json.dumps(["pdf-spans-v1", *versions, str(target), digest.hex()])
     return hashlib.sha256(key.encode()).hexdigest()
 
@@ -281,20 +288,21 @@ def _read_pdf_map(cache: Path, identity: str) -> dict[str, str] | None:
 
 
 @lru_cache(maxsize=8)
-def _pdf_span_index(_source: Path, target: Path, digest: bytes, cache: Path | None) -> dict[str, str]:
+def _pdf_span_index(
+    _source: Path, target: Path, digest: bytes, cache: Path | None, identity: str,
+) -> dict[str, str]:
     # Each L2 publish hydrates the whole corpus. Keep only private span indexes,
     # isolated by registered path, and never cache a PDF that changed mid-parse.
     # Each Obsidian question starts a new CLI. Reuse exactly one disposable
     # per-source copy in the machine PDF cache, never in the synced vault.
-    identity = _pdf_cache_identity(target, digest) if cache else ""
-    if cache and identity:
+    if cache:
         cached = _read_pdf_map(cache, identity)
         if cached is not None:
             return cached
     index = _span_text_index(target)
     if _pdf_digest(target) != digest:
         raise SpanTextUnavailable("PDF changed during hydration")
-    if cache and identity:
+    if cache:
         body = json.dumps(index, ensure_ascii=False, separators=(",", ":"))
         checksum = hashlib.sha256((identity + body).encode()).hexdigest()
         try:
@@ -320,9 +328,17 @@ def _reparse_hash_index(paths: cfg.WikiPaths, relpath: str) -> dict[str, str]:
     if paths.config_file.is_file():
         name = hashlib.sha256(str(source).encode()).hexdigest()
         cache = paths.pdf_pages / "spans" / f"{name}.json"
-    index = _pdf_span_index(source, resolved, _pdf_digest(resolved), cache)
+    digest = _pdf_digest(resolved)
+    identity = _pdf_cache_identity(resolved, digest)
+    index = (
+        _pdf_span_index(source, resolved, digest, cache, identity)
+        if identity else _span_text_index(resolved)
+    )
     if _resolve_reference_source(paths, source).resolve(strict=True) != resolved:
         raise SpanTextUnavailable("PDF reference changed during hydration")
+    # Reading a large map can race an in-place edit even on a cache hit.
+    if _pdf_digest(resolved) != digest:
+        raise SpanTextUnavailable("PDF changed during hydration")
     return index
 
 
