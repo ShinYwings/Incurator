@@ -1545,7 +1545,7 @@ export class ChatSidebarView extends ItemView {
             if (readingNote) {
               const part = { type: "text" as const, text: textToPush };
               contentParts.push(part);
-              markdown.push({ part, source: body, key: this.contextSourceKey(ref),
+              markdown.push({ part, source: body, key: this.contextSourceKey(ref), current: msg === lastUserMessage,
                 kind: isPrimaryUserContext(ref) ? "primary" : "pin" });
               continue;
             }
@@ -1709,8 +1709,8 @@ export class ChatSidebarView extends ItemView {
       this.plugin.settings.model
     );
 
-    // The first eligible leaf owns the captured text and highlight for a
-    // tab key. Delay reading windows until history and attachments are known.
+    // Look up the captured highlight by tab identity. Delay reading windows
+    // until history and attachments are known.
     const tabs = new Map(this.getPromptIncludedTabs(activeCtx).map(tab => [this.getOpenTabKey(tab), tab]));
     for (const ref of this.buildAutoContextRefs(activeCtx, editMarkdown, visibleBodies)) {
       if (!shouldIncludeContext(ref)) continue;
@@ -1720,7 +1720,7 @@ export class ChatSidebarView extends ItemView {
         const part = { type: "text" as const, text: `[${contextPromptLabel(ref)}]\n` };
         parts.push(part);
         markdown.push({ part, source: tab.content, key: this.contextSourceKey(ref),
-          kind: "live", selection: tab.selectedText });
+          kind: "live", selection: tab.selectedText?.trim() ? tab.selectedText : undefined });
       } else if (ref.content) {
         // Edit targets already name the source path. A background label would
         // contradict the request to edit that file.
@@ -1740,7 +1740,9 @@ export class ChatSidebarView extends ItemView {
   private isMarkdownEditRequest(content: string): boolean {
     // Match actions, not quantifiers or neutral questions like "why does
     // the sign change?". Korean requests typically end with the action.
-    return /바꿔|고쳐|수정|변경|치환|교체|통일|다듬|다시\s*써|추가해|삭제해|지워|변환해/.test(content)
+    // Bare nouns also occur in reading questions like "변경 전 값이 뭐야?".
+    // Keep short commands ("오타 수정") and polite edit requests eligible.
+    return /바꿔|고쳐|다듬|다시\s*써|추가해|삭제해|지워|변환해|(?:수정|변경|치환|교체|통일)\s*(?:해|하|할|좀|부탁|요청|바람|[.!]*$)/.test(content)
       || /(?:^|[.?!:,]|\b(?:please|pls|can you|could you|would you|want you to)\b)\s*(?:remove|delete|add|insert|convert|replace|change|edit|fix|rewrite|rename|relink|rephrase|reword|polish|proofread)\b/im.test(content);
   }
 

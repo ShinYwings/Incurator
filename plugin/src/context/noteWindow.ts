@@ -85,6 +85,31 @@ interface Span {
   end: number;
 }
 
+/** A contents link often mentions the subject before its actual section.
+ * Scan heading and fence lines once, retaining one offset per repeated term.
+ * A comment in a fenced code sample must not win over the section heading. */
+function preferHeadings(markdown: string, repeated: Map<RegExp, Span>, offset: number): void {
+  if (!repeated.size) return;
+  let fence = "";
+  for (const match of markdown.matchAll(/^ {0,3}(?:(`{3,}|~{3,})|#{1,6}[ \t]+)[^\r\n]*/gm)) {
+    const [line, marker] = match;
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker.startsWith(fence) && line.trim() === marker) fence = "";
+    } else if (!fence) {
+      for (const [pattern, hit] of repeated) {
+        const at = line.search(pattern);
+        if (at < 0) continue;
+        const start = offset + match.index! + at;
+        hit.end = start + (hit.end - hit.start);
+        hit.start = start;
+        repeated.delete(pattern);
+      }
+      if (!repeated.size) break;
+    }
+  }
+}
+
 /** Search the entire draft without building a section index. Rank specific
  * terms ahead of repeated prose. Bound both the number of scans and retained
  * matches independently of the note size and of a pasted question. */
@@ -102,6 +127,7 @@ function questionTargets(markdown: string, question: string, offset: number): Sp
   }
 
   const hits = [];
+  const repeated = new Map<RegExp, Span>();
   for (const word of words) {
     // Words contain only letters and numbers. Match on the source itself so
     // Unicode lowercasing cannot move offsets relative to the editor.
@@ -111,8 +137,11 @@ function questionTargets(markdown: string, question: string, offset: number): Sp
     let count = 1;
     while (count < 8 && pattern.exec(markdown)) count++;
     const start = offset + first.index;
-    hits.push({ start, end: start + first[0].length, count });
+    const hit = { start, end: start + first[0].length, count };
+    hits.push(hit);
+    if (count > 1) repeated.set(pattern, hit);
   }
+  preferHeadings(markdown, repeated, offset);
   return hits.sort((a, b) => a.count - b.count || (b.end - b.start) - (a.end - a.start));
 }
 
@@ -134,16 +163,24 @@ export function selectNoteWindow(markdown: string, opts: NoteWindowOptions): str
   if (budget <= 0) return "";
   if (markdown.length <= budget) return markdown;
   const selection = opts.selection ?? "";
-  const at = selection ? markdown.indexOf(selection) : -1;
+  // Repetitive notes make a forward scan of a large selected suffix costly.
+  // Compare the entire suffix first so a repeated prefix cannot move focus.
+  const suffix = selection.length > 0 && markdown.endsWith(selection);
+  const at = !selection ? -1 : suffix ? markdown.length - selection.length : markdown.indexOf(selection);
 
-  // The bulk edit path has no reading question. SEARCH depends on keeping
-  // its exact source allowance before adding the existing truncation cue.
-  if (opts.question === undefined && at <= budget / 2) return `${markdown.slice(0, budget)}\n[...truncated]`;
+  // SEARCH keeps its full source allowance before adding omission cues.
+  // Preserve the opening for bulk suffix edits, but move a window when an
+  // ordinary selection straddles the cutoff even if it starts near the head.
+  const editing = opts.question === undefined;
+  const bulk = at <= budget / 2 && (suffix || selection.length > budget);
+  if (editing && (at < 0 || at + selection.length <= budget || bulk)) {
+    return `${markdown.slice(0, budget)}\n[...truncated]`;
+  }
 
   const head = budget < 200 ? "…" : "[... earlier in this section omitted ...]\n";
   const tail = budget < 200 ? "…" : "\n[... rest of this section omitted ...]";
   const gap = "\n[... omitted ...]\n";
-  const room = budget - head.length - tail.length;
+  const room = editing ? budget : budget - head.length - tail.length;
   if (room <= 0) return "…";
 
   // Select All is a search space, not a request to send the entire file again.

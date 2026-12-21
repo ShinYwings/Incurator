@@ -8,6 +8,7 @@ export interface MarkdownPassage {
   key: string;
   kind: "live" | "primary" | "pin";
   selection?: string;
+  current?: boolean;
 }
 
 const focus = (text: string) => `<primary_focus_selection>\n${text}\n</primary_focus_selection>`;
@@ -24,7 +25,10 @@ function excerpt(source: string, bytes: number, question: string, selection?: st
 
 function renderPassage(note: MarkdownPassage, bytes: number, question: string): string {
   const { source, selection, kind } = note;
-  if (bytes < 80 && Buffer.byteLength(source) > bytes) return "[Markdown omitted for space]";
+  if (bytes < 80 && Buffer.byteLength(source) > bytes) {
+    if (selection && Buffer.byteLength(selection) <= bytes) return focus(selection);
+    return "[Markdown omitted for space]";
+  }
   // A large highlight is itself the search domain. Never concatenate the
   // original selection again after fitting a window (especially Select All).
   if (selection && Buffer.byteLength(selection) > bytes) {
@@ -63,23 +67,47 @@ export function fitMarkdownPassages(
   // Even a conversation that exceeds the conservative byte estimate may
   // fit the actual tokenizer. Leave one small shared excerpt in that case.
   let room = Math.max(1024, Math.min(96000, Math.floor(contextLimit * 0.75) - fixed - 160 * passages.length));
-  const sizes = passages.map(note => ({ note, size: Buffer.byteLength(note.source) }));
-  // Fill short notes first, then split the remainder across long sources.
-  // Only a complete editor body can replace an independent explicit pin.
-  const complete = new Map<string, string>();
-  sizes.sort((a, b) => a.size - b.size);
-  for (const [i, {note, size}] of sizes.entries()) {
-    if (note.kind === "pin" && complete.get(note.key) === note.source) {
-      note.part.text += "[See live tab]";
+  // The live parts are registered before explicit attachments. If the
+  // identical source fits as one, charge it once. Otherwise the independent
+  // pin still gets its own question window, even with a different highlight.
+  const groups = new Map<MarkdownPassage, MarkdownPassage[]>();
+  const live = new Map<string, MarkdownPassage>();
+  for (const note of passages) {
+    const tab = live.get(note.key);
+    if (tab && tab.source === note.source && (!tab.selection || tab.source.includes(tab.selection))) {
+      groups.get(tab)!.push(note);
       continue;
     }
-    const share = Math.floor(room / (sizes.length - i));
-    const bytes = note.kind === "live" ? Math.min(contextLimit, share) : share;
-    const rendered = renderPassage(note, bytes, question);
-    note.part.text += rendered;
-    if (note.kind === "live" && size <= bytes && (!note.selection || note.source.includes(note.selection))) {
-      complete.set(note.key, note.source);
+    groups.set(note, [note]);
+    if (note.kind === "live" && note.source.length <= contextLimit) live.set(note.key, note);
+  }
+  // Current focus gets first claim on a small literal excerpt. Historical
+  // selections are evidence for past turns and must not take this priority.
+  const ranked = [...groups].map(([owner, copies]) => {
+    const size = Buffer.byteLength(owner.source);
+    const primary = copies.some(note => note.current && note.kind === "primary");
+    const reserve = primary ? size : Buffer.byteLength(owner.selection ?? "");
+    return {owner, copies, size, reserve};
+  }).sort((a, b) => Number(!!b.reserve) - Number(!!a.reserve) || a.size - b.size);
+
+  let focused = ranked.filter(item => item.reserve).length;
+  for (const [i, {owner, copies, size, reserve}] of ranked.entries()) {
+    const share = Math.floor(room / (ranked.length - i));
+    // A select-all must still leave room for the other documents. Hold
+    // at most one short passage per highlight before applying fair shares.
+    const bytes = Math.max(share, Math.min(reserve * copies.length, 2048, Math.floor(room / (focused + 1))));
+    if (reserve) focused--;
+    const separate = size > bytes;
+    const width = separate ? Math.floor(bytes / copies.length) : bytes;
+    for (const note of copies) {
+      if (note !== owner && !separate) {
+        const pointer = "[See live tab]";
+        note.part.text += note.kind === "primary" ? focus(pointer) : pointer;
+      } else {
+        const limit = note.kind === "live" ? Math.min(contextLimit, width) : width;
+        note.part.text += renderPassage(note, limit, question);
+      }
     }
-    room -= Math.min(share, Buffer.byteLength(rendered));
+    room -= Math.min(bytes, size + Buffer.byteLength(owner.selection ?? ""));
   }
 }

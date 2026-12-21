@@ -259,6 +259,47 @@ describe("assembled Knowledge-off chat", () => {
     expect(text).toContain("occlusion CORRECT");
   });
 
+  it.each([true, false])("allocates one full body before dividing identical live and attached files (pin=%s)", async isPinned => {
+    const {view, ctx} = turn("Summarize this note");
+    const content = "UNIQUE_START " + "hello ".repeat(10000) + "TAIL_ANSWER";
+    const tab = {...tabs[0], content};
+    view.messages[2].contextRefs = [{type: "file", label: tab.label, filePath: tab.filePath, content, isPinned}];
+    const messages = await view.buildLLMMessages({...ctx, openTabs: [tab], fileContent: content});
+    const payload = JSON.stringify(messages);
+    expect(payload.split("UNIQUE_START")).toHaveLength(2);
+    expect(payload).toContain("TAIL_ANSWER");
+    if (!isPinned) expect(payload).toContain("<primary_focus_selection>\\n[See live tab]");
+  });
+
+  it.each(["line-range", "live"])("reserves the latest %s highlight before older pins", async kind => {
+    const {view, ctx} = turn("Explain the selection");
+    view.plugin.settings.maxContextLength = 32000;
+    view.messages[1].content = "previous answer ".repeat(1430);
+    view.messages[0].contextRefs = Array.from({length: 12}, (_, i) => ({
+      type: "file", filePath: i + ".md", label: i + ".md", isPinned: true, content: "p".repeat(3000)
+    }));
+    const selectedText = "FocusSample ".repeat(8);
+    const tab = {...tabs[0], content: "a".repeat(2500) + selectedText, selectedText};
+    if (kind === "line-range") {
+      view.messages[2].contextRefs = [{type: kind, label: "a:L1", content: selectedText, filePath: "a.md",
+        lineStart: 1, lineEnd: 1}];
+    }
+    const messages = await view.buildLLMMessages({...ctx, openTabs: kind === "live" ? [tab] : []});
+    expect(JSON.stringify(messages.at(-1))).toContain("<primary_focus_selection>\\n" + selectedText);
+  });
+
+  it("ignores a whitespace-only selection and keeps questions about changes on the reading path", async () => {
+    const {view, ctx} = turn("방사휘도 변경 전 값이 뭐야?");
+    view.plugin.settings.maxContextLength = 32000;
+    const selectedText = " ".repeat(50000);
+    const content = selectedText + "방사휘도 12345";
+    const text = JSON.stringify(await view.buildLLMMessages({...ctx, fileContent: content,
+      openTabs: [{...tabs[0], content, selectedText}]}));
+    expect(text).toContain("방사휘도 12345");
+    expect(text).not.toContain("<open_markdown_edit_targets>");
+    expect(text).not.toContain("</primary_focus_selection>");
+  });
+
   it("omits interrupted reasoning without deleting literal tags from code examples", async () => {
     const {view, ctx} = turn("Show the example again");
     view.messages[1].content = "Example `<think>inline</think>`\n```xml\n<thinking>literal</thinking>\n```\n<think>interrupted";
@@ -277,7 +318,7 @@ describe("assembled Knowledge-off chat", () => {
     expect(text.split("DraftBody1")).toHaveLength(2);
   });
 
-  it.each(["Remove all links in this note", "Delete every image from this Markdown file",
+  it.each(["링크를 변경해줘", "링크를 바꿔줄래?", "Remove all links in this note", "Delete every image from this Markdown file",
     "Convert all Markdown image links to HTML.", "모든 이미지 링크를 상대 경로로 변환해줘",
     "노트의 모든 링크 지워줘", "Could you please delete these links?"])("keeps bulk edit instructions for %s", async (request) => {
     const {view, ctx} = turn(request);
