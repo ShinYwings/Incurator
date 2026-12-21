@@ -396,3 +396,7 @@ Branch fix/knowledge-grounding from 8278a9da. User authorized retry of
 IDs 167–192. Isolated backups under .cache/retry. Keep user files, global
 settings, lifetime work and output.md unchanged. Arena in grounding_arena.
 Arena accepted. Plan 16_grounding.md active. Scoped graph jobs and initial Knowledge requests in progress.
+
+Scoped jobs running, original plugin backed up and updated locally to 0.85.1.
+Knowledge enabled. Local scope includes 26 L2 retries and real Astra questions.
+Remote release pending, original user notes stay out of repository and CI.

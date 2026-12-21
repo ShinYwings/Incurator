@@ -2,6 +2,19 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.85.1] - 2026-12-21
+
+### Fixed
+
+- Reuse validated PDF spans across worker and sidebar requests. Check source
+  revisions and parser identity, and reject damaged cache entries. Use Metal
+  for the default reranker on supported Apple Silicon installations.
+- Keep original Korean passages, compact derivations and equations directly
+  cited by the graph available to local answers when translation loses context.
+  Verify the current file and section before recovering a moved Markdown note.
+- Preserve source restrictions, complete equation excerpts and citations in
+  Knowledge prompts. Tell the assistant when automatic evidence lookup fails.
+
 ## [0.85.0] - 2026-12-21
 
 ### Added
