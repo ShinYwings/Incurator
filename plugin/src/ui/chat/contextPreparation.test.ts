@@ -46,6 +46,87 @@ function harness(tabs: any[] = []) {
 }
 
 describe("sidechat preparation scheduling", () => {
+  it.each(["switch", "delete"])("invalidates a selection search and pending preparation on session %s", async action => {
+    const {view, fetchContext} = harness();
+    const other = {id: "B", messages: [{role: "assistant", content: "B answer"}]};
+    Object.assign(view.plugin, {sessionData: {activeChatSessionId: "A", chatSessions: [{id: "A"}, other]},
+      llmClient: {abort: vi.fn()}, saveSessionData: vi.fn()});
+    Object.assign(view, {messages: [{role: "assistant", content: "A answer"}], renderMessages: vi.fn(),
+      renderContextChips: vi.fn(), syncSessionControls: vi.fn(), persistCurrentSession: vi.fn()});
+    fetchContext.mockResolvedValue({ok: true} as any);
+    const prepare = () => view.buildIncuratorProviderContext({}, "이거?", [
+      {type: "selection", label: "A", content: "PRIVATE_A"},
+    ]);
+    await prepare();
+    expect(view.lastQueryTrace.question).toBe("이거?");
+    const late = deferred<any>();
+    fetchContext.mockReturnValueOnce(late.promise);
+    const pending = prepare();
+    if (action === "switch") await view.onSessionChange("B");
+    else await view.deleteChatSessionById("A");
+    late.resolve({ok: true, trace_id: "STALE"});
+    await pending;
+    expect(view.messages[0].content).toBe("B answer");
+    expect(view.lastQueryTrace).toBeNull();
+    expect(view.lastLookup).toBeUndefined();
+  });
+
+  it.each(["expand", "verify"])("discards a late %s result when another pack has become active", async action => {
+    const {view} = harness();
+    const wait = deferred<any>();
+    const request = vi.fn(() => wait.promise);
+    view.getIncuratorClient = () => ({available: true, expandContext: request, verifyContext: request});
+    view.lastQueryTrace = {context_pack: {pack_id: "A"}};
+    view.lastLookup = {result: view.lastQueryTrace, workspacePath: "/captured"};
+    view.renderMessages = vi.fn();
+    const pending = view.handleContextTraceAction("context:" + action, {
+      stopPropagation: vi.fn(), detail: {pack_id: "A", snapshot_id: "1", handle: "same"},
+    });
+    const item = {verification_handle: "same", record_id: "B"};
+    view.lastQueryTrace = {context_pack: {pack_id: "B", items: [item]}};
+    wait.resolve({ok: true, items: [{record_id: "A"}], item: {record_id: "A"}});
+    await pending;
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({workspacePath: "/captured"}));
+    expect(view.lastQueryTrace.context_pack.items).toEqual([item]);
+    expect(view.renderMessages).not.toHaveBeenCalled();
+  });
+
+  it("never starts a send for a session that changed during prompt preparation", async () => {
+    const {view} = harness();
+    const next = [{role: "user", content: "new draft"}];
+    Object.assign(view.plugin, {assertActivePluginBundle: vi.fn(), refreshActiveContext: () => ({openTabs: []})});
+    Object.assign(view, {messages: [], pendingContextRefs: [], inputEl: {value: "explain", style: {}},
+      sendBtn: {setAttribute: vi.fn()}, renderContextChips: vi.fn(), renderMessages: vi.fn(),
+      persistCurrentSession: vi.fn(), maybeAutoOpenDiff: vi.fn(), streamAssistantWithContinuation: vi.fn(),
+      buildLLMMessages: async () => { view.messages = next; return []; }});
+    await view.handleSend();
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+    expect(view.maybeAutoOpenDiff).not.toHaveBeenCalled();
+    expect(view.messages).toBe(next);
+  });
+
+  it("keeps the complete session during Continue and never restores it over a different one", async () => {
+    const {view} = harness();
+    const partial = {role: "assistant", content: "partial", truncated: true};
+    const original = [{role: "user", content: "A"}, partial, {role: "user", content: "later"}];
+    const wait = deferred<any>();
+    Object.assign(view.plugin, {refreshActiveContext: () => ({openTabs: []})});
+    Object.assign(view, {messages: original, sendBtn: {setAttribute: vi.fn()},
+      buildLLMMessages: vi.fn(() => wait.promise), runContinuationRounds: vi.fn(),
+      renderMessages: vi.fn(), maybeAutoOpenDiff: vi.fn(), persistCurrentSession: vi.fn()});
+    const pending = view.continueTruncatedMessage(partial);
+    const during = view.messages;
+    const switched = [{role: "user", content: "B"}];
+    view.messages = switched;
+    wait.resolve([]);
+    await pending;
+    expect(during).toBe(original);
+    expect(view.messages).toBe(switched);
+    expect(view.buildLLMMessages.mock.calls[0][2]).toEqual(original.slice(0, 2));
+    expect(view.runContinuationRounds).not.toHaveBeenCalled();
+    expect(view.persistCurrentSession).not.toHaveBeenCalled();
+  });
+
   it("searches the current selected text, preserves attribution and refetches in the same workspace", async () => {
     const {view, fetchContext} = harness([{isActive: true, viewType: "markdown", selectedText: "incidental"}]);
     const question = "이게 뭐야? 내가 쓴 관련 노트가 있어?";
@@ -455,7 +536,7 @@ describe("assembled Knowledge-off chat", () => {
     expect(text.split("DraftBody1")).toHaveLength(2);
   });
 
-  it.each(["링크를 변경해줘", "링크를 바꿔줄래?", "Remove all links in this note", "Delete every image from this Markdown file",
+  it.each(["오타를 수정하면서 원문 서식은 유지해줘", "링크를 변경해줘", "링크를 바꿔줄래?", "Remove all links in this note", "Delete every image from this Markdown file",
     "Convert all Markdown image links to HTML.", "모든 이미지 링크를 상대 경로로 변환해줘",
     "노트의 모든 링크 지워줘", "Could you please delete these links?"])("keeps bulk edit instructions for %s", async (request) => {
     const {view, ctx} = turn(request);
