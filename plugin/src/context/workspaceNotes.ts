@@ -155,15 +155,36 @@ export async function searchWorkspaceNotes(
   return service
     .search(workspaceRelpath, terms, { topK })
     .map(hit => {
-      // Anchor on the actual matching line, including normalized matches
-      // like Plucker vs Plücker. A clipped line may no longer be literal,
-      // so also locate the typed terms anywhere in the cached winner.
+      // A clipped preview ends in synthetic dots. Recover the index's
+      // spelling match on the original line instead of anchoring on a
+      // possibly unrelated prefix. NFKD offsets cannot index the source.
       const text = service.getPage(workspaceRelpath, hit.pageNum)?.text;
+      let anchor = hit.snippet;
+      if (text && anchor.endsWith("...")) {
+        const prefix = anchor.slice(0, -3);
+        anchor = "";
+        const fold = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+        const literal = new Set(terms.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu));
+        const wanted = new Set([...literal].map(fold));
+        for (const [line] of text.matchAll(/[^\n]+/g)) {
+          if (!line.trimStart().startsWith(prefix)) continue;
+          for (const [word] of line.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
+            // The window already ranks literal words and skips stop words.
+            // Reserve this extra anchor for a spelling it cannot see.
+            const lower = word.toLowerCase();
+            if (!literal.has(lower) && wanted.has(fold(lower))) {
+              anchor = word;
+              break;
+            }
+          }
+          if (anchor) break;
+        }
+      }
       return {
         path: paths[hit.pageNum] ?? "",
         score: hit.score,
         snippet: text ? selectNoteWindow(text, {
-          budget: SNIPPET_LIMIT, question, selection: hit.snippet,
+          budget: SNIPPET_LIMIT, question, selection: anchor,
         }) : hit.snippet,
       };
     })

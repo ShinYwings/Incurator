@@ -163,6 +163,18 @@ describe("searchWorkspaceNotes", () => {
     expect(buildWorkspaceNotesBlock(hits)).toContain("## Plücker\nunique proof");
   });
 
+  it.each([
+    ["Plucker", "Plücker KNOWN_ANSWER " + "words ".repeat(120)],
+    ["Plucker", "words ".repeat(1400) + "Plücker KNOWN_ANSWER"],
+    ["What is Plucker?", "What " + "words ".repeat(1400) + "Plücker KNOWN_ANSWER"],
+  ])("finds the original accented term even when the matching line was clipped %#", async (query, line) => {
+    const vault = vaultWith({ [WS + "/line.md"]: "draft ".repeat(1200) + "\n" + line });
+    const hits = await searchWorkspaceNotes(vault, WS, query);
+    expect(buildWorkspaceNotesBlock(hits)).toContain("Plücker KNOWN_ANSWER");
+    expect(hits[0].snippet.length).toBeLessThanOrEqual(1200);
+    expect(vault.read).toHaveBeenCalledTimes(1);
+  });
+
   it("never returns agent scaffolding, even when it matches best", async () => {
     const hits = await searchWorkspaceNotes(vaultWith(files), WS, "agent bookkeeping");
     expect(hits.every((h) => !h.path.includes(".agents/"))).toBe(true);
