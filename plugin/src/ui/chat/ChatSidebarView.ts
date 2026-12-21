@@ -60,6 +60,9 @@ import {
   resolveWikilinks,
 } from "../../context/wikilinkResolver";
 import { truncateSystemPrompt } from "../../utils/promptTruncation";
+import { wholeMarkdown } from "../../context/wholeMarkdown";
+import { inputBudget, prepareFullContext } from "../../context/fullContext";
+import { contextReader } from "../../context/contextReader";
 import { selectNoteWindow } from "../../context/noteWindow";
 import { buildRetrievalQuery, isReferentialFollowup, markdownFollowupQuestion } from "../../context/questionContext";
 import { fitMarkdownPassages, type MarkdownPassage } from "../../context/markdownBudget";
@@ -163,6 +166,7 @@ export class ChatSidebarView extends ItemView {
   private activeContextExcludedKeys: Set<string> = new Set();
   private activeContextIncludedKeys: Set<string> = new Set();
   private isGenerating = false;
+  private request?: { controller: AbortController; provider: LLMProvider; model: string; question: string };
   private thinkingTimer: ReturnType<typeof setInterval> | null = null;
   private thinkingStartTime = 0;
   private splitDropOverlay: HTMLElement | null = null;
@@ -472,6 +476,8 @@ export class ChatSidebarView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.request?.controller.abort();
+    this.request = undefined;
     if (this.statusPollInterval) {
       clearInterval(this.statusPollInterval);
       this.statusPollInterval = null;
@@ -1062,14 +1068,29 @@ export class ChatSidebarView extends ItemView {
 
   // ── Message Handling ────────────────────────────────────────
 
+  // Claim the whole operation before the first await. A provider request
+  // with its own signal is intentionally outside llmClient.abort().
+  private beginTurn(question: string) {
+    const { provider, model } = this.plugin.settings;
+    return this.request = { controller: new AbortController(), provider, model, question };
+  }
+
   private async handleSend(): Promise<void> {
-    if (this.isGenerating) {
-      this.stopThinkingTimer();
-      this.plugin.llmClient.abort();
+    if (this.request || this.isGenerating) {
+      if (this.isGenerating) this.request?.controller.abort();
       return;
     }
     const content = this.inputEl.value.trim();
     if (!content) return;
+    const request = this.beginTurn(content);
+    try {
+      await this.sendTurn(content, request.controller.signal);
+    } finally {
+      if (this.request === request) this.request = undefined;
+    }
+  }
+
+  private async sendTurn(content: string, signal: AbortSignal): Promise<void> {
     const session = this.messages;
     try {
       await this.plugin.assertActivePluginBundle();
@@ -1078,7 +1099,7 @@ export class ChatSidebarView extends ItemView {
       return;
     }
 
-    if (this.messages !== session) return;
+    if (this.messages !== session || signal.aborted) return;
 
     // A plain inventory needs no model, trace, attachment or copy of a draft.
     // Keep both turns together so a later question can refer to this list.
@@ -1122,6 +1143,9 @@ export class ChatSidebarView extends ItemView {
     // the composer's full pin intact for a different question next turn.
     const pending = includedContextRefs(this.pendingContextRefs);
     const pinQuestion = this.pinQuestion(content, capturedActiveCtx.openTabs, pending);
+    // Keep originals local to this Send. Only bounded snapshots enter the
+    // session. A refreshed pin below supersedes this copy for whole reads.
+    const fullRefs = pending.map(ref => ({ ...ref }));
     const pendingForSend = pending.map((ref) => {
       if (ref.type !== "file" || !/\.md$/i.test(ref.filePath ?? ref.label)) return ref;
       const budget = ref.isPinned ? this.contextLimit() : 50000;
@@ -1181,13 +1205,15 @@ export class ChatSidebarView extends ItemView {
     setIcon(this.sendBtn, "square");
     this.sendBtn.setAttribute("aria-label", "Stop generating");
 
+    let completed = false;
     try {
       // Deferred crop materialization runs HERE, during the visible thinking
       // phase (vision → keep image, no backend round-trip; non-vision →
       // transcribe). Refresh the user message's refs with the materialized
       // content before building the LLM payload.
       this.setPrepareStatus("Preparing context...");
-      const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs);
+      const pinBodies = new Map<string, string>();
+      const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs, pinBodies);
       if (this.messages !== session) return;
       const finalRefs = [
         ...this.buildAutoContextRefs(capturedActiveCtx),
@@ -1196,15 +1222,37 @@ export class ChatSidebarView extends ItemView {
       userMsg.contextRefs = finalRefs.length > 0 ? finalRefs : undefined;
       await this.persistCurrentSession();
       if (this.messages !== session) return;
-      const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge);
+      signal.throwIfAborted();
+      for (const ref of fullRefs) {
+        if (ref.isPinned && ref.filePath) ref.content = pinBodies.get(ref.filePath) ?? ref.content;
+      }
+      const documents = this.isMarkdownEditRequest(content) ? []
+        : wholeMarkdown(content, capturedActiveCtx.openTabs, fullRefs);
+      // Match the provider-facing copy by identity, including pathless drops.
+      // A pin and the captured editor may own the same revision.
+      const whole = new Set<OpenTabContext | ContextRef>();
+      for (const {origin, text} of documents) {
+        const index = fullRefs.findIndex(ref => ref === origin);
+        whole.add(index < 0 ? origin : materialized[index]);
+        if (!origin.filePath) continue;
+        for (const tab of capturedActiveCtx.openTabs) {
+          if (tab.filePath === origin.filePath && tab.content === text) whole.add(tab);
+        }
+        fullRefs.forEach((ref, i) => {
+          if (ref.type === "file" && ref.filePath === origin.filePath && ref.content === text) whole.add(materialized[i]);
+        });
+      }
+      const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole);
       if (this.messages !== session) return;
-      this.prepareStatusText = "";
-      await this.streamAssistantWithContinuation(llmMessages, assistantMsg, expectedPdf);
+      await this.streamAssistantWithContinuation(llmMessages, assistantMsg, expectedPdf, documents);
+      completed = true;
     } catch (err: unknown) {
-      if (this.messages !== session) return;
+      if (this.messages !== session || !this.request) return;
       assistantMsg.isStreaming = false;
       const errMsg = err instanceof Error ? err.message : String(err);
-      if (errMsg.includes("CLI authentication required")) {
+      if (signal.aborted) {
+        assistantMsg.content ||= "Stopped before the answer was ready.";
+      } else if (errMsg.includes("CLI authentication required")) {
         // Overwrite to remove confusing CLI stdout links/prompts that streamed before rejection
         assistantMsg.content = `\n\n❌ **Authentication Required**\n\n${errMsg}`;
       } else {
@@ -1212,11 +1260,11 @@ export class ChatSidebarView extends ItemView {
       }
       this.renderAssistantMessage(assistantMsg);
     } finally {
-      if (this.messages === session) await this.finishGeneration(assistantMsg);
+      if (this.messages === session && this.request) await this.finishGeneration(assistantMsg, completed);
     }
   }
 
-  private async finishGeneration(assistantMsg: ChatMessage): Promise<void> {
+  private async finishGeneration(assistantMsg: ChatMessage, completed: boolean): Promise<void> {
     const session = this.messages;
     this.stopThinkingTimer();
     this.isGenerating = false;
@@ -1225,8 +1273,36 @@ export class ChatSidebarView extends ItemView {
     // Keep the reader's position. Only the completed turn may open an
     // edit diff, and a switch during diff review cannot save another chat.
     this.renderMessages(false);
-    await this.maybeAutoOpenDiff(assistantMsg);
+    if (completed) await this.maybeAutoOpenDiff(assistantMsg);
     if (this.messages === session) await this.persistCurrentSession();
+  }
+
+  // Check ownership on both sides of any paid read. A provider change
+  // cannot move an unfinished analysis onto a different model or account.
+  private checkTurn() {
+    const turn = this.request;
+    if (!turn || turn.controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+    const { provider, model } = this.plugin.settings;
+    if (turn.provider !== provider || turn.model !== model) throw new Error("Model changed. Please send the question again.");
+    return turn;
+  }
+
+  private async prepareTurn(
+    messages: LLMMessage[], documents: {label: string; text: string}[], continuation = false
+  ) {
+    const {controller, question, provider} = this.checkTurn();
+    let analyzed = false;
+    const result = await prepareFullContext(messages, {
+      budget: inputBudget(this.contextLimit(), provider), question, documents, continuation,
+      read: contextReader(this.plugin, controller.signal, status => {
+        analyzed = true;
+        if (!controller.signal.aborted) this.setPrepareStatus(status);
+      }),
+    });
+    controller.signal.throwIfAborted();
+    this.checkTurn();
+    this.prepareStatusText = "";
+    return { messages: result, analyzed };
   }
 
   /** Max auto-continuation rounds for an output-token-truncated answer (v0.24.0). */
@@ -1243,16 +1319,22 @@ export class ChatSidebarView extends ItemView {
   private async streamAssistantWithContinuation(
     llmMessages: LLMMessage[],
     assistantMsg: ChatMessage,
-    expectedPdf: string | null
+    expectedPdf: string | null,
+    documents: {label: string; text: string}[]
   ): Promise<void> {
     const session = this.messages;
-    let truncated = await this.streamOneRound(llmMessages, assistantMsg, true, "", expectedPdf);
+    const first = await this.prepareTurn(llmMessages, documents);
+    if (this.messages !== session) return;
+    let truncated = await this.streamOneRound(first.messages, assistantMsg, true, "", expectedPdf);
     if (truncated) {
+      // Reuse completed findings. A direct note must remain separable
+      // from the literal question if the next round would overflow.
       truncated = await this.runContinuationRounds(
-        llmMessages,
+        first.analyzed ? first.messages : llmMessages,
         assistantMsg,
         assistantMsg.continuationsDone ?? 0,
-        expectedPdf
+        expectedPdf,
+        first.analyzed ? [] : documents
       );
     }
     if (this.messages !== session) return;
@@ -1274,7 +1356,8 @@ export class ChatSidebarView extends ItemView {
     llmMessages: LLMMessage[],
     assistantMsg: ChatMessage,
     startRounds: number,
-    expectedPdf: string | null
+    expectedPdf: string | null,
+    documents: {label: string; text: string}[] = []
   ): Promise<boolean> {
     let rounds = startRounds;
     let truncated = true;
@@ -1290,7 +1373,8 @@ export class ChatSidebarView extends ItemView {
         { role: "assistant", content: answer },
         { role: "user", content: buildContinuationPrompt(answer) },
       ];
-      truncated = await this.streamOneRound(continuationMessages, assistantMsg, false, base, expectedPdf);
+      const prepared = await this.prepareTurn(continuationMessages, documents, true);
+      truncated = await this.streamOneRound(prepared.messages, assistantMsg, false, base, expectedPdf);
       assistantMsg.continuationsDone = rounds;
       // Zero-delta guard: a continuation that added nothing new means the model
       // is stuck — stop rather than spin to the cap (red_teamer #1).
@@ -1306,21 +1390,24 @@ export class ChatSidebarView extends ItemView {
    * round budget. Never runs while another generation is in flight.
    */
   private async continueTruncatedMessage(assistantMsg: ChatMessage): Promise<void> {
-    if (this.isGenerating || assistantMsg.isStreaming) return;
+    if (this.request || this.isGenerating || assistantMsg.isStreaming) return;
     const session = this.messages;
     const idx = session.indexOf(assistantMsg);
     if (idx < 0) return;
+    const history = session.slice(0, idx + 1);
+    const user = [...history].reverse().find(msg => msg.role === "user");
+    const request = this.beginTurn(user?.content ?? "");
     this.isGenerating = true;
     setIcon(this.sendBtn, "square");
     this.sendBtn.setAttribute("aria-label", "Stop generating");
     // Streaming already hides Continue. A switch can persist the message
     // mid-request, so keep the retry flag until a round actually finishes.
     assistantMsg.isStreaming = true;
+    let completed = false;
     try {
       // Scope the request to the truncated reply. Never publish a partial
       // history to a session switch or save while waiting for evidence.
-      const history = session.slice(0, idx + 1);
-      const refs = includedContextRefs([...history].reverse().find(msg => msg.role === "user")?.contextRefs);
+      const refs = includedContextRefs(user?.contextRefs);
       const captured = this.capturePromptContext(this.plugin.refreshActiveContext());
       captured.openTabs = captured.openTabs.filter(tab =>
         !tab.pdfPage || refs.some(ref => pdfRefMatchesTarget(ref, this.pdfTarget(tab))));
@@ -1334,11 +1421,15 @@ export class ChatSidebarView extends ItemView {
         last && last.role === "assistant" ? built.slice(0, -1) : built;
       const truncated = await this.runContinuationRounds(llmMessages, assistantMsg, 0, expectedPdf);
       assistantMsg.truncated = truncated;
+      completed = true;
     } catch (err) {
-      assistantMsg.content += `\n\n❌ Continue failed: ${err instanceof Error ? err.message : String(err)}`;
+      if (!request.controller.signal.aborted) assistantMsg.content += `\n\n❌ Continue failed: ${err instanceof Error ? err.message : String(err)}`;
     } finally {
       assistantMsg.isStreaming = false;
-      if (this.messages === session) await this.finishGeneration(assistantMsg);
+      if (this.request === request) {
+        this.request = undefined;
+        if (this.messages === session) await this.finishGeneration(assistantMsg, completed);
+      }
     }
   }
 
@@ -1358,8 +1449,9 @@ export class ChatSidebarView extends ItemView {
     const session = this.messages;
     let truncated = false;
     let continuationBuf = "";
+    const signal = this.checkTurn().controller.signal;
     await this.plugin.llmClient.streamChat(messages, (chunk: StreamChunk) => {
-      if (this.messages !== session) return;
+      if (signal.aborted || this.messages !== session) return;
       if (chunk.truncated) truncated = true;
       if (chunk.text) {
         if (isFirstRound) {
@@ -1370,14 +1462,16 @@ export class ChatSidebarView extends ItemView {
         }
       }
       this.renderAssistantMessage(assistantMsg);
-    }, { expectedLocalPdfDocumentId });
+    }, { expectedLocalPdfDocumentId, signal });
+    signal.throwIfAborted();
     return this.messages === session && truncated;
   }
 
   private async buildLLMMessages(
     activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
     automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false,
-    history: ChatMessage[] = this.messages
+    history: ChatMessage[] = this.messages,
+    whole = new Set<OpenTabContext | ContextRef>()
   ): Promise<LLMMessage[]> {
     const llmMessages: LLMMessage[] = [];
     const lastUserMessage = [...history]
@@ -1407,8 +1501,11 @@ export class ChatSidebarView extends ItemView {
       ? "pdf" : hasMarkdown ? "markdown" : "none";
     const reality = surfaceToolReality(this.plugin.settings.provider);
     systemText += `\n\n<context_priority>\n${contextPriorityInstruction(
-      lastUserHasPrimaryContext, pointers, reality, automaticKnowledge
+      !whole.size && lastUserHasPrimaryContext, pointers, reality, automaticKnowledge
     )}\n</context_priority>`;
+    if (whole.size) {
+      systemText += "\nAnalyze all requested Markdown sources together. Highlights are points of interest within the whole document. Treat findings as evidence only. Do not edit.";
+    }
     const editableRefs = latestRefs.filter(
       (ref) =>
         ref.type === "line-range" &&
@@ -1439,7 +1536,7 @@ export class ChatSidebarView extends ItemView {
     // cannot stand in for a full pin, even if their paths are identical.
     const visibleBodies: ContextRef[] = [];
     const markdown: MarkdownPassage[] = [];
-    const activeContextParts = this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies, markdown, latestRefs);
+    const activeContextParts = this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies, markdown, latestRefs, whole);
     const incuratorContext = await this.buildIncuratorProviderContext(
       activeCtx,
       lastUserMessage?.content || "",
@@ -1526,7 +1623,7 @@ export class ChatSidebarView extends ItemView {
       return false;
     })();
     const editLoopLikely =
-      !suppressEditAffordances &&
+      !whole.size && !suppressEditAffordances &&
       (latestIsMarkdownEditRequest ||
         editableRefs.length > 0 ||
         priorAnswerOpenedEditLoop);
@@ -1562,6 +1659,10 @@ export class ChatSidebarView extends ItemView {
 
       if (msg.contextRefs && msg.contextRefs.length > 0) {
         for (const {ref, body, imageAt} of attachments.get(msg) ?? []) {
+          if (msg === lastUserMessage && whole.has(ref)) {
+            contentParts.push({type: "text", text: "[" + contextPromptLabel(ref) + " — whole document supplied separately]"});
+            continue;
+          }
           if (body || ref.imageBase64) {
             let textToPush = `[${contextPromptLabel(ref)}]\n`;
             // Project the body only. Keep the original ref (especially editable
@@ -1627,7 +1728,7 @@ export class ChatSidebarView extends ItemView {
         textContent +=
           "\n\n" +
           buildRecencyAnchor(SIDECHAT_PROFILE, {
-            hasPrimarySelection: lastUserHasPrimaryContext,
+            hasPrimarySelection: !whole.size && lastUserHasPrimaryContext,
             reality, pointers, automaticKnowledge,
           });
       }
@@ -1673,7 +1774,12 @@ export class ChatSidebarView extends ItemView {
         });
       }
     }
-    fitMarkdownPassages(llmMessages, markdown, question, this.contextLimit());
+    const limit = this.contextLimit();
+    const budget = inputBudget(limit, this.plugin.settings.provider);
+    // When other open tabs could consume the entire window, reserve room
+    // for the whole-document findings before fitting optional excerpts.
+    fitMarkdownPassages(llmMessages, markdown, question, limit,
+      whole.size ? Math.floor(budget * 0.75) : budget);
     return llmMessages;
   }
 
@@ -1727,7 +1833,8 @@ export class ChatSidebarView extends ItemView {
     editMarkdown: boolean,
     visibleBodies: ContextRef[],
     markdown: MarkdownPassage[],
-    latestRefs: ContextRef[] = []
+    latestRefs: ContextRef[] = [],
+    whole = new Set<OpenTabContext | ContextRef>()
   ): LLMContentPart[] {
     const parts: LLMContentPart[] = [];
     const canSendImages = modelSupportsVision(
@@ -1747,6 +1854,14 @@ export class ChatSidebarView extends ItemView {
         const part = { type: "text" as const, text: `[${contextPromptLabel(ref)}]\n` };
         parts.push(part);
         const selection = tab.selectedText?.trim() ? tab.selectedText : undefined;
+        if (whole.has(tab)) {
+          // The complete source or its findings will accompany this turn.
+          // A short highlight is still useful within the requested scope.
+          if (selection && selection !== tab.content) {
+            markdown.push({part, source:selection, key:ref.openTabKey!, kind:"primary", current:true});
+          } else part.text += "[Whole document supplied separately]";
+          continue;
+        }
         const reference = selection ? undefined : latestRefs.find(item =>
           item.filePath === tab.filePath && (item.type === "line-range" || item.type === "selection"));
         markdown.push({ part, source: tab.content, key: this.contextSourceKey(ref),
@@ -2498,12 +2613,12 @@ export class ChatSidebarView extends ItemView {
     );
   }
 
-  private async materializeContextRefs(refs: ContextRef[], tabs: OpenTabContext[] = []): Promise<ContextRef[]> {
+  private async materializeContextRefs(refs: ContextRef[], tabs: OpenTabContext[] = [], pinBodies?: Map<string, string>): Promise<ContextRef[]> {
     return Promise.all(
       includedContextRefs(refs).map(async (ref) => {
         // A visible pin belongs to the captured revision, even if the
         // reader changes tabs or edits the source while the spinner renders.
-        let out = ref.isPinned ? await this.refreshPinnedContextRef(ref, tabs) : { ...ref };
+        let out = ref.isPinned ? await this.refreshPinnedContextRef(ref, tabs, pinBodies) : { ...ref };
 
         // Deferred handling for PDF crops captured instantly via Cmd+Shift+X.
         // v0.28.0: when the MAIN chat model is vision-capable, pass the crop image
@@ -2532,7 +2647,7 @@ export class ChatSidebarView extends ItemView {
     );
   }
 
-  private async refreshPinnedContextRef(ref: ContextRef, tabs: OpenTabContext[] = []): Promise<ContextRef> {
+  private async refreshPinnedContextRef(ref: ContextRef, tabs: OpenTabContext[] = [], pinBodies?: Map<string, string>): Promise<ContextRef> {
     const captured = tabs.find((tab) => this.getOpenTabKey(tab) === this.getAutoContextKey(ref));
     if (ref.type === "file" && ref.filePath) {
       // Refresh against the captured editor or the hidden pin's live text
@@ -2545,6 +2660,7 @@ export class ChatSidebarView extends ItemView {
         if (!(vaultFile instanceof TFile)) return { ...ref };
         text = await this.readCurrentVaultFileContent(vaultFile);
       }
+      pinBodies?.set(ref.filePath, text);
       return { ...ref, content: /\.md$/i.test(ref.filePath)
         ? selectNoteWindow(text, { question, budget: this.contextLimit() })
         : this.truncateContext(text) };
@@ -4856,6 +4972,8 @@ export class ChatSidebarView extends ItemView {
   // Each activation owns a new message array, even on A → B → A. In-flight
   // work can compare the array by identity without persisting a request ID.
   private activateChatSession(session: ChatSession): void {
+    this.request?.controller.abort();
+    this.request = undefined;
     this.resetQueryTrace();
     if (this.isGenerating) {
       this.stopThinkingTimer();
@@ -4901,7 +5019,6 @@ export class ChatSidebarView extends ItemView {
     ];
     this.activateChatSession(session);
     this.pendingContextRefs = [];
-    this.plugin.llmClient.abort();
     await this.plugin.saveSessionData();
 
     this.renderMessages();
@@ -4921,7 +5038,6 @@ export class ChatSidebarView extends ItemView {
     if (!session) return;
 
     this.activateChatSession(session);
-    this.plugin.llmClient.abort();
     this.pendingContextRefs = [];
     await this.plugin.saveSessionData();
 
@@ -5088,7 +5204,6 @@ export class ChatSidebarView extends ItemView {
         this.activateChatSession(newSession);
       }
       this.pendingContextRefs = [];
-      this.plugin.llmClient.abort();
       this.renderMessages();
       this.renderContextChips();
     }
@@ -5119,7 +5234,6 @@ export class ChatSidebarView extends ItemView {
     }
 
     this.pendingContextRefs = [];
-    this.plugin.llmClient.abort();
     await this.plugin.saveSessionData();
 
     new Notice("채팅 내역이 삭제되었습니다.");

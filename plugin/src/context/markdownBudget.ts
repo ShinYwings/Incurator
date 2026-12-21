@@ -54,7 +54,8 @@ function renderPassage(note: MarkdownPassage, bytes: number, question: string): 
 
 /** Allocate only after replay, non-Markdown evidence and the question are fixed. */
 export function fitMarkdownPassages(
-  messages: LLMMessage[], passages: MarkdownPassage[], question: string, contextLimit: number
+  messages: LLMMessage[], passages: MarkdownPassage[], question: string, contextLimit: number,
+  budget = Math.floor(contextLimit * 0.75)
 ): void {
   if (!passages.length) return;
 
@@ -71,7 +72,7 @@ export function fitMarkdownPassages(
   }
   // Even a conversation that exceeds the conservative byte estimate may
   // fit the actual tokenizer. Leave one small shared excerpt in that case.
-  let room = Math.max(1024, Math.min(96000, Math.floor(contextLimit * 0.75) - fixed - 160 * passages.length));
+  let room = Math.max(1024, Math.min(96000, budget - fixed - 160 * passages.length));
   // The live parts are registered before explicit attachments. If the
   // identical source fits as one, charge it once. Otherwise the independent
   // pin still gets its own question window, even with a different highlight.

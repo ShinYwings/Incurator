@@ -112,6 +112,29 @@ describe("complete reading on Send", () => {
     expect(view.maybeAutoOpenDiff).not.toHaveBeenCalled();
   });
 
+  it("can move a direct whole note into the read pass as the answer grows",async()=>{
+    const content = "raw ".repeat(4600)+"LAST_30";
+    const {view,streamChat,packets}=sidebar("Analyze the entire note", [{...note,content}]);
+    streamChat.mockImplementationOnce(async (messages,cb,opts)=>{
+      expect(opts.toolPolicy).not.toBe("none");
+      expect(JSON.stringify(messages)).toContain("LAST_30");
+      const reply="answer ".repeat(1600);
+      cb({text:reply,done:true,truncated:true});
+      return reply;
+    });
+    await view.handleSend();
+    expect(packets.some(p=>p.read && p.text.includes("LAST_30"))).toBe(true);
+    expect(packets.at(-1)?.read).toBe(false);
+    expect(view.messages.at(-1).content.endsWith("Final answer")).toBe(true);
+  });
+
+  it("claims a Send before setup, and never starts a second prompt during the wait",async()=>{
+    const {view,packets}=sidebar("Explain the result",[]);
+    await Promise.all([view.handleSend(),view.handleSend()]);
+    expect(packets).toHaveLength(1);
+    expect(view.messages).toHaveLength(2);
+  });
+
   it("stops before synthesis after a partial middle answer",async()=>{
     const {view,streamChat,packets}=sidebar();
     streamChat.mockImplementationOnce(async (_,cb)=>{
