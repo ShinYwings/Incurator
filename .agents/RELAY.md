@@ -411,3 +411,9 @@ Implementation archived in a534ceac. Review follow-ups covered and remote checks
 passed. Final release CI in progress. The twelve actual prompts match the installed
 plugin byte-for-byte. After projection, six earlier questions retrieved the target
 display and span again, all in the first seven slots.
+
+P4g addressed an unverified heading on a headingless Markdown note. Rechecked
+the affected answer and all 12 complete assembled prompts under the installed
+release. All 12 inputs contain the target expression and exact source ID.
+Answers cite the requested note via path or heading. 1704 plugin tests passed,
+three skipped, TypeScript and production build green. Waiting on PR #219 CI.
