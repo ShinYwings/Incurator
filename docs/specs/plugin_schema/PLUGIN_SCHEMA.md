@@ -501,6 +501,8 @@ Capture included sources before bundle verification can yield. A truncated
 whole-note reply can retain its input in memory for manual continuation.
 Never substitute a different active note if that input has expired.
 Explicit exclusions and how-to questions do not authorize a whole read.
+Keep original turn identities during compaction so duplicate pointers
+cannot acquire a new target when an earlier exchange moves to a read pass.
 
 **Question grounding (v0.82.14).** Keep the user's literal question for
 routing and presentation. On a brief referential continuation, same-source
