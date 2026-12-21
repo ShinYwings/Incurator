@@ -9,7 +9,7 @@ phase, order is free; across phases it is not.
 ## To-Do (Queuing)
 
 - **v0.84.0 — DONE, LLM Wiki notes and equations.** 2026-12-21. Cursor IDE랑 비교해서 우리 RAG 시스템 개선할만한거 있는지 체크한다음에 개편해줘. 멀티에이전트 써도 좋아
-  PR #217. Plan and checks in d8bf8253. Scope, tags, citations and
+  PR #217 merged at 2d4f4029. Plan and checks in d8bf8253. Scope, tags, citations and
   focus reviewed. Local acceptance passed without reindexing.
 
 - **v0.83.0 — DONE, whole Markdown analysis and over-window history.**

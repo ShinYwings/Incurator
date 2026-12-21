@@ -330,3 +330,22 @@ scope, citation, label and focus defects. P4 follow-up active.
 P4 complete on feature/contextual-retrieval. PR #217 final checks pending.
 Plan and acceptance archived at d8bf8253. Review findings covered. Local
 gates green. Next merge and verify deployment in original checkout.
+
+### Update (2026-12-21, Codex LLM Wiki v0.84.0 shipped)
+
+Current original checkout on master. PR #217 merged at 2d4f4029 after
+six green checks. Completed feature branch pruned. Plan and verification
+archived at d8bf8253. 2159 backend and 1690 plugin tests passed. Claude
+review invocation failed expired OAuth. Applied the recorded waiver.
+Three reviewers reproduced nine scope, citation, label and focus issues.
+Added regression tests and verified fixes before merge.
+
+Backend metadata, testbed readiness and active Obsidian bundle verified
+at v0.84.0. Retained schema 14 and second_brain root. No reindex or
+migration. Removed temporary measurement DB. No user notes were sent to
+a model for testing. The live formatter processed the synthetic pack
+once with automatic retrieval on and skipped it with retrieval off.
+The actual Knowledge setting remains off. Unsent draft and line chip
+restored, Obsidian model gpt-6-astra unchanged. Global Codex config
+unchanged. Existing output.md and independent lifetime worktree preserved.
+Use the next available minor for that work when ready.
