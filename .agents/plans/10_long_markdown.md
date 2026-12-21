@@ -81,3 +81,4 @@ before a potentially quadratic scan, preselect complete duplicate owners and
 reserve fresh focus. **P4** Re-run local checks and original reproducers,
 then review the revision. **P5** Validate release bundle and remote checks.
 All objective, safety and rollback conditions from the parent remain in force.
+The selection gate also exercises a fitting edit range straddling the old head and a live selection under historical attachment pressure. Keep SEARCH literals and the oversized bulk tests.

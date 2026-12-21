@@ -469,6 +469,10 @@ Choose an excerpt before saving a newly attached oversized Markdown file.
 An incomplete live body cannot stand in for a different pinned revision.
 Limit the length of Markdown outlines on both reading surfaces. Explicit
 same-note links still resolve against the complete captured editor text.
+Reserve the current nonblank focus ahead of historical file evidence.
+Prefer a matching ATX heading to a table-of-contents mention. Share
+identical complete same-source file bodies before dividing space. A Korean
+question about a change stays on the reading path unless it asks for an edit.
 
 ```typescript
 interface PluginSettings {
