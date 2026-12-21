@@ -422,3 +422,24 @@ P4g final Unicode follow-up ac734b1f. When the raw path was decomposed,
 Obsidian recognized only its NFC spelling. Retain the verified spelling in
 the presentation copy. All twelve prompts NFC-equivalent. Vitest 1705 green
 plus TypeScript and production build. Await final release gates.
+
+### Update (2026-12-21, Codex v0.85.1 shipped)
+
+Original checkout on master. PR #219 merged at 587197b5 after six green checks.
+Release branches pruned. Implementation archives at a534ceac, a4604546 and
+ac734b1f. Actual review command failed expired OAuth, recorded waiver applied.
+Three independent reviewers verified fixes. Backend 2324 passed and plugin
+1705 passed. Ruff, mypy, TypeScript, build and testbed status green.
+
+All 26 scoped L2 retries terminal, 20 published and six skipped with no eligible
+unit. No remaining retry error. Deterministic generation and search refreshed.
+Leave global prose/synthesis and a full vector refresh out of this scope.
+Prior duplicate community rows remain. No migration, full reindex or edits
+to source notes. Original root second_brain and schema 14 preserved.
+
+Knowledge enabled in Obsidian only. Runtime and plugin at 0.85.1, gpt-6-astra,
+existing context chip restored. 12/12 independent answers, primary equations
+and note citations verified. Fifteen native link targets resolved, 14 heading
+and one file. Private local-only report .cache/retry/LLM-Wiki-Astra-KR.md.
+Pre-run backup stays private. Existing output.md and independent lifetime
+worktree remain untouched. Continue independent lifetime work in its own checkout.
