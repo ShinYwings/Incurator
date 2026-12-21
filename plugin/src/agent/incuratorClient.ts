@@ -1091,11 +1091,13 @@ export class IncuratorClient {
     // against the exact vault file, since its title can also be a real H1.
     const heading = loc.heading.normalize("NFC");
     // macOS can supply a decomposed file path while Obsidian indexes NFC.
-    const path = loc.relpath.normalize("NFC");
-    const cache = this.metadata.getCache(loc.relpath) ??
-      (path !== loc.relpath ? this.metadata.getCache(path) : null);
-    if (cache?.headings?.some(h => h.heading.normalize("NFC") === heading)) return item;
-    return {...item, locator: {...loc, heading: null, page_number: null, locator_status: "fallback_file"}};
+    const normalized = loc.relpath.normalize("NFC");
+    const original = this.metadata.getCache(loc.relpath);
+    const cache = original ?? (normalized !== loc.relpath ? this.metadata.getCache(normalized) : null);
+    const relpath = !original && cache ? normalized : loc.relpath;
+    const match = cache?.headings?.find(h => h.heading.normalize("NFC") === heading);
+    if (match) return {...item, locator: {...loc, relpath, heading: match.heading}};
+    return {...item, locator: {...loc, relpath, heading: null, page_number: null, locator_status: "fallback_file"}};
   }
 
   private normalizeContextPack(

@@ -1147,6 +1147,18 @@ describe("Knowledge Markdown anchors", () => {
       expect(locator.heading).toBe("Title");
     });
 
+  it("prefers a real decomposed path over another normalized file", async () => {
+    const relpath = "B/한글.md".normalize("NFD");
+    const locator = {source_kind: "vault_markdown", locator_status: "exact", relpath, heading: "Body"};
+    const cache = vi.fn(() => ({headings: [{heading: "Body"}]}));
+    const client = new IncuratorClient(settings(), "0.85.1", async () => ({
+      ok: true, items: [{kind: "source_span", locator}],
+    }), {getCache: cache});
+    const pack = await client.fetchContext("query");
+    expect(pack.items?.[0].locator).toEqual(locator);
+    expect(cache.mock.calls).toEqual([[relpath]]);
+  });
+
   it("keeps real same-name headings, PDF pages and explicit blocks", async () => {
     const note = {source_kind: "vault_markdown", locator_status: "exact", relpath: "B/한글.md".normalize("NFD"), heading: "한글"};
     const locators = [note, {...note, source_kind: "vault_pdf", relpath: "B/Doc.pdf", page_number: 4},
@@ -1155,6 +1167,9 @@ describe("Knowledge Markdown anchors", () => {
       ok: true, items: locators.map(locator => ({kind: "source_span", locator})),
     }), {getCache: path => path === "B/한글.md" ? {headings: [{heading: "한글".normalize("NFD")}]} : null});
     const pack = await client.fetchContext("query");
-    expect(pack.items?.map(item => item.locator)).toEqual(locators);
+    const resolved = {...note, relpath: "B/한글.md", heading: "한글".normalize("NFD")};
+    expect(pack.items?.map(item => item.locator)).toEqual([resolved, ...locators.slice(1)]);
+    expect(formatCuratorContextPack(pack, "q")).toContain("[[B/한글#" + resolved.heading + "]]");
+    expect(note.relpath).toBe("B/한글.md".normalize("NFD"));
   });
 });
