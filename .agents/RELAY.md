@@ -235,3 +235,12 @@ and answers after the Markdown work. Queued immediately after this check.
 v0.82.13 PR #214 implementation verified locally. Archive fbbbc98b.
 Backend 2052 passed, plugin 1480 passed. All three reviews clear after
 expired Claude OAuth. Remote checks then merge and verify in Obsidian.
+
+### Update (2026-12-21, Codex grounded questions)
+
+PR #214 merged at 1a6656bc. v0.82.13 activated and verified. The same
+two-note unsent payload is 50953 serialized characters, question, line
+reference and neighbors present. Preserved the unsent input and selection.
+On release/v0.82.14 for the requested broad QA review. The independent
+agents reproduced loss of question subject, wrong-tab answers and clipped
+retrieval. No change to the lifetime branch, existing output.md or vault.
