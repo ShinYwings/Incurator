@@ -362,3 +362,7 @@ Review the complete source lifecycle, including discarded and reused IDs.
 PR #218 on feature/natural-questions-long-graph. Code-review command failed
 expired OAuth. Three independent reviewers supplied counterexamples. Plan
 15 P4 follow-ups active. Private tests and source work remain isolated.
+
+Work on feature/natural-questions-long-graph verified. All review cases
+closed, acceptance archived in fa74395c. Next verify PR #218 remote checks,
+merge and install, preserving the active Knowledge setting and draft.
