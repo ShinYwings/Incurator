@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ContextRef, OpenTabContext } from "../types";
-import { wholeMarkdown } from "./wholeMarkdown";
+import { asksWholeMarkdown, wholeMarkdown } from "./wholeMarkdown";
 
 const tab = (filePath: string, isActive = true): OpenTabContext => ({
   filePath, label: filePath.split("/").pop()!, sourceIdentity: filePath, viewType: "markdown",
@@ -38,8 +38,36 @@ describe("whole Markdown scope", () => {
     "Explain how the agent can analyze an entire note", "How can we summarize a whole document?",
     "Example prompt\n~~~text\nAnalyze the whole note\n~~~",
     "문서 전체를 읽지 말고 선택한 문장을 설명해줘",
+    "이 노트 전체를 읽을 필요 없이 여기만 요약해줘", "이 노트 전체를 요약하는 방법이 뭐야?",
+    "이 문서 전체를 분석하는 법을 알려줘", "파일 전체를 읽지 않고 이 부분만 설명해줘",
+    "Please explain just the second paragraph, not the whole note.",
+    "Summarize this paragraph without reading the entire file.", "What's the best way to analyze a whole note?",
   ])("does not widen %s", question => {
     expect(wholeMarkdown(question, [active], [pin])).toEqual([]);
+  });
+
+  it("recognizes a prior whole read without consulting today's open files", () => {
+    for (const q of ["이 문서 전체를 분석해줘", "전체 내용 요약해줘", "Summarize all of the open notes", "Review A/Note.md"]) {
+      expect(asksWholeMarkdown(q)).toBe(true);
+    }
+    for (const q of ["전체 대화를 분석해줘", "문서 전체를 읽을 필요 없이 여기만 요약해줘", "Explain just this paragraph"]) {
+      expect(asksWholeMarkdown(q)).toBe(false);
+    }
+  });
+
+  it.each(["Summarize all of the open notes", "Analyze both of the open files", "전체 열린 문서를 분석해줘",
+    "모든 열린 노트를 요약해줘"])("covers every included open document for %s", q => {
+    expect(wholeMarkdown(q, [active, other], [pin]).map(d => d.origin)).toEqual([active, other]);
+  });
+
+  it("requires both filename boundaries while keeping Korean particles and final punctuation", () => {
+    const tabs = [active, tab("B/Other.md", false)];
+    for (const bad of ["B/Other.md.bak", "B/Other.md-extra", "B/Other.md/child", "CB/Other.md"]) {
+      expect(() => wholeMarkdown("Summarize the entire note in " + bad, tabs, [])).toThrow();
+    }
+    for (const q of ["B/Other.md를 전체 분석해줘", "Summarize B/Other.md."]) {
+      expect(wholeMarkdown(q, tabs, [])[0].origin).toBe(tabs[1]);
+    }
   });
 
   it("keeps PDF and unverified popup requests local to that reading surface", () => {

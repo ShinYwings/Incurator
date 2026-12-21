@@ -5,7 +5,10 @@ type Source = OpenTabContext | ContextRef;
 // Scope belongs to the document. "Entire conversation", a technical term
 // like "전체 손실", and a question about how to summarize are ordinary Q&A.
 function requestsDocument(q: string, named: boolean): boolean {
-  if (/\b(?:pdf|do not|don't|explain how|how (?:to|do|can|should|would))\b|말고|하지\s*마|해야\s*하는\s*경우|방법을?\s*알려/.test(q)) return false;
+  if (/\b(?:pdf|do not|don't|explain how|how (?:to|do|can|should|would)|best way to)\b/.test(q)
+    || /\b(?:not|without|skip)\s+(?:\w+\s+){0,3}(?:whole|entire|full)\b/.test(q)
+    || /말고|하지\s*마|해야\s*하는\s*경우|방법을?\s*알려|(?:하는|읽는)\s*(?:방법|법)/.test(q)
+    || /(?:읽|보|하)지\s*않|(?:을|할|볼)\s*필요(?:가)?\s*없/.test(q)) return false;
   if (!/\b(?:read|analy[sz]e|analysis|review|summari[sz]e|summary|overview|check|scan|compare|find|search|explain)\b|읽|분석|요약|정리|검토|확인|찾아|비교|설명|점검/.test(q)) return false;
   if (named && /(?:\.md(?:를|을)?\s*(?:전체|전부|전반|요약|분석)|\b(?:entire|whole|full|review|summari[sz]e|analy[sz]e) [^\s]+\.md\b|\.md in full)/.test(q)) return true;
   return /(?:노트|문서|파일|마크다운|\bmd)(?:들)?(?:을|를)?\s*(?:내용\s*)?(?:전체|전부|전반|통째|처음부터\s*끝까지)/.test(q)
@@ -17,11 +20,8 @@ function requestsDocument(q: string, named: boolean): boolean {
     || /\b(?:summari[sz]e|review|analy[sz]e) (?:this|the|my) (?:current |attached |pinned )?(?:markdown )?(?:note|file|document)[.!?]*$/.test(q);
 }
 
-/** Only the current, included pre-window snapshots are eligible. Retain the
- * exact object so the caller can replace its excerpt without parsing labels. */
-export function wholeMarkdown(
-  question: string, tabs: OpenTabContext[], refs: ContextRef[]
-): { label: string; text: string; origin: Source }[] {
+// Continue needs the same intent check even if the original tab is gone.
+function requestScope(question: string) {
   // Describing a quoted command is not a request to execute it. Keep
   // quoted .md paths available for an actual request outside the quote.
   const q = question.toLowerCase()
@@ -29,9 +29,26 @@ export function wholeMarkdown(
     .replace(/\[\[([^\]\n]+\.md)\]\]/g, "$1")
     .replace(/["'“‘\x60][^"'”’\x60\n]+["'”’\x60]/g, quote => /\.md.$/.test(quote) ? quote.slice(1, -1) : " ")
     .trim();
-  const named = /[^\s]\.md\b/.test(q);
+  const named = /\S\.md/.test(q);
   const implicit = /^(?:전체|전부)\s*(?:내용)?[을를]?\s*(?:분석|요약|검토|정리)(?:해\s*(?:줘|주세요))?[.!?]*$/.test(q);
-  if (!implicit && !requestsDocument(q, named)) return [];
+  if (!implicit && !requestsDocument(q, named)) return;
+  const many = /\b(?:all|both)\s+(?:(?:of|the|my|these|open|attached|pinned|markdown|md)\s+)*(?:notes|files|documents)\b/.test(q)
+    || /(?:모든|(?:모든|전체|전부)\s*(?:열린|첨부한|고정한))\s*(?:마크다운|md)?\s*(?:파일|노트|문서)|(?:파일|노트|문서)들\s*(?:전체|전부)/.test(q);
+  return { q, named, implicit, many };
+}
+
+export function asksWholeMarkdown(question: string): boolean {
+  return Boolean(requestScope(question));
+}
+
+/** Only the current, included pre-window snapshots are eligible. Retain the
+ * exact object so the caller can replace its excerpt without parsing labels. */
+export function wholeMarkdown(
+  question: string, tabs: OpenTabContext[], refs: ContextRef[]
+): { label: string; text: string; origin: Source }[] {
+  const scope = requestScope(question);
+  if (!scope) return [];
+  const { q, named, implicit, many } = scope;
 
   const open = tabs.filter(tab => tab.viewType === "markdown" && tab.content !== undefined);
   const files = refs.filter(ref => ref.type === "file" && ref.sourceViewType !== "auto" &&
@@ -40,8 +57,6 @@ export function wholeMarkdown(
   if (implicit && (tabs.length !== open.length || refs.length !== files.length)) return [];
   const active = tabs.find(tab => tab.isActive);
   const attached = files.filter(ref => !ref.isPinned);
-  const many = /\b(?:all|both) (?:(?:the|open|attached|pinned|markdown|md) )*(?:notes|files|documents)\b/.test(q)
-    || /모든\s*(?:마크다운|md)?\s*(?:파일|노트|문서)|(?:파일|노트|문서)들\s*(?:전체|전부)/.test(q);
   const label = (s: Source) => s.filePath || s.label.replace(/^📄\s*/, "");
 
   // A scoped request never falls back to an unrelated tab. A path suffix
@@ -52,8 +67,12 @@ export function wholeMarkdown(
   let candidates: Source[] = scoped ?? [...files, ...open];
   if (named) {
     const mentions = (name: string) => {
-      const at = q.indexOf(name.toLowerCase());
-      return at === 0 || (at > 0 && !/[\p{L}\p{N}_./-]/u.test(q[at - 1]));
+      const lower = name.toLowerCase();
+      const at = q.indexOf(lower);
+      if (at < 0 || (at && /[\p{L}\p{N}_./-]/u.test(q[at - 1]))) return false;
+      // A Korean particle may touch the filename. A second extension,
+      // subpath or longer basename still names a different file.
+      return /^(?:[을를은는의만와과]|에서?)?(?:$|[\s,;:!?)\]]|\.(?:\s|$))/.test(q.slice(at + lower.length));
     };
     candidates = candidates.filter(s => mentions(label(s)) || mentions(label(s).split("/").pop()!));
   } else if (!many && !implicit && (!scoped || scoped === open)) {
