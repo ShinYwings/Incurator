@@ -236,7 +236,7 @@ class HybridEngine:
         rescored.sort(key=lambda h: h.score, reverse=True)
         return rescored
 
-    def _hydrate(self, doc_id: str) -> dict | None:
+    def _hydrate(self, doc_id: str, query: lexical.LexicalQuery) -> dict | None:
         doc = db.get_search_document(self.db_path, doc_id)
         if not doc:
             return None
@@ -248,7 +248,7 @@ class HybridEngine:
             "record_id": doc["record_id"],
             "title": doc.get("title", "") or doc["record_id"],
             "body": body,
-            "snippet": body[:280],
+            "snippet": lexical.matched_passage(body, query, 280),
             "full_path": locator,
             "source_span_ids": prov.get("source_span_ids", []),
             "support_status": str(prov.get("support_status") or ""),
@@ -382,6 +382,7 @@ class HybridEngine:
             ranked = [(h, h.score) for h in fused][:limit]
 
         hits: list[EngineHit] = []
+        parsed = expanded.parsed or lexical.parse_query(question)
         for fused_hit, final in ranked:
             # Claim support demotes, it no longer excludes. Until v0.47.0 an
             # unvalidated unit was absent from the index entirely, so a missing
@@ -389,7 +390,7 @@ class HybridEngine:
             # ranked below verified knowledge — and labelled, see
             # `context_service._item_payload` — keeps the quality signal while
             # letting the reader actually reach the claim.
-            data = self._hydrate(fused_hit.doc_id)
+            data = self._hydrate(fused_hit.doc_id, parsed)
             if not data:
                 continue
             hits.append(
