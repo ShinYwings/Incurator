@@ -31,6 +31,7 @@ class FakeClient:
         self._responses = list(responses)
         self.model = model
         self.calls = 0
+        self.prompts: list[str] = []
 
     @property
     def optimal_chunk_chars(self) -> int:
@@ -38,6 +39,7 @@ class FakeClient:
 
     def chat(self, messages: list[ChatMessage], *, json_mode=False, temperature=0.3) -> str:
         self.calls += 1
+        self.prompts.append(messages[-1].content)
         if not self._responses:
             raise AssertionError("provider called for a batch that should have been reused")
         return self._responses.pop(0)
@@ -199,3 +201,162 @@ def test_a_malformed_source_id_disables_resume_rather_than_failing(dbp: Path) ->
     assert _names(data) == ["First", "Second"]
     with db.connect(dbp) as conn:
         assert conn.execute("SELECT COUNT(*) FROM graph_batch_results").fetchone()[0] == 0
+
+
+def _pair() -> list[dict]:
+    # Both units fit the original parent. A repair failure may bisect only here.
+    return [
+        dict(u, statement=rf"Projection {i} $x_{i} = \frac{{a}}{{b}}$",
+             source_span_ids=[f"SPAN-{i}"])
+        for i, u in enumerate(_units(), 1)
+    ]
+
+
+def _edge(span: str, kind: str) -> str:
+    return json.dumps({
+        "entities": [
+            {"canonical_name": "Projection", "entity_type": kind, "source_span_ids": [span]},
+            {"canonical_name": "Image", "entity_type": "concept", "source_span_ids": [span]},
+        ],
+        "relations": [
+            {"source": "Projection", "target": "Image", "relation_type": "describes",
+             "source_span_ids": [span], "confidence": 0.8},
+        ],
+    })
+
+
+@pytest.mark.parametrize("kinds", [("concept", "method"), ("method", "concept")])
+def test_failed_parse_splits_once_and_replays_typed_endpoints(dbp, kinds):
+    units, spans = _pair(), ["SPAN-1", "SPAN-2"]
+    client = FakeClient(["{", "{", _edge(spans[0], kinds[0]), _edge(spans[1], kinds[1])])
+    original = graph_index.extract_graph_data(dbp, client, units=units, valid_span_ids=spans)
+    assert original.ok and client.calls == 4
+    for i, prompt in enumerate(client.prompts[2:]):
+        assert units[i]["statement"] in prompt
+        assert spans[i] in prompt and spans[1-i] not in prompt
+    assert db.count_graph_batch_results(dbp, 1) == 2
+    replay = FakeClient([])
+    data = graph_index.extract_graph_data(dbp, replay, units=units, valid_span_ids=spans)
+    assert replay.calls == 0 and data == original
+    assert len({trace for _, trace in data.relations}) == 2
+    result = graph_index.persist_graph_data(dbp, data)
+    assert len(result.resolved_entity_ids) == 3
+    with db.connect(dbp) as conn:
+        rows = conn.execute(
+            "SELECT e.entity_type,r.source_span_ids,r.prompt_run_id FROM graph_relations r "
+            "JOIN graph_entities e ON e.id=r.source_entity_id ORDER BY r.source_span_ids"
+        ).fetchall()
+    assert [(r[0], json.loads(r[1]), r[2]) for r in rows] == [
+        (kinds[i], [spans[i]], trace) for i, (_, trace) in enumerate(original.relations)
+    ]
+
+
+def test_interrupted_split_reuses_one_child_and_rechecks_poisoned_cache(dbp):
+    units, spans = _pair(), ["SPAN-1", "SPAN-2"]
+
+    class Interrupted(FakeClient):
+        def chat(self, messages, **kwargs):
+            if self.calls == 3:
+                raise KeyboardInterrupt
+            return super().chat(messages, **kwargs)
+
+    left, right = _edge(spans[0], "method"), _edge(spans[1], "concept")
+    with pytest.raises(KeyboardInterrupt):
+        graph_index.extract_graph_data(
+            dbp, Interrupted(["{", "{", left]), units=units, valid_span_ids=spans
+        )
+    assert db.count_graph_batch_results(dbp, 1) == 1
+    resumed = FakeClient([right])
+    data = graph_index.extract_graph_data(dbp, resumed, units=units, valid_span_ids=spans)
+    assert data.ok and resumed.calls == 1 and spans[0] not in resumed.prompts[0]
+    with db.connect(dbp) as conn:
+        conn.execute("UPDATE graph_batch_results SET payload=? WHERE trace_id=?",
+                     (right, data.relations[0][1]))
+    fresh = FakeClient([left])
+    checked = graph_index.extract_graph_data(dbp, fresh, units=units, valid_span_ids=spans)
+    assert checked.ok and fresh.calls == 1 and spans[1] not in fresh.prompts[0]
+    assert [r.source_span_ids for r, _ in checked.relations] == [[spans[0]], [spans[1]]]
+    # A trace copied from a sibling is not proof of this batch's typed names.
+    with db.connect(dbp) as conn:
+        conn.execute("UPDATE graph_batch_results SET trace_id=?", (checked.relations[0][1],))
+    final = FakeClient([right])
+    restored = graph_index.extract_graph_data(dbp, final, units=units, valid_span_ids=spans)
+    assert final.calls == 1 and spans[0] not in final.prompts[0]
+    assert restored.ok and len({trace for _, trace in restored.relations}) == 2
+
+
+@pytest.mark.parametrize("bad", ["{", _edge("SPAN-1", "method")], ids=["parse", "span"])
+def test_permanent_child_error_cannot_publish_partial_graph(dbp, bad):
+    units = [dict(unit, id=f"{unit['id']}-{i}") for unit in _pair() for i in range(2)]
+    client = FakeClient(["{", "{", _edge("SPAN-1", "method"), bad, bad])
+    result = graph_index.extract_entities_and_relations(
+        dbp, client, units=units, valid_span_ids=["SPAN-1", "SPAN-2"]
+    )
+    assert not result.ok and client.calls == 5
+    assert "1.2" in " ".join(result.errors)
+    assert db.count_graph_batch_results(dbp, 1) == 1
+    with db.connect(dbp) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM graph_entities").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM graph_relations").fetchone()[0] == 0
+
+
+def test_parsed_rejection_and_unscoped_child_do_not_split(dbp):
+    for units, bad in [
+        (_pair(), _edge("SPAN-other", "method")),
+        ([_pair()[0], dict(_pair()[1], source_span_ids=[])], "{"),
+        ([_pair()[0]], "{"),
+    ]:
+        client = FakeClient([bad, bad])
+        result = graph_index.extract_graph_data(
+            dbp, client, units=units, valid_span_ids=["SPAN-1", "SPAN-2"]
+        )
+        assert not result.ok and client.calls == 2
+    assert db.count_graph_batch_results(dbp, 1) == 0
+
+
+def test_same_trace_ambiguous_endpoint_is_never_staged(dbp):
+    bad = json.loads(_edge("SPAN-1", "concept"))
+    bad["entities"].append(dict(bad["entities"][0], entity_type="method"))
+    client = FakeClient([json.dumps(bad)])
+    result = graph_index.extract_graph_data(
+        dbp, client, units=_pair(), valid_span_ids=["SPAN-1", "SPAN-2"]
+    )
+    assert not result.ok and "ambiguous" in " ".join(result.errors)
+    assert db.count_graph_batch_results(dbp, 1) == 0
+
+
+def test_uncited_foreign_span_is_not_authorized_by_the_units(dbp):
+    client = FakeClient([_edge("SPAN-2", "concept")])
+    result = graph_index.extract_graph_data(
+        dbp, client, units=_pair(), valid_span_ids=["SPAN-1"]
+    )
+    assert not result.ok and not client.calls and not db.count_graph_batch_results(dbp, 1)
+
+
+def test_graph_must_not_merge_units_from_two_sources(dbp):
+    units = _pair()
+    units[1]["source_id"] = 2
+    client = FakeClient([_edge("SPAN-1", "concept")])
+    result = graph_index.extract_graph_data(
+        dbp, client, units=units, valid_span_ids=["SPAN-1", "SPAN-2"]
+    )
+    assert not result.ok and not client.calls and not db.count_graph_batch_results(dbp, 1)
+
+
+def test_size_change_alone_does_not_split_an_untried_parent(dbp):
+    # Smaller completed requests might be from another provider's packer.
+    # Cross-unit evidence is available to the larger provider on a first try.
+    for unit in _pair():
+        graph_index.extract_graph_data(
+            dbp, FakeClient(["{}"]), units=[unit], valid_span_ids=["SPAN-1", "SPAN-2"]
+        )
+    parent = FakeClient(["{", _edge("SPAN-1", "concept")])
+    data = graph_index.extract_graph_data(
+        dbp, parent, units=_pair(), valid_span_ids=["SPAN-1", "SPAN-2"]
+    )
+    assert data.ok and parent.calls == 2 and len(data.relations) == 1
+    cached = FakeClient([])
+    assert data == graph_index.extract_graph_data(
+        dbp, cached, units=_pair(), valid_span_ids=["SPAN-1", "SPAN-2"]
+    )
+    assert cached.calls == 0

@@ -9,6 +9,7 @@ declared entities; the prompt validator enforces that. Records land in the
 
 from __future__ import annotations
 
+import json
 import logging
 
 from dataclasses import dataclass, field
@@ -34,6 +35,8 @@ class GraphExtractionResult:
     trace_id: str = ""
     ok: bool = False
     errors: list[str] = field(default_factory=list)
+    # The legacy name map cannot represent homonyms with different types.
+    resolved_entity_ids: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -58,6 +61,17 @@ def _units_block(units: list[dict]) -> str:
             f'{u["id"]} ({u.get("unit_type","claim")}) [{spans}]: {u.get("statement","")}'
         )
     return "\n".join(lines)
+
+
+def _ambiguous_endpoint(parsed: Any) -> bool:
+    """A relation refers to a name, so only one type may own it in this output."""
+    endpoints = {name for r in parsed.relations for name in (r.source, r.target)}
+    types: dict[str, str] = {}
+    for entity in parsed.entities:
+        name = entity.canonical_name
+        if name in endpoints and types.setdefault(name, entity.entity_type) != entity.entity_type:
+            return True
+    return False
 
 
 # Attempts per graph batch before it is reported failed. The agy CLI refuses a
@@ -164,22 +178,39 @@ def extract_graph_data(
         _log.warning("graph resume disabled: units carry a non-integer source_id")
         source_ids = set()
     if len(source_ids) > 1:
-        resume_source_id = 0
-        _log.warning(
-            "graph resume disabled: batch units span %d sources %s",
-            len(source_ids), sorted(source_ids),
-        )
-    else:
-        resume_source_id = source_ids.pop() if source_ids else 0
-    staged_before = (
-        db.count_graph_batch_results(db_path, resume_source_id)
-        if resume_source_id
-        else 0
-    )
+        # One generation has a single source lineage. Even an uncached
+        # extraction would misattribute a relation crossing that boundary.
+        return GraphData(ok=False, errors=["graph units belong to multiple sources"])
+    resume_source_id = source_ids.pop() if source_ids else 0
+    # An exact smaller batch can also come from another provider's packer.
+    # Resume a division only if this parent actually failed JSON repair.
+    # Bind every staged result to its successful prompt run, since the trace
+    # also distinguishes homonyms across batches. Read keys once and load
+    # payloads on demand, without holding a connection during provider work.
+    parse_errors = prompting.get_validator("json_model")("", None, {}).errors
+    staged: dict[str, str | None] = {}
+    failed_parents: set[str] = set()
+    if resume_source_id:
+        with db.connect(db_path) as conn:
+            staged = dict(conn.execute(
+                "SELECT b.input_hash, p.trace_id FROM graph_batch_results b "
+                "LEFT JOIN prompt_runs p ON p.trace_id = b.trace_id "
+                "AND p.input_hash = b.input_hash AND p.validator_status IN ('ok', 'repaired') "
+                "AND p.prompt_id = ? AND p.prompt_version = ? WHERE b.source_id = ?",
+                (contract.prompt_id, contract.version, resume_source_id),
+            ))
+            if staged:
+                failed_parents = {r[0] for r in conn.execute(
+                    "SELECT input_hash FROM prompt_runs WHERE prompt_id = ? AND prompt_version = ? "
+                    "AND validator_status = 'failed' AND retry_count = 1 AND validator_errors = ?",
+                    (contract.prompt_id, contract.version, json.dumps(parse_errors)),
+                )}
     reused = 0
     extracted = 0
+    total = len(batches)
+    source_spans = set(valid_span_ids)
 
-    for index, batch in enumerate(batches, start=1):
+    def prepare(batch: list[dict]) -> tuple[Any, list[str], str]:
         # Send only the spans THIS batch can legitimately cite (ROADMAP 5d).
         #
         # `client_optimal_chunk_chars` bounds the units block; it does not bound
@@ -214,17 +245,29 @@ def extract_graph_data(
         input_hash = ""
         if resume_source_id:
             input_hash = prompting.render_prompt(contract, input_obj).input_hash
+        return input_obj, allowed_span_ids, input_hash
+
+    def extract(batch: list[dict], label: str, *, child: bool = False) -> None:
+        nonlocal reused, extracted, last_trace_id, all_ok
+        input_obj, allowed_span_ids, input_hash = prepare(batch)
+        if not set(allowed_span_ids) <= source_spans:
+            all_ok = False
+            all_errors.append(f"graph batch {label} cites spans outside the source")
+            return
+        if input_hash in staged:
             cached = db.get_graph_batch_result(db_path, resume_source_id, input_hash)
             if cached is not None:
                 staged_trace = str(cached["trace_id"] or "")
-                parsed_cached = _parse_staged_payload(str(cached["payload"]), contract)
-                if parsed_cached is None:
+                parsed_cached = _parse_staged_payload(
+                    str(cached["payload"]), contract, allowed_span_ids,
+                )
+                if parsed_cached is None or not staged_trace or staged_trace != staged[input_hash]:
                     # Unreadable payload — most likely written by an older
                     # contract shape. Re-extract rather than publish a graph
                     # nobody can account for.
                     _log.warning(
-                        "graph batch %d/%d: staged payload unreadable, re-extracting",
-                        index, len(batches),
+                        "graph batch %s/%d: staged payload unreadable, re-extracting",
+                        label, len(batches),
                     )
                 else:
                     for entity in getattr(parsed_cached, "entities", []):
@@ -234,9 +277,28 @@ def extract_graph_data(
                     if staged_trace:
                         last_trace_id = staged_trace
                     reused += 1
-                    continue
+                    return
+
+        # The normal parent prompt, hashes and repairs remain unchanged. Split
+        # only at an intact unit boundary. Never allow an uncited child to fall
+        # back to the full source, or a child to split again.
+        def split(*, resume: bool) -> bool:
+            nonlocal total
+            if child or len(batch) < 2 or not all(u.get("source_span_ids") for u in batch):
+                return False
+            middle = len(batch) // 2
+            halves = batch[:middle], batch[middle:]
+            if resume and not any(prepare(half)[2] in staged for half in halves):
+                return False
+            total += 1
+            for i, half in enumerate(halves, 1):
+                extract(half, f"{label}.{i}", child=True)
+            return True
+
+        if input_hash in failed_parents and split(resume=True):
+            return
         # A provider exception used to escape this loop entirely: validation
-        # failures were guarded by the `continue` below, but `run_prompt` closes
+        # failures were guarded by the check below, but `run_prompt` closes
         # its trace and RE-RAISES, so one refusal unwound the caller's staging
         # block and killed the compile.
         #
@@ -273,8 +335,8 @@ def extract_graph_data(
                     raise
                 refusal = f"{type(exc).__name__}: {exc}"
                 _log.warning(
-                    "graph batch %d/%d attempt %d/%d failed: %s",
-                    index, len(batches), attempt, _MAX_BATCH_ATTEMPTS, refusal,
+                    "graph batch %s/%d attempt %d/%d failed: %s",
+                    label, len(batches), attempt, _MAX_BATCH_ATTEMPTS, refusal,
                 )
 
         if result is None:
@@ -283,19 +345,25 @@ def extract_graph_data(
             # single place that decides what a failed graph means.
             all_ok = False
             all_errors.append(
-                f"graph batch {index}/{len(batches)} failed after "
+                f"graph batch {label}/{len(batches)} failed after "
                 f"{_MAX_BATCH_ATTEMPTS} attempts: {refusal}"
             )
-            continue
+            return
 
         if result.trace_id:
             last_trace_id = result.trace_id
 
         if not (result.ok and result.parsed is not None):
+            if (result.parsed is None and result.retry_count == 1
+                    and result.validation.errors == parse_errors and split(resume=False)):
+                return
             all_ok = False
-            if hasattr(result, "validation") and result.validation:
-                all_errors.extend(result.validation.errors)
-            continue
+            all_errors.extend(f"graph batch {label}: {e}" for e in result.validation.errors)
+            return
+        if _ambiguous_endpoint(result.parsed):
+            all_ok = False
+            all_errors.append(f"graph batch {label}: ambiguous relation endpoint")
+            return
 
         # Stage the validated batch BEFORE collecting it, in its own
         # transaction, so an interruption after this point does not re-pay it.
@@ -315,8 +383,8 @@ def extract_graph_data(
                 # could not be written. The cost of losing this row is one
                 # re-paid batch on the next run, not a failed compile.
                 _log.warning(
-                    "graph batch %d/%d: could not stage the result (non-fatal)",
-                    index, len(batches), exc_info=True,
+                    "graph batch %s/%d: could not stage the result (non-fatal)",
+                    label, len(batches), exc_info=True,
                 )
         extracted += 1
 
@@ -327,12 +395,15 @@ def extract_graph_data(
         for rel in getattr(result.parsed, "relations", []):
             collected_relations.append((rel, result.trace_id))
 
+    for index, batch in enumerate(batches, start=1):
+        extract(batch, str(index))
+
     if resume_source_id:
         _log.info(
             "graph batches for source %d: reused %d/%d, extracted %d",
-            resume_source_id, reused, len(batches), extracted,
+            resume_source_id, reused, total, extracted,
         )
-        if staged_before and reused == 0:
+        if staged and reused == 0:
             # The realistic silent failure. Batch boundaries are cut at the
             # client's chunk size, so a provider failover resizes every batch and
             # misses every key; shifted unit ids do the same. Both are legitimate
@@ -344,7 +415,7 @@ def extract_graph_data(
                 "prompt contract changed (chunk size %d, %d batches this run). "
                 "If the per-batch log says 'staged payload unreadable', it is "
                 "the contract. The source re-pays in full.",
-                resume_source_id, staged_before, max_chars, len(batches),
+                resume_source_id, len(staged), max_chars, total,
             )
 
     return GraphData(
@@ -356,7 +427,7 @@ def extract_graph_data(
     )
 
 
-def _parse_staged_payload(payload: str, contract: Any) -> Any | None:
+def _parse_staged_payload(payload: str, contract: Any, allowed_span_ids: list[str]) -> Any | None:
     """Rebuild a staged batch through the contract's own output model.
 
     Uses the model rather than a hand-rolled dict walk: a resumed run replaces
@@ -367,10 +438,16 @@ def _parse_staged_payload(payload: str, contract: Any) -> Any | None:
     if model is None:
         return None
     try:
-        return model.model_validate_json(payload)
+        parsed = model.model_validate_json(payload)
     except Exception:  # noqa: BLE001 - an unreadable row must not be fatal
         _log.debug("staged graph payload could not be parsed", exc_info=True)
         return None
+    # A parseable sibling payload is still invalid when its citations fall
+    # outside this batch. Apply the same endpoint and evidence checks on replay.
+    validation = prompting.run_validators(
+        contract.validators, payload, parsed, {"valid_span_ids": set(allowed_span_ids)},
+    )
+    return parsed if validation.ok and not _ambiguous_endpoint(parsed) else None
 
 
 def persist_graph_data(
@@ -394,7 +471,12 @@ def persist_graph_data(
     lineage, which is already enough to reach the ``active`` floor (§27.2:
     >=1 lineage; only 0 is ``unsupported``). Further independent sources add
     corroboration as a confidence signal rather than an admission gate."""
+    # Only names declared by the same prompt can resolve its endpoints. A
+    # later batch may use the same name for a different type, hence a different
+    # entity ID. Keep the name map solely for the legacy single-name lookup.
     name_to_id: dict[str, str] = {}
+    endpoints: dict[tuple[str, str], str] = {}
+    resolved: set[str] = set()
     relation_ids: list[str] = []
     for entity, trace_id in data.entities:
         ent_id = db.upsert_graph_entity(
@@ -407,6 +489,8 @@ def persist_graph_data(
             conn=conn,
         )
         name_to_id[entity.canonical_name] = ent_id
+        endpoints[trace_id, entity.canonical_name] = ent_id
+        resolved.add(ent_id)
 
     # span -> [(unit_id, support_status)] index, used to attribute relation support
     # to the exact knowledge unit(s) whose evidence carries the relation's spans.
@@ -418,10 +502,10 @@ def persist_graph_data(
                 span_units.setdefault(str(sid), []).append((str(u["id"]), status))
 
     for rel, trace_id in data.relations:
-        src = name_to_id.get(rel.source)
-        tgt = name_to_id.get(rel.target)
+        src = endpoints.get((trace_id, rel.source))
+        tgt = endpoints.get((trace_id, rel.target))
         if not src or not tgt:
-            continue  # validator should have caught this; skip defensively
+            raise ValueError("graph relation endpoint missing from its producing batch")
         rel_id = db.upsert_graph_relation(
             db_path,
             source_entity_id=src,
@@ -440,7 +524,7 @@ def persist_graph_data(
                 db_path, rel, rel_id, span_units, source_lineage_hash, conn=conn
             )
     return GraphExtractionResult(
-        entity_ids=name_to_id, relation_ids=relation_ids,
+        entity_ids=name_to_id, relation_ids=relation_ids, resolved_entity_ids=resolved,
         trace_id=data.trace_id, ok=data.ok, errors=data.errors,
     )
 
