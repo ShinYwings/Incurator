@@ -360,3 +360,58 @@ def test_size_change_alone_does_not_split_an_untried_parent(dbp):
         dbp, cached, units=_pair(), valid_span_ids=["SPAN-1", "SPAN-2"]
     )
     assert cached.calls == 0
+
+
+@pytest.mark.parametrize("key", ["entities", "relations"])
+@pytest.mark.parametrize("citations", [[], [""], ["SPAN-1", ""]])
+def test_uncited_child_rejected_on_first_run_and_replay(dbp, key, citations):
+    spans, units = ["SPAN-1", "SPAN-2"], _pair()
+    left, right = _edge(spans[0], "method"), _edge(spans[1], "concept")
+    bad = json.loads(left)
+    bad[key][0]["source_span_ids"] = citations
+    invalid = json.dumps(bad)
+    failed = graph_index.extract_graph_data(
+        dbp, FakeClient(["{", "{", invalid, right]), units=units, valid_span_ids=spans
+    )
+    assert not failed.ok and "citation" in " ".join(failed.errors)
+    assert db.count_graph_batch_results(dbp, 1) == 1
+    # Keep the first rejected sibling out of the graph. Only a newly
+    # validated response may repair its missing evidence, even on replay.
+    result = graph_index.extract_graph_data(
+        dbp, FakeClient([left]), units=units, valid_span_ids=spans
+    )
+    assert result.ok and db.count_graph_batch_results(dbp, 1) == 2
+    with db.connect(dbp) as conn:
+        conn.execute("UPDATE graph_batch_results SET payload=? WHERE trace_id=?",
+                     (invalid, result.relations[0][1]))
+    retry = FakeClient([left])
+    restored = graph_index.extract_graph_data(dbp, retry, units=units, valid_span_ids=spans)
+    assert restored.ok and retry.calls == 1
+    assert [rel.source_span_ids for rel, _ in restored.relations] == [[spans[0]], [spans[1]]]
+
+
+@pytest.mark.parametrize("replay", [False, True])
+@pytest.mark.parametrize("remap", [False, True])
+def test_shared_span_cannot_attribute_a_relation_to_the_other_batch(dbp, replay, remap):
+    # Only the first half asserts this edge. Both units happen to cite the
+    # same paragraph, and both may acquire older stable IDs on publication.
+    units = [dict(u, support_status="verified", source_span_ids=["SPAN-1"]) for u in _pair()]
+    units[1]["statement"] = "Unrelated topic."
+    first = FakeClient(["{", "{", _edge("SPAN-1", "method"), "{}"])
+    data = graph_index.extract_graph_data(dbp, first, units=units, valid_span_ids=["SPAN-1"])
+    assert data.ok and first.calls == 4
+    if replay:
+        client = FakeClient([])
+        data = graph_index.extract_graph_data(dbp, client, units=units, valid_span_ids=["SPAN-1"])
+        assert data.ok and client.calls == 0
+    stable = {u["id"]: f"KNU-stable-{i}" for i, u in enumerate(units)} if remap else None
+    result = graph_index.persist_graph_data(
+        dbp, data, units=units, source_lineage_hash="one", stable_ids=stable,
+    )
+    assert result.ok
+    with db.connect(dbp) as conn:
+        rows = conn.execute(
+            "SELECT knowledge_unit_id, support_status FROM graph_relation_supports"
+        ).fetchall()
+    expected = "KNU-stable-0" if remap else units[0]["id"]
+    assert [tuple(row) for row in rows] == [(expected, "verified")]

@@ -51,6 +51,7 @@ class GraphData:
     trace_id: str = ""
     ok: bool = True
     errors: list[str] = field(default_factory=list)
+    unit_ids_by_trace: dict[str, list[str]] = field(default_factory=dict)
 
 
 def _units_block(units: list[dict]) -> str:
@@ -63,15 +64,24 @@ def _units_block(units: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _ambiguous_endpoint(parsed: Any) -> bool:
-    """A relation refers to a name, so only one type may own it in this output."""
+def _evidence_error(parsed: Any, allowed_span_ids: list[str]) -> str:
+    """Every reported record must cite its own evidence, including on replay."""
+    # The generic span validator checks nonempty ids only. Empty extractions
+    # are valid, but an entity or relation cannot borrow a sibling's evidence.
+    allowed = set(allowed_span_ids)
+    for item in (*parsed.entities, *parsed.relations):
+        if not item.source_span_ids or any(
+            not sid.strip() or sid not in allowed for sid in item.source_span_ids
+        ):
+            return "missing or invalid source citation"
+    # A relation refers to a name, so only one type may own it in this output.
     endpoints = {name for r in parsed.relations for name in (r.source, r.target)}
     types: dict[str, str] = {}
     for entity in parsed.entities:
         name = entity.canonical_name
         if name in endpoints and types.setdefault(name, entity.entity_type) != entity.entity_type:
-            return True
-    return False
+            return "ambiguous relation endpoint"
+    return ""
 
 
 # Attempts per graph batch before it is reported failed. The agy CLI refuses a
@@ -154,6 +164,7 @@ def extract_graph_data(
 
     collected_entities: list[tuple[Any, str]] = []
     collected_relations: list[tuple[Any, str]] = []
+    unit_ids_by_trace: dict[str, list[str]] = {}
     last_trace_id = ""
     all_errors: list[str] = []
     all_ok = True
@@ -247,6 +258,13 @@ def extract_graph_data(
             input_hash = prompting.render_prompt(contract, input_obj).input_hash
         return input_obj, allowed_span_ids, input_hash
 
+    def collect(batch: list[dict], parsed: Any, trace: str) -> None:
+        # The exact prompt hash reconstructs the same candidate IDs on a
+        # resumed run. No new durable fields or provider output are needed.
+        unit_ids_by_trace[trace] = [str(u["id"]) for u in batch]
+        collected_entities.extend((entity, trace) for entity in parsed.entities)
+        collected_relations.extend((rel, trace) for rel in parsed.relations)
+
     def extract(batch: list[dict], label: str, *, child: bool = False) -> None:
         nonlocal reused, extracted, last_trace_id, all_ok
         input_obj, allowed_span_ids, input_hash = prepare(batch)
@@ -270,12 +288,8 @@ def extract_graph_data(
                         label, len(batches),
                     )
                 else:
-                    for entity in getattr(parsed_cached, "entities", []):
-                        collected_entities.append((entity, staged_trace))
-                    for rel in getattr(parsed_cached, "relations", []):
-                        collected_relations.append((rel, staged_trace))
-                    if staged_trace:
-                        last_trace_id = staged_trace
+                    collect(batch, parsed_cached, staged_trace)
+                    last_trace_id = staged_trace
                     reused += 1
                     return
 
@@ -360,9 +374,9 @@ def extract_graph_data(
             all_ok = False
             all_errors.extend(f"graph batch {label}: {e}" for e in result.validation.errors)
             return
-        if _ambiguous_endpoint(result.parsed):
+        if error := _evidence_error(result.parsed, allowed_span_ids):
             all_ok = False
-            all_errors.append(f"graph batch {label}: ambiguous relation endpoint")
+            all_errors.append(f"graph batch {label}: {error}")
             return
 
         # Stage the validated batch BEFORE collecting it, in its own
@@ -390,10 +404,7 @@ def extract_graph_data(
 
         # Collect parsed objects IN MEMORY (no DB writes); persisted only after
         # the publish gate clears (copy-on-stage, §26.3).
-        for entity in getattr(result.parsed, "entities", []):
-            collected_entities.append((entity, result.trace_id))
-        for rel in getattr(result.parsed, "relations", []):
-            collected_relations.append((rel, result.trace_id))
+        collect(batch, result.parsed, result.trace_id)
 
     for index, batch in enumerate(batches, start=1):
         extract(batch, str(index))
@@ -421,6 +432,7 @@ def extract_graph_data(
     return GraphData(
         entities=collected_entities,
         relations=collected_relations,
+        unit_ids_by_trace=unit_ids_by_trace,
         trace_id=last_trace_id,
         ok=all_ok,
         errors=all_errors,
@@ -447,7 +459,7 @@ def _parse_staged_payload(payload: str, contract: Any, allowed_span_ids: list[st
     validation = prompting.run_validators(
         contract.validators, payload, parsed, {"valid_span_ids": set(allowed_span_ids)},
     )
-    return parsed if validation.ok and not _ambiguous_endpoint(parsed) else None
+    return parsed if validation.ok and not _evidence_error(parsed, allowed_span_ids) else None
 
 
 def persist_graph_data(
@@ -457,6 +469,7 @@ def persist_graph_data(
     conn: Any = None,
     units: list[dict] | None = None,
     source_lineage_hash: str = "",
+    stable_ids: dict[str, str] | None = None,
 ) -> GraphExtractionResult:
     """Upsert a previously-extracted :class:`GraphData` into graph_entities /
     graph_relations. No LLM; called inside the publish transaction so the graph
@@ -466,7 +479,8 @@ def persist_graph_data(
     When ``units`` and ``source_lineage_hash`` are supplied (the live compile
     path), each persisted relation also AGGREGATES one ``graph_relation_supports``
     row per asserting knowledge unit, keyed by the source's lineage (§27.2). A
-    relation is mapped to its asserting unit by span intersection — never by a
+    relation is mapped to its asserting unit by span intersection within the
+    producing prompt, before resolving reconciled IDs via ``stable_ids`` — never by a
     broad all-span fallback (SYSTEM_BEHAVIOR §27.2). One source contributes exactly one independent
     lineage, which is already enough to reach the ``active`` floor (§27.2:
     >=1 lineage; only 0 is ``unsupported``). Further independent sources add
@@ -492,14 +506,21 @@ def persist_graph_data(
         endpoints[trace_id, entity.canonical_name] = ent_id
         resolved.add(ent_id)
 
-    # span -> [(unit_id, support_status)] index, used to attribute relation support
-    # to the exact knowledge unit(s) whose evidence carries the relation's spans.
-    span_units: dict[str, list[tuple[str, str]]] = {}
+    # Restrict by prompt first. Different batches can cite the same paragraph
+    # without asserting the same relation. Only now map a candidate to its
+    # surviving ID, after the exact candidate has been found in the prompt.
+    by_trace: dict[str, dict[str, list[tuple[str, str]]]] = {}
     if units and source_lineage_hash:
-        for u in units:
-            status = "verified" if u.get("support_status") == "verified" else "unchecked"
-            for sid in u.get("source_span_ids") or []:
-                span_units.setdefault(str(sid), []).append((str(u["id"]), status))
+        candidates = {str(u["id"]): u for u in units}
+        stable_ids = stable_ids or {}
+        for trace, candidate_ids in data.unit_ids_by_trace.items():
+            by_trace[trace] = {}
+            for uid in candidate_ids:
+                u = candidates[uid]
+                status = "verified" if u.get("support_status") == "verified" else "unchecked"
+                owner = stable_ids.get(uid, uid)
+                for sid in u.get("source_span_ids") or []:
+                    by_trace[trace].setdefault(str(sid), []).append((owner, status))
 
     for rel, trace_id in data.relations:
         src = endpoints.get((trace_id, rel.source))
@@ -519,9 +540,9 @@ def persist_graph_data(
             conn=conn,
         )
         relation_ids.append(rel_id)
-        if span_units:
+        if by_trace:
             _write_relation_supports(
-                db_path, rel, rel_id, span_units, source_lineage_hash, conn=conn
+                db_path, rel, rel_id, by_trace[trace_id], source_lineage_hash, conn=conn
             )
     return GraphExtractionResult(
         entity_ids=name_to_id, relation_ids=relation_ids, resolved_entity_ids=resolved,
