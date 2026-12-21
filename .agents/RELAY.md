@@ -311,3 +311,10 @@ Claude review failed expired OAuth. Applied the recorded waiver and independent
 reviewers verified the fixes. No Keychain access. Original output.md and
 separate unshipped lifetime worktree untouched. Its working branch name
 predates this release. Use the next free minor when it is ready.
+
+### Update (2026-12-21, Codex retrieval comparison)
+
+Branch feature/contextual-retrieval from 5bda040e. Reviewing search and
+evidence against public Cursor behavior. Knowledge currently off on the
+user's v0.83.0 plugin. Preserve this choice, schema 14, evaluation isolation,
+output.md and the independent lifetime worktree. No production reindex.
