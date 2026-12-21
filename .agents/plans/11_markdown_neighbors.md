@@ -41,3 +41,12 @@ artifacts or busy composer. Do not delete, migrate or reindex vault data.
 - P3. Update the selection offset calculation and rerun targeted tests.
 - P4. Run local suites, build, review, verify release and remote checks.
 - P5. Testbed status, synthetic requests and a local unsent prompt check.
+
+## Verification
+Four red failures turned green. All 88 focused and 1480 plugin tests
+passed. TypeScript, build, 11 request scenarios, testbed, Ruff and mypy
+passed. PR #214 review skill failed expired OAuth. Under the recorded
+waiver the three independent reviewers covered rule compliance, regressions,
+history, previous PR and comment consistency. Their independent positional
+oracles checked 144342, 14452 and 40224 inputs, respectively, without a
+mismatch. No introduced finding at or above 80 confidence.
