@@ -68,6 +68,34 @@ function makeRunner(overrides: Partial<LocalPdfToolRunner> = {}): LocalPdfToolRu
   };
 }
 
+describe("PDF readers bound before provider preparation", () => {
+  it.each([
+    ["auto", "doc-1", "doc-2", false],
+    ["local-only", "doc-1", "doc-2", false],
+    ["auto", null, "doc-1", false],
+    ["local-only", "doc-1", "doc-1", true],
+    ["auto", "doc-1", "doc-1", true],
+  ] as const)("policy %s, captured %s, live %s", async (toolPolicy, expectedLocalPdfDocumentId, live, allowed) => {
+    let documentId = "doc-1";
+    const client = makeClient();
+    client.setLocalPdfToolRunner(makeRunner({ describeContext: () => ({ ...CONTEXT, documentId }) }));
+    // Provider setup is asynchronous. The local reader may now have switched
+    // documents even if it matched when streamChat was first called.
+    const send = vi.fn(async (..._args: unknown[]) => ({ text: "answer" }));
+    Object.assign(client, {
+      beforeProviderLaunch: async () => { documentId = live; },
+      shouldUseCli: () => false,
+      _streamChatSingleTurn: send,
+    });
+    await client.streamChat([{ role: "user", content: "p.17" }], vi.fn(), {
+      toolPolicy, expectedLocalPdfDocumentId,
+    });
+    const tools = send.mock.calls[0][2];
+    if (allowed) expect(JSON.stringify(tools)).toContain("fetch_pdf_page");
+    else expect(tools).toBeUndefined();
+  });
+});
+
 describe("runLocalPdfTool", () => {
   it("returns the fetched page text and charges one page to the budget", async () => {
     const result = await runTool(

@@ -487,42 +487,31 @@ export default class ObsidianAIAgent extends Plugin {
           return true;
         } else if (view.getViewType() === EXTERNAL_PDF_VIEW_TYPE || view.getViewType() === "pdf") {
           if (!checking) {
-            let selectedText = window.getSelection()?.toString().trim();
-            if (!selectedText) {
-              const pdfSel = getPdfSelection(leaf);
-              if (pdfSel) selectedText = pdfSel.text;
-            }
-            this.ensureChatOpen().then(() => {
-              const chatView = this.getChatView();
-              if (!chatView) return;
-
-              if (selectedText) {
-                chatView.addContextRef({
-                  type: "text",
-                  label: "Selected Text",
-                  content: selectedText,
-                });
-              } else if (asLoadedExternalPdfView(view)) {
-                const pdfView = asLoadedExternalPdfView(view)!;
-                const pdfCtx = withVisionFallback(
+            // A window selection may belong to a different split. Capture
+            // this leaf's text and identity together before opening chat.
+            const selectedText = getPdfSelection(leaf)?.text;
+            const pdfView = asLoadedExternalPdfView(view);
+            const pdfCtx = selectedText
+              ? (pdfView ? pdfView.getActivePdfContext("text") : getPdfContext(leaf, "text"))
+              : pdfView ? withVisionFallback(
                   pdfView.getActivePdfContext(this.settings.pdfCaptureMode),
                   this.settings.pdfCaptureMode,
                   this.settings.pdfVisionFallback,
                   () => pdfView.getActivePdfContext("image")?.imageBase64
-                );
-                if (pdfCtx) {
-                  chatView.addContextRef({
-                    type: "pdf-page",
-                    label: `${pdfView.getDisplayText()} p.${pdfCtx.pageNum} (Selection)`,
-                    content: pdfCtx.text,
-                    imageBase64: pdfCtx.imageBase64,
-                    pageNum: pdfCtx.pageNum,
-                    pageLabels: pdfCtx.pageLabels,
-                    filePath: pdfView.getRuntimePath(),
-                  });
-                }
-              }
-            });
+                ) : undefined;
+            if (!selectedText && !pdfCtx) return false;
+            const ref: ContextRef = {
+              type: "pdf-page",
+              label: selectedText ? "Selected Text" : `${pdfView?.getDisplayText()} p.${pdfCtx?.pageNum} (Selection)`,
+              content: selectedText || pdfCtx?.text || "",
+              imageBase64: selectedText ? undefined : pdfCtx?.imageBase64,
+              pageNum: pdfCtx?.pageNum,
+              pageLabels: pdfCtx?.pageLabels,
+              filePath: pdfCtx?.filePath || this.getLeafFile(leaf)?.path,
+              fileHash: pdfCtx?.fileHash,
+              zoteroAttachmentKey: pdfCtx?.zoteroAttachmentKey,
+            };
+            this.ensureChatOpen().then(() => this.getChatView()?.addContextRef(ref));
           }
           return true;
         }
@@ -545,26 +534,22 @@ export default class ObsidianAIAgent extends Plugin {
           if (!checking) {
             const pdfView = snipView;
             pdfView.startSnippingMode(async (base64: string, pageNum: number, regionText: string) => {
-              this.ensureChatOpen().then(() => {
-                const chatView = this.getChatView();
-                if (chatView) {
-                  const pdfCtx = pdfView.getActivePdfContext("image");
-                  // Add the crop immediately with the image thumbnail so the
-                  // user sees the "Selected Area" chip right away.  VLM
-                  // transcription is deferred to send-time (handleSend →
-                  // materializeContextRefs) via the pendingCropBase64 field.
-                  chatView.addContextRef({
-                    type: "pdf-page",
-                    label: `${pdfView.getDisplayText()} p.${pageNum} (Crop)`,
-                    content: regionText,
-                    imageBase64: base64,
-                    pageNum: pageNum,
-                    pageLabels: pdfCtx?.pageLabels,
-                    filePath: pdfView.getRuntimePath(),
-                    pendingCropBase64: base64,
-                  });
-                }
-              });
+              // Freeze the source with the crop. Keep the thumbnail immediate
+              // and defer VLM transcription to materializeContextRefs at Send.
+              const pdfCtx = pdfView.getActivePdfContext("image");
+              const ref: ContextRef = {
+                type: "pdf-page",
+                label: `${pdfView.getDisplayText()} p.${pageNum} (Crop)`,
+                content: regionText,
+                imageBase64: base64,
+                pageNum,
+                pageLabels: pdfCtx?.pageLabels,
+                filePath: pdfView.getRuntimePath(),
+                fileHash: pdfCtx?.fileHash,
+                zoteroAttachmentKey: pdfCtx?.zoteroAttachmentKey,
+                pendingCropBase64: base64,
+              };
+              this.ensureChatOpen().then(() => this.getChatView()?.addContextRef(ref));
             });
           }
           return true;
@@ -1865,7 +1850,11 @@ export default class ObsidianAIAgent extends Plugin {
   /** Bind page reads to the same leaf captured by refreshActiveContext, even
    * when popover focus or another tab changes during the backend request. */
   createActivePdfReader(context: ActiveContext) {
-    const view = this.lastContentLeaf ? asLoadedExternalPdfView(this.lastContentLeaf.view) : undefined;
+    // A popover can outlive focus on its original leaf. Only a viewer that
+    // produced this capture may supply a fallback page or its search index.
+    const candidate = this.lastContentLeaf ? asLoadedExternalPdfView(this.lastContentLeaf.view) : undefined;
+    const view = candidate && context.pdfPage?.documentId === candidate.getDocumentId()
+      ? candidate : undefined;
     const documentId = view?.getDocumentId();
     const reader = createPdfDocumentReader(
       context,
@@ -1909,6 +1898,8 @@ export default class ObsidianAIAgent extends Plugin {
     if (expectedDocumentId !== undefined && pinnedDocumentId !== expectedDocumentId) {
       return undefined;
     }
+    // The viewer and the cached backend path can update at different times.
+    if (expectedDocumentId !== undefined && pdf?.documentId !== expectedDocumentId) return undefined;
     if (this.incuratorClient?.available && pdf) {
       try {
         const backendCtx = await this.incuratorClient.getPdfContext({
@@ -1932,7 +1923,8 @@ export default class ObsidianAIAgent extends Plugin {
     // identity rather than trusting the pinned reference alone.
     if (pinnedView.getDocumentId() !== pinnedDocumentId) return undefined;
     const page = await pinnedView.fetchPage(pageNum);
-    return page?.text ?? undefined;
+    if (pinnedView.getDocumentId() !== pinnedDocumentId || page?.pageNum !== pageNum) return undefined;
+    return page.text;
   }
 
   /** Return the full document BM25 index from the active ExternalPdfView (all seen pages). */
@@ -1959,7 +1951,7 @@ export default class ObsidianAIAgent extends Plugin {
       describeContext: (): LocalPdfToolContext => {
         const pdf = this.activeContext.pdfPage;
         const documentId = this.getActivePdfDocumentId();
-        const hasActivePdf = Boolean(pdf) && Boolean(documentId);
+        const hasActivePdf = Boolean(documentId) && pdf?.documentId === documentId;
         // An empty outline array is ambiguous — the viewer resets it to [] on
         // load and fills it from an async parse — so absence is only *proven*
         // once `outlineResolved` says the lookup finished. Anything else counts
@@ -1975,7 +1967,7 @@ export default class ObsidianAIAgent extends Plugin {
           hasActivePdf,
           pageCount: pdf?.pageCount,
           currentPage: pdf?.pageNum,
-          documentId,
+          documentId: hasActivePdf ? documentId : undefined,
           outlineState,
         };
       },

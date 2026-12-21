@@ -46,6 +46,135 @@ function harness(tabs: any[] = []) {
 }
 
 describe("sidechat preparation scheduling", () => {
+  it.each(["switch", "delete"])("invalidates a selection search and pending preparation on session %s", async action => {
+    const {view, fetchContext} = harness();
+    const other = {id: "B", messages: [{role: "assistant", content: "B answer"}]};
+    Object.assign(view.plugin, {sessionData: {activeChatSessionId: "A", chatSessions: [{id: "A"}, other]},
+      llmClient: {abort: vi.fn()}, saveSessionData: vi.fn()});
+    Object.assign(view, {messages: [{role: "assistant", content: "A answer"}], renderMessages: vi.fn(),
+      renderContextChips: vi.fn(), syncSessionControls: vi.fn(), persistCurrentSession: vi.fn()});
+    fetchContext.mockResolvedValue({ok: true} as any);
+    const prepare = () => view.buildIncuratorProviderContext({}, "이거?", [
+      {type: "selection", label: "A", content: "PRIVATE_A"},
+    ]);
+    await prepare();
+    expect(view.lastQueryTrace.question).toBe("이거?");
+    const late = deferred<any>();
+    fetchContext.mockReturnValueOnce(late.promise);
+    const pending = prepare();
+    if (action === "switch") await view.onSessionChange("B");
+    else await view.deleteChatSessionById("A");
+    late.resolve({ok: true, trace_id: "STALE"});
+    await pending;
+    expect(view.messages[0].content).toBe("B answer");
+    expect(view.lastQueryTrace).toBeNull();
+    expect(view.lastLookup).toBeUndefined();
+  });
+
+  it.each(["expand", "verify"])("discards a late %s result when another pack has become active", async action => {
+    const {view} = harness();
+    const wait = deferred<any>();
+    const request = vi.fn(() => wait.promise);
+    view.getIncuratorClient = () => ({available: true, expandContext: request, verifyContext: request});
+    view.lastQueryTrace = {context_pack: {pack_id: "A"}};
+    view.lastLookup = {result: view.lastQueryTrace, workspacePath: "/captured"};
+    view.renderMessages = vi.fn();
+    const pending = view.handleContextTraceAction("context:" + action, {
+      stopPropagation: vi.fn(), detail: {pack_id: "A", snapshot_id: "1", handle: "same"},
+    });
+    const item = {verification_handle: "same", record_id: "B"};
+    view.lastQueryTrace = {context_pack: {pack_id: "B", items: [item]}};
+    wait.resolve({ok: true, items: [{record_id: "A"}], item: {record_id: "A"}});
+    await pending;
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({workspacePath: "/captured"}));
+    expect(view.lastQueryTrace.context_pack.items).toEqual([item]);
+    expect(view.renderMessages).not.toHaveBeenCalled();
+  });
+
+  it("never starts a send for a session that changed during prompt preparation", async () => {
+    const {view} = harness();
+    const next = [{role: "user", content: "new draft"}];
+    Object.assign(view.plugin, {assertActivePluginBundle: vi.fn(), refreshActiveContext: () => ({openTabs: []})});
+    Object.assign(view, {messages: [], pendingContextRefs: [], inputEl: {value: "explain", style: {}},
+      sendBtn: {setAttribute: vi.fn()}, renderContextChips: vi.fn(), renderMessages: vi.fn(),
+      persistCurrentSession: vi.fn(), maybeAutoOpenDiff: vi.fn(), streamAssistantWithContinuation: vi.fn(),
+      buildLLMMessages: async () => { view.messages = next; return []; }});
+    await view.handleSend();
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+    expect(view.maybeAutoOpenDiff).not.toHaveBeenCalled();
+    expect(view.messages).toBe(next);
+  });
+
+  it("keeps the complete session during Continue and never restores it over a different one", async () => {
+    const {view} = harness();
+    const partial = {role: "assistant", content: "partial", truncated: true};
+    const original = [{role: "user", content: "A"}, partial, {role: "user", content: "later"}];
+    const wait = deferred<any>();
+    Object.assign(view.plugin, {refreshActiveContext: () => ({openTabs: []})});
+    Object.assign(view, {messages: original, sendBtn: {setAttribute: vi.fn()},
+      buildLLMMessages: vi.fn(() => wait.promise), runContinuationRounds: vi.fn(),
+      renderMessages: vi.fn(), maybeAutoOpenDiff: vi.fn(), persistCurrentSession: vi.fn()});
+    const pending = view.continueTruncatedMessage(partial);
+    const during = view.messages;
+    const saved = view.cloneMessages(during);
+    const switched = [{role: "user", content: "B"}];
+    view.messages = switched;
+    wait.resolve([]);
+    await pending;
+    expect(during).toBe(original);
+    expect(saved[1]).toMatchObject({truncated: true, isStreaming: false});
+    expect(view.messages).toBe(switched);
+    expect(view.buildLLMMessages.mock.calls[0][2]).toEqual(original.slice(0, 2));
+    expect(view.runContinuationRounds).not.toHaveBeenCalled();
+    expect(view.persistCurrentSession).not.toHaveBeenCalled();
+  });
+
+  it("searches the current selected text, preserves attribution and refetches in the same workspace", async () => {
+    const {view, fetchContext} = harness([{isActive: true, viewType: "markdown", selectedText: "incidental"}]);
+    const question = "이게 뭐야? 내가 쓴 관련 노트가 있어?";
+    const ref = {type: "line-range", label: "Note:L4", content: "Gaussian Splatting", isPinned: true};
+    fetchContext.mockResolvedValue({ok: true, trace_id: "QTR-test"} as any);
+    const pack = await view.buildIncuratorProviderContext({}, question, [
+      {...ref, content: "SECRET", includeInPrompt: false}, ref,
+    ]);
+    const search = ref.content + "\n\n" + question;
+    expect(fetchContext).toHaveBeenCalledWith(search, expect.objectContaining({workspacePath: "/vault/01_Workspaces/Lab"}));
+    expect(view.workspaceNotesFor).toHaveBeenCalledWith(search, expect.any(String));
+    expect(pack).toContain('query="' + question + '"');
+    expect(view.lastQueryTrace.question).toBe(question);
+    expect(view.lastQueryTrace.trace).toBeUndefined();
+    view.contextWorkspacePath = () => "/other";
+    view.renderMessages = vi.fn();
+    await view.handleContextTraceRefetch({stopPropagation: vi.fn()});
+    expect(fetchContext.mock.calls[1]).toEqual(fetchContext.mock.calls[0]);
+    expect(view.lastQueryTrace.trace).toBeUndefined();
+    const stale = deferred<any>();
+    fetchContext.mockReturnValueOnce(stale.promise);
+    const refreshing = view.handleContextTraceRefetch({stopPropagation: vi.fn()});
+    view.lastQueryTrace = {question: "새 질문"};
+    stale.resolve({ok: true, trace_id: "OLD"});
+    await refreshing;
+    expect(view.lastQueryTrace).toEqual({question: "새 질문"});
+  });
+
+  it("uses only the included active highlight for automatic queries when no explicit selection exists", async () => {
+    const {view, fetchContext} = harness([{isActive: false, selectedText: "INACTIVE"},
+      {isActive: true, viewType: "markdown", selectedText: "ResNet"}]);
+    await view.buildIncuratorProviderContext({}, "이건?", [{type: "file", label: "x", sourceViewType: "auto", content: "ALL"}]);
+    expect(fetchContext).toHaveBeenCalledWith("ResNet\n\n이건?", expect.anything());
+    await view.buildIncuratorProviderContext({}, "다른 질문", [{type: "image", label: "Crop", content: "IMAGE"}]);
+    expect(fetchContext).toHaveBeenLastCalledWith("다른 질문", expect.anything());
+    await view.buildIncuratorProviderContext({}, "이건?", undefined, false);
+    expect(fetchContext).toHaveBeenCalledTimes(2);
+    expect(view.workspaceNotesFor).toHaveBeenCalledTimes(2);
+    await view.buildIncuratorProviderContext({}, "이건?", [{type: "pdf-page", label: "Selected Text",
+      filePath: "A.pdf", pageNum: 2, content: "Dual conic"}]);
+    expect(fetchContext).toHaveBeenLastCalledWith("Dual conic\n\n이건?", expect.anything());
+    await view.buildIncuratorProviderContext({}, "이건?", [{type: "pdf-page", label: "A p.2 (Selection)",
+      filePath: "A.pdf", pageNum: 2, content: "WHOLE PAGE"}]);
+    expect(fetchContext).toHaveBeenLastCalledWith("이건?", expect.anything());
+  });
+
   it("skips automatic knowledge when off but retains explicit PDF references", async () => {
     const { view, fetchContext } = harness([{ label: "paper", isActive: true, viewType: "pdf", pdfPage: { text: "visible", pageNum: 1 } }]);
     const text = await view.buildIncuratorProviderContext({}, "Explain equation 4", undefined, false);
@@ -210,6 +339,26 @@ describe("assembled Knowledge-off chat", () => {
     expect(JSON.stringify(view.messages)).toBe(before);
   });
 
+  it("finds fresh evidence for a short same-note follow-up without replaying a topic in another file", async () => {
+    const {view, ctx, fetchContext} = turn("그럼 그 근거는?");
+    const content = "본문 ".repeat(100000) + "\n## 방사휘도\nFRESH_EVIDENCE";
+    const tab = {...tabs[0], content};
+    view.messages[0].content = "방사휘도에 대한 결론은?";
+    view.messages[0].contextRefs = [{type: "file", label: tab.label, filePath: tab.filePath, sourceViewType: "auto", content: ""}];
+    const ask = async (active = tab, openTabs = [active]) =>
+      JSON.stringify((await view.buildLLMMessages({...ctx, filePath: active.filePath, fileContent: content, openTabs})).at(-1));
+    expect(await ask()).toContain("FRESH_EVIDENCE");
+    expect(fetchContext).not.toHaveBeenCalled();
+    expect(await ask({...tab, filePath: "Different/Writing.md"})).not.toContain("FRESH_EVIDENCE");
+    expect(await ask(tab, [tab, tabs[1]])).not.toContain("FRESH_EVIDENCE");
+    expect(await ask({...tab, selectedText: "본문"} as typeof tab)).not.toContain("FRESH_EVIDENCE");
+    view.messages[2].content = "그럼 손실함수는?";
+    expect(await ask()).not.toContain("FRESH_EVIDENCE");
+    view.messages[2].content = "왜?";
+    view.messages[0].contextRefs.push({...view.messages[0].contextRefs[0], filePath: "other.md"});
+    expect(await ask()).not.toContain("FRESH_EVIDENCE");
+  });
+
   it("searches fresh editor text again on a follow-up and keeps the short highlight", async () => {
     const {view, ctx} = turn("Where is the spectrometer?");
     const selectedText = "$$x=1$$";
@@ -368,6 +517,18 @@ describe("assembled Knowledge-off chat", () => {
     expect(text).not.toContain("interrupted");
   });
 
+  it("uses a short selection to locate a distant answer in a current pin before both size limits", async () => {
+    const {view, ctx} = turn("이게 뭐야?");
+    const selectedText = "방사휘도";
+    const pin = {type: "file", isPinned: true, label: "Notes.md", filePath: "Lab/Notes.md", content: ""};
+    const openTabs = [{...tabs[0], selectedText}, {...tabs[1], content: "본문 ".repeat(300000) + "\n## 방사휘도\nPIN_RESULT"}];
+    const refreshed = await view.refreshPinnedContextRef(pin, openTabs);
+    expect(refreshed.content).toContain("PIN_RESULT");
+    view.messages[2].contextRefs = [refreshed];
+    const messages = await view.buildLLMMessages({...ctx, openTabs: [openTabs[0]]});
+    expect(JSON.stringify(messages.at(-1))).toContain("PIN_RESULT");
+  });
+
   it("keeps the live Markdown as an edit target once for Korean edits", async () => {
     const {view, ctx} = turn("이 문장을 고쳐줘");
     const text = JSON.stringify(await view.buildLLMMessages(ctx));
@@ -377,7 +538,7 @@ describe("assembled Knowledge-off chat", () => {
     expect(text.split("DraftBody1")).toHaveLength(2);
   });
 
-  it.each(["링크를 변경해줘", "링크를 바꿔줄래?", "Remove all links in this note", "Delete every image from this Markdown file",
+  it.each(["오타를 수정하면서 원문 서식은 유지해줘", "링크를 변경해줘", "링크를 바꿔줄래?", "Remove all links in this note", "Delete every image from this Markdown file",
     "Convert all Markdown image links to HTML.", "모든 이미지 링크를 상대 경로로 변환해줘",
     "노트의 모든 링크 지워줘", "Could you please delete these links?"])("keeps bulk edit instructions for %s", async (request) => {
     const {view, ctx} = turn(request);
@@ -387,7 +548,9 @@ describe("assembled Knowledge-off chat", () => {
     expect(text).toContain("every match");
   });
 
-  it.each(["Why does the Jacobian change sign?", "How does the algorithm fix this error?",
+  it.each(["모델 구조를 변경하면서 성능이 왜 떨어졌어?", "학습률을 변경하면서 어떤 현상이 나타났어?",
+    "구조를 변경하면서 생긴 문제를 설명해줘", "방사휘도를 변경하면 왜 결과가 달라져?", "식을 수정하면 무슨 일이 일어나?", "계수를 바꿔도 괜찮아?",
+    "왜 이걸 수정해야 해?", "Why does the Jacobian change sign?", "How does the algorithm fix this error?",
     "What does this fix?", "How does this change the result?", "모든 링크의 경로가 뭐야?"])("omits edit examples for %s", async (request) => {
     const {view, ctx} = turn(request);
     expect(JSON.stringify(await view.buildLLMMessages(ctx))).not.toContain("<edit_review_loop>");

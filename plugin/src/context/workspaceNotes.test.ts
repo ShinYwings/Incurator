@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { buildRetrievalQuery } from "./questionContext";
 import {
   buildWorkspaceNotesBlock,
   forgetWorkspaceIndex,
@@ -127,6 +128,60 @@ describe("searchWorkspaceNotes", () => {
     expect(hits[0].path).toBe(`${WS}/Research Notes/degeneracy.md`);
     expect(hits[0].snippet).toMatch(/baseline/i);
   });
+
+  it("matches a Korean topic with a particle and includes the answer under the heading", async () => {
+    const vault = vaultWith({
+      [`${WS}/lighting.md`]: "draft ".repeat(2500) + "\n## 방사휘도\nunique proof",
+    });
+    const hits = await searchWorkspaceNotes(vault, WS, "방사휘도는 어떻게 계산해?");
+    expect(buildWorkspaceNotesBlock(hits)).toContain("## 방사휘도\nunique proof");
+    expect(hits[0].snippet.length).toBeLessThanOrEqual(1200);
+    expect(vault.read).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps exact Korean terms too and locates a distant answer on one long line", async () => {
+    const vault = vaultWith({
+      [`${WS}/model.md`]: "draft ".repeat(2500) + "데이터베이스가 unique proof " + "more ".repeat(2500),
+    });
+    const hits = await searchWorkspaceNotes(vault, WS, "데이터베이스가");
+    expect(buildWorkspaceNotesBlock(hits)).toContain("데이터베이스가 unique proof");
+    expect(hits[0].snippet.length).toBeLessThanOrEqual(1200);
+    expect(vault.read).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the current question searchable after a long selection", async () => {
+    const selected = Array.from({ length: 20 }, (_, i) => "token" + i).join(" ");
+    const vault = vaultWith({ [WS + "/loss.md"]: "draft ".repeat(2500) + "손실함수 unique proof" });
+    const query = buildRetrievalQuery(selected, "그럼 손실함수는?");
+    const hits = await searchWorkspaceNotes(vault, WS, query);
+    expect(buildWorkspaceNotesBlock(hits)).toContain("손실함수 unique proof");
+  });
+
+  it("keeps a normalized BM25 hit when the literal query has different accents", async () => {
+    const vault = vaultWith({ [WS + "/line.md"]: "draft ".repeat(2500) + "\n## Plücker\nunique proof" });
+    const hits = await searchWorkspaceNotes(vault, WS, "Plucker");
+    expect(buildWorkspaceNotesBlock(hits)).toContain("## Plücker\nunique proof");
+  });
+
+  it.each([
+    ["Plucker", "Plücker KNOWN_ANSWER " + "words ".repeat(120)],
+    ["Plucker", "words ".repeat(1400) + "Plücker KNOWN_ANSWER"],
+    ["What is Plucker?", "What " + "words ".repeat(1400) + "Plücker KNOWN_ANSWER"],
+  ])("finds the original accented term even when the matching line was clipped %#", async (query, line) => {
+    const vault = vaultWith({ [WS + "/line.md"]: "draft ".repeat(1200) + "\n" + line });
+    const hits = await searchWorkspaceNotes(vault, WS, query);
+    expect(buildWorkspaceNotesBlock(hits)).toContain("Plücker KNOWN_ANSWER");
+    expect(hits[0].snippet.length).toBeLessThanOrEqual(1200);
+    expect(vault.read).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["...", " words".repeat(120), " words".repeat(1400) + "..."])(
+    "keeps the winning line when an earlier heading repeats a normalized term %#", async suffix => {
+      const text = "## Plücker\n\n" + "draft ".repeat(1200) + "\r\nPlücker Schön KNOWN_ANSWER" + suffix;
+      const hits = await searchWorkspaceNotes(vaultWith({ [WS + "/line.md"]: text }), WS, "Plucker Schon");
+      expect(buildWorkspaceNotesBlock(hits)).toContain("Plücker Schön KNOWN_ANSWER");
+      expect(hits[0].snippet.length).toBeLessThanOrEqual(1200);
+    });
 
   it("never returns agent scaffolding, even when it matches best", async () => {
     const hits = await searchWorkspaceNotes(vaultWith(files), WS, "agent bookkeeping");

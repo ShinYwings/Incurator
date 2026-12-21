@@ -23,6 +23,8 @@
  * reuses it until the workspace's files actually change.
  */
 import { PdfDocumentIndexService } from "./pdfDocumentIndex";
+import { selectNoteWindow } from "./noteWindow";
+import { withoutKoreanParticle } from "./questionContext";
 import { WORKSPACES_DIR } from "./workspaceScope";
 
 /** One note available for consultation. */
@@ -139,13 +141,59 @@ export async function searchWorkspaceNotes(
     cache.set(workspaceRelpath, cached);
   }
 
-  return cached.service
-    .search(workspaceRelpath, query, { topK })
-    .map((hit) => ({
-      path: cached!.paths[hit.pageNum] ?? "",
-      score: hit.score,
-      snippet: hit.snippet,
-    }))
+  // Keep literal nouns that happen to end like particles, and add bare
+  // forms before the index decomposes Hangul into individual jamo.
+  const terms = query.normalize("NFC").replace(/[\p{L}\p{N}]+/gu, word => {
+    const stem = withoutKoreanParticle(word);
+    return stem === word ? word : word + " " + stem;
+  });
+  // The search query can start with a long selection. Let the reader's
+  // final question enter the window's limited term set before that prefix.
+  const split = query.lastIndexOf("\n\n");
+  const question = split < 0 ? query : query.slice(split + 2) + "\n" + query.slice(0, split);
+  const { service, paths } = cached;
+  return service
+    .search(workspaceRelpath, terms, { topK })
+    .map(hit => {
+      // A clipped preview ends in synthetic dots. Recover the index's
+      // spelling match on the original line instead of anchoring on a
+      // possibly unrelated prefix. NFKD offsets cannot index the source.
+      const text = service.getPage(workspaceRelpath, hit.pageNum)?.text;
+      let anchor = hit.snippet;
+      let lineStart: number | undefined;
+      if (text && anchor.endsWith("...") && !text.includes(anchor)) {
+        const prefix = anchor.slice(0, -3);
+        anchor = "";
+        const fold = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+        const literal = new Set(terms.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu));
+        const wanted = new Set([...literal].map(fold));
+        // Count even blank lines. A repeated term in an earlier heading
+        // cannot stand in for the line that matched the ranked preview.
+        let lineNumber = 0;
+        for (const [line] of text.matchAll(/[^\n]*\n|[^\n]+$/g)) {
+          lineNumber++;
+          if (!line.trimStart().startsWith(prefix)) continue;
+          for (const [word] of line.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
+            // The window already ranks literal words and skips stop words.
+            // Reserve this extra anchor for a spelling it cannot see.
+            const lower = word.toLowerCase();
+            if (!literal.has(lower) && wanted.has(fold(lower))) {
+              anchor = word;
+              lineStart = lineNumber;
+              break;
+            }
+          }
+          if (anchor) break;
+        }
+      }
+      return {
+        path: paths[hit.pageNum] ?? "",
+        score: hit.score,
+        snippet: text ? selectNoteWindow(text, {
+          budget: SNIPPET_LIMIT, question, selection: anchor, lineStart,
+        }) : hit.snippet,
+      };
+    })
     .filter((hit) => hit.path);
 }
 

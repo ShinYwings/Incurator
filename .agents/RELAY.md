@@ -235,3 +235,27 @@ and answers after the Markdown work. Queued immediately after this check.
 v0.82.13 PR #214 implementation verified locally. Archive fbbbc98b.
 Backend 2052 passed, plugin 1480 passed. All three reviews clear after
 expired Claude OAuth. Remote checks then merge and verify in Obsidian.
+
+### Update (2026-12-21, Codex grounded questions)
+
+PR #214 merged at 1a6656bc. v0.82.13 activated and verified. The same
+two-note unsent payload is 50953 serialized characters, question, line
+reference and neighbors present. Preserved the unsent input and selection.
+On release/v0.82.14 for the requested broad QA review. The independent
+agents reproduced loss of question subject, wrong-tab answers and clipped
+retrieval. No change to the lifetime branch, existing output.md or vault.
+
+Plan 12_grounded_questions.md approved after independent reproductions and
+cross-review. Next are English and Korean documentation, TDD and verification.
+
+v0.82.14 synthetic Codex follow-up returned the exact tail code and 41
+observations. Keeping the evaluated engine byte-identical and applying
+the excerpt projection at public search and evidence assembly. Verify D2
+fingerprints without touching the benchmark or its tests.
+
+PR #215 on release/v0.82.14 verified locally. Plan and reviews archived
+at c78e078a. Reviewed follow-up fixes for repeated normalized text, source
+identity, interrupted continuation and delayed evidence across chats.
+Backend 2063 and plugin 1556 passed. Claude OAuth unavailable. Three agents
+completed the authorized substitute review. Next verify GitHub checks,
+merge, prune this branch and verify the running plugin and unsent state.

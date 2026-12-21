@@ -211,6 +211,23 @@ An excerpt cannot establish that something is absent from
 the whole file. If the conversation alone exceeds the model window, start
 a new chat to ask about the same note. Your earlier chat remains available.
 
+**Follow-up questions and sources.** Ask “What is the evidence for that?”
+in the same note to look up the previous topic again. Use the new term
+when changing topics. A question about what would happen if a value changed
+stays a reading question. Quick Query keeps the source you selected when
+you switch tabs. A previous PDF attachment cannot fetch a page of another
+open PDF.
+
+With Knowledge on, an included selection can supply up to 600 UTF-16 units
+to project and vault search, including the configured query processing
+provider. A refreshed result uses the same search and workspace. Knowledge
+off keeps automatic lookup disabled. The original question stays visible.
+Sources & Trace shows latency and L3 completeness only when reported.
+Switching chats clears the live lookup. If you leave a chat while Continue
+is preparing an answer, you can still retry from that reply when you return.
+The popup follows the selection even if focus changes before you click Ask AI.
+
+
 
 - **Mouse or keyboard selection**: Both a mouse drag and a keyboard selection
   (Shift+Arrow / Shift+Home/End, or Ctrl/Cmd+A) surface the button; collapsing

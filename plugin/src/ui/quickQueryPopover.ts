@@ -1,6 +1,6 @@
-import type { MarkdownRenderer as MarkdownRendererType } from "obsidian";
+import type { FileView, MarkdownRenderer as MarkdownRendererType, MarkdownView } from "obsidian";
 import type ObsidianAIAgent from "../../main";
-import type { LLMMessage, StreamChunk } from "../types";
+import type { ActiveContext, LLMMessage, StreamChunk } from "../types";
 import {
   buildQuickQueryMessages as buildQuickQueryContextMessages,
   buildQuickQueryRetrievalQuery,
@@ -26,6 +26,8 @@ import {
 import { summarizeProvenance, type ProvenanceRecord } from "../context/provenance";
 import { POPOVER_PROFILE } from "../context/promptRegistry";
 import { bibliographyFollowupQuestion } from "../context/bibliographyFollowup";
+import { EXTERNAL_PDF_VIEW_TYPE } from "./pdf/externalPdfViewType";
+import type { ExternalPdfView } from "./pdf/ExternalPdfView";
 
 /**
  * In-line Copilot — drag-to-select quick query popover.
@@ -145,6 +147,11 @@ export class QuickQueryPopover {
   private buttonEl: HTMLElement | null = null;
   private popoverEl: HTMLElement | null = null;
   private capturedSelection = "";
+  private triggerSource?: () => ActiveContext;
+  private source?: {
+    activeContext: ActiveContext;
+    pdfReader: ReturnType<ObsidianAIAgent["createActivePdfReader"]>;
+  };
   private bibliographyIntent: { documentKey: string; question: string } | undefined;
 
   /** One fetch per popover. `runQuery` is also the follow-up path and the
@@ -242,6 +249,7 @@ export class QuickQueryPopover {
     this.anchorRange = range.cloneRange();
     this.capturedSelection = text.slice(0, MAX_SELECTION_LENGTH);
     this.showButton(rect);
+    this.triggerSource = this.selectionSource(range);
   }
 
   /**
@@ -266,7 +274,34 @@ export class QuickQueryPopover {
     this.activeDoc = ownerDoc;
     this.anchorRange = range.cloneRange();
     this.capturedSelection = text.slice(0, MAX_SELECTION_LENGTH);
+    this.triggerSource = this.selectionSource(range);
     this.openPopover(rect);
+  }
+
+  // Capture the identity before the trigger can lose focus. Reading editors,
+  // rendering PDFs and refreshing all tabs on each Shift+Arrow is too costly.
+  // A range outside the claimed leaf supplies only its own selected text.
+  private selectionSource(range: Range): (() => ActiveContext) | undefined {
+    const view = this.plugin.app.workspace.activeLeaf?.view;
+    if (!view?.containerEl.contains(range.commonAncestorContainer)) return;
+    const type = view.getViewType();
+    const filePath = (view as FileView).file?.path;
+    if (type === "markdown" && filePath) {
+      const editor = view as MarkdownView;
+      return () => editor.file?.path === filePath
+        ? { viewType: "markdown", filePath, fileContent: editor.editor.getValue() }
+        : { viewType: "other" };
+    }
+    if (type !== "pdf" && type !== EXTERNAL_PDF_VIEW_TYPE) return;
+    const documentId = type === EXTERNAL_PDF_VIEW_TYPE ? (view as ExternalPdfView).getDocumentId?.() : undefined;
+    const matches = (ctx: ActiveContext) => ctx.viewType === "pdf" && (documentId
+      ? ctx.pdfPage?.documentId === documentId : filePath && ctx.filePath === filePath);
+    const cached = this.plugin.getActiveContext();
+    const fallback = matches(cached) ? { ...cached, openTabs: undefined } : undefined;
+    return () => {
+      const current = this.plugin.refreshActiveContext();
+      return matches(current) ? current : fallback ?? { viewType: "other" };
+    };
   }
 
   private isInsideOwnUi(selection: Selection): boolean {
@@ -344,6 +379,7 @@ export class QuickQueryPopover {
   }
 
   private removeButton(): void {
+    this.triggerSource = undefined;
     this.buttonEl?.remove();
     this.buttonEl = null;
     this.detachRepositionListeners();
@@ -352,11 +388,13 @@ export class QuickQueryPopover {
   // ── Popover ───────────────────────────────────────────────────
 
   private openPopover(rect: DOMRect): void {
+    const source = this.triggerSource?.() ?? { viewType: "other" as const };
     this.removeButton();
     const session = new QuickQueryPopover(this.plugin);
     session.activeDoc = this.activeDoc;
     session.anchorRange = this.anchorRange?.cloneRange() ?? null;
     session.capturedSelection = this.capturedSelection;
+    session.captureSource(source);
     session.onPopoverRemoved = (popover) => {
       this.childPopovers.delete(popover);
     };
@@ -513,6 +551,26 @@ export class QuickQueryPopover {
     this.dragState = null;
   }
 
+  // A popup outlives the active tab. Capture its origin when it opens,
+  // then refresh only that same note or PDF. Do not hold other open drafts.
+  private captureSource(activeContext = this.plugin.refreshActiveContext()) {
+    if (this.source) {
+      const original = this.source.activeContext;
+      const sameNote = original.viewType === "markdown" && activeContext.viewType === "markdown"
+        && original.filePath && original.filePath === activeContext.filePath;
+      const pdf = original.pdfPage;
+      const current = activeContext.pdfPage;
+      const samePage = pdf && current && pdf.pageNum === current.pageNum &&
+        (pdf.documentId || pdf.fileHash || pdf.zoteroAttachmentKey || pdf.filePath || original.filePath) &&
+        pdf.documentId === current.documentId && pdf.fileHash === current.fileHash &&
+        pdf.zoteroAttachmentKey === current.zoteroAttachmentKey &&
+        (pdf.filePath ?? original.filePath) === (current.filePath ?? activeContext.filePath);
+      if (!sameNote && !samePage) return this.source;
+    }
+    const pdfReader = this.plugin.createActivePdfReader(activeContext);
+    return this.source = {activeContext: {...activeContext, openTabs: undefined}, pdfReader};
+  }
+
   private async runQuery(
     question: string,
     answerEl: HTMLElement,
@@ -529,13 +587,13 @@ export class QuickQueryPopover {
     });
     this.startThinkingTimer(loadingEl);
 
-    const activeContext = this.plugin.refreshActiveContext();
-    const pdfReader = this.plugin.createActivePdfReader(activeContext);
+    const {activeContext, pdfReader} = this.captureSource();
+    const selectionOnly = activeContext.viewType === "other";
     // Pin identity before any parallel work; vault evidence and document
     // references are independent, so their waits overlap instead of adding.
-    const pinnedDocumentId = this.plugin.getActivePdfDocumentId();
+    const pinnedDocumentId = pdfReader?.searchDocumentId ?? activeContext.pdfPage?.documentId;
     let readyVaultEvidence: string | undefined;
-    const vaultEvidencePending = this.vaultEvidenceFor(question, (block) => {
+    const vaultEvidencePending = selectionOnly ? undefined : this.vaultEvidenceFor(question, (block) => {
       readyVaultEvidence = block;
     }).catch((error) => {
       logger.warn("Vault evidence preparation failed:", error);
@@ -616,11 +674,8 @@ export class QuickQueryPopover {
           // PDF — and `resolveSelectionReferencesAsync` writes whatever it
           // fetches back into `searchDocumentId`'s BM25 index, so foreign text
           // would also contaminate this document's index for later queries.
-          // `fetchActivePdfPage`'s identity guard is opt-in (it only fires when
-          // an expected id is supplied), exactly as the local PDF tool runner
-          // opts in (main.ts). Omitting it here was the bug.
-          (pageNum) =>
-            pdfReader ? pdfReader.fetchPage(pageNum) : this.plugin.fetchActivePdfPage(pageNum, pinnedDocumentId),
+          // A failed source lookup must never fall through to the new tab.
+          async (pageNum) => pdfReader?.fetchPage(pageNum),
           undefined,
           // The typed question, not just the highlight. Asking "reference 12의
           // 제목이 뭐야?" without re-selecting the bracket used to resolve
@@ -659,7 +714,7 @@ export class QuickQueryPopover {
       previousTurns: this.turns,
       resolvedReferencesBlock,
       quotedPages,
-      pinnedContextRefs: this.plugin.getPinnedContextRefs(),
+      pinnedContextRefs: selectionOnly ? undefined : this.plugin.getPinnedContextRefs(),
       vaultEvidenceBlock,
     });
     let raw = "";
@@ -687,7 +742,8 @@ export class QuickQueryPopover {
           // Tool isolation (v0.19.0): the popover is an ephemeral, read-only
           // reading assistant — never inject MCP tools, so it cannot run scripts
           // or traverse the filesystem.
-          { toolPolicy: POPOVER_PROFILE.toolPolicy, signal: requestController.signal }
+          { toolPolicy: POPOVER_PROFILE.toolPolicy, signal: requestController.signal,
+            expectedLocalPdfDocumentId: pinnedDocumentId ?? null }
         );
       } else {
         // Ephemeral popover: no tools / OS-sandboxed CLI (v0.23.0).
@@ -758,7 +814,7 @@ export class QuickQueryPopover {
         text: provenanceLine,
       });
     }
-    this.turns.push({ question, answer: finalText });
+    this.turns.push({ question, answer: finalText, filePath: activeContext.filePath });
     this.turns = this.turns.slice(-3);
     input.value = "";
     input.placeholder = "Ask a follow-up…";
@@ -786,7 +842,9 @@ export class QuickQueryPopover {
     // implementation; a second copy of a policy drifts by construction.
     // Check before the cache and any in-flight lookup from a previous turn.
     if (this.plugin.settings.sidechatKnowledgeEnabled === false) return undefined;
-    if (!shouldRunCuratorDomainQuery({ query: question })) return undefined;
+    if (!shouldRunCuratorDomainQuery({ query: question, userContextRefs: [
+      {type: "selection", label: "Quick Query", content: this.capturedSelection},
+    ] })) return undefined;
     if (this.vaultEvidenceCache !== undefined) return this.vaultEvidenceCache || undefined;
 
     const client = this.plugin.incuratorClient;
@@ -847,7 +905,7 @@ export class QuickQueryPopover {
    *  `workspace_id=default`, which is what a plain vault question wants. */
   private vaultWorkspacePath(): string {
     const vaultBase = (this.plugin.app.vault.adapter as any).getBasePath?.() || "";
-    const activeRelpath = this.plugin.app.workspace.getActiveFile()?.path || "";
+    const activeRelpath = this.source?.activeContext.filePath || "";
     return resolveWorkspacePath(vaultBase, activeRelpath) || vaultBase;
   }
 

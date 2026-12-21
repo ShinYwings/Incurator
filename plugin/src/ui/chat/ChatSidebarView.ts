@@ -61,6 +61,7 @@ import {
 } from "../../context/wikilinkResolver";
 import { truncateSystemPrompt } from "../../utils/promptTruncation";
 import { selectNoteWindow } from "../../context/noteWindow";
+import { buildRetrievalQuery, isReferentialFollowup, markdownFollowupQuestion } from "../../context/questionContext";
 import { fitMarkdownPassages, type MarkdownPassage } from "../../context/markdownBudget";
 import { parseEditLoopPhases, validateEditLoop, type EditLoopParse } from "../../context/editLoopContract";
 import { detectLanguage } from "../../context/languageBridge";
@@ -86,7 +87,10 @@ import { parseAnswerLinkTarget, type AnswerLinkTarget } from "../../context/answ
 import {
   resolveSelectionReferencesBlockAsync,
 } from "../../context/pdfReferenceContext";
+import { createPdfDocumentReader, type PdfDocumentReader } from "../../context/pdfDocumentReader";
+import { asksAboutBibliography, extractCitationNumbers } from "../../context/citationResolver";
 import {
+  pdfRefMatchesTarget,
   shouldResolveLatestUserPdfReferences,
   shouldRunCuratorDomainQuery,
   shouldUseBackendPdfContext,
@@ -173,6 +177,9 @@ export class ChatSidebarView extends ItemView {
   private fileHashByPath = new Map<string, string>();
   private prepareStatusText = "";
   private lastQueryTrace: CuratorQueryResult | null = null;
+  // Refetch must repeat the lookup that produced this exact result. Keep
+  // the transient selection out of both the displayed question and history.
+  private lastLookup?: { result: CuratorQueryResult; query: string; workspacePath: string };
   // Bug 2 (v0.14.1): serialize diff-review opens so a second pill click cannot
   // re-point the singleton DiffViewer mid-open (file-switch race).
   private reviewInFlight = false;
@@ -1063,12 +1070,15 @@ export class ChatSidebarView extends ItemView {
     }
     const content = this.inputEl.value.trim();
     if (!content) return;
+    const session = this.messages;
     try {
       await this.plugin.assertActivePluginBundle();
     } catch (error) {
       new Notice(error instanceof Error ? error.message : String(error));
       return;
     }
+
+    if (this.messages !== session) return;
 
     // A plain inventory needs no model, trace, attachment or copy of a draft.
     // Keep both turns together so a later question can refer to this list.
@@ -1082,7 +1092,7 @@ export class ChatSidebarView extends ItemView {
         this.shouldIncludeOpenTabContext(tab) ||
         (this.isOpenTabReady(tab) && pinned.has(this.getOpenTabKey(tab)))
       );
-      this.lastQueryTrace = null;
+      this.resetQueryTrace();
       this.messages.push(
         { id: this.generateId(), role: "user", content, timestamp: Date.now() },
         { id: this.generateId(), role: "assistant", content: formatOpenList(tabs, listLanguage), timestamp: Date.now() }
@@ -1100,7 +1110,7 @@ export class ChatSidebarView extends ItemView {
       return;
     }
 
-    this.lastQueryTrace = null;
+    this.resetQueryTrace();
     // Capture before materialization awaits: the composer can change for the next turn.
     const automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false;
     const capturedActiveCtx = this.capturePromptContext(this.plugin.refreshActiveContext());
@@ -1110,15 +1120,18 @@ export class ChatSidebarView extends ItemView {
     // (fixes the v0.27.9 residual block). Chips render now from the raw refs.
     // Save only a bounded snapshot, even if preparation later fails. Leave
     // the composer's full pin intact for a different question next turn.
-    const pendingForSend = includedContextRefs(this.pendingContextRefs).map((ref) => {
+    const pending = includedContextRefs(this.pendingContextRefs);
+    const pinQuestion = this.pinQuestion(content, capturedActiveCtx.openTabs, pending);
+    const pendingForSend = pending.map((ref) => {
       if (ref.type !== "file" || !/\.md$/i.test(ref.filePath ?? ref.label)) return ref;
       const budget = ref.isPinned ? this.contextLimit() : 50000;
-      return { ...ref, content: selectNoteWindow(ref.content, { question: content, budget }) };
+      return { ...ref, content: selectNoteWindow(ref.content, { question: ref.isPinned ? pinQuestion : content, budget }) };
     });
     const contextRefs = [
       ...this.buildAutoContextRefs(capturedActiveCtx),
       ...pendingForSend,
     ].filter(shouldIncludeContext);
+    const expectedPdf = this.localPdfDocumentId(capturedActiveCtx.openTabs, contextRefs);
     const userMsg: ChatMessage = {
       id: this.generateId(),
       role: "user",
@@ -1132,6 +1145,7 @@ export class ChatSidebarView extends ItemView {
     // eye-off state should persist across sends (bug fix: preserve eye-off after send).
     this.renderContextChips();
     await this.persistCurrentSession();
+    if (this.messages !== session) return;
 
     this.inputEl.value = "";
     this.inputEl.style.height = "auto";
@@ -1150,6 +1164,7 @@ export class ChatSidebarView extends ItemView {
     this.prepareStatusText = "";
     this.renderMessages();
     await this.persistCurrentSession();
+    if (this.messages !== session) return;
 
     // No prose git router here, deliberately. A substring matcher used as an
     // intent classifier hijacked ordinary questions: `isHistoryRequest`
@@ -1173,16 +1188,20 @@ export class ChatSidebarView extends ItemView {
       // content before building the LLM payload.
       this.setPrepareStatus("Preparing context...");
       const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs);
+      if (this.messages !== session) return;
       const finalRefs = [
         ...this.buildAutoContextRefs(capturedActiveCtx),
         ...materialized,
       ].filter(shouldIncludeContext);
       userMsg.contextRefs = finalRefs.length > 0 ? finalRefs : undefined;
       await this.persistCurrentSession();
+      if (this.messages !== session) return;
       const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge);
+      if (this.messages !== session) return;
       this.prepareStatusText = "";
-      await this.streamAssistantWithContinuation(llmMessages, assistantMsg);
+      await this.streamAssistantWithContinuation(llmMessages, assistantMsg, expectedPdf);
     } catch (err: unknown) {
+      if (this.messages !== session) return;
       assistantMsg.isStreaming = false;
       const errMsg = err instanceof Error ? err.message : String(err);
       if (errMsg.includes("CLI authentication required")) {
@@ -1193,20 +1212,21 @@ export class ChatSidebarView extends ItemView {
       }
       this.renderAssistantMessage(assistantMsg);
     } finally {
-      this.stopThinkingTimer();
-      this.isGenerating = false;
-      setIcon(this.sendBtn, "send");
-      this.sendBtn.setAttribute("aria-label", "Send message");
-      // Do not yank the view to the bottom when generation finishes; keep the
-      // reader where they are unless they were already following along.
-      this.renderMessages(false);
-      // Immediately surface the diff for a just-completed edit (safe-gated: only
-      // when the target is the active note or no note is focused). Runs once per
-      // message here, NOT on history re-render, so old sessions never auto-open.
-      await this.maybeAutoOpenDiff(assistantMsg);
-      await this.persistCurrentSession();
+      if (this.messages === session) await this.finishGeneration(assistantMsg);
     }
+  }
 
+  private async finishGeneration(assistantMsg: ChatMessage): Promise<void> {
+    const session = this.messages;
+    this.stopThinkingTimer();
+    this.isGenerating = false;
+    setIcon(this.sendBtn, "send");
+    this.sendBtn.setAttribute("aria-label", "Send message");
+    // Keep the reader's position. Only the completed turn may open an
+    // edit diff, and a switch during diff review cannot save another chat.
+    this.renderMessages(false);
+    await this.maybeAutoOpenDiff(assistantMsg);
+    if (this.messages === session) await this.persistCurrentSession();
   }
 
   /** Max auto-continuation rounds for an output-token-truncated answer (v0.24.0). */
@@ -1222,16 +1242,20 @@ export class ChatSidebarView extends ItemView {
    */
   private async streamAssistantWithContinuation(
     llmMessages: LLMMessage[],
-    assistantMsg: ChatMessage
+    assistantMsg: ChatMessage,
+    expectedPdf: string | null
   ): Promise<void> {
-    let truncated = await this.streamOneRound(llmMessages, assistantMsg, true, "");
+    const session = this.messages;
+    let truncated = await this.streamOneRound(llmMessages, assistantMsg, true, "", expectedPdf);
     if (truncated) {
       truncated = await this.runContinuationRounds(
         llmMessages,
         assistantMsg,
-        assistantMsg.continuationsDone ?? 0
+        assistantMsg.continuationsDone ?? 0,
+        expectedPdf
       );
     }
+    if (this.messages !== session) return;
     // Still truncated after the cap → leave the flag set so the render path can
     // offer a manual "Continue" button. A fully-resolved answer clears it.
     assistantMsg.truncated = truncated;
@@ -1249,7 +1273,8 @@ export class ChatSidebarView extends ItemView {
   private async runContinuationRounds(
     llmMessages: LLMMessage[],
     assistantMsg: ChatMessage,
-    startRounds: number
+    startRounds: number,
+    expectedPdf: string | null
   ): Promise<boolean> {
     let rounds = startRounds;
     let truncated = true;
@@ -1265,7 +1290,7 @@ export class ChatSidebarView extends ItemView {
         { role: "assistant", content: answer },
         { role: "user", content: buildContinuationPrompt(answer) },
       ];
-      truncated = await this.streamOneRound(continuationMessages, assistantMsg, false, base);
+      truncated = await this.streamOneRound(continuationMessages, assistantMsg, false, base, expectedPdf);
       assistantMsg.continuationsDone = rounds;
       // Zero-delta guard: a continuation that added nothing new means the model
       // is stuck — stop rather than spin to the cap (red_teamer #1).
@@ -1282,43 +1307,38 @@ export class ChatSidebarView extends ItemView {
    */
   private async continueTruncatedMessage(assistantMsg: ChatMessage): Promise<void> {
     if (this.isGenerating || assistantMsg.isStreaming) return;
+    const session = this.messages;
+    const idx = session.indexOf(assistantMsg);
+    if (idx < 0) return;
     this.isGenerating = true;
     setIcon(this.sendBtn, "square");
     this.sendBtn.setAttribute("aria-label", "Stop generating");
+    // Streaming already hides Continue. A switch can persist the message
+    // mid-request, so keep the retry flag until a round actually finishes.
     assistantMsg.isStreaming = true;
-    assistantMsg.truncated = false;
     try {
-      // buildLLMMessages serializes the WHOLE active session. If the user clicked
-      // Continue on an OLD truncated message, everything after it would leak into
-      // the prompt out of order. Temporarily slice the history to end at this
-      // message, then restore it (the object ref is shared, so streamed deltas
-      // still land on the right message).
-      const allMessages = this.messages;
-      const idx = allMessages.indexOf(assistantMsg);
-      let built: LLMMessage[];
-      try {
-        if (idx >= 0) this.messages = allMessages.slice(0, idx + 1);
-        built = await this.buildLLMMessages(this.plugin.refreshActiveContext());
-      } finally {
-        this.messages = allMessages;
-      }
+      // Scope the request to the truncated reply. Never publish a partial
+      // history to a session switch or save while waiting for evidence.
+      const history = session.slice(0, idx + 1);
+      const refs = includedContextRefs([...history].reverse().find(msg => msg.role === "user")?.contextRefs);
+      const captured = this.capturePromptContext(this.plugin.refreshActiveContext());
+      captured.openTabs = captured.openTabs.filter(tab =>
+        !tab.pdfPage || refs.some(ref => pdfRefMatchesTarget(ref, this.pdfTarget(tab))));
+      const expectedPdf = this.localPdfDocumentId(captured.openTabs, refs);
+      const built = await this.buildLLMMessages(captured, undefined, history);
+      if (this.messages !== session) return;
       // buildLLMMessages includes the truncated assistant as the final turn;
       // drop it so runContinuationRounds re-adds it as the continuation base.
       const last = built[built.length - 1];
       const llmMessages =
         last && last.role === "assistant" ? built.slice(0, -1) : built;
-      const truncated = await this.runContinuationRounds(llmMessages, assistantMsg, 0);
+      const truncated = await this.runContinuationRounds(llmMessages, assistantMsg, 0, expectedPdf);
       assistantMsg.truncated = truncated;
     } catch (err) {
       assistantMsg.content += `\n\n❌ Continue failed: ${err instanceof Error ? err.message : String(err)}`;
     } finally {
       assistantMsg.isStreaming = false;
-      this.isGenerating = false;
-      setIcon(this.sendBtn, "send");
-      this.sendBtn.setAttribute("aria-label", "Send message");
-      this.renderMessages(false);
-      await this.maybeAutoOpenDiff(assistantMsg);
-      await this.persistCurrentSession();
+      if (this.messages === session) await this.finishGeneration(assistantMsg);
     }
   }
 
@@ -1332,11 +1352,14 @@ export class ChatSidebarView extends ItemView {
     messages: LLMMessage[],
     assistantMsg: ChatMessage,
     isFirstRound: boolean,
-    base: string
+    base: string,
+    expectedLocalPdfDocumentId: string | null
   ): Promise<boolean> {
+    const session = this.messages;
     let truncated = false;
     let continuationBuf = "";
     await this.plugin.llmClient.streamChat(messages, (chunk: StreamChunk) => {
+      if (this.messages !== session) return;
       if (chunk.truncated) truncated = true;
       if (chunk.text) {
         if (isFirstRound) {
@@ -1347,16 +1370,17 @@ export class ChatSidebarView extends ItemView {
         }
       }
       this.renderAssistantMessage(assistantMsg);
-    });
-    return truncated;
+    }, { expectedLocalPdfDocumentId });
+    return this.messages === session && truncated;
   }
 
   private async buildLLMMessages(
     activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
-    automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false
+    automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false,
+    history: ChatMessage[] = this.messages
   ): Promise<LLMMessage[]> {
     const llmMessages: LLMMessage[] = [];
-    const lastUserMessage = [...this.messages]
+    const lastUserMessage = [...history]
       .reverse()
       .find((msg) => msg.role === "user");
     const hasExternalIncuratorMcp = this.plugin.settings.mcpServers.some(
@@ -1421,7 +1445,8 @@ export class ChatSidebarView extends ItemView {
       lastUserMessage?.content || "",
       lastUserMessage?.contextRefs,
       automaticKnowledge,
-      visibleBodies
+      visibleBodies,
+      history.at(-1)
     );
     if (incuratorContext) {
       systemText += `\n\n<obsidian_incurator_context>\n${incuratorContext}\n</obsidian_incurator_context>`;
@@ -1494,8 +1519,8 @@ export class ChatSidebarView extends ItemView {
     // edit request, an editable selection, an open Markdown edit target, or a
     // multi-turn continuation of an edit loop the previous answer already opened.
     const priorAnswerOpenedEditLoop = (() => {
-      for (let i = this.messages.length - 1; i >= 0; i--) {
-        const msg = this.messages[i];
+      for (let i = history.length - 1; i >= 0; i--) {
+        const msg = history[i];
         if (msg.role === "assistant" && msg.content.trim()) return validateEditLoop(msg.content).hasEdits;
       }
       return false;
@@ -1521,9 +1546,9 @@ export class ChatSidebarView extends ItemView {
     });
 
     const canSendImages = this.mainChatModelSupportsVision();
-    const attachments = this.projectAttachments(visibleBodies, canSendImages);
+    const attachments = this.projectAttachments(visibleBodies, canSendImages, history);
 
-    for (const msg of this.messages) {
+    for (const msg of history) {
       if (msg.role === "system") continue;
       // The in-flight assistant placeholder is UI state, not a reply. Keep
       // saved history intact and replay only the answer, never model thinking.
@@ -1554,33 +1579,12 @@ export class ChatSidebarView extends ItemView {
             if (body) {
               if (isPrimaryUserContext(ref)) {
                 textToPush += `<primary_focus_selection>\n${body}\n</primary_focus_selection>`;
-                // Follow any cross-reference (crop caption or dragged "see §X")
-                // to the target page/section so the model explains the referent,
-                // not the visible page. (report items 3/4/6/7)
-                // The SAME resolution the message box gets, not the sync one.
-                //
-                // A pointer typed into chat got the async path and could fetch a
-                // page the window does not hold; a pointer inside a PINNED passage
-                // got the sync path and could only match pages already present.
-                // Same reader action — follow this reference — resolved two ways
-                // depending on where the text happened to live, so pinning a
-                // passage quietly cost the reader the ability to follow a distant
-                // pointer inside it.
-                const resolvedBlock = ref.content && await resolveSelectionReferencesBlockAsync(
-                  ref.content,
-                  {
-                    outline: ref.outline,
-                    windowPages: ref.windowPages,
-                    pageNum: ref.pageNum,
-                    pageLabels: ref.pageLabels,
-                    documentKey: ref.fileHash || ref.filePath || undefined,
-                  },
-                  async (pageNum) =>
-                    (await this.plugin.fetchActivePdfPage(pageNum)) ?? undefined,
-                  undefined,
-                  lastUserMessage?.content || ""
-                );
-                if (resolvedBlock) textToPush += `\n${resolvedBlock}`;
+                // Replay earlier captures verbatim. Only this turn's actual
+                // PDF selection can initiate a new page or bibliography read.
+                if (msg === lastUserMessage && ref.type === "pdf-page" && ref.content) {
+                  const resolvedBlock = await this.resolvePdfAttachment(ref, promptTabs, msg.content);
+                  if (resolvedBlock) textToPush += `\n${resolvedBlock}`;
+                }
               } else {
                 textToPush += body;
               }
@@ -1649,11 +1653,31 @@ export class ChatSidebarView extends ItemView {
       if (first) message.content = `[Identical to assistant reply #${first} above.]`;
       else firstReply.set(text, replyNumber);
     }
-    fitMarkdownPassages(llmMessages, markdown, lastUserMessage?.content ?? "", this.contextLimit());
+    // A short continuation can revisit the previous user's topic only in
+    // the same unambiguous live source. Old pins and attachments keep the
+    // current question. Neither the transcript nor the provider query changes.
+    const question = lastUserMessage?.content ?? "";
+    const pinQuestion = this.pinQuestion(question, promptTabs, latestRefs);
+    for (const note of markdown) {
+      if (note.current && note.kind === "pin") note.question = pinQuestion;
+    }
+    if (promptTabs.length === 1 && promptTabs[0].viewType === "markdown" &&
+        !promptTabs[0].selectedText?.trim() && !lastUserHasPrimaryContext && isReferentialFollowup(question)) {
+      const previous = history.filter(msg => msg.role === "user").at(-2);
+      const sources = includedContextRefs(previous?.contextRefs);
+      if (previous && sources.length === 1 && sources[0].sourceViewType === "auto" &&
+          !this.isMarkdownEditRequest(previous.content)) {
+        const live = markdown.find(note => note.kind === "live");
+        if (live) live.question = markdownFollowupQuestion(question, promptTabs[0].filePath, {
+          question: previous.content, filePath: sources[0].filePath,
+        });
+      }
+    }
+    fitMarkdownPassages(llmMessages, markdown, question, this.contextLimit());
     return llmMessages;
   }
 
-  private projectAttachments(visibleBodies: ContextRef[], canSendImages: boolean) {
+  private projectAttachments(visibleBodies: ContextRef[], canSendImages: boolean, history: ChatMessage[]) {
     // Keep the newest instance of each attachment beside its request unless
     // the complete body is already in the live context. Compare exact strings
     // within a single source and revision without serializing large images.
@@ -1681,8 +1705,8 @@ export class ChatSidebarView extends ItemView {
     for (const ref of visibleBodies) project(ref, "live tab");
 
     const attachments = new Map<ChatMessage, ReturnType<typeof project>[]>();
-    let turn = this.messages.filter((msg) => msg.role === "user").length;
-    for (const msg of [...this.messages].reverse()) {
+    let turn = history.filter((msg) => msg.role === "user").length;
+    for (const msg of [...history].reverse()) {
       const explicit = includedContextRefs(msg.contextRefs).filter((ref) => ref.sourceViewType !== "auto");
       if (msg.role !== "user") {
         // Assistant/tool turns are not numbered user requests and cannot
@@ -1743,13 +1767,111 @@ export class ChatSidebarView extends ItemView {
     return parts;
   }
 
+  // An included explicit focus takes precedence over any incidental editor
+  // selection. Only text can supply a subject to a search or another file.
+  private selectionSubject(tabs: OpenTabContext[], refs?: ContextRef[]): string {
+    const primary = includedContextRefs(refs).filter(isPrimaryUserContext);
+    if (!primary.length) return tabs.find(tab => tab.isActive)?.selectedText ?? "";
+    return primary.find(ref => !ref.imageBase64 && !ref.pendingCropBase64 &&
+      (ref.type === "selection" || ref.type === "line-range" || ref.type === "text" ||
+       (ref.type === "pdf-page" && ref.label === "Selected Text")))?.content ?? "";
+  }
+
+  private pinQuestion(question: string, tabs: OpenTabContext[], refs?: ContextRef[]): string {
+    return isReferentialFollowup(question)
+      ? buildRetrievalQuery(this.selectionSubject(tabs, refs), question) : question;
+  }
+
   private isMarkdownEditRequest(content: string): boolean {
     // Match actions, not quantifiers or neutral questions like "why does
     // the sign change?". Korean requests typically end with the action.
     // Bare nouns also occur in reading questions like "변경 전 값이 뭐야?".
     // Keep short commands ("오타 수정") and polite edit requests eligible.
-    return /바꿔|고쳐|다듬|다시\s*써|추가해|삭제해|지워|변환해|(?:수정|변경|치환|교체|통일)\s*(?:해|하|할|좀|부탁|요청|바람|[.!]*$)/.test(content)
+    // A conditional or explanatory suffix belongs to that verb alone.
+    // "변경하면서" also introduces observations. Treat it as a command
+    // with a preservation request such as "원문 서식은 유지해줘".
+    if (/(?:수정|변경|치환|교체|통일)\s*하면서/.test(content)
+        && /(?:유지|보존)해\s*(?:줘요?|주세요|줄래요?)[.!?]*$/.test(content)) return true;
+    return /(?:바꿔|고쳐|다시\s*써|추가해|삭제해|지워|변환해)(?!도|야)|다듬(?!으면)|(?:수정|변경|치환|교체|통일)\s*(?:해(?!도|야)|하(?!면|는|지|려면)|할(?!\s*(?:때|경우))|좀|부탁|요청|바람|[.!]*$)/.test(content)
       || /(?:^|[.?!:,]|\b(?:please|pls|can you|could you|would you|want you to)\b)\s*(?:remove|delete|add|insert|convert|replace|change|edit|fix|rewrite|rename|relink|rephrase|reword|polish|proofread)\b/im.test(content);
+  }
+
+  private pdfTarget(tab: OpenTabContext) {
+    return {
+      isActive: tab.isActive,
+      openTabKey: this.getOpenTabKey(tab),
+      filePath: tab.pdfPage?.filePath || tab.filePath,
+      fileHash: tab.pdfPage?.fileHash,
+      zoteroAttachmentKey: tab.pdfPage?.zoteroAttachmentKey,
+    };
+  }
+
+  private localPdfDocumentId(tabs: OpenTabContext[], userContextRefs: ContextRef[]): string | null {
+    const active = tabs.find(tab => tab.isActive && tab.pdfPage?.documentId);
+    return active && shouldResolveLatestUserPdfReferences({ target: this.pdfTarget(active), userContextRefs })
+      ? active.pdfPage?.documentId ?? null : null;
+  }
+
+  // Resolve an explicit crop from its own source even on a different tab.
+  // The backend prefers file paths to hashes. A known replacement at the
+  // old path must leave only the capture's own window eligible for use.
+  private async resolvePdfAttachment(ref: ContextRef, tabs: OpenTabContext[], question: string) {
+    const matching = tabs.find(tab => tab.pdfPage && pdfRefMatchesTarget(ref, this.pdfTarget(tab)));
+    const live = matching?.pdfPage;
+    const replaced = !live && tabs.some(tab => tab.pdfPage && (
+      (ref.filePath && ref.filePath === (tab.pdfPage.filePath || tab.filePath)) ||
+      (ref.zoteroAttachmentKey && ref.zoteroAttachmentKey === tab.pdfPage.zoteroAttachmentKey)));
+    const pdf = {
+      ...live,
+      pageNum: ref.pageNum ?? live?.pageNum ?? 1,
+      pageCount: live?.documentId ? live.pageCount : undefined,
+      text: ref.content,
+      windowPages: ref.windowPages ?? live?.windowPages,
+      outline: ref.outline ?? live?.outline,
+      pageLabels: ref.pageLabels ?? live?.pageLabels,
+      fileHash: ref.fileHash || live?.fileHash,
+      zoteroAttachmentKey: ref.zoteroAttachmentKey || live?.zoteroAttachmentKey,
+    };
+    const reader = replaced ? undefined : this.pdfReferenceReader(
+      pdf, this.toAbsolutePath(live?.filePath || matching?.filePath || ref.filePath));
+    return resolveSelectionReferencesBlockAsync(
+      ref.content,
+      await this.pdfReferenceSource(pdf, reader, ref.content, question),
+      async page => reader?.fetchPage(page), undefined, question,
+    );
+  }
+
+  // A native page count measures rendered pages. Get the authoritative
+  // bibliography extent only for an actual citation or reference-list ask.
+  // Registered viewers invalidate their own cache on reload. Paths cannot.
+  private async pdfReferenceSource(
+    pdf: PdfPageContext, reader: PdfDocumentReader | undefined, selection: string, question: string,
+  ) {
+    const nativeLookup = reader && !pdf.documentId && (
+      asksAboutBibliography(question) || extractCitationNumbers(selection + "\n" + question).length > 0);
+    const source = nativeLookup ? await reader.prepare() : pdf;
+    return {
+      ...source,
+      documentKey: pdf.fileHash || pdf.documentId || reader?.documentKey,
+      cacheBibliography: Boolean(pdf.fileHash || pdf.documentId),
+    };
+  }
+
+  // Bind PDF.js to the captured document, even in an inactive split. The
+  // shared reader verifies the viewer again on both sides of the page await.
+  private pdfReferenceReader(pdf: PdfPageContext, filePath?: string, sourceId?: number) {
+    const client = this.plugin.settings.incuratorEnabled === false ? undefined : this.getIncuratorClient();
+    const documentId = pdf.documentId;
+    const view = documentId && this.app.workspace.getLeavesOfType(EXTERNAL_PDF_VIEW_TYPE)
+      .map(leaf => leaf.view as ExternalPdfView)
+      .find(candidate => candidate.getDocumentId?.() === documentId);
+    return createPdfDocumentReader(
+      { viewType: "pdf", pdfPage: { ...pdf, filePath } },
+      client?.available ? args => client.getPdfContext({ ...args, sourceId }) : undefined,
+      view && documentId ? {
+        documentId, getDocumentId: () => view.getDocumentId(), fetchPage: page => view.fetchPage(page),
+      } : undefined,
+    )!;
   }
 
   /**
@@ -1760,14 +1882,17 @@ export class ChatSidebarView extends ItemView {
     query: string,
     userContextRefs: ContextRef[] | undefined = undefined,
     automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false,
-    visibleBodies: ContextRef[] = []
+    visibleBodies: ContextRef[] = [],
+    owner = this.messages?.at(-1)
   ): Promise<string> {
     if (this.plugin.settings.incuratorEnabled === false) return "";
 
+    const session = this.messages;
     const sections: string[] = [];
     const client = this.getIncuratorClient();
 
-    const pdfTabs = this.getPromptIncludedTabs(activeCtx).filter(
+    const includedTabs = this.getPromptIncludedTabs(activeCtx);
+    const pdfTabs = includedTabs.filter(
       (tab) =>
         (tab.viewType === "pdf" || tab.viewType === EXTERNAL_PDF_VIEW_TYPE) &&
         tab.pdfPage
@@ -1778,8 +1903,13 @@ export class ChatSidebarView extends ItemView {
     // document read later fails. Enabled retrieval keeps its full quality/budget.
     const wsPath = this.contextWorkspacePath(activeCtx.filePath || "");
     const workspaceRelpath = workspaceRelpathForFile(activeCtx.filePath || "");
+    // Current textual focus supplies the subject of "what does this mean?".
+    // Never derive a search from a hidden chip, a whole file or an image.
+    const selected = this.selectionSubject(includedTabs, userContextRefs);
+    const searchQuery = automaticKnowledge && selected?.trim()
+      ? buildRetrievalQuery(selected, query) : query;
     const notesPending = automaticKnowledge
-      ? this.workspaceNotesFor(query, workspaceRelpath).catch((error) => {
+      ? this.workspaceNotesFor(searchQuery, workspaceRelpath).catch((error) => {
           logger.warn("Workspace note consultation failed:", error);
           return "";
         })
@@ -1790,7 +1920,7 @@ export class ChatSidebarView extends ItemView {
     );
     const evidencePending = automaticKnowledge && client.available &&
       shouldRunCuratorDomainQuery({ query, userContextRefs })
-      ? this.timedContextCall("curator_context_fetch", wsPath || "default", () => client.fetchContext(query, {
+      ? this.timedContextCall("curator_context_fetch", wsPath || "default", () => client.fetchContext(searchQuery, {
           workspacePath: wsPath,
           limitTokens: packLimit,
         })).catch((error) => {
@@ -1815,7 +1945,7 @@ export class ChatSidebarView extends ItemView {
       const sourcePath =
         this.toAbsolutePath(pdf.filePath) ||
         this.toAbsolutePath(tab.filePath) ||
-        (tab.isActive ? activeCtx.absolutePath : undefined);
+        (tab.isActive && !pdf.documentId ? activeCtx.absolutePath : undefined);
 
       const docLabel = tab.label.replace(/ p\.\d+$/, "");
       const statusRef: ContextRef = {
@@ -1837,7 +1967,7 @@ export class ChatSidebarView extends ItemView {
         );
       }
 
-      this.setPrepareStatus(
+      if (session === this.messages) this.setPrepareStatus(
         useBackendPdfContext
           ? `Assembling PDF context — ${docLabel}...`
           : `Using local PDF viewer context — ${docLabel}...`
@@ -1870,69 +2000,22 @@ export class ChatSidebarView extends ItemView {
       let resolvedReferencesBlock = "";
       if (
         shouldResolveLatestUserPdfReferences({
-          target: {
-            isActive: tab.isActive,
-            openTabKey: this.getOpenTabKey(tab),
-            filePath: pdf.filePath || tab.filePath,
-            fileHash: pdf.fileHash,
-            zoteroAttachmentKey: pdf.zoteroAttachmentKey,
-          },
+          target: this.pdfTarget(tab),
           userContextRefs,
         })
       ) {
+        const reader = this.pdfReferenceReader(pdf, sourcePath, sourceStatus?.sourceId);
+        const selection = tab.selectedText ?? "";
+        const source = await this.pdfReferenceSource(pdf, reader, selection, query);
         resolvedReferencesBlock = await resolveSelectionReferencesBlockAsync(
-          query,
+          selection,
           {
-            outline,
-            windowPages,
-            pageNum: pdf.pageNum,
-            pageCount: backendCtx?.totalPages || pdf.pageCount || sourceStatus?.pageCount,
-            pageLabels: pdf.pageLabels,
-            // The sidechat builds no BM25 index, so it has no searchDocumentId.
-            // Without a key the bibliography cache cannot run at all, which is
-            // how citation resolution silently never fired on this surface.
-            // Content hash first: it survives the file moving, and changes when
-            // the bytes change, so a revised attachment cannot serve the old
-            // document's references.
-            documentKey:
-              pdf.fileHash || pdf.zoteroAttachmentKey || pdf.filePath || undefined,
+            ...source,
+            outline: backendCtx?.outline ?? source.outline,
+            windowPages: backendCtx?.pages ?? source.windowPages,
+            pageCount: backendCtx?.totalPages || source.pageCount || sourceStatus?.pageCount,
           },
-          async (pageNum) => {
-            // Try backend first (for tracked/indexed PDFs).
-            if (
-              client.available &&
-              (sourcePath || sourceStatus?.sourceId || pdf.fileHash || pdf.zoteroAttachmentKey)
-            ) {
-              try {
-                const startedAt = performance.now();
-                const targetCtx = await client.getPdfContext({
-                  filePath: sourcePath,
-                  sourceId: sourceStatus?.sourceId,
-                  fileHash: pdf.fileHash,
-                  zoteroAttachmentKey: pdf.zoteroAttachmentKey,
-                  pageNum,
-                  radius: 0,
-                  maxPages: 1,
-                });
-                this.logContextTiming("backend_pdf_reference", startedAt, docLabel);
-                const text = targetCtx?.pages.find((page) => page.pageNum === pageNum)?.text;
-                if (text?.trim()) return text;
-              } catch {
-                // Backend failed; fall through to viewer fallback.
-              }
-            }
-            // Fallback: read directly from the PDF.js viewer. The viewer
-            // already has the full document in memory (regardless of source:
-            // local file, Zotero cloud, any URL) so this works even when the
-            // backend is offline or the PDF is untracked. Without this
-            // fallback, an unresolved distant reference forced CLI providers
-            // into a shell-command attempt that the headless sandbox denied
-            // ("jetski: no output produced").
-            const pinnedView = this.app.workspace.getActiveViewOfType(ExternalPdfView);
-            if (!pinnedView) return undefined;
-            const fetchedPage = await pinnedView.fetchPage(pageNum);
-            return fetchedPage?.text ?? undefined;
-          },
+          reader.fetchPage,
           // Whole-document locator. The adjacent probe only reaches +/-2 pages,
           // so asking about a formula 20+ pages away used to leave the
           // reference unresolved and force the provider to find it with its own
@@ -1995,7 +2078,7 @@ export class ChatSidebarView extends ItemView {
       if (automaticKnowledge && useBackendPdfContext && this.plugin.settings.pdfRagEnabled && query.trim()) {
         const canRag = backendCtx?.sourceTracked ?? false;
         if (canRag) {
-          this.setPrepareStatus(`Searching PDF pages — ${docLabel}...`);
+          if (session === this.messages) this.setPrepareStatus(`Searching PDF pages — ${docLabel}...`);
           const ragHits =
             pdf.ragHits ||
             (client.available
@@ -2050,10 +2133,13 @@ export class ChatSidebarView extends ItemView {
       }
 
       if (automaticKnowledge && shouldRunCuratorDomainQuery({ query, userContextRefs })) {
-        this.setPrepareStatus("Fetching Incurator evidence pack...");
+        if (session === this.messages) this.setPrepareStatus("Fetching Incurator evidence pack...");
         const contextPack = await evidencePending;
         if (contextPack?.ok) {
           sections.push(formatCuratorContextPack(contextPack, query));
+          // Historical Continue still needs evidence in its prompt. Only the
+          // terminal turn of this session may own interactive search actions.
+          if (session !== this.messages || owner !== session?.at(-1)) return sections.join("\n\n");
           this.lastQueryTrace = {
             ok: true,
             question: query,
@@ -2068,21 +2154,8 @@ export class ChatSidebarView extends ItemView {
             memory_path_ids: contextPack.memory_path_ids,
             warnings: contextPack.warnings,
             context_pack: contextPack,
-            trace: {
-              matched_concepts: [],
-              source_ids: [],
-              source_paths: [],
-              trace_id: contextPack.trace_id,
-              route: contextPack.route,
-              pack_id: contextPack.pack_id,
-              snapshot: contextPack.snapshot,
-              budget: contextPack.budget,
-              prompt_trace_ids: [],
-              source_span_ids: contextPack.source_span_ids,
-              latency_ms: 0,
-              l3_complete: true,
-            },
           };
+          this.lastLookup = {result: this.lastQueryTrace, query: searchQuery, workspacePath: wsPath};
         }
       }
     }
@@ -2198,7 +2271,7 @@ export class ChatSidebarView extends ItemView {
   // chip replaces the tab's eye and therefore controls its automatic body.
   private coversWholeTab(ref: ContextRef): boolean {
     return ref.type === "file" || (ref.type === "pdf-page" &&
-      !ref.pendingCropBase64 && !/\((Crop|Selection)\)$/i.test(ref.label));
+      !ref.pendingCropBase64 && ref.label !== "Selected Text" && !/\((Crop|Selection)\)$/i.test(ref.label));
   }
 
   // Labels alone collide across folders. Keep revision, page, line range
@@ -2464,7 +2537,8 @@ export class ChatSidebarView extends ItemView {
     if (ref.type === "file" && ref.filePath) {
       // Refresh against the captured editor or the hidden pin's live text
       // before selecting a passage. The input box was cleared after Send.
-      const question = [...this.messages].reverse().find((msg) => msg.role === "user")?.content;
+      const latest = [...this.messages].reverse().find((msg) => msg.role === "user");
+      const question = this.pinQuestion(latest?.content ?? "", tabs, latest?.contextRefs);
       let text = captured?.content;
       if (text === undefined) {
         const vaultFile = this.app.vault.getAbstractFileByPath(ref.filePath);
@@ -3261,7 +3335,9 @@ export class ChatSidebarView extends ItemView {
       return;
     }
 
-    const workspacePath = this.contextWorkspacePath();
+    const result = this.lastQueryTrace;
+    const workspacePath = this.lastLookup?.result === result
+      ? this.lastLookup.workspacePath : this.contextWorkspacePath();
     const recorded = await client.feedbackContext({
       traceId: detail.trace_id,
       packId: detail.pack_id,
@@ -3302,7 +3378,11 @@ export class ChatSidebarView extends ItemView {
       return;
     }
 
-    const workspacePath = this.contextWorkspacePath();
+    const result = this.lastQueryTrace;
+    const workspacePath = this.lastLookup?.result === result
+      ? this.lastLookup.workspacePath : this.contextWorkspacePath();
+    const pack = result?.context_pack;
+    if (!pack || pack.pack_id !== detail.pack_id) return;
     const packLimit = Math.max(
       1000,
       Math.min(16000, Math.floor((this.plugin.settings.maxContextLength || 128000) * 0.18))
@@ -3315,6 +3395,7 @@ export class ChatSidebarView extends ItemView {
         workspacePath,
         limitTokens: packLimit,
       });
+      if (this.lastQueryTrace?.context_pack !== pack) return;
       this.mergeContextExpansion(expanded, detail.handle);
       this.markContextSnapshotConflict(expanded);
       new Notice(expanded.ok ? "Context evidence expanded." : this.contextActionError(expanded, "Context expansion failed."));
@@ -3325,6 +3406,7 @@ export class ChatSidebarView extends ItemView {
         expectedSnapshotId: detail.snapshot_id,
         workspacePath,
       });
+      if (this.lastQueryTrace?.context_pack !== pack) return;
       this.mergeContextVerification(verified, detail.handle);
       this.markContextSnapshotConflict(verified);
       new Notice(verified.ok ? "Context evidence verified." : this.contextActionError(verified, "Context verification failed."));
@@ -3334,7 +3416,9 @@ export class ChatSidebarView extends ItemView {
 
   private async handleContextTraceRefetch(event: CustomEvent): Promise<void> {
     event.stopPropagation();
-    const query = this.lastQueryTrace?.question || "";
+    const result = this.lastQueryTrace;
+    const lookup = this.lastLookup?.result === result ? this.lastLookup : undefined;
+    const query = lookup?.query ?? result?.question ?? "";
     if (!query.trim()) {
       new Notice("Context refetch needs the original question.");
       return;
@@ -3344,7 +3428,7 @@ export class ChatSidebarView extends ItemView {
       new Notice("Incurator backend is not available.");
       return;
     }
-    const workspacePath = this.contextWorkspacePath();
+    const workspacePath = lookup?.workspacePath ?? this.contextWorkspacePath();
     const packLimit = Math.max(
       1000,
       Math.min(16000, Math.floor((this.plugin.settings.maxContextLength || 128000) * 0.18))
@@ -3353,6 +3437,7 @@ export class ChatSidebarView extends ItemView {
       workspacePath,
       limitTokens: packLimit,
     });
+    if (this.lastQueryTrace !== result) return;
     if (!refreshed.ok) {
       new Notice(refreshed.error || "Context refetch failed.");
       return;
@@ -3427,21 +3512,9 @@ export class ChatSidebarView extends ItemView {
     this.lastQueryTrace.synthesis_node_ids = pack.synthesis_node_ids;
     this.lastQueryTrace.memory_path_ids = pack.memory_path_ids;
     this.lastQueryTrace.warnings = pack.warnings;
-    this.lastQueryTrace.trace = {
-      ...(this.lastQueryTrace.trace || {
-        matched_concepts: [],
-        source_ids: [],
-        source_paths: [],
-        latency_ms: 0,
-        l3_complete: true,
-      }),
-      trace_id: pack.trace_id,
-      route: pack.route,
-      pack_id: pack.pack_id,
-      snapshot: pack.snapshot,
-      budget: pack.budget,
-      source_span_ids: pack.source_span_ids,
-    };
+    // A context pack reports its own route and provenance, but does not
+    // measure the old query's latency or L3 status.
+    delete this.lastQueryTrace.trace;
   }
 
   private attachAssistantAnswerLinkNavigation(container: HTMLElement): void {
@@ -4739,6 +4812,9 @@ export class ChatSidebarView extends ItemView {
               label: `${view.getDisplayText()} p.${pdfCtx.pageNum}`,
               content: pdfCtx.text,
               imageBase64: pdfCtx.imageBase64,
+              filePath: pdfCtx.filePath,
+              fileHash: pdfCtx.fileHash,
+              zoteroAttachmentKey: pdfCtx.zoteroAttachmentKey,
               pageNum: pdfCtx.pageNum,
               pageLabels: pdfCtx.pageLabels,
             });
@@ -4772,6 +4848,25 @@ export class ChatSidebarView extends ItemView {
 
   // ── Chat history / mode ─────────────────────────────────────
 
+  private resetQueryTrace(): void {
+    this.lastQueryTrace = null;
+    this.lastLookup = undefined;
+  }
+
+  // Each activation owns a new message array, even on A → B → A. In-flight
+  // work can compare the array by identity without persisting a request ID.
+  private activateChatSession(session: ChatSession): void {
+    this.resetQueryTrace();
+    if (this.isGenerating) {
+      this.stopThinkingTimer();
+      this.isGenerating = false;
+      setIcon(this.sendBtn, "send");
+      this.sendBtn.setAttribute("aria-label", "Send message");
+    }
+    this.plugin.sessionData.activeChatSessionId = session.id;
+    this.messages = this.cloneMessages(session.messages);
+  }
+
   private async loadActiveSession(): Promise<void> {
     const sessions = this.plugin.sessionData.chatSessions ?? [];
     let session =
@@ -4785,8 +4880,7 @@ export class ChatSidebarView extends ItemView {
       await this.plugin.saveSessionData();
     }
 
-    this.plugin.sessionData.activeChatSessionId = session.id;
-    this.messages = this.cloneMessages(session.messages);
+    this.activateChatSession(session);
   }
 
   private async createNewChatSession(): Promise<void> {
@@ -4805,11 +4899,9 @@ export class ChatSidebarView extends ItemView {
       session,
       ...(this.plugin.sessionData.chatSessions ?? []),
     ];
-    this.plugin.sessionData.activeChatSessionId = session.id;
-    this.messages = [];
+    this.activateChatSession(session);
     this.pendingContextRefs = [];
     this.plugin.llmClient.abort();
-    this.isGenerating = false;
     await this.plugin.saveSessionData();
 
     this.renderMessages();
@@ -4828,10 +4920,8 @@ export class ChatSidebarView extends ItemView {
     );
     if (!session) return;
 
+    this.activateChatSession(session);
     this.plugin.llmClient.abort();
-    this.isGenerating = false;
-    this.plugin.sessionData.activeChatSessionId = session.id;
-    this.messages = this.cloneMessages(session.messages);
     this.pendingContextRefs = [];
     await this.plugin.saveSessionData();
 
@@ -4991,17 +5081,14 @@ export class ChatSidebarView extends ItemView {
 
     if (sessionId === this.plugin.sessionData.activeChatSessionId) {
       if (nextSessions.length > 0) {
-        this.plugin.sessionData.activeChatSessionId = nextSessions[0].id;
-        this.messages = this.cloneMessages(nextSessions[0].messages);
+        this.activateChatSession(nextSessions[0]);
       } else {
         const newSession = this.createSession();
         this.plugin.sessionData.chatSessions = [newSession];
-        this.plugin.sessionData.activeChatSessionId = newSession.id;
-        this.messages = [];
+        this.activateChatSession(newSession);
       }
       this.pendingContextRefs = [];
       this.plugin.llmClient.abort();
-      this.isGenerating = false;
       this.renderMessages();
       this.renderContextChips();
     }
@@ -5024,18 +5111,15 @@ export class ChatSidebarView extends ItemView {
     );
 
     if (nextSessions.length > 0) {
-      this.plugin.sessionData.activeChatSessionId = nextSessions[0].id;
-      this.messages = this.cloneMessages(nextSessions[0].messages);
+      this.activateChatSession(nextSessions[0]);
     } else {
       const newSession = this.createSession();
       this.plugin.sessionData.chatSessions = [newSession];
-      this.plugin.sessionData.activeChatSessionId = newSession.id;
-      this.messages = [];
+      this.activateChatSession(newSession);
     }
 
     this.pendingContextRefs = [];
     this.plugin.llmClient.abort();
-    this.isGenerating = false;
     await this.plugin.saveSessionData();
 
     new Notice("채팅 내역이 삭제되었습니다.");

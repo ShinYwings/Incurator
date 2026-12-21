@@ -10,6 +10,8 @@ export interface MarkdownPassage {
   selection?: string;
   reference?: { content: string; lineStart?: number };
   current?: boolean;
+  /** Optional local topic for an unambiguous same-note follow-up. */
+  question?: string;
 }
 
 const focus = (text: string) => `<primary_focus_selection>\n${text}\n</primary_focus_selection>`;
@@ -111,7 +113,7 @@ export function fitMarkdownPassages(
         note.part.text += note.kind === "primary" ? focus(pointer) : pointer;
       } else {
         const limit = note.kind === "live" ? Math.min(contextLimit, width) : width;
-        note.part.text += renderPassage(note, limit, question);
+        note.part.text += renderPassage(note, limit, note.question ?? question);
       }
     }
     room -= Math.min(bytes, size + Buffer.byteLength(owner.selection ?? ""));

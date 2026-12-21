@@ -13,10 +13,10 @@ phase, order is free; across phases it is not.
   matching heading was one line below the original position. Recover nearby
   read-only evidence without retargeting edits. PR #214, evidence in fbbbc98b.
 
-- **Next — multi-agent system review and improvements.** 2026-12-21
+- **v0.82.14 — DONE, multi-agent system review and improvements.** 2026-12-21
   “맞아 문맥을 이해하는 방법 및 질문 답변하는 것도 개선 필요하겠어. 이 작업 끝나고 시스템 전체적으로 개선될만한 부분 이 있는지 멀티에이전트 사용해서 체크한다음 개선해줘”
-  Assess context, follow-ups, grounded answers and retrieval end to end
-  after verifying the long Markdown release.
+  PR #215. Fixed selection, same-note follow-ups, search evidence, popup
+  and PDF source binding and session isolation. Plan and checks in c78e078a.
 
 - **v0.82.12 — DONE, long Markdown hotfix.** PR #213 merged at cc2effc9
   and activated on 2026-12-21. Bounded

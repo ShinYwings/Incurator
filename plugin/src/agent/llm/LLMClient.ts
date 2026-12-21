@@ -1320,7 +1320,7 @@ export class LLMClient {
   async streamChat(
     messages: LLMMessage[],
     onChunk: (chunk: StreamChunk) => void,
-    opts?: { toolPolicy?: ToolPolicy; signal?: AbortSignal }
+    opts?: { toolPolicy?: ToolPolicy; signal?: AbortSignal; expectedLocalPdfDocumentId?: string | null }
   ): Promise<string> {
     const controller = this.beginRequest(opts?.signal);
     try {
@@ -1350,8 +1350,12 @@ export class LLMClient {
     // document identity even if the active PDF changes mid-flight.
     const localRunner = this.localPdfToolRunner;
     const injectLocal = shouldInjectLocalTools(toolPolicy, Boolean(localRunner), useCli);
-    const localContext: LocalPdfToolContext | undefined =
-      injectLocal && localRunner ? localRunner.describeContext() : undefined;
+    // A surface can bind its viewer before preparing evidence. Setup above
+    // may outlive that tab. Null explicitly denies PDF access for this turn,
+    // including when the sidebar still exposes unrelated MCP tools.
+    const expected = opts?.expectedLocalPdfDocumentId;
+    const live = injectLocal && localRunner && expected !== null ? localRunner.describeContext() : undefined;
+    const localContext = expected === undefined || live?.documentId === expected ? live : undefined;
     const localTools = localContext ? buildLocalPdfTools(localContext) : [];
 
     if ((!injectTools || !mcpManager) && localTools.length === 0) {

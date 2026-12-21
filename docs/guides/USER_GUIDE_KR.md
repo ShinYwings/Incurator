@@ -659,6 +659,10 @@ context pack을 사용할 수 있습니다. 이 pack은 하나의 `QTR-*` root t
 budget accounting, source locator, omission reason, expansion/verification handle을
 포함합니다. 향후 `wiki query` 합성은 별도의 retrieval path를 다시 실행하지 않고
 동일한 pack 위에서만 수행됩니다.
+긴 검색 결과의 발췌문과 근거에는 가능한 경우 검색어와 일치한 부분의 주변
+내용을 담습니다. 노트 끝에 있는 결론도 답변에 반영할 수 있습니다. 인덱스를
+다시 만들 필요가 없습니다.
+
 
 **pack은 자신을 만든 curation lens를 밝히고 vault 페르소나를 함께 싣습니다**
 (v0.75.0). 워크스페이스 안에서 질문하면 그 워크스페이스의 `curate.yml`이 답변이

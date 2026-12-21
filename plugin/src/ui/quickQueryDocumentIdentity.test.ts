@@ -31,14 +31,16 @@ describe("Quick Query pins the PDF document identity", () => {
     const src = popoverSource();
     // The one-argument form is the bug.
     expect(src).not.toMatch(/fetchActivePdfPage\(pageNum\)\s*$/m);
-    expect(src).toContain("this.plugin.fetchActivePdfPage(pageNum, pinnedDocumentId)");
+    expect(src).not.toContain("this.plugin.fetchActivePdfPage(");
+    expect(src).toContain("pdfReader?.fetchPage(pageNum)");
   });
 
   it("reads the identity once, before the first await", () => {
     const src = popoverSource();
     expect(src).toContain(
-      "const pinnedDocumentId = this.plugin.getActivePdfDocumentId();"
+      "const pinnedDocumentId = pdfReader?.searchDocumentId ?? activeContext.pdfPage?.documentId;"
     );
+    expect(src).toContain("expectedLocalPdfDocumentId: pinnedDocumentId ?? null");
     // The index we write into must be the SAME identity we fetch against,
     // otherwise foreign text still lands under this document's id.
     expect(src).toContain("const pdfReader = this.plugin.createActivePdfReader(activeContext);");

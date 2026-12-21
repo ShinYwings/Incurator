@@ -18,6 +18,35 @@ const dir = fileURLToPath(new URL(".", import.meta.url));
 const source = readFileSync(join(dir, "quickQueryPopover.ts"), "utf8");
 
 describe("quick query: message building", () => {
+  it("keeps the popup's original document and workspace when focus changes before the question", async () => {
+    const note = (folder: string) => ({viewType: "markdown", filePath: "01_Workspaces/" + folder + "/Same.md",
+      fileContent: "# Method\nDETAIL_" + folder + "\nFocus [[#Method]]"});
+    let active = note("First");
+    const streamChat = vi.fn(async () => "");
+    const fetchContext = vi.fn(async () => ({ok: false}));
+    const popup = Object.assign(Object.create(QuickQueryPopover.prototype), {
+      capturedSelection: "Focus [[#Method]]", turns: [], popoverEl: null,
+      startThinkingTimer: vi.fn(), stopThinkingTimer: vi.fn(),
+      plugin: {
+        app: {vault: {adapter: {getBasePath: () => "/vault"}}, workspace: {getActiveFile: () => ({path: active.filePath})}},
+        refreshActiveContext: () => active, createActivePdfReader: vi.fn(), getActivePdfDocumentId: vi.fn(),
+        getPinnedContextRefs: () => [], readVaultNote: vi.fn(), incuratorClient: {available: true, fetchContext},
+        settings: {provider: "openai", streamingEnabled: true}, llmClient: {streamChat},
+      },
+    });
+    popup.captureSource();
+    active = note("Second");
+    const ask = (q: string) => popup.runQuery(q, {empty: vi.fn(), createSpan: vi.fn()}, {}, {});
+    await ask("이게 뭐야?");
+    expect(fetchContext).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({workspacePath: "/vault/01_Workspaces/First"}));
+    expect(JSON.stringify(streamChat.mock.calls[0])).toContain("DETAIL_First");
+    expect(JSON.stringify(streamChat.mock.calls[0])).not.toContain("DETAIL_Second");
+    active = {...note("First"), fileContent: "# Method\nFRESH_DETAIL\nFocus [[#Method]]"};
+    await ask("그럼 근거는?");
+    expect(JSON.stringify(streamChat.mock.calls[1])).toContain("FRESH_DETAIL");
+    expect(fetchContext).toHaveBeenCalledOnce();
+  });
+
   // Drive the actual pre-turn vault reader. Inspecting just the prompt misses
   // a speculative note read whose result is discarded later by the budget.
   async function markdownQuery(fileContent: string, capturedSelection: string, question: string) {
@@ -216,6 +245,88 @@ describe("quick query: latex normalization (item 17)", () => {
 });
 
 describe("quick query: persistent popover lifecycle (v0.15.0)", () => {
+  it.each(["mouse", "hotkey"])("keeps the range owner across a focus change before %s opens", trigger => {
+    const note = (folder: string) => ({viewType: "markdown", filePath: folder + "/Note.md",
+      fileContent: "Focus [[#Method]]\n## Method\nDETAIL_" + folder});
+    let active = note("A");
+    const node = {};
+    const range = {commonAncestorContainer: node, cloneRange: () => range,
+      cloneContents: () => ({querySelector: () => null}), getBoundingClientRect: () => ({width: 8})};
+    const doc = {getSelection: () => ({rangeCount: 1, getRangeAt: () => range, toString: () => "Focus [[#Method]]"})};
+    const owner = {file: {path: active.filePath}, getViewType: () => "markdown",
+      editor: {getValue: () => note("A").fileContent}, containerEl: {contains: (n: unknown) => n === node}};
+    const refresh = vi.fn(() => active);
+    const plugin = {
+      app: {workspace: {activeLeaf: {view: owner}}}, getActiveContext: () => active,
+      refreshActiveContext: refresh, createActivePdfReader: vi.fn(), settings: {quickQueryEnabled: true},
+    };
+    vi.stubGlobal("document", doc);
+    const open = vi.spyOn(QuickQueryPopover.prototype as any, "openSinglePopover").mockImplementation(() => {});
+    try {
+      const popup: any = Object.assign(new QuickQueryPopover(plugin as any), {
+        showButton: vi.fn(), isInsideOwnUi: () => false,
+      });
+      if (trigger === "mouse") {
+        popup.handleSelectionChange(doc);
+        expect(refresh).not.toHaveBeenCalled();
+        active = note("B");
+        plugin.app.workspace.activeLeaf.view = {...owner, file: {path: active.filePath}};
+        popup.openPopover({});
+      } else {
+        // The hotkey may be invoked from a different split or the chat UI.
+        owner.containerEl.contains = () => false;
+        popup.openForCurrentSelection(doc);
+      }
+      const session: any = open.mock.contexts[0];
+      const context = session.captureSource().activeContext;
+      if (trigger === "mouse") expect(context.fileContent).toContain("DETAIL_A");
+      else expect(context.fileContent).toBeUndefined();
+      expect(session.capturedSelection).toBe("Focus [[#Method]]");
+    } finally {
+      open.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the verified PDF at trigger time and rejects a cached different document", () => {
+    const paper = (id: string) => ({viewType: "pdf", pdfPage: {pageNum: 2, documentId: id}});
+    let cached = paper("original");
+    const refresh = vi.fn(() => paper("new"));
+    const popup = Object.assign(Object.create(QuickQueryPopover.prototype), {plugin: {
+      app: {workspace: {activeLeaf: {view: {
+        getViewType: () => "ai-agent-external-pdf", getDocumentId: () => "original",
+        containerEl: {contains: () => true},
+      }}}},
+      refreshActiveContext: refresh, getActiveContext: () => cached,
+    }});
+    const origin = popup.selectionSource({});
+    expect(refresh).not.toHaveBeenCalled();
+    cached = paper("new");
+    expect(origin().pdfPage.documentId).toBe("original");
+    expect(popup.selectionSource({})().viewType).toBe("other");
+  });
+
+  it("uses the selection alone for an unverified origin", async () => {
+    const fetchContext = vi.fn(async () => ({ok: false}));
+    const streamChat = vi.fn(async () => "");
+    const popup = Object.assign(Object.create(QuickQueryPopover.prototype), {
+      capturedSelection: "OWN_SELECTION", turns: [], popoverEl: null,
+      startThinkingTimer: vi.fn(), stopThinkingTimer: vi.fn(),
+      plugin: {
+        app: {vault: {adapter: {getBasePath: () => "/vault"}}}, settings: {provider: "openai", streamingEnabled: true},
+        refreshActiveContext: () => ({viewType: "markdown", filePath: "other.md", fileContent: "OTHER"}),
+        createActivePdfReader: vi.fn(), incuratorClient: {available: true, fetchContext}, llmClient: {streamChat},
+        getPinnedContextRefs: () => [{type: "file", label: "pin.md", content: "WRONG_PIN", isPinned: true}],
+      },
+    });
+    popup.captureSource({viewType: "other"});
+    await popup.runQuery("이게 뭐야?", {empty: vi.fn(), createSpan: vi.fn()}, {}, {});
+    const text = JSON.stringify(streamChat.mock.calls[0]);
+    expect(text).toContain("OWN_SELECTION");
+    expect(text).not.toMatch(/OTHER|WRONG_PIN/);
+    expect(fetchContext).not.toHaveBeenCalled();
+  });
+
   it("keeps existing popovers when opening another current selection", () => {
     const body = source.slice(
       source.indexOf("openForCurrentSelection"),
@@ -311,6 +422,18 @@ describe("quick query: persistent popover lifecycle (v0.15.0)", () => {
 });
 
 describe("popup Knowledge switch", () => {
+  it("does not fetch or reuse automatic evidence for edits of the captured selection", async () => {
+    const popup = Object.create(QuickQueryPopover.prototype);
+    const fetchContext = vi.fn(async () => ({ok: false}));
+    popup.plugin = {settings: {}, incuratorClient: {available: true, fetchContext}};
+    popup.capturedSelection = "highlight";
+    popup.vaultWorkspacePath = () => "/vault";
+    await popup.vaultEvidenceFor("이 부분 다시 써줘");
+    expect(fetchContext).not.toHaveBeenCalled();
+    popup.vaultEvidenceCache = "previous";
+    expect(await popup.vaultEvidenceFor("Rewrite this")).toBeUndefined();
+  });
+
   it("guards both automatic fetch and a cached follow-up before any wait", async () => {
     const popup = Object.create(QuickQueryPopover.prototype);
     const fetchContext = vi.fn(async () => ({ok: false}));
