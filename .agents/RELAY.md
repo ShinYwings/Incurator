@@ -294,3 +294,20 @@ PR #216 on feature/whole-note-and-history verified locally. Plan and review
 archived in b1b4d239. Whole Markdown and ordered replay verified with
 synthetic materials. Next verify final checks, merge, prune and activate
 while preserving the unsent composer and independent lifetime worktree.
+
+### Update (2026-12-21, Codex full-context release shipped)
+
+PR #216 merged at a7fdafb2 after six green checks. Current original checkout
+on master. Completed feature branch pruned. Archive b1b4d239. Installed
+and verified v0.83.0 backend metadata and running Obsidian bundle. Testbed
+status ready. Production last_root remains second_brain, schema unchanged.
+Restored unsent composer and original line chip. No user note, chat or draft
+was sent in synthetic tests. The user selected gpt-6-astra only in Obsidian.
+Checked the selector, persisted model and live client. Codex config unchanged.
+
+Local in-app replay with synthetic history and a complete Markdown note
+retained all six markers in the final prompt and left history unchanged.
+Claude review failed expired OAuth. Applied the recorded waiver and independent
+reviewers verified the fixes. No Keychain access. Original output.md and
+separate unshipped lifetime worktree untouched. Its working branch name
+predates this release. Use the next free minor when it is ready.
