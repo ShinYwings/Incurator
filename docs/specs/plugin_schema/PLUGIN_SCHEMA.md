@@ -456,6 +456,12 @@ after its wait and document preparation, send a fixed `<incurator_lookup_status>
 notice in place of that evidence. Keep backend errors and failed items out
 of the prompt. A successful empty result, a policy skip and disabled
 Knowledge must not produce a failure notice.
+This also applies to search failures reported in an otherwise successful
+pack. Surface a fixed search or vector failure notice separately from any
+usable evidence. Never forward exception details. Quick Query fits rendered
+items at their actual boundaries, retains the closing tag and reports the
+omission count when a partial pack fits. Omit the entire pack with a gap
+notice if the remaining space cannot hold its framing.
 Sidebar conversation messages are sent once, without a second recent-message
 summary. Exclude empty assistant placeholders and generated thinking blocks
 from replay and continuation requests without editing persisted messages.

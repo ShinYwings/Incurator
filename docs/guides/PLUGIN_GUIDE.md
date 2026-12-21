@@ -69,6 +69,12 @@ error text. It can still use supplied documents and selections. A failed
 lookup gives no indication of whether matching notes exist. Turning
 Knowledge off skips both the lookup and the notice.
 
+If a response contains a search failure alongside usable evidence, the
+sidebar and Quick Query keep that evidence and tell the model which search
+failed. Backend diagnostics stay out of the prompt. When Quick Query runs
+short of space, it leaves out whole evidence items and flags the omission
+so the model does not receive half of a displayed equation.
+
 ---
 
 ## 3. Inline Edit
