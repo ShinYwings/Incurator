@@ -252,3 +252,10 @@ v0.82.14 synthetic Codex follow-up returned the exact tail code and 41
 observations. Keeping the evaluated engine byte-identical and applying
 the excerpt projection at public search and evidence assembly. Verify D2
 fingerprints without touching the benchmark or its tests.
+
+PR #215 on release/v0.82.14 verified locally. Plan and reviews archived
+at c78e078a. Reviewed follow-up fixes for repeated normalized text, source
+identity, interrupted continuation and delayed evidence across chats.
+Backend 2063 and plugin 1556 passed. Claude OAuth unavailable. Three agents
+completed the authorized substitute review. Next verify GitHub checks,
+merge, prune this branch and verify the running plugin and unsent state.
