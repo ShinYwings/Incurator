@@ -201,6 +201,8 @@ for the model and leaves your notes and saved conversation intact.
 For a precise answer, include a distinctive term, select a passage or name
 `[[#Section]]`. The agent favors a matching heading over a mention in the
 table of contents. Your current selection takes priority over earlier files.
+A line attached with Cmd+Shift+L can still locate the surrounding passage
+after you clear the highlight, provided the text remains on that line.
 An excerpt cannot establish that something is absent from
 the whole file. If the conversation alone exceeds the model window, start
 a new chat to ask about the same note. Your earlier chat remains available.

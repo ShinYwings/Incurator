@@ -300,6 +300,48 @@ describe("assembled Knowledge-off chat", () => {
     expect(text).not.toContain("</primary_focus_selection>");
   });
 
+  it("uses the current referenced line when the same words occur earlier and the highlight has cleared", async () => {
+    const {view, ctx} = turn("이게 뭐야?");
+    const content = "EARLY duplicate\n" + "filler\n".repeat(50000) + "duplicate LATE_DETAIL";
+    view.messages[2].contextRefs = [{type: "line-range", label: "Writing:L50002", filePath: tabs[0].filePath,
+      lineStart: 50002, lineEnd: 50002, content: "duplicate"}];
+    const ask = () => view.buildLLMMessages({...ctx, fileContent: content, openTabs: [{...tabs[0], content}]});
+    const text = JSON.stringify(await ask());
+    expect(text).toContain("LATE_DETAIL");
+    expect(text).not.toContain("EARLY");
+    expect(text.split("</primary_focus_selection>")).toHaveLength(2);
+    view.messages[2].contextRefs[0].lineStart = 2;
+    const stale = JSON.stringify(await ask());
+    expect(stale).not.toContain("LATE_DETAIL");
+  });
+
+  it("reserves a current live note and enabled pin before older evidence even under pressure", async () => {
+    const {view, ctx} = turn("방사휘도에 대한 결론은?");
+    view.plugin.settings.maxContextLength = 32000;
+    view.messages[1].content = "previous answer ".repeat(1430);
+    view.messages[0].contextRefs = Array.from({length: 13}, (_, i) => ({
+      type: "file", label: "Writing.md", filePath: tabs[0].filePath, isPinned: true,
+      content: "old ".repeat(750) + i
+    }));
+    view.messages[2].contextRefs = [{type: "file", label: "Current.md", filePath: "Current.md",
+      isPinned: true, content: "pin ".repeat(1000) + "방사휘도 PIN_VALUE"}];
+    const tab = {...tabs[0], content: "live ".repeat(1500) + "방사휘도 LIVE_VALUE"};
+    const text = JSON.stringify(await view.buildLLMMessages({...ctx, openTabs: [tab]}));
+    expect(text).toContain("LIVE_VALUE");
+    expect(text).toContain("PIN_VALUE");
+  });
+
+  it("reserves space for the actual text when many tabs have large outlines", async () => {
+    const {view, ctx} = turn("방사휘도 값은?");
+    view.plugin.settings.maxContextLength = 32000;
+    const openTabs = Array.from({length: 8}, (_, i) => ({...tabs[0], filePath: i+".md",
+      content: ("# " + "시작".repeat(100) + "\n").repeat(40) + "방사휘도 VALUE" + i}));
+    const messages = await view.buildLLMMessages({...ctx, openTabs});
+    const text = JSON.stringify(messages);
+    expect(Buffer.byteLength(text)).toBeLessThan(32000);
+    expect(text).toContain("VALUE7");
+  });
+
   it("omits interrupted reasoning without deleting literal tags from code examples", async () => {
     const {view, ctx} = turn("Show the example again");
     view.messages[1].content = "Example `<think>inline</think>`\n```xml\n<thinking>literal</thinking>\n```\n<think>interrupted";
@@ -443,10 +485,10 @@ describe("assembled Knowledge-off chat", () => {
     expect(JSON.stringify(view.messages)).toBe(original);
   });
 
-  it("retains full pins when the visible note is windowed and keeps equal bodies from other files", async () => {
+  it.each(["A".repeat(260), "가".repeat(110)])("retains full pins when the visible note is windowed and keeps equal bodies from other files %#", async prefix => {
     const {view} = turn("Explain");
     view.plugin.settings.maxContextLength = 256;
-    const tab = { ...tabs[0], content: "A".repeat(260) + "FILE_TAIL" };
+    const tab = { ...tabs[0], content: prefix + "FILE_TAIL" };
     const pin = {type: "file", label: "Writing.md", content: tab.content, filePath: tab.filePath, isPinned: true};
     view.messages[2].contextRefs = [pin, {...pin, filePath: "Elsewhere/Writing.md"}];
     const text = JSON.stringify(await view.buildLLMMessages({...tab, openTabs: [tab]}));

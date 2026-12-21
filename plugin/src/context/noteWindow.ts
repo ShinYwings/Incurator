@@ -23,6 +23,8 @@ export interface NoteWindowOptions {
   question?: string;
   /** What the reader highlighted, when there is one. */
   selection?: string;
+  /** Original 1-based line of an explicit sidebar range, if still present. */
+  lineStart?: number;
 }
 
 interface Section {
@@ -156,6 +158,25 @@ function around(text: string, focus: Span, size: number): Span {
   return { start, end };
 }
 
+// Line references can outlive the editor selection. Never move a stale
+// reference to another occurrence of the same words in an unrelated section.
+function selectionOffset(text: string, selection: string, lineStart?: number): number {
+  if (!selection) return -1;
+  if (lineStart !== undefined) {
+    let start = 0;
+    for (let line = 1; line < lineStart; line++) {
+      const newline = text.indexOf("\n", start);
+      if (newline < 0) return -1;
+      start = newline + 1;
+    }
+    const end = text.indexOf("\n", start);
+    const at = text.indexOf(selection, start);
+    return end >= 0 && at > end ? -1 : at;
+  }
+  // A repeated prefix makes a forward scan of a large suffix costly.
+  return text.endsWith(selection) ? text.length - selection.length : text.indexOf(selection);
+}
+
 /** Keep a literal highlight and the most specific question evidence. If they
  * are too far apart for one window, charge a gap and emit both in source order. */
 export function selectNoteWindow(markdown: string, opts: NoteWindowOptions): string {
@@ -163,16 +184,14 @@ export function selectNoteWindow(markdown: string, opts: NoteWindowOptions): str
   if (budget <= 0) return "";
   if (markdown.length <= budget) return markdown;
   const selection = opts.selection ?? "";
-  // Repetitive notes make a forward scan of a large selected suffix costly.
-  // Compare the entire suffix first so a repeated prefix cannot move focus.
-  const suffix = selection.length > 0 && markdown.endsWith(selection);
-  const at = !selection ? -1 : suffix ? markdown.length - selection.length : markdown.indexOf(selection);
+  const at = selectionOffset(markdown, selection, opts.lineStart);
 
   // SEARCH keeps its full source allowance before adding omission cues.
   // Preserve the opening for bulk suffix edits, but move a window when an
   // ordinary selection straddles the cutoff even if it starts near the head.
   const editing = opts.question === undefined;
-  const bulk = at <= budget / 2 && (suffix || selection.length > budget);
+  const bulk = editing && at <= budget / 2 && (selection.length > budget ||
+    (at + selection.length === markdown.length && !/^ {0,3}#{1,6}[ \t]/m.test(markdown)));
   if (editing && (at < 0 || at + selection.length <= budget || bulk)) {
     return `${markdown.slice(0, budget)}\n[...truncated]`;
   }

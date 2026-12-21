@@ -1415,7 +1415,7 @@ export class ChatSidebarView extends ItemView {
     // cannot stand in for a full pin, even if their paths are identical.
     const visibleBodies: ContextRef[] = [];
     const markdown: MarkdownPassage[] = [];
-    const activeContextParts = this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies, markdown);
+    const activeContextParts = this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies, markdown, latestRefs);
     const incuratorContext = await this.buildIncuratorProviderContext(
       activeCtx,
       lastUserMessage?.content || "",
@@ -1438,10 +1438,12 @@ export class ChatSidebarView extends ItemView {
       systemText += `\n\nOpen Obsidian tabs (* = active):\n${tabLines}`;
 
       // Live bodies (and edit targets) accompany the latest user turn once.
-      const markdownOutlines = promptTabs
-        .filter((tab) => tab.viewType === "markdown" && tab.content)
-        .map((tab) => {
-          const outline = buildMarkdownOutline(tab.content || "");
+      const noteTabs = promptTabs.filter(tab => tab.viewType === "markdown" && tab.content);
+      // Limit outlines collectively to one eighth of the window even when
+      // each heading uses three UTF-8 bytes per UTF-16 unit.
+      const outlineLength = Math.min(4000, Math.floor(this.contextLimit() / 24 / Math.max(1, noteTabs.length)));
+      const markdownOutlines = noteTabs.map((tab) => {
+          const outline = buildMarkdownOutline(tab.content || "", outlineLength);
           if (!outline) return "";
           const path = tab.filePath ? ` path="${escapeAttribute(tab.filePath)}"` : "";
           return `<markdown_outline document="${escapeAttribute(tab.label)}"${path}${tab.isActive ? ' active="true"' : ""}>\n${outline}\n</markdown_outline>`;
@@ -1700,7 +1702,8 @@ export class ChatSidebarView extends ItemView {
     activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
     editMarkdown: boolean,
     visibleBodies: ContextRef[],
-    markdown: MarkdownPassage[]
+    markdown: MarkdownPassage[],
+    latestRefs: ContextRef[] = []
   ): LLMContentPart[] {
     const parts: LLMContentPart[] = [];
     const canSendImages = modelSupportsVision(
@@ -1719,8 +1722,11 @@ export class ChatSidebarView extends ItemView {
         if (!tab?.content) continue;
         const part = { type: "text" as const, text: `[${contextPromptLabel(ref)}]\n` };
         parts.push(part);
+        const selection = tab.selectedText?.trim() ? tab.selectedText : undefined;
+        const reference = selection ? undefined : latestRefs.find(item =>
+          item.filePath === tab.filePath && (item.type === "line-range" || item.type === "selection"));
         markdown.push({ part, source: tab.content, key: this.contextSourceKey(ref),
-          kind: "live", selection: tab.selectedText?.trim() ? tab.selectedText : undefined });
+          kind: "live", selection, reference });
       } else if (ref.content) {
         // Edit targets already name the source path. A background label would
         // contradict the request to edit that file.

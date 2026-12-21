@@ -8,6 +8,7 @@ export interface MarkdownPassage {
   key: string;
   kind: "live" | "primary" | "pin";
   selection?: string;
+  reference?: { content: string; lineStart?: number };
   current?: boolean;
 }
 
@@ -17,8 +18,8 @@ const background = (text: string) => `<background_reference_only>\n${text}\n</ba
 // An excerpt can have a different script from the document as a whole.
 // UTF-8 needs at most three bytes per UTF-16 unit, including surrogate pairs.
 // Try the requested width first to keep short highlights and ASCII intact.
-function excerpt(source: string, bytes: number, question: string, selection?: string): string {
-  const atWidth = (budget: number) => selectNoteWindow(source, { budget, question, selection });
+function excerpt(source: string, bytes: number, question: string, selection?: string, lineStart?: number): string {
+  const atWidth = (budget: number) => selectNoteWindow(source, { budget, question, selection, lineStart });
   const text = atWidth(bytes);
   return Buffer.byteLength(text) <= bytes ? text : atWidth(Math.floor(bytes / 3));
 }
@@ -34,7 +35,9 @@ function renderPassage(note: MarkdownPassage, bytes: number, question: string): 
   if (selection && Buffer.byteLength(selection) > bytes) {
     return focus(excerpt(selection, bytes, question));
   }
-  const body = excerpt(source, bytes, question, selection);
+  // A line reference already has a separate primary block. Use it to place
+  // the live background without marking the same text as a second focus.
+  const body = excerpt(source, bytes, question, selection ?? note.reference?.content, note.reference?.lineStart);
   if (kind === "primary") return focus(body);
   if (kind === "pin") return body;
   if (!selection) return background(body);
@@ -79,16 +82,19 @@ export function fitMarkdownPassages(
       continue;
     }
     groups.set(note, [note]);
-    if (note.kind === "live" && note.source.length <= contextLimit) live.set(note.key, note);
+    if (note.kind === "live" && Buffer.byteLength(note.source) <= contextLimit) live.set(note.key, note);
   }
   // Current focus gets first claim on a small literal excerpt. Historical
   // selections are evidence for past turns and must not take this priority.
   const ranked = [...groups].map(([owner, copies]) => {
     const size = Buffer.byteLength(owner.source);
     const primary = copies.some(note => note.current && note.kind === "primary");
-    const reserve = primary ? size : Buffer.byteLength(owner.selection ?? "");
-    return {owner, copies, size, reserve};
-  }).sort((a, b) => Number(!!b.reserve) - Number(!!a.reserve) || a.size - b.size);
+    // Current notes retain a small search window even with many old revisions.
+    const current = owner.kind === "live" || copies.some(note => note.current);
+    const reserve = current ? Math.max(320, primary ? size : Buffer.byteLength(owner.selection ?? "")) : 0;
+    const priority = primary || owner.selection ? 0 : current ? 1 : 2;
+    return {owner, copies, size, reserve, priority};
+  }).sort((a, b) => a.priority - b.priority || a.size - b.size);
 
   let focused = ranked.filter(item => item.reserve).length;
   for (const [i, {owner, copies, size, reserve}] of ranked.entries()) {

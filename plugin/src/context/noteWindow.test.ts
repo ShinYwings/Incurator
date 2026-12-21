@@ -65,10 +65,9 @@ describe("choosing which part of a long note to carry", () => {
     expect(selectNoteWindow(note, { selection: opening + "new", budget: 500 })).toContain("new");
   });
 
-  it("keeps a fitting edit selection that straddles the first window", () => {
+  it.each(["", "\n## After\n" + "D".repeat(12000)])("keeps a fitting edit selection that straddles the first window %#", after => {
     const selection = "B".repeat(2600) + "TARGET_EXACT_SEARCH_LINE" + "C".repeat(800);
-    const note = "# Intro\n" + "A".repeat(1900) + "\n## Body\n" + selection
-      + "\n## After\n" + "D".repeat(12000);
+    const note = "# Intro\n" + "A".repeat(1900) + "\n## Body\n" + selection + after;
     expect(selectNoteWindow(note, { selection, budget: 4096 })).toContain(selection);
   });
 

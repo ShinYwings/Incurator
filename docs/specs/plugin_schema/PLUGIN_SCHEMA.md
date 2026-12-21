@@ -467,7 +467,10 @@ status. Never use an excerpt to replace a stored editable range. Keep
 historical chat records intact and refresh enabled pins on the next Send.
 Choose an excerpt before saving a newly attached oversized Markdown file.
 An incomplete live body cannot stand in for a different pinned revision.
-Limit the length of Markdown outlines on both reading surfaces. Explicit
+Limit the length of Markdown outlines on both reading surfaces and
+share outline space across included tabs. If a current Markdown line
+reference outlives the editor highlight, use its path, original line and
+literal text to locate the surrounding passage without changing its range. Explicit
 same-note links still resolve against the complete captured editor text.
 Reserve the current nonblank focus ahead of historical file evidence.
 Prefer a matching ATX heading to a table-of-contents mention. Share
