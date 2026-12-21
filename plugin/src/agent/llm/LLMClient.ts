@@ -1,5 +1,6 @@
 import { logger } from "../../utils/logger";
 import { watchAgyQuota } from "./agyQuotaWatch";
+import { bindRecipient } from "./bindRecipient";
 import { requestUrl, Notice } from "obsidian";
 import { execFile, spawn } from "child_process";
 import {
@@ -1158,18 +1159,6 @@ export class LLMClient {
     this.foregroundRequestController?.abort();
   }
 
-  // Settings are mutable. Pin the destination before bundle verification,
-  // authentication and tool waits, including requests with multiple rounds.
-  private bindRecipient() {
-    const {provider, model, ollamaHost} = this.settings;
-    return () => {
-      if (provider !== this.settings.provider || model !== this.settings.model ||
-          (provider === "ollama" && ollamaHost !== this.settings.ollamaHost)) {
-        throw new Error("Provider or model changed during the request. Please retry.");
-      }
-    };
-  }
-
   private beginRequest(ownerSignal?: AbortSignal): AbortController {
     const controller = new AbortController();
     if (ownerSignal) {
@@ -1334,7 +1323,7 @@ export class LLMClient {
     onChunk: (chunk: StreamChunk) => void,
     opts?: { toolPolicy?: ToolPolicy; signal?: AbortSignal; expectedLocalPdfDocumentId?: string | null }
   ): Promise<string> {
-    const checkRecipient = this.bindRecipient();
+    const checkRecipient = bindRecipient(() => this.settings);
     const controller = this.beginRequest(opts?.signal);
     try {
       if (controller.signal.aborted) {
@@ -1516,7 +1505,7 @@ export class LLMClient {
   ): Promise<{ text: string; tool_calls?: any[]; toolReply?: { content: string; reasoning_content: string } }> {
     const ownsController = requestController === undefined;
     const controller = requestController ?? this.beginRequest();
-    const checkRecipient = this.bindRecipient();
+    const checkRecipient = bindRecipient(() => this.settings);
     try {
       const provider = this.settings.provider;
 
@@ -1703,7 +1692,7 @@ export class LLMClient {
     messages: LLMMessage[],
     opts?: { model?: string; toolPolicy?: ToolPolicy; signal?: AbortSignal }
   ): Promise<string> {
-    const checkRecipient = this.bindRecipient();
+    const checkRecipient = bindRecipient(() => this.settings);
     const controller = this.beginRequest(opts?.signal);
     try {
       if (controller.signal.aborted) {

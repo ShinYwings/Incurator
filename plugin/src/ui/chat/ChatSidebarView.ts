@@ -63,6 +63,7 @@ import { truncateSystemPrompt } from "../../utils/promptTruncation";
 import { asksWholeMarkdown, wholeMarkdown } from "../../context/wholeMarkdown";
 import { inputBudget, prepareFullContext } from "../../context/fullContext";
 import { contextReader } from "../../context/contextReader";
+import { bindRecipient } from "../../agent/llm/bindRecipient";
 import { selectNoteWindow } from "../../context/noteWindow";
 import { buildRetrievalQuery, isReferentialFollowup, markdownFollowupQuestion } from "../../context/questionContext";
 import { fitMarkdownPassages, type MarkdownPassage } from "../../context/markdownBudget";
@@ -166,12 +167,13 @@ export class ChatSidebarView extends ItemView {
   private activeContextExcludedKeys: Set<string> = new Set();
   private activeContextIncludedKeys: Set<string> = new Set();
   private isGenerating = false;
-  private request?: { controller: AbortController; provider: LLMProvider; model: string; question: string };
+  private request?: { controller: AbortController; provider: LLMProvider; checkRecipient: () => void; question: string };
   private originalReplies?: WeakMap<LLMMessage, string>;
   // Only an unfinished reply owns this bounded provider input. Session
   // clones deliberately cannot inherit a different turn's temporary evidence.
   private wholeContinuations?: WeakMap<ChatMessage, {
     messages: LLMMessage[]; documents: {label: string; text: string}[]; expectedPdf: string | null;
+    checkRecipient: () => void;
   }>;
   private thinkingTimer: ReturnType<typeof setInterval> | null = null;
   private thinkingStartTime = 0;
@@ -1077,8 +1079,9 @@ export class ChatSidebarView extends ItemView {
   // Claim the whole operation before the first await. A provider request
   // with its own signal is intentionally outside llmClient.abort().
   private beginTurn(question: string) {
-    const { provider, model } = this.plugin.settings;
-    return this.request = { controller: new AbortController(), provider, model, question };
+    const { provider } = this.plugin.settings;
+    const checkRecipient = bindRecipient(() => this.plugin.settings);
+    return this.request = { controller: new AbortController(), provider, checkRecipient, question };
   }
 
   private async handleSend(): Promise<void> {
@@ -1285,8 +1288,7 @@ export class ChatSidebarView extends ItemView {
   private checkTurn() {
     const turn = this.request;
     if (!turn || turn.controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
-    const { provider, model } = this.plugin.settings;
-    if (turn.provider !== provider || turn.model !== model) throw new Error("Model changed. Please send the question again.");
+    turn.checkRecipient();
     return turn;
   }
 
@@ -1327,6 +1329,7 @@ export class ChatSidebarView extends ItemView {
     documents: {label: string; text: string}[]
   ): Promise<void> {
     const session = this.messages;
+    const {checkRecipient} = this.checkTurn();
     const first = await this.prepareTurn(llmMessages, documents);
     if (this.messages !== session) return;
     let truncated = await this.streamOneRound(first.messages, assistantMsg, true, "", expectedPdf);
@@ -1336,7 +1339,7 @@ export class ChatSidebarView extends ItemView {
       const base = {
         messages: first.analyzed ? first.messages : llmMessages,
         documents: first.analyzed ? [] : documents,
-        expectedPdf,
+        expectedPdf, checkRecipient,
       };
       truncated = await this.runContinuationRounds(
         base.messages, assistantMsg, assistantMsg.continuationsDone ?? 0, expectedPdf, base.documents
@@ -1418,6 +1421,8 @@ export class ChatSidebarView extends ItemView {
       const refs = includedContextRefs(user?.contextRefs);
       const prior = this.wholeContinuations?.get(assistantMsg);
       if (prior) {
+        // A new request must still belong to the original evidence recipient.
+        prior.checkRecipient();
         assistantMsg.truncated = await this.runContinuationRounds(
           prior.messages, assistantMsg, 0, prior.expectedPdf, prior.documents
         );

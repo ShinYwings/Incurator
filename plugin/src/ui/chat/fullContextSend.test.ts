@@ -128,6 +128,14 @@ describe("complete reading on Send", () => {
     expect(view.messages.at(-1).content.endsWith("Final answer")).toBe(true);
   });
 
+  it("does not send the first batch to a host selected during bundle verification",async()=>{
+    const {view,streamChat}=sidebar();
+    Object.assign(view.plugin.settings,{provider:"ollama",ollamaHost:"host-A"});
+    view.plugin.assertActivePluginBundle=async()=>{ view.plugin.settings.ollamaHost="host-B"; };
+    await view.handleSend();
+    expect(streamChat).not.toHaveBeenCalled();
+  });
+
   it("reads only the original document if focus moves while verifying the bundle",async()=>{
     const {view,packets}=sidebar();
     const switched = {...note,filePath:"Other.md",content:"PRIVATE_99"};
@@ -155,6 +163,7 @@ describe("complete reading on Send", () => {
 
   it("resumes a cut-off whole answer with the same evidence, or asks for it after reopening",async()=>{
     const {view,packets,streamChat}=sidebar();
+    Object.assign(view.plugin.settings,{provider:"ollama",ollamaHost:"host-A"});
     const respond = streamChat.getMockImplementation()!;
     let answer=0;
     streamChat.mockImplementation(async (messages,cb,opts)=>{
@@ -170,6 +179,12 @@ describe("complete reading on Send", () => {
     const switched={...note,filePath:"Other.md",content:"PRIVATE_99"};
     view.plugin.refreshActiveContext=()=>({openTabs:[switched]});
     packets.length=0;
+    // A manual retry creates a new turn but the original evidence is still private to host A.
+    view.plugin.settings.ollamaHost="host-B";
+    await view.continueTruncatedMessage(partial);
+    expect(packets).toHaveLength(0);
+    expect(partial.truncated).toBe(true);
+    view.plugin.settings.ollamaHost="host-A";
     await view.continueTruncatedMessage(partial);
     expect(packets).toHaveLength(1);
     expect(packets[0].text).toContain("LAST_30");

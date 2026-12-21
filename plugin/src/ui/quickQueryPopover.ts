@@ -2,6 +2,7 @@ import type { FileView, MarkdownRenderer as MarkdownRendererType, MarkdownView }
 import type ObsidianAIAgent from "../../main";
 import { getModelOption, type ActiveContext, type LLMMessage, type StreamChunk } from "../types";
 import { contextReader } from "../context/contextReader";
+import { bindRecipient } from "../agent/llm/bindRecipient";
 import { inputBudget, prepareFullContext } from "../context/fullContext";
 import { wholeMarkdown } from "../context/wholeMarkdown";
 import {
@@ -757,7 +758,7 @@ export class QuickQueryPopover {
 
     const {activeContext, pdfReader} = this.captureSource();
     const pinnedDocumentId = pdfReader?.searchDocumentId ?? activeContext.pdfPage?.documentId;
-    const { provider, model } = this.plugin.settings;
+    const checkRecipient = bindRecipient(() => this.plugin.settings);
     const client = this.plugin.llmClient;
     let provenance: ProvenanceRecord | undefined;
     let raw = "";
@@ -770,7 +771,8 @@ export class QuickQueryPopover {
         this.startThinkingTimer(loadingEl, progress);
       });
       if (requestController.signal.aborted) return;
-      if (client !== this.plugin.llmClient || provider !== this.plugin.settings.provider || model !== this.plugin.settings.model) {
+      checkRecipient();
+      if (client !== this.plugin.llmClient) {
         throw new Error("The provider or model changed during preparation. Please retry.");
       }
       const { messages } = prepared;

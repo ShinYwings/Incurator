@@ -102,6 +102,18 @@ describe("LLM request lifecycle hardening", () => {
     expect(obsidianMocks.requestUrl).not.toHaveBeenCalled();
   });
 
+  it("pins the Ollama host while the bundle is checked", async () => {
+    const client = httpClient({resolveCredential: vi.fn()});
+    const settings = { ...DEFAULT_SETTINGS, provider: "ollama" as const, model: "local", ollamaHost: "host-A" };
+    client.updateSettings(settings);
+    (client as any).beforeProviderLaunch = async () => client.updateSettings({ ...settings, ollamaHost: "host-B" });
+    const fetchMock = vi.fn(async () => emptyStreamingResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(client.streamChat(messages, vi.fn())).rejects.toThrow(/Ollama host changed/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(obsidianMocks.requestUrl).not.toHaveBeenCalled();
+  });
+
   it("rechecks the recipient after authentication", async () => {
     const client = httpClient({resolveCredential: async () => {
       (client as any).settings.model = "other";

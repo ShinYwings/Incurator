@@ -30,7 +30,7 @@ describe("quick query: explicit whole Markdown", () => {
       return answer;
     });
     const plugin = {
-      settings: { provider: "openai", model: "test", maxContextLength: 900000,
+      settings: { provider: "openai", model: "test", ollamaHost: "host-A", maxContextLength: 900000,
         streamingEnabled: true, sidechatKnowledgeEnabled: false },
       getAvailableModels: () => ({openai: [{id: "test", contextWindow: 32768}]}),
       refreshActiveContext: () => ({viewType: "markdown", filePath: "B/Note.md", fileContent: "OTHER_FILE"}),
@@ -74,6 +74,15 @@ describe("quick query: explicit whole Markdown", () => {
     expect(calls).toHaveLength(0);
     expect(plugin.llmClient.complete).toHaveBeenCalledOnce();
     expect(JSON.stringify(plugin.llmClient.complete.mock.calls)).toContain("TAIL");
+  });
+
+  it("does not send a prepared answer request to another Ollama host", async () => {
+    const {calls, plugin, ask} = setup("FOCUS small note");
+    plugin.settings.provider = "ollama";
+    const pending = ask();
+    plugin.settings.ollamaHost = "host-B";
+    await pending;
+    expect(calls).toHaveLength(0);
   });
 
   it("stops all later reads and the answer when closed during a read", async () => {

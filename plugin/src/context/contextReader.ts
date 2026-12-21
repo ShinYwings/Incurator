@@ -1,4 +1,5 @@
 import type ObsidianAIAgent from "../../main";
+import { bindRecipient } from "../agent/llm/bindRecipient";
 import type { LLMMessage } from "../types";
 
 /** Bind all reads to one turn. Intermediate text never goes through the
@@ -9,10 +10,11 @@ export function contextReader(
   status: (text: string) => void,
 ): (messages: LLMMessage[], progress: string) => Promise<string> {
   const { llmClient } = plugin;
-  const { provider, model } = plugin.settings;
+  const checkRecipient = bindRecipient(() => plugin.settings);
   const checkOwner = () => {
     signal.throwIfAborted();
-    if (llmClient !== plugin.llmClient || provider !== plugin.settings.provider || model !== plugin.settings.model) {
+    checkRecipient();
+    if (llmClient !== plugin.llmClient) {
       throw new Error("The provider or model changed during analysis. Please retry.");
     }
   };

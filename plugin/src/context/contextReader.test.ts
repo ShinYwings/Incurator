@@ -5,14 +5,14 @@ import { contextReader } from "./contextReader";
 
 const messages: LLMMessage[] = [{ role: "user", content: "part" }];
 
-function fixture(chunks: Partial<StreamChunk>[] = [], duringRead?: () => void) {
+function fixture(chunks: Partial<StreamChunk>[] = [], duringRead?: () => void, provider = "openai") {
   const streamChat = vi.fn(async (_: LLMMessage[], emit: (chunk: StreamChunk) => void) => {
     for (const chunk of chunks) emit({ text: "", done: false, ...chunk });
     duringRead?.();
     emit({ text: "", done: true });
     return chunks.map(chunk => chunk.text).join("");
   });
-  const plugin = { llmClient: { streamChat }, settings: { provider: "openai", model: "a" } };
+  const plugin = { llmClient: { streamChat }, settings: { provider, model: "a", ollamaHost: "host-A" } };
   const controller = new AbortController();
   const status = vi.fn();
   const read = contextReader(plugin as unknown as ObsidianAIAgent, controller.signal, status);
@@ -73,5 +73,19 @@ describe("intermediate context reads", () => {
   it("rejects a model change during the last call", async () => {
     const { read, plugin } = fixture([{ text: "answer" }], () => { plugin.settings.model = "b"; });
     await expect(read(messages, "1/1")).rejects.toThrow();
+  });
+
+  it("never sends the next batch to another Ollama host with the same model", async () => {
+    const { read, plugin, streamChat } = fixture([{ text: "answer" }], undefined, "ollama");
+    await read(messages, "1/2");
+    plugin.settings = { ...plugin.settings, ollamaHost: "host-B" };
+    await expect(read(messages, "2/2")).rejects.toThrow(/Ollama host changed/i);
+    expect(streamChat).toHaveBeenCalledOnce();
+  });
+
+  it("ignores an unrelated Ollama host change on other providers", async () => {
+    const { read, plugin } = fixture([{ text: "answer" }]);
+    plugin.settings.ollamaHost = "host-B";
+    await expect(read(messages, "1/1")).resolves.toBe("answer");
   });
 });
