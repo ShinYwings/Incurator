@@ -181,6 +181,44 @@ def test_korean_prose_leads_a_small_cited_section_group(paths):
     assert set(pack["source_span_ids"]) == {prose, *targets}
 
 
+@pytest.mark.parametrize("size", [5, 8])
+def test_compact_derivation_uses_both_original_and_translated_terms(paths, size):
+    # The first hit explains the English terms but misses the question's subject.
+    overview = span(paths, "Weighted residual", section="intro", kind="paragraph")
+    decoy = span(paths, "$$s=0$$", section="intro")
+    prose = span(paths, "거리와 편차를 이용한 residual model.", kind="paragraph")
+    targets = {span(paths, f"$$r_{i}=d_{i}-m$$") for i in range(size)}
+    request = QueryRequest(question="거리의 편차가 가중치에 미치는 영향은?", english_query="weighted residual")
+    pack = evidence.build_evidence(paths, request, "local")
+    assert pack.items[0].id == overview
+    assert prose in [it.id for it in pack.items]
+    assert {it.id for it in pack.items if "candidate" in it.title.lower()} == targets
+    assert decoy not in [it.id for it in pack.items]
+    assert pack.retrieval_trace["natural_equations"] == {"section": size}
+
+
+@pytest.mark.parametrize("fault", ["weak", "negated", "count", "length", "stale", "policy", "pdf"])
+def test_compact_derivation_declines_weak_or_incomplete_sections(paths, fault):
+    span(paths, "Distance weighted residual model.", kind="paragraph")
+    padding = "x" * 180 if fault == "length" else "m"
+    for i in range(9 if fault == "count" else 5):
+        sid = span(paths, f"$$r_{i}=d_{i}-{padding}$$")
+    with db.connect(paths.state_db) as conn:
+        if fault == "stale":
+            conn.execute("UPDATE search_documents SET body='$$stale$$' WHERE record_id=?", (sid,))
+        elif fault == "pdf":
+            conn.execute("UPDATE sources SET file_type='pdf'")
+    policy = None
+    if fault == "policy":
+        policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("A.md",))
+    question = {"weak": "weighted residual", "negated": "-distance weighted residual"}.get(
+        fault, "distance weighted residual",
+    )
+    request = QueryRequest(question=question, english_query="weighted residual")
+    pack = evidence.build_evidence(paths, request, "local", policy=policy)
+    assert all("candidate" not in it.title.lower() for it in pack.items)
+
+
 @pytest.mark.parametrize("ambiguous", [False, True])
 def test_unique_prose_symbol_disambiguates_a_large_section(paths, ambiguous):
     prose = span(paths, "Gaussian radius depends on the local scale $r_i$.", kind="paragraph")

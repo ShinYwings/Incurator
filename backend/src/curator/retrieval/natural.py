@@ -106,6 +106,7 @@ def _terms(text: str) -> set[str]:
     # Require overlap in the paragraph itself. Headings shared by many
     # unrelated sections and generic question words make poor selectors.
     text = _REGIONS.sub(" ", normalize_relpath(text).lower())
+    text = re.sub(r"(?<!\S)-\S+", " ", text)
     text = re.sub(r"(?<=[가-힣]{2})(?:에서|으로|[은는이가을를와과의에])\b", "", text)
     return set(re.findall(r"[a-z]{3,}|[가-힣]{2,}", text)) - {
         "the", "and", "for", "how", "what", "why", "with", "can", "does", "are", "from",
@@ -114,7 +115,7 @@ def _terms(text: str) -> set[str]:
 
 
 def _section(
-    conn: sqlite3.Connection, hit: SearchHit, policy: CurationPolicy | None,
+    conn: sqlite3.Connection, hit: SearchHit, policy: CurationPolicy | None, overlap: int,
 ) -> list[EvidenceItem] | None:
     # Select a small complete group from one source, section and page.
     # Do not guess adjacency from insertion order or let a stale row make
@@ -143,15 +144,18 @@ def _section(
     if any(not _usable(row, policy) or not _REGIONS.fullmatch(row["body"])
            or not row["body"].startswith("$$") for row in rows):
         return []
-    # A large section needs a selector from the *prose*, e.g. r_i.
-    # Require a unique ordered match. A single letter is too broad.
+    # Prefer a unique symbol in the prose. A short derivation can also be
+    # useful as a complete group when three distinct subject terms agree.
+    # Keep room for other passages in the provider's twelve visible items.
     if len(rows) > 3:
         symbols = [t for t in _expressions(hit.full_content, symbols=True) if len(t) >= 3 and "_" in t]
-        rows = [row for row in rows if any(
+        selected = [row for row in rows if any(
             _is_formula_subsequence(symbol, expr)
             for expr in _expressions(row["body"], symbols=True) for symbol in symbols
         )]
-        if len(rows) != 1:
+        if len(selected) == 1:
+            rows = selected
+        elif overlap < 3 or len(rows) > 8:
             return []
     if sum(len(row["body"]) for row in rows) > _MAX_CHARS:
         return []
@@ -172,10 +176,15 @@ def natural_equations(
         supported = _supported(conn, hits[:8], policy)
         if supported:
             return "supported", supported
-        terms = _terms(raw + "\n" + request.working_query[-8192:])
-        for hit in hits[:3]:
-            if (hit.record_type == "source_span" and hit.source_span_ids == [hit.docid]
-                    and len(terms & _terms(hit.full_content)) >= 2):
-                if (group := _section(conn, hit, policy)) is not None:
-                    return "section", group
+        # A broad match on the translation can precede the paragraph that
+        # also answers the original question. Rank only the section anchors,
+        # retaining the native order for ties and the original search hits.
+        terms = _terms(raw) | _terms(request.working_query[-8192:])
+        anchors = [
+            (len(terms & _terms(h.full_content)), h) for h in hits[:8]
+            if h.record_type == "source_span" and h.source_span_ids == [h.docid]
+        ]
+        for overlap, hit in sorted(anchors, key=lambda pair: -pair[0])[:3]:
+            if overlap >= 2 and (group := _section(conn, hit, policy, overlap)) is not None:
+                return "section", group
     return "", []
