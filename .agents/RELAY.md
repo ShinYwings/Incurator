@@ -259,3 +259,24 @@ identity, interrupted continuation and delayed evidence across chats.
 Backend 2063 and plugin 1556 passed. Claude OAuth unavailable. Three agents
 completed the authorized substitute review. Next verify GitHub checks,
 merge, prune this branch and verify the running plugin and unsent state.
+
+### Update (2026-12-21, Codex Markdown and QA shipped)
+
+Original checkout on master. PR #215 merged at 93281bfa after six green
+checks. v0.82.14 activated in second_brain. Verified loaded bundle and
+matching installed files, testbed backend 0.82.14 and production last_root.
+Release branches pruned. No task worktree. Existing lifetime worktree,
+output.md, vault notes, settings and saved history preserved. No reindex
+or schema change. Plan and verification in c78e078a. Claude review failed
+expired OAuth. The recorded waiver applied and independent reviewers
+confirmed fixes to their counterexamples. No Keychain access.
+
+Obsidian recovered the original unsent question and line chip. A local
+two-note check retained both and the surrounding text in 50953 serialized
+characters (413986 before #213). No user question or note was submitted.
+An in-memory 315k-character fixture against the running plugin found the
+distant evidence on a same-note follow-up and conditional question, but
+did not reuse the prior topic on a different note. The conditional switched
+from a 275119-character edit prompt on v0.82.13 to 34243 characters for
+reading on v0.82.14. No additional work remains on these reports. The
+separate lifetime and provider parity work retain their existing scope.
