@@ -274,7 +274,7 @@ def native_sections(
         return []
     parsed = parse_query(raw + " " + working)
     terms = {t for t in _terms(raw) if "가" <= t[0] <= "힣"}
-    if len(terms) < 3 or parsed.excludes or parsed.phrases:
+    if not 3 <= len(terms) <= 64 or parsed.excludes or parsed.phrases:
         return []
     # BM25 nominates paragraphs only. Check the source body separately so a
     # shared heading, FTS prefix, or stale preview cannot confer relevance.

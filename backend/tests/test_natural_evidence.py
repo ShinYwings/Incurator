@@ -452,3 +452,19 @@ def test_native_expansion_does_not_fill_the_pack_with_weaker_unrelated_equations
     pack = evidence.build_evidence(paths, NATIVE, "local")
     assert answer in pack.source_span_ids
     assert extra not in pack.source_span_ids
+
+
+def test_long_native_input_cannot_overflow_sqlite_expression_depth(paths, monkeypatch):
+    from curator.retrieval import lexical
+
+    preferred = claim(paths)
+    original = lexical.lexical_search
+
+    def bounded(path, raw, **kwargs):
+        assert len(raw.split()) <= 64
+        return original(path, raw, **kwargs)
+
+    monkeypatch.setattr(lexical, "lexical_search", bounded)
+    question = " ".join(chr(0xAC00 + i) + "글" for i in range(502))
+    pack = evidence.build_evidence(paths, replace(NATIVE, question=question), "local")
+    assert preferred in pack.source_span_ids
