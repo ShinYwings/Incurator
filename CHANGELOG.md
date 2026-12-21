@@ -2,6 +2,20 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.82.14] - 2026-12-21
+
+### Fixed
+
+- Keep conditional Korean questions on the reading path. Find the previous
+  subject in short same-note follow-ups and use included selections to
+  ground search and pinned Markdown. Keep refetch tied to its original
+  workspace and show only reported evidence metrics.
+- Preserve the source of a Quick Query selection across tab changes. Keep
+  old PDF references and unrelated viewers from supplying the wrong page.
+- Include the matching passage in long workspace notes, ranked search
+  snippets and evidence used to answer questions. Preserve source identifiers
+  and full text without rebuilding the index.
+
 ## [0.82.13] - 2026-12-21
 
 ### Fixed
