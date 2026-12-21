@@ -267,6 +267,13 @@ describe("providerContextFormat", () => {
     expect(out).toContain("$L(x)=I(x)/\\pi$");
   });
 
+  it("preserves an ellipsis line inside a cited equation crossing the detail limit", () => {
+    const equation = "$x_1+\n…\n+x_n=" + "a+b+".repeat(110) + "1$";
+    const detail = "k".repeat(1200) + "\n…\n" + equation;
+    const item = {kind: "search_hit", record_id: "SPAN-1", source_span_ids: ["SPAN-1"], detail};
+    expect(formatCuratorContextPack({ok: true, items: [item]}, "q")).toContain(detail);
+  });
+
   it("keeps the ordinary cap outside bounded, complete supplements from a single L1 record", () => {
     const equation = "$$y=" + "x".repeat(500) + "$$";
     const detail = "k".repeat(1200) + "\n…\n" + equation;

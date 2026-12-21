@@ -9,6 +9,7 @@ phase, order is free; across phases it is not.
 ## To-Do (Queuing)
 
 - **ACTIVE v0.85.1 — scoped graph retry and Knowledge answer verification.** 2026-12-21
+  PR #219 review, Plan 16 P4d. A self-cited SPAN-1 with a 1,200-character excerpt and a 455-character inline expression built from '$x_1+\n…\n+x_n=' + 'a+b+'*110 + '1$' loses its tail at 1,600 UTF-16 units. An ellipsis line inside the formula was mistaken for the omission separator.
   PR 219, plan 16 P4d. Zero English hits disable scoped native recovery. A missing source can have a stale graph paragraph or equation replaced by an apparently current native item. Reject the group when the current graph conflicts with it. Review lower-scoring distractor sections.
   P4b — Metal probe still timed out on a natural language question. Sampled sidebar child observed in page_get_textpage → fz_run_page → pdf_run_page. Cold CLI processes reparse the entire book for graph spans. Preserve exact full text and never trust collapsed/truncated previews.
   P4 live incident. Knowledge enabled, isolated questions 4, 12 and 3 each took 120s. fetchContext returned unavailable and zero items while the answer model generated an answer. The ranker defaulted to CPU despite a Metal build. A synthetic eight-passage rank check exceeded 80s under CPU contention. Plan 16_grounding.md, P4.

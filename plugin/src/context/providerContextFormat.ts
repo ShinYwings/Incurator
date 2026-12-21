@@ -205,12 +205,10 @@ function formatEvidenceDetail(item: CuratorContextItem, detail: string): string 
       /^SPAN-\S+$/.test(item.record_id) &&
       item.source_span_ids?.length === 1 && item.source_span_ids[0] === item.record_id &&
       detail.length <= 2 * (1200 + 900) + 3) {
-    const separator = detail.lastIndexOf("\n…\n");
-    if (separator > 0) {
-      const formula = detail.slice(separator + 3);
-      if ([...detail.slice(0, separator)].length <= 1200 && [...formula].length <= 900 &&
-          /^(\${1,2})(?:\\.|(?!\n[ \t]*\r?\n)[^\\$])+\1$/u.test(formula)) return detail;
-    }
+    // The equation itself may contain another line with just an ellipsis.
+    const tail = /\n…\n((\${1,2})(?:\\.|(?!\n[ \t]*\r?\n)[^\\$])+\2)$/u.exec(detail);
+    if (tail && tail.index > 0 && [...detail.slice(0, tail.index)].length <= 1200 &&
+        [...tail[1]].length <= 900) return detail;
   }
   return truncateForProviderContext(detail, 1600);
 }
