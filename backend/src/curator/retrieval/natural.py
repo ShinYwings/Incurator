@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .. import db
 from ..curate_yml import CurationPolicy
+from ..db._entities import _loads_list
 from ..pipeline.claim_support import _is_formula_subsequence
 from ..search import SearchHit
 from ..source_identity import normalize_relpath
@@ -40,11 +41,13 @@ _MAX_CHARS = 900
 _ANNOTATION = re.compile(r"\\(?:text[a-z]*|mbox|operatorname|label|tag)\*?\s*\{(?:[^{}]|\{[^{}]*\})*\}")
 
 
-def _usable(row: sqlite3.Row, policy: CurationPolicy | None) -> bool:
+def _usable(row: sqlite3.Row, policy: CurationPolicy | None, moved: dict[str, EvidenceItem]) -> bool:
     path = normalize_relpath(row["current_path"])
-    return bool(path and normalize_relpath(row["relpath"]) == path
+    proof = moved.get(row["id"])
+    verified = proof and proof.locator and proof.locator.relpath == path
+    return bool(path and (normalize_relpath(row["relpath"]) == path or verified)
                 and (policy is None or policy.allows_source(path))
-                and row["body"] and not row["in_code"] and _current(dict(row)))
+                and row["body"] and not row["in_code"] and (verified or _current(dict(row))))
 
 
 def _item(row: sqlite3.Row, text: str, label: str) -> EvidenceItem:
@@ -63,6 +66,7 @@ def _expressions(text: str, *, symbols: bool = False) -> dict[tuple[str, ...], s
 
 def _supported(
     conn: sqlite3.Connection, hits: list[SearchHit], policy: CurationPolicy | None,
+    moved: dict[str, EvidenceItem],
 ) -> list[EvidenceItem]:
     claims = {
         h.docid: h for h in hits if h.record_type == "knowledge_unit"
@@ -88,12 +92,13 @@ def _supported(
     found: dict[str, EvidenceItem] = {}
     for row in rows:
         hit = claims[row["unit"]]
-        if (not _usable(row, policy) or row["statement"].strip() != hit.full_content.strip()
+        if (not _usable(row, policy, moved) or row["statement"].strip() != hit.full_content.strip()
                 or row["id"] not in hit.source_span_ids
                 or json.loads(row["source_span_ids"]) != hit.source_span_ids):
             continue
         cited = _expressions(hit.full_content)
-        for tokens, text in _expressions(row["body"]).items():
+        proof = moved.get(row["id"])
+        for tokens, text in _expressions(proof.text if proof else row["body"]).items():
             if len(tokens) >= 3 and tokens in cited and len(text) <= _MAX_CHARS:
                 found.setdefault(hit.docid, _item(row, text, "Source equation"))
                 break
@@ -114,8 +119,52 @@ def _terms(text: str) -> set[str]:
     }
 
 
+def _graph(
+    conn: sqlite3.Connection, hit: SearchHit, policy: CurationPolicy | None,
+    moved: dict[str, EvidenceItem],
+) -> list[EvidenceItem]:
+    # A graph hit describes a subject. It can nominate its own sources,
+    # never prove an equation or authorize a neighboring graph node.
+    refs = hit.source_span_ids
+    if not 0 < len(refs) <= 8 or len(set(refs)) != len(refs):
+        return []
+    if hit.record_type == "graph_entity":
+        sql = """SELECT canonical_name, description, source_span_ids FROM graph_entities
+                 WHERE id=? AND resolution_state='canonical'
+                   AND entity_type NOT IN ('vault_note','vault_asset','tag')"""
+    else:
+        sql = """SELECT a.canonical_name || ' ' || r.relation_type || ' ' || b.canonical_name,
+                        r.description, r.source_span_ids FROM graph_relations r
+                 JOIN graph_entities a ON a.id=r.source_entity_id AND a.resolution_state='canonical'
+                 JOIN graph_entities b ON b.id=r.target_entity_id AND b.resolution_state='canonical'
+                 WHERE r.id=? AND r.lifecycle_status='active' AND r.edge_class='extracted'"""
+    owner = conn.execute(sql, (hit.docid,)).fetchone()
+    if (not owner or owner[0].strip() != hit.title or owner[1].strip() != hit.full_content
+            or _loads_list(owner[2]) != refs):
+        return []
+
+    # A merged entity may cite many different notes. Require its entire
+    # current citation set to resolve to one permitted Markdown section.
+    marks = ",".join("?" for _ in refs)
+    rows = conn.execute(
+        f"""SELECT {_FIELDS}, s.source_id, s.span_type, s.toc_id, s.page_number {_SPANS}
+            WHERE s.id IN ({marks}) AND src.file_type='md' AND s.toc_id<>''
+              AND s.span_type IN ('paragraph','equation')""", refs,
+    ).fetchall()
+    sections = {(r["source_id"], r["toc_id"], r["section_title"], r["page_number"]) for r in rows}
+    if len(rows) != len(refs) or len(sections) != 1 or any(not _usable(r, policy, moved) for r in rows):
+        return []
+    displays = {r["id"]: r for r in rows if r["span_type"] == "equation"}
+    if (len(displays) > 3 or sum(len(r["body"]) for r in displays.values()) > _MAX_CHARS
+            or any(not r["body"].startswith("$$") or not _REGIONS.fullmatch(r["body"]) for r in displays.values())):
+        return []
+    return [_item(displays[sid], displays[sid]["body"], "Graph equation candidate")
+            for sid in refs if sid in displays]
+
+
 def _section(
     conn: sqlite3.Connection, hit: SearchHit, policy: CurationPolicy | None, overlap: int,
+    moved: dict[str, EvidenceItem],
 ) -> list[EvidenceItem] | None:
     # Select a small complete group from one source, section and page.
     # Do not guess adjacency from insertion order or let a stale row make
@@ -137,11 +186,12 @@ def _section(
     if len(rows) > 16:
         return []
     anchor = rows[0]
-    if (normalize_relpath(anchor["anchor_path"]) != normalize_relpath(anchor["current_path"])
+    if ((hit.docid not in moved and
+         normalize_relpath(anchor["anchor_path"]) != normalize_relpath(anchor["current_path"]))
             or not _current({"body": hit.full_content, "text_preview": anchor["anchor_preview"],
                              "content_hash": anchor["anchor_hash"]})):
         return []
-    if any(not _usable(row, policy) or not _REGIONS.fullmatch(row["body"])
+    if any(not _usable(row, policy, moved) or not _REGIONS.fullmatch(row["body"])
            or not row["body"].startswith("$$") for row in rows):
         return []
     # Prefer a unique symbol in the prose. A short derivation can also be
@@ -157,13 +207,19 @@ def _section(
             rows = selected
         elif overlap < 3 or len(rows) > 8:
             return []
-    if sum(len(row["body"]) for row in rows) > _MAX_CHARS:
-        return []
-    return [_item(row, row["body"], "Section equation candidate") for row in rows]
+    # Projection may have collapsed a short multiline display to one line.
+    # Use the proven source text for the exact-membership check and budget.
+    items = [
+        _item(row, moved[row["id"]].text if row["id"] in moved else row["body"],
+              "Section equation candidate")
+        for row in rows
+    ]
+    return items if sum(len(item.text) for item in items) <= _MAX_CHARS else []
 
 
 def natural_equations(
     path: Path, request: QueryRequest, hits: list[SearchHit], policy: CurationPolicy | None,
+    moved: dict[str, EvidenceItem],
 ) -> tuple[str, list[EvidenceItem]]:
     """Expand scoped hits once, without changing literal or semantic ranking."""
     raw = request.question[-8192:]
@@ -173,7 +229,7 @@ def natural_equations(
         # A short indexed preview collapses whitespace. A longer containing
         # fence may retain the original line breaks and indentation.
         conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
-        supported = _supported(conn, hits[:8], policy)
+        supported = _supported(conn, hits[:8], policy, moved)
         if supported:
             return "supported", supported
         # A broad match on the translation can precede the paragraph that
@@ -184,7 +240,20 @@ def natural_equations(
             (len(terms & _terms(h.full_content)), h) for h in hits[:8]
             if h.record_type == "source_span" and h.source_span_ids == [h.docid]
         ]
+        section = []
         for overlap, hit in sorted(anchors, key=lambda pair: -pair[0])[:3]:
-            if overlap >= 2 and (group := _section(conn, hit, policy, overlap)) is not None:
-                return "section", group
+            if overlap >= 2 and (group := _section(conn, hit, policy, overlap, moved)) is not None:
+                if group and overlap >= 3:
+                    return "section", group
+                section = group
+                break
+        # Prefer a direct graph citation over a loose section association.
+        # Score the actual description, never just a shared graph title.
+        graph = [(len(terms & _terms(h.full_content)), h) for h in hits[:8]
+                 if h.record_type in ("graph_entity", "graph_relation")]
+        for overlap, hit in sorted(graph, key=lambda pair: -pair[0]):
+            if overlap >= 2 and (cited := _graph(conn, hit, policy, moved)):
+                return "graph", cited
+        if section:
+            return "section", section
     return "", []

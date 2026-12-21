@@ -73,6 +73,79 @@ def claim(paths, *, equation="$$d = x - y$$", role="primary", extra=None, displa
 QUERY = QueryRequest(question="방향이 있는 변위는 어떻게 구해?", english_query="signed displacement", mode="local")
 
 
+def graph_hit(paths, refs, *, relation=False, description="Signed displacement along an axis."):
+    # Neither graph endpoint is a query seed. Only the ranked description
+    # connects this English question to the original mathematical evidence.
+    name = "Offset"
+    owner = db.upsert_graph_entity(
+        paths.state_db, canonical_name=name, entity_type="concept",
+        description="" if relation else description, source_span_ids=[] if relation else refs,
+    )
+    if relation:
+        other = db.upsert_graph_entity(paths.state_db, canonical_name="Distance", entity_type="concept")
+        owner = db.upsert_graph_relation(
+            paths.state_db, source_entity_id=owner, target_entity_id=other, relation_type="defines",
+            description=description, source_span_ids=refs, lifecycle_status="active",
+        )
+        name = "Offset defines Distance"
+    db.upsert_search_document(
+        paths.state_db, record_type="graph_relation" if relation else "graph_entity", record_id=owner,
+        source_id=1, title=name, body=description, content_hash="h", dependency_hash="d",
+        projection_path="graph/" + owner, provenance={"source_span_ids": refs},
+    )
+
+
+@pytest.mark.parametrize("relation", [False, True])
+def test_graph_hit_promotes_only_explicitly_cited_displays(paths, relation):
+    prose = span(paths, "좌표축에서 두 점의 차이.", kind="paragraph")
+    displays = [span(paths, "$$d=x-y$$"), span(paths, "$$x=y+d$$")]
+    span(paths, "$$z=x+y$$")
+    graph_hit(paths, [prose, *displays], relation=relation)
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    assert pack.items[0].id.startswith("graph/")
+    assert {it.id for it in pack.items[1:]} == set(displays)
+    assert all("candidate" in it.title.lower() for it in pack.items[1:])
+    assert pack.retrieval_trace["natural_equations"] == {"graph": 2}
+
+
+@pytest.mark.parametrize("fault", [
+    "inactive", "redirected", "changed", "membership", "weak", "missing", "stale", "section",
+    "source", "policy", "code", "oversized", "unsupported format",
+])
+def test_graph_equations_require_a_current_scoped_citation_group(paths, fault):
+    prose = span(paths, "A short observation.", kind="paragraph")
+    formula = "$$d=x-y$$" if fault != "oversized" else "$$d=" + "x" * 901 + "$$"
+    target = span(paths, formula, source=2 if fault == "source" else 1, section="t" if fault == "section" else "s")
+    graph_hit(paths, [prose, target], relation=fault == "inactive",
+              description="Signed distance." if fault == "weak" else "Signed displacement.")
+    changes = {
+        "inactive": "UPDATE graph_relations SET lifecycle_status='retired'",
+        "redirected": "UPDATE graph_entities SET resolution_state='redirected'",
+        "changed": "UPDATE graph_entities SET description='Unrelated subject'",
+        "membership": "UPDATE graph_entities SET source_span_ids='[]'",
+        "stale": "UPDATE source_spans SET text_preview='other',content_hash='stale' WHERE span_type='paragraph'",
+        "missing": "DELETE FROM source_spans WHERE span_type='paragraph'",
+        "unsupported format": "UPDATE sources SET file_type='pdf'",
+    }
+    if fault in changes:
+        with db.connect(paths.state_db) as conn:
+            conn.execute(changes[fault])
+    if fault == "code":
+        span(paths, "~~~md\n" + formula + "\n~~~", kind="code")
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("A.md",)) if fault == "policy" else None
+    pack = evidence.build_evidence(paths, QUERY, "local", policy=policy)
+    assert target not in [it.id for it in pack.items]
+
+
+def test_graph_suggestion_cannot_displace_verified_exact_claim(paths):
+    preferred = claim(paths)
+    other = span(paths, "$$z=3$$")
+    graph_hit(paths, [other])
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    assert preferred in [it.id for it in pack.items]
+    assert other not in [it.id for it in pack.items]
+
+
 @pytest.mark.parametrize(("role", "display_only"), [("primary", False), ("formula", False), ("primary", True)])
 def test_verified_unit_and_exact_source_reach_the_same_budgeted_answer(paths, role, display_only):
     sid = claim(paths, role=role, display_only=display_only)
@@ -259,3 +332,45 @@ def test_section_association_requires_relevant_unambiguous_complete_evidence(pat
         q = "[[A#Model]] Gaussian radius"
     pack = evidence.build_evidence(paths, QueryRequest(question=q), "local")
     assert all("candidate" not in it.title.lower() for it in pack.items)
+
+
+@pytest.mark.parametrize("fault", ["", "changed", "old", "symlink", "scope", "heading", "duplicate", "stub"])
+def test_moved_source_requires_current_unique_structural_proof(paths, fault):
+    from curator import ingest_raw, parsers
+    from curator.pipeline import source_spans
+
+    text = "# Model\n\nSigned displacement for a straight line.\n\n$$d = x - y$$"
+    if fault == "duplicate":
+        text += "\n\n$$d = x - y$$"
+    note = paths.root / "A.md"
+    note.write_text(text)
+    parsed = parsers.parse(note)
+    records = source_spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    ids = source_spans.store_source_spans(paths.state_db, 1, "Old.md", records)
+    for sid, rec in zip(ids, records):
+        db.upsert_search_document(
+            paths.state_db, record_type="source_span", source_id=1, record_id=sid,
+            title="Model", body=rec.text, content_hash="h", dependency_hash="d",
+            provenance={"source_span_ids": [sid]},
+        )
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE sources SET content_hash=?, is_reference=? WHERE id=1",
+                     (parsed.content_hash, int(fault == "stub")))
+        if fault == "heading":
+            conn.execute("UPDATE source_spans SET section_title='Different'")
+    if fault == "old":
+        (paths.root / "Old.md").write_text(text)
+    if fault == "changed":
+        note.write_text(text + "Changed.")
+    if fault == "symlink":
+        target = paths.root / "Other.md"
+        note.rename(target)
+        note.symlink_to(target)
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("Old.md",)) if fault == "scope" else None
+    pack = evidence.build_evidence(paths, QUERY, "local", policy=policy)
+    if fault:
+        assert not pack.retrieval_trace.get("natural_equations")
+    else:
+        assert ids[-1] in [item.id for item in pack.items]
+        assert all(item.locator.relpath == "A.md" for item in pack.items if item.id in ids)
+        assert db.get_source_spans_by_ids(paths.state_db, ids)[0]["relpath"] == "Old.md"
