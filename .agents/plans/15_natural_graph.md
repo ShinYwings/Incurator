@@ -59,3 +59,18 @@ audit gate on the copy only. No raw examples, answers or private paths in Git.
 P0 above, P1 specs and bilingual documentation, P2 failing counterexamples,
 P3 small scoped changes, P4 same-probe comparison and independent review,
 P5 local and remote CI, merge and install while preserving settings and draft.
+
+### P4 addendum for PR #218
+USER_REPORT.md feedback archived verbatim in natural_graph_arena/04_review.md.
+Cross-check the three independent reviews with the authors. Each change
+needs a failing regression, targeted checks, full gates and private replay.
+
+- Make Markdown code and display detection mutually exclusive during future
+  parsing. Keep installed indexes safe by rejecting ambiguous code-backed
+  equations at read time. Exclude annotations from selectors. Preserve
+  answering prose and whole evidence when an id is already ranked.
+- Verify nonempty citations per graph object in live and resumed responses.
+  Keep truly empty sets distinct from objects claiming no support.
+- Recompile only the permitted source generation or legacy initial units,
+  then audit the selected ids transactionally. Never adopt a discarded
+  claim or consume a live resumable checkpoint in the DB-only helper.
