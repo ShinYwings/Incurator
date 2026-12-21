@@ -1,10 +1,12 @@
 """Literal math probes against real L1 rows, without model calls."""
 
 from pathlib import Path
+from unicodedata import normalize
 
 import pytest
 
 from curator import db
+from curator.retrieval.literal import source_matches
 from curator.retrieval.notation import formula_matches, has_notation
 
 
@@ -21,10 +23,10 @@ def index(tmp_path: Path) -> Path:
     return path
 
 
-def add(path: Path, text: str, source: int = 1, kind: str = "paragraph") -> str:
+def add(path: Path, text: str, source: int = 1, kind: str = "paragraph", heading: str = "") -> str:
     span = db.upsert_source_span(
         path, source_id=source, relpath="A.md" if source == 1 else "B.md",
-        content_hash=text, span_type=kind,
+        content_hash=text, span_type=kind, section_title=heading, text_preview=text[:200],
     )
     db.upsert_search_document(
         path, record_type="source_span", record_id=span, source_id=source,
@@ -124,3 +126,47 @@ def test_explicit_number_requires_a_delimited_tag(index: Path, query: str) -> No
     span = add(index, exact, kind="equation")
     assert has_notation(query)
     assert formula_matches(index, query) == [(span, 0, len(exact))]
+
+
+@pytest.mark.parametrize("query", ["Eq. (29a)", "식 (29a)를 설명해줘", "Equation 29a", r"\tag{29a}"])
+def test_suffix_is_part_of_the_equation_number(index: Path, query: str) -> None:
+    add(index, r"$$x+y=0\tag{29}$$")
+    add(index, r"$$x+y=0\tag{29A}$$")
+    exact = r"$$x-y=0\tag{29a}$$"
+    span = add(index, exact)
+    assert formula_matches(index, query) == [(span, 0, len(exact))]
+
+
+@pytest.mark.parametrize("query", [
+    "Eq. (29", "식 29)", "Equation 29ab", "Eq. (29b4)", "Eq. 12345",
+    "Eq. 2.1234", "Eq. 29.2.1", "Eq. 29(a)", "Eq. (29)foo", "Eq. (29a",
+])
+def test_malformed_reference_never_promotes_a_numeric_prefix(query: str) -> None:
+    assert not has_notation(query)
+
+
+def test_mixed_types_share_the_same_tail_priority(index: Path) -> None:
+    tag = add(index, r"$$x+y=0\tag{29}$$")
+    formula = add(index, "$p^T q=0$")
+    other = add(index, r"$$x=y\tag{3.1b}$$")
+    for query, expected in [
+        ("See $p^T q=0$\n\n식 (29)의 기호를 설명해줘", [tag, formula]),
+        ("Explain Equation 29 and $p^T q=0$", [formula, tag]),
+        (r"\tag{29} and $p^T q=0$ vs Eq. (3.1b)", [other, formula]),
+        ("Eq. (29) then \x60Eq. (3.1b)\x60", [tag]),
+    ]:
+        assert [sid for sid, _, _ in formula_matches(index, query)] == expected
+
+
+def test_heading_scope_applies_before_fts_and_result_limits(index: Path) -> None:
+    # The selected section ranks below the shortlist in unscoped BM25.
+    for i in range(35):
+        add(index, f"$x+y=0$ {i}", heading="Other")
+    body = "$x+y=0$ " + "background " * 12
+    target = add(index, body, heading=normalize("NFD", "투영 Method"))
+    add(index, body, source=2, heading="투영 Method")
+    warnings: list[str] = []
+    query = "[[A#투영 method]] $x+y=0$"
+    matches = source_matches(index, query, "unrelated", None, warnings)
+    assert [(m.span_id, m.focus) for m in matches] == [(target, (0, 7))]
+    assert not warnings

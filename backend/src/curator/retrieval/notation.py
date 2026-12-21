@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from itertools import zip_longest
 from pathlib import Path
 
@@ -18,10 +19,13 @@ _REGIONS = re.compile(
     r"|(?<![\\$])(?P<delimiter>\${1,2})(?!\$)"
     r"(?P<math>(?:\\.|(?!\n[ \t]*\r?\n)[^\\$])+)(?P=delimiter)(?!\$)"
 )
-_TAG = re.compile(r"\\tag\s*\{\s*(\d{1,4}(?:\.\d{1,3})?)\s*\}")
+# A suffix identifies a different equation. Keep its original case, admit
+# Korean particles, and never interpret a malformed number as its prefix.
+_NUMBER = r"(?P<number>[0-9]{1,4}(?:\.[0-9]{1,3})?[A-Za-z]?)"
+_TAG = re.compile(r"\\tag\s*\{\s*" + _NUMBER + r"\s*\}")
 _REFERENCE = re.compile(
-    r"(?<!\w)(?:eq(?:uation)?\.?|수?식)\s*\(?\s*(\d{1,4}(?:\.\d{1,3})?)\s*\)?(?![\d.]\d)",
-    re.IGNORECASE,
+    r"(?<![\w-])(?:(?i:eq(?:uation)?\.?)|수?식)\s*(?P<paren>\(\s*)?"
+    + _NUMBER + r"(?(paren)\s*\)|(?!\s*\)))(?![A-Za-z0-9_(]|\.\d)"
 )
 _SUBSCRIPT = re.compile(r"_\s*\{\s*([a-zA-Z0-9])\s*\}")
 _MAX_MATCHES = 8
@@ -34,7 +38,7 @@ def _tokens(text: str) -> tuple[str, ...]:
 
 
 def _anchors(question: str) -> list[tuple[str, str]]:
-    expressions: list[tuple[str, str]] = []
+    anchors: list[tuple[int, str, str]] = []
     for region in _REGIONS.finditer(question):
         if not (math := region["math"]) or (region.start() and question[region.start() - 1] == "-"):
             continue
@@ -44,15 +48,15 @@ def _anchors(question: str) -> list[tuple[str, str]]:
         tokens = _tokens(math)
         if (len(tokens) >= 3 and re.search(r"[=+\-*/^_{}<>≤≥≠]", math)
                 and any(char.isalnum() for token in tokens for char in token)):
-            expressions.append((math, ""))
-    if expressions:
-        # The user often pastes a long selection before typing a question.
-        return list(dict.fromkeys(reversed(expressions)))[:2]
+            anchors.append((region.start(), math, ""))
 
-    # A bare number in prose is never an equation identifier.
-    prose = _REGIONS.sub(" ", question)
-    tags = _TAG.findall(prose) or _REFERENCE.findall(prose)
-    return [("", tag) for tag in list(dict.fromkeys(reversed(tags)))[:2]]
+    # Mask code and math without changing offsets. A trailing equation
+    # reference in the question takes priority over a pasted selection.
+    prose = _REGIONS.sub(lambda m: "#" * len(m[0]), question)
+    for pattern in (_TAG, _REFERENCE):
+        for ref in pattern.finditer(prose):
+            anchors.append((ref.start(), "", ref["number"]))
+    return list(dict.fromkeys((math, tag) for _, math, tag in sorted(anchors, reverse=True)))[:2]
 
 
 def has_notation(question: str) -> bool:
@@ -81,6 +85,7 @@ def _probe(math: str, tag: str) -> str:
 
 def formula_matches(
     db_path: Path, question: str, *, source_ids: set[int] | None = None,
+    heading_matches: Callable[[int, str | None], bool] | None = None,
 ) -> list[tuple[str, int, int]]:
     """Return span ids and half-open offsets including both delimiters."""
     anchors = _anchors(question)
@@ -90,6 +95,8 @@ def formula_matches(
     # a derived claim cannot displace eligible L1 text from the shortlist.
     ids = sorted(source_ids or ())
     scope = "AND s.source_id IN (" + ",".join("?" for _ in ids) + ")" if ids else ""
+    if heading_matches is not None:
+        scope += " AND heading_matches(s.source_id, s.section_title)"
     sql = f"""
         SELECT s.id, d.body
         FROM search_documents_fts AS f
@@ -104,6 +111,8 @@ def formula_matches(
     groups: list[list[tuple[str, int, int]]] = []
     seen: set[str] = set()
     with db.connect(db_path) as conn:
+        if heading_matches is not None:
+            conn.create_function("heading_matches", 2, heading_matches, deterministic=True)
         for math, tag in anchors:
             expected = _tokens(math)
             hits: list[tuple[str, int, int]] = []

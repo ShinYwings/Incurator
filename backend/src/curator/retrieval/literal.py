@@ -80,9 +80,17 @@ def source_matches(
     if not allowed:
         return []
 
+    # Reuse the exact same Unicode comparison in SQLite before the FTS
+    # cutoff and on projected rows. Other sections can repeat this formula.
+    def heading_matches(source_id: int, title: str | None) -> bool:
+        headings = targets.get(source_id)
+        return not headings or "" in headings or _key(title or "") in headings
+
     # Resolve labels and structure before choosing a document. A note title
     # or equation number alone never licenses another note's definition.
-    focuses = {sid: (a, b) for sid, a, b in formula_matches(db_path, raw, source_ids=allowed)} if math else {}
+    focuses = {sid: (a, b) for sid, a, b in formula_matches(
+        db_path, raw, source_ids=allowed, heading_matches=heading_matches if targets else None,
+    )} if math else {}
     if math and not focuses:
         warnings.append("No exact indexed expression found. Other results are related evidence only.")
         return []
@@ -105,8 +113,7 @@ def source_matches(
         source = row["source_id"]
         if source not in allowed or normalize_relpath(row["relpath"]) != normalize_relpath(sources[source]):
             continue
-        headings = targets.get(source)
-        if headings and "" not in headings and _key(row["section_title"] or "") not in headings:
+        if not heading_matches(source, row["section_title"]):
             continue
         if not _current(row):
             continue
