@@ -1313,8 +1313,9 @@ export class ChatSidebarView extends ItemView {
     this.isGenerating = true;
     setIcon(this.sendBtn, "square");
     this.sendBtn.setAttribute("aria-label", "Stop generating");
+    // Streaming already hides Continue. A switch can persist the message
+    // mid-request, so keep the retry flag until a round actually finishes.
     assistantMsg.isStreaming = true;
-    assistantMsg.truncated = false;
     try {
       // Scope the request to the truncated reply. Never publish a partial
       // history to a session switch or save while waiting for evidence.
@@ -1787,8 +1788,11 @@ export class ChatSidebarView extends ItemView {
     // Bare nouns also occur in reading questions like "변경 전 값이 뭐야?".
     // Keep short commands ("오타 수정") and polite edit requests eligible.
     // A conditional or explanatory suffix belongs to that verb alone.
-    // A later explicit command in the same question is still actionable.
-    return /(?:바꿔|고쳐|다시\s*써|추가해|삭제해|지워|변환해)(?!도|야)|다듬(?!으면)|(?:수정|변경|치환|교체|통일)\s*(?:해(?!도|야)|하(?!면(?!서)|는|지|려면)|할(?!\s*(?:때|경우))|좀|부탁|요청|바람|[.!]*$)/.test(content)
+    // "변경하면서" also introduces observations. Treat it as a command
+    // with a preservation request such as "원문 서식은 유지해줘".
+    if (/(?:수정|변경|치환|교체|통일)\s*하면서/.test(content)
+        && /(?:유지|보존)해\s*(?:줘요?|주세요|줄래요?)[.!?]*$/.test(content)) return true;
+    return /(?:바꿔|고쳐|다시\s*써|추가해|삭제해|지워|변환해)(?!도|야)|다듬(?!으면)|(?:수정|변경|치환|교체|통일)\s*(?:해(?!도|야)|하(?!면|는|지|려면)|할(?!\s*(?:때|경우))|좀|부탁|요청|바람|[.!]*$)/.test(content)
       || /(?:^|[.?!:,]|\b(?:please|pls|can you|could you|would you|want you to)\b)\s*(?:remove|delete|add|insert|convert|replace|change|edit|fix|rewrite|rename|relink|rephrase|reword|polish|proofread)\b/im.test(content);
   }
 

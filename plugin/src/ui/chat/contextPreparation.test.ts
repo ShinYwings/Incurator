@@ -116,11 +116,13 @@ describe("sidechat preparation scheduling", () => {
       renderMessages: vi.fn(), maybeAutoOpenDiff: vi.fn(), persistCurrentSession: vi.fn()});
     const pending = view.continueTruncatedMessage(partial);
     const during = view.messages;
+    const saved = view.cloneMessages(during);
     const switched = [{role: "user", content: "B"}];
     view.messages = switched;
     wait.resolve([]);
     await pending;
     expect(during).toBe(original);
+    expect(saved[1]).toMatchObject({truncated: true, isStreaming: false});
     expect(view.messages).toBe(switched);
     expect(view.buildLLMMessages.mock.calls[0][2]).toEqual(original.slice(0, 2));
     expect(view.runContinuationRounds).not.toHaveBeenCalled();
@@ -546,7 +548,8 @@ describe("assembled Knowledge-off chat", () => {
     expect(text).toContain("every match");
   });
 
-  it.each(["방사휘도를 변경하면 왜 결과가 달라져?", "식을 수정하면 무슨 일이 일어나?", "계수를 바꿔도 괜찮아?",
+  it.each(["모델 구조를 변경하면서 성능이 왜 떨어졌어?", "학습률을 변경하면서 어떤 현상이 나타났어?",
+    "구조를 변경하면서 생긴 문제를 설명해줘", "방사휘도를 변경하면 왜 결과가 달라져?", "식을 수정하면 무슨 일이 일어나?", "계수를 바꿔도 괜찮아?",
     "왜 이걸 수정해야 해?", "Why does the Jacobian change sign?", "How does the algorithm fix this error?",
     "What does this fix?", "How does this change the result?", "모든 링크의 경로가 뭐야?"])("omits edit examples for %s", async (request) => {
     const {view, ctx} = turn(request);
