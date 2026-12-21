@@ -289,3 +289,8 @@ and output.md remain separate. Production second_brain is on v0.82.14.
 
 Arena and plan 13_full_context.md approved. Baseline Send on testbed ResNet
 missed middle and tail. Overflow dialogue alone serialized 596779 bytes.
+
+PR #216 on feature/whole-note-and-history verified locally. Plan and review
+archived in b1b4d239. Whole Markdown and ordered replay verified with
+synthetic materials. Next verify final checks, merge, prune and activate
+while preserving the unsent composer and independent lifetime worktree.

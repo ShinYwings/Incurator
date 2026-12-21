@@ -8,8 +8,9 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.83.0 — ACTIVE, whole Markdown analysis and over-window history.**
+- **v0.83.0 — DONE, whole Markdown analysis and over-window history.**
   2026-12-21. 그럼 긴 md파일 전체를 분석해야 하는 경우랑 대화 기록 자체가 context 범위를 초과하는 경우도 보통 어떻게 해결하는지 찾아서 적용해줘
+  PR #216. Plan, review and verification archived in b1b4d239.
   H2 applies. No rolling deletion. The separate unshipped lifetime branch
   retains its existing working name and will need the next free minor at
   integration. No schema change in this feature.
