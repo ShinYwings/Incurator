@@ -41,10 +41,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "_persist_source_projection_state: ids NOT in the authoritative set are "
         "used only to delete their artifact_dependencies rows. A partial has none, "
         "so the delete matches nothing.",
-    ("pipeline/compile.py", "select id from knowledge_units where source_id = ? and retired_at is null order"):
-        "recompile_source: re-validates the source's active units inside the "
-        "publish transaction. A partial would have its support_status refreshed, "
-        "which is harmless; the publish gate excludes it by generation_id.",
 }
 
 _ID_SCOPED = re.compile(r"\b(?:ku\.)?id (?:=|in) [(?]")

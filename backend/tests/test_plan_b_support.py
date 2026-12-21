@@ -1080,3 +1080,37 @@ def test_audit_bulk_reads_report_entity_evidence(vault, monkeypatch):
     assert _broad_fallback_findings(vault.state_db) == [
         {"id": "r", "type": "community_report", "owner": "plan_c"}
     ]
+
+
+def test_db_republish_does_not_adopt_discarded_claim_or_checkpoint(vault):
+    from curator.pipeline import compile as compile_mod
+
+    path = vault.state_db
+    case = next(c for c in GOLD["support_cases"] if c["id"] == "SUP01")
+    live = _seed(vault, case["declared"], case["statement"])
+    validate_claim_support(path, live)
+    old = db.create_compiler_generation(path, prompt_contract_version="v3", source_id=1)
+    db.discard_compiler_generation(path, old)
+    bad = db.upsert_knowledge_unit(
+        path, unit_type="claim", canonical_name="old", statement="$d=x-y$",
+        source_span_ids=["SPAN-missing"], source_id=1,
+    )
+    db.upsert_claim_support(
+        path, knowledge_unit_id=bad, source_span_id="SPAN-missing", support_role="formula",
+        support_status="verified", evidence_hash="missing",
+    )
+    checkpoint = db.upsert_knowledge_unit(
+        path, unit_type="claim", canonical_name="resume", statement=case["statement"],
+        source_span_ids=case["declared"], source_id=1, prompt_run_id="PRM-resumable",
+    )
+    with db.connect(path) as conn:
+        conn.execute("UPDATE knowledge_units SET generation_id=? WHERE id=?", (old, bad))
+    result = compile_mod.recompile_source(path, 1)
+    assert result["unit_ids"] == [live]
+    assert not run_compiler_audit(path).publish_blocking
+    with db.connect(path) as conn:
+        rows = dict(conn.execute(
+            "SELECT id,generation_id FROM knowledge_units WHERE retired_at IS NULL AND id IN (?,?)",
+            (bad, checkpoint),
+        ))
+    assert rows == {bad: old, checkpoint: None}

@@ -469,10 +469,8 @@ def compile_source_l2(
                 current_span_ids=span_ids, candidate_unit_ids=ku_result.unit_ids,
                 generation_id=gen_id, stable_ids=stable_ids, conn=conn,
             )
-            for unit in staged_units:
-                unit["id"] = stable_ids.get(unit["id"], unit["id"])
             graph = graph_index.persist_graph_data(
-                paths.state_db, graph_data, conn=conn,
+                paths.state_db, graph_data, conn=conn, stable_ids=stable_ids,
                 units=staged_units, source_lineage_hash=source["content_hash"],
             )
             authored_graph = authored_topology.persist_authored_topology(
@@ -482,6 +480,9 @@ def compile_source_l2(
                 generation_id=gen_id,
                 conn=conn,
             )
+            # A full source extraction supersedes its old claims. The
+            # DB-only revalidator, in contrast, cannot retire checkpoints.
+            _retire_prior_generation_units(paths.state_db, source_id, gen_id, conn=conn)
             _publish_generation(
                 paths.state_db,
                 source_id,
@@ -974,11 +975,7 @@ def _publish_generation(
     authored_relation_ids: tuple[str, ...] = (),
     conn: Any = None,
 ) -> None:
-    """Atomically publish a staged generation: retire the source's prior-generation
-    units, then flip this generation authoritative (prior → discarded). Assumes the
-    generation's units are already attributed and the publish gate has passed.
-    Pass ``conn`` so the retire + flip run in the caller's single transaction."""
-    _retire_prior_generation_units(db_path, source_id, generation_id, conn=conn)
+    """Record the verified set and flip ownership inside the caller's transaction."""
     verified_ids = sorted(
         str(u["id"]) for u in db.list_generation_units(db_path, generation_id, conn=conn)
     )
@@ -1059,8 +1056,8 @@ def recompile_source(
 ) -> dict:
     """Stage, validate, and atomically publish one source's compiled claims as a
     `GEN-` generation (SYSTEM_BEHAVIOR §26.3) — the DB-level re-publish path (no
-    LLM). It re-validates the source's active units, and on a passing gate
-    attributes them to a staged generation and publishes.
+    LLM). Revalidate published units plus unowned legacy seeds. Exclude
+    interrupted checkpoints and discarded or in-flight generations.
 
     - Unchanged rebuild — same source `content_hash` + same prompt contract
       version — reuses the existing authoritative generation and returns the
@@ -1068,7 +1065,7 @@ def recompile_source(
     - A failed compile (`_inject_failure`, an audit violation, or any raised
       error) discards the staged generation and re-raises; the prior
       authoritative generation, projections, and search state are untouched
-      (attribution happens only AFTER the gate clears — Flaw-2-safe).
+      (the attribution and gate share one rollback boundary).
 
     `_inject_failure` is a test seam that simulates a failure at the staged
     compile boundary.
@@ -1090,31 +1087,25 @@ def recompile_source(
     try:
         if _inject_failure:
             raise RuntimeError(f"compile failure injected: {_inject_failure}")
-        # Validate, audit, attribute, and flip atomically in ONE transaction
-        # (DB-level re-publish: all of the source's active units belong to this
-        # generation). The publish gate runs INSIDE the transaction, AFTER
-        # re-validation, so it audits the exact uncommitted state about to be
-        # published — never a pre-validation snapshot. This lets a re-validation
-        # heal a transiently-dangling support (re-write it against the live span)
-        # instead of the gate refusing to republish, while a genuine structural
-        # break still raises and rolls the whole transaction back: no partial
-        # publish, no mutated served state (§26.3).
+        # Attribute exactly the claims being revalidated, then check their
+        # uncommitted state. The discarded-history exemption must never
+        # apply to an incoming claim. Legacy seeds lack a producer trace.
         with db.connect(db_path) as conn:
-            unit_ids = [
-                str(r[0]) for r in conn.execute(
-                    "SELECT id FROM knowledge_units "
-                    "WHERE source_id = ? AND retired_at IS NULL ORDER BY created_at",
-                    (source_id,),
-                ).fetchall()
-            ]
-            for uid in unit_ids:
-                validate_claim_support(db_path, uid, conn=conn)
-            _run_publish_gate(db_path, source_id, conn=conn)
             conn.execute(
                 "UPDATE knowledge_units SET generation_id = ? "
-                "WHERE source_id = ? AND retired_at IS NULL",
-                (gen_id, source_id),
+                "WHERE source_id = ? AND retired_at IS NULL AND ("
+                "generation_id IN (SELECT id FROM compiler_generations WHERE source_id = ? "
+                "AND status = 'authoritative') OR "
+                "(generation_id IS NULL AND COALESCE(prompt_run_id, '') = ''))",
+                (gen_id, source_id, source_id),
             )
+            unit_ids = conn.execute(
+                "SELECT id FROM knowledge_units WHERE generation_id = ? AND retired_at IS NULL "
+                "ORDER BY created_at, id", (gen_id,),
+            ).fetchall()
+            for row in unit_ids:
+                validate_claim_support(db_path, str(row[0]), conn=conn)
+            _run_publish_gate(db_path, source_id, conn=conn)
             authored_relation_ids = _reconcile_db_only_authored_membership(
                 source_id=source_id,
                 prior=prior,
