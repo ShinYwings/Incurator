@@ -207,9 +207,29 @@ If a short quote moves one line up or down, the agent can still read its
 surroundings when the exact quote occurs only once in that note and fits
 the excerpt. This extra check covers up to 2,048 UTF-16 units. The saved
 reference and edit location stay on the original line.
-An excerpt cannot establish that something is absent from
-the whole file. If the conversation alone exceeds the model window, start
-a new chat to ask about the same note. Your earlier chat remains available.
+An excerpt cannot establish that something is absent from the whole file.
+
+**Reading the whole note.** Ask “Analyze the entire note” or “이 노트 전체를
+분석해줘”. For a file you just attached, ask “Summarize the entire attached
+Markdown file”. Identify the file if several could match. Quick Query can
+read the Markdown note that owns the selection. Ordinary passage questions
+still use local excerpts. A whole-note reading request can send the entire
+included text, including unsaved changes, to your configured model even
+with Knowledge off. This does not enable automatic vault search.
+
+**Continuing a long chat.** Keep asking in the same chat. When the input
+fits, the sidebar replays it as usual. When the conversation or requested
+note would overflow, the agent reads the text in ordered sections, keeps
+recent exchanges where possible and combines the findings for your question.
+Your original messages remain available. The intermediate findings are
+temporary and a later question can read the original history again.
+
+Multiple passes take extra time and may cost more. You can stop during
+preparation. If a section fails, the agent reports the interruption.
+A synthesis can miss details even when every section was processed. Select
+the original lines for exact quotations or edits. If the question itself
+or required images exceed the allowance, shorten the question or include
+fewer images.
 
 **Follow-up questions and sources.** Ask “What is the evidence for that?”
 in the same note to look up the previous topic again. Use the new term

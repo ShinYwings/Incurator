@@ -456,7 +456,7 @@ Compare select-all against the original editor snapshot before clipping. Bound
 long selection hints when the text is present or exceeds the source budget.
 
 **Long Markdown questions (v0.82.12).** For sidebar reading turns reserve
-room for system instructions, the entire conversation, other provider input
+room for system instructions, conversation replay, other provider input
 and the reply. Share a conservative UTF-8 allowance across included editor
 buffers, file attachments, pinned snapshots and Markdown selections. Return
 unused space from short notes. Fit the body before adding focus boundaries.
@@ -480,6 +480,23 @@ Reserve the current nonblank focus ahead of historical file evidence.
 Prefer a matching ATX heading to a table-of-contents mention. Share
 identical complete same-source file bodies before dividing space. A Korean
 question about a change stays on the reading path unless it asks for an edit.
+
+**Whole Markdown and over-window replay (v0.83.0).** Use a complete
+included editor or attachment snapshot for an explicit whole-document read.
+Do not reconstruct it from a stored excerpt. Bind Quick Query to the
+selection owner. Whole-note analysis does not turn on Knowledge or change
+the edit protocol. Preserve ordinary replay when it fits. Before the final
+stream, account for instructions, current question, images, earlier turns
+and requested documents. Use a conservative UTF-8 allowance with output
+reserve and a separate limit for Claude's command-line argument.
+Process oversized textual input in ordered, labelled ranges with no gaps.
+Keep recent turns when possible. Intermediate reads use the configured
+provider with the ephemeral no-plugin-tools policy, an explicit owner
+signal and no PDF reader. Combine oversized findings in bounded passes.
+Reject empty, failed, reported partial or cancelled stages and nonprogress.
+Never publish intermediate results as chat messages or apply edits from
+them. Stop and switching sessions invalidate pending reads. Check growing
+continuations too. The persistent session schema is unchanged.
 
 **Question grounding (v0.82.14).** Keep the user's literal question for
 routing and presentation. On a brief referential continuation, same-source
