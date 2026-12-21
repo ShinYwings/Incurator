@@ -77,3 +77,34 @@ at the public SearchHit boundary where both the literal user query and
 the full ranked hit are available, including non-hydrated callers.
 Share the projection with answer evidence. Validate both frozen-code
 assertions unchanged, hydrate=False and the original answer regressions.
+
+## Verification
+- The original eleven simulated sends still pass. In a 315000-character
+  Korean fixture, the conditional changed from a 637642-byte edit prompt
+  missing its answer to a 76654-byte reading prompt with the right passage.
+  A short follow-up had no answer before and now includes it. Another source,
+  a topic switch and a real command keep their respective routes.
+- A live Codex run with a synthetic follow-up and no vault data identified
+  the unique VIOLET-927 record and all 41 observations from the remote end
+  of the fixture. A specific model override was unavailable. The CLI default
+  succeeded in read-only mode and issued no tool calls.
+- The PDF regressions exercise current, historical, excluded and switched
+  sources including captures, native references, terminal continuation and
+  pre-launch replacement. 1536 plugin tests passed (3 skipped) on both
+  runners. TypeScript and production build passed. Testbed status passed.
+- 2063 backend tests passed, 6 skipped and 4 expected failures. Ruff and
+  mypy clean. Evaluated files, D2 test assertions and fingerprints match
+  master exactly. No holdout rerun or tuning.
+- PR #215 official Claude review failed with expired OAuth. Per the user's
+  recorded waiver, independent review covers the five required lenses.
+
+## PR #215 review loop
+Three independent checks found edge cases in the owner boundaries from
+sections 3–4. See the verbatim inputs in 04_review.md. Bind trace publication
+to the same session and terminal message. Reject late results and abandon
+abandoned sends. Bind the source before the floating selection trigger can
+outlive the originating leaf. For indexed passages preserve the normalized
+match even when the snippet has an artificial trailing ellipsis.
+First reproduce each miss in a focused test. Verify on a switched session,
+two differently focused windows and a long accented line. Rerun both suites,
+full type checks, the synthetic probes and remote validation before merge.
