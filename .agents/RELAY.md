@@ -400,3 +400,9 @@ Arena accepted. Plan 16_grounding.md active. Scoped graph jobs and initial Knowl
 Scoped jobs running, original plugin backed up and updated locally to 0.85.1.
 Knowledge enabled. Local scope includes 26 L2 retries and real Astra questions.
 Remote release pending, original user notes stay out of repository and CI.
+
+PR #219 opened on fix/knowledge-grounding. All 26 L2 jobs terminal, 20 published
+and six skipped. Deterministic graph and search materialized, audit clean.
+Global prose and embeddings left out of scope. v0.85.1 installed, active
+Knowledge with gpt-6-astra, line chip restored. Verification, review and local
+gates green. Rate-limited individual answers are being retried separately.
