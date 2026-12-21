@@ -8,6 +8,7 @@ function requestsDocument(q: string, named: boolean): boolean {
   if (/\b(?:pdf|do not|don't|explain how|how (?:to|do|can|should|would)|best way to)\b/.test(q)
     || /\b(?:not|without|skip)\s+(?:\w+\s+){0,3}(?:whole|entire|full)\b/.test(q)
     || /말고|하지\s*마|해야\s*하는\s*경우|방법을?\s*알려|(?:하는|읽는)\s*(?:방법|법)/.test(q)
+    || /전체(?:가|는)?\s*아니|(?:분석|검토|요약|정리|전체)(?:은|는|이|가|도)?\s*필요(?:가)?\s*없/.test(q)
     || /(?:읽|보|하)지\s*않|(?:을|할|볼)\s*필요(?:가)?\s*없/.test(q)) return false;
   if (!/\b(?:read|analy[sz]e|analysis|review|summari[sz]e|summary|overview|check|scan|compare|find|search|explain)\b|읽|분석|요약|정리|검토|확인|찾아|비교|설명|점검/.test(q)) return false;
   if (named && /(?:\.md(?:를|을)?\s*(?:전체|전부|전반|요약|분석)|\b(?:entire|whole|full|review|summari[sz]e|analy[sz]e) [^\s]+\.md\b|\.md in full)/.test(q)) return true;
@@ -22,19 +23,20 @@ function requestsDocument(q: string, named: boolean): boolean {
 
 // Continue needs the same intent check even if the original tab is gone.
 function requestScope(question: string) {
-  // Describing a quoted command is not a request to execute it. Keep
-  // quoted .md paths available for an actual request outside the quote.
-  const q = question.toLowerCase()
+  // Scope and verbs must come from outside quotes. Use an opaque
+  // filename for intent and keep the original path only for matching.
+  const raw = question.toLowerCase()
     .replace(/(\x60{3}|~~~)[\s\S]*?(?:\1|$)/g, " ")
-    .replace(/\[\[([^\]\n]+\.md)\]\]/g, "$1")
-    .replace(/["'“‘\x60][^"'”’\x60\n]+["'”’\x60]/g, quote => /\.md.$/.test(quote) ? quote.slice(1, -1) : " ")
-    .trim();
+    .replace(/\[\[([^\]\n]+\.md)\]\]/g, '"$1"');
+  const quoted = /["'“‘\x60][^"'”’\x60\n]+["'”’\x60]/g;
+  const q = raw.replace(quoted, quote => /\.md.$/.test(quote) ? "target.md" : " ").trim();
+  const paths = raw.replace(quoted, quote => /\.md.$/.test(quote) ? quote.slice(1, -1) : " ");
   const named = /\S\.md/.test(q);
   const implicit = /^(?:전체|전부)\s*(?:내용)?[을를]?\s*(?:분석|요약|검토|정리)(?:해\s*(?:줘|주세요))?[.!?]*$/.test(q);
   if (!implicit && !requestsDocument(q, named)) return;
   const many = /\b(?:all|both)\s+(?:(?:of|the|my|these|open|attached|pinned|markdown|md)\s+)*(?:notes|files|documents)\b/.test(q)
     || /(?:모든|(?:모든|전체|전부)\s*(?:열린|첨부한|고정한))\s*(?:마크다운|md)?\s*(?:파일|노트|문서)|(?:파일|노트|문서)들\s*(?:전체|전부)/.test(q);
-  return { q, named, implicit, many };
+  return { q, paths, named, implicit, many };
 }
 
 export function asksWholeMarkdown(question: string): boolean {
@@ -48,13 +50,22 @@ export function wholeMarkdown(
 ): { label: string; text: string; origin: Source }[] {
   const scope = requestScope(question);
   if (!scope) return [];
-  const { q, named, implicit, many } = scope;
+  const { q, paths, named, implicit, many } = scope;
 
   const open = tabs.filter(tab => tab.viewType === "markdown" && tab.content !== undefined);
   const files = refs.filter(ref => ref.type === "file" && ref.sourceViewType !== "auto" &&
     ref.includeInPrompt !== false && !ref.imageBase64 && /\.md$/i.test(ref.filePath || ref.label));
   if (!open.length && !files.length) return [];
   if (implicit && (tabs.length !== open.length || refs.length !== files.length)) return [];
+
+  // A named exception is not a positive target. Falling back to a normal
+  // excerpt here could still send the very file the user excluded.
+  if ((many || named) && (/\b(?:except|excluding|exclude|apart from|other than)\b|제외|빼\s*고/.test(q)
+    || /\b(?:not|without)\s+(?:the\s+)?\S+\.md\b/.test(q))) {
+    throw new Error(/[가-힣]/.test(q)
+      ? "제외할 파일은 문맥 칩에서 끄고 분석할 파일만 지정해 주세요."
+      : "Turn off excluded files in the context chips and name only the files to read.");
+  }
   const active = tabs.find(tab => tab.isActive);
   const attached = files.filter(ref => !ref.isPinned);
   const label = (s: Source) => s.filePath || s.label.replace(/^📄\s*/, "");
@@ -68,11 +79,11 @@ export function wholeMarkdown(
   if (named) {
     const mentions = (name: string) => {
       const lower = name.toLowerCase();
-      const at = q.indexOf(lower);
-      if (at < 0 || (at && /[\p{L}\p{N}_./-]/u.test(q[at - 1]))) return false;
+      const at = paths.indexOf(lower);
+      if (at < 0 || (at && /[\p{L}\p{N}_./-]/u.test(paths[at - 1]))) return false;
       // A Korean particle may touch the filename. A second extension,
       // subpath or longer basename still names a different file.
-      return /^(?:[을를은는의만와과]|에서?)?(?:$|[\s,;:!?)\]]|\.(?:\s|$))/.test(q.slice(at + lower.length));
+      return /^(?:[을를은는의만와과]|에서?)?(?:$|[\s,;:!?)\]]|\.(?:\s|$))/.test(paths.slice(at + lower.length));
     };
     candidates = candidates.filter(s => mentions(label(s)) || mentions(label(s).split("/").pop()!));
   } else if (!many && !implicit && (!scoped || scoped === open)) {

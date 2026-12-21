@@ -42,8 +42,28 @@ describe("whole Markdown scope", () => {
     "이 문서 전체를 분석하는 법을 알려줘", "파일 전체를 읽지 않고 이 부분만 설명해줘",
     "Please explain just the second paragraph, not the whole note.",
     "Summarize this paragraph without reading the entire file.", "What's the best way to analyze a whole note?",
+    "What does 'Analyze A/Note.md' mean?", 'Explain the phrase "analyze A/Note.md".',
+    "이 노트 전체 분석은 필요 없고 이 부분만 설명해줘", "문서 전체가 아니라 마지막 줄만 요약해줘",
+    "이 문서 전체 요약이 필요가 없으니 여기만 분석해줘",
   ])("does not widen %s", question => {
     expect(wholeMarkdown(question, [active], [pin])).toEqual([]);
+  });
+
+  it.each([
+    "Summarize all of the open notes except B/Other.md", 'Summarize all open notes except "B/Other.md"',
+    "B/Other.md를 제외하고 모든 파일을 요약해줘", "열린 문서 전부 분석해줘. B/Other.md만 제외해줘",
+    "전체 노트에서 B/Other.md 빼고 분석해줘", "Analyze all open notes apart from B/Other.md",
+    "Summarize A/Note.md, not B/Other.md", "Review all notes excluding B/Other.md",
+  ])("stops mixed file exclusions before fallback for %s", question => {
+    expect(() => wholeMarkdown(question, [active, tab("B/Other.md", false)], [])).toThrow(/exclude|제외/i);
+  });
+
+  it("keeps quoted path names separate from the action and from exclusion keywords", () => {
+    const path = tab("B/Other File.md", false);
+    for (const question of ['Summarize "B/Other File.md"', '“B/Other File.md”를 전체 분석해줘']) {
+      expect(wholeMarkdown(question, [active,path], [pin]).map(d => d.origin)).toEqual([path]);
+    }
+    expect(wholeMarkdown("모든 노트에서 ‘제외’라는 단어를 찾아줘", [active,path], [])).toHaveLength(2);
   });
 
   it("recognizes a prior whole read without consulting today's open files", () => {
