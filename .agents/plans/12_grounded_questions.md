@@ -125,3 +125,19 @@ control before the fix and keep the earlier positive controls green.
 When switching chats during a manual continuation, preserve the last known
 truncation flag until a round resolves. Exercise the actual persisted clone
 in addition to verifying that the requesting session stays complete.
+
+## Final verification on 59217794
+- All independent reproductions from 04_review.md are now covered. A late
+  search, verification, expansion or generation cannot overwrite the next
+  session. A switch during manual Continue retains the full original history
+  and the ability to retry. The trigger is captured early and its selection
+  remains usable when no matching surface is available.
+- Both repeated-accent cases passed against the original failures, as did
+  the simultaneous-verb questions, explicit preservation instruction and
+  interrupted continuation clone. The independent reviewers confirmed their
+  prior failures were resolved. The official review command was retried
+  and failed with expired OAuth. The recorded fallback still applies.
+- Vitest 1556 passed and 3 skipped under both runners. TypeScript, build,
+  testbed status and 11 Send scenarios passed. The final synthetic Send
+  is byte-identical to the input used for the live follow-up. Backend
+  2063 passed, 6 skipped, 4 expected failures. Ruff and mypy passed.
