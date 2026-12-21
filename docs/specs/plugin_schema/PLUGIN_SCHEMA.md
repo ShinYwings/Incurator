@@ -490,6 +490,7 @@ vault searches. Refetch uses the captured query and workspace. Render the
 matching passage in the workspace note. Disabled Knowledge skips automatic
 retrieval. Preserve original source labels and edit coordinates.
 Only show latency and L3 completeness when the result includes those metrics.
+Keep live traces and refetch requests local to their originating turn. Capture the selection source before the popup trigger can outlive its original tab. Retain normalized workspace matches even on lines longer than the initial snippet.
 
 Resolve fresh PDF references only against the captured matching document.
 Historical attachments retain their text without a new page lookup. Keep
