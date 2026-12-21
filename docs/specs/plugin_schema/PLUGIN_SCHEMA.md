@@ -1,4 +1,4 @@
-# Incurator Plugin Schema & API Contract (v0.83.0)
+# Incurator Plugin Schema & API Contract (v0.84.0)
 
 Audience: Obsidian plugin developers, frontend contributors, and coding agents.
 
@@ -3401,6 +3401,13 @@ instead of the empty MathJax SVG.
   nothing; Live Preview's native cut already removes the source.
 
 ## 15. Context Pack Client Contract (Plan F target, v0.13.0)
+
+**Note and formula evidence (v0.84.0).** Preserve support_state and optional
+formula_state labels when preparing sidebar and Quick Query evidence.
+A source locator describes where to look. It does not certify the claim.
+Disclose items hidden by the twelve-item display limit separately from the
+backend expansion count. Older packs may lack the optional fields.
+Knowledge off does not authorize automatic Wiki retrieval.
 
 The Obsidian plugin consumes the same normalized backend context pack that
 external MCP agents receive for equivalent request and snapshot inputs. The local

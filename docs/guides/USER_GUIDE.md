@@ -594,6 +594,20 @@ For long search hits, the snippet and evidence include text around a
 matching query term when possible. This can bring a conclusion near the
 end of a note into the answer. No index rebuild is needed.
 
+**Finding a derivation in the LLM Wiki.** Ask a local question such as
+“Why does $x^T F y = 0$ hold in [[03_Notes/Geometry#Constraints]]?”
+Use your registered note's path and heading. A unique note name also works.
+Include the original expression in dollar signs. The search can use it
+even if the English search terms omit the notation. It checks the order,
+case and operators in indexed expressions. It cannot prove equivalence
+under a change of variables. Specify the path if names or notation repeat.
+
+The local answer can include the equation and a separately cited definition
+from the same section. Graph explanations and semantic matches remain
+available. Check the source and the claim's verification status separately.
+A formula preserved in a generated claim is not proof of the derivation.
+Only material already indexed in the Wiki is available to this lookup.
+
 
 
 **The pack says which curation lens built it, and carries the vault persona**

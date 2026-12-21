@@ -95,6 +95,13 @@ wiki mcp install obsidian
 `curator_fetch_context`의 검색 결과에도 같은 규칙을 적용합니다. 출처 식별자와
 전체 본문은 그대로 유지됩니다.
 
+어휘 검색과 하이브리드 검색에서는 `[[03_Notes/Geometry#Constraints]]`처럼
+등록된 노트 참조와 `$x^T F y = 0$` 같은 수식 원문을 포함하면 일치하는
+L1 구절이 우선됩니다. 번역을 거쳐도 명시한 원문 참조를 유지합니다.
+출처 위치와 주장의 검증 상태, 선택적 `formula_state`는 `curator_fetch_context`에서
+확인할 수 있습니다. 로컬 문맥에는 식과 같은 절에서 찾은 정의가 별도의
+식별자로 함께 제공될 수 있습니다.
+
 - **역할**: DB-native hybrid search로 저장소 전체를 검색합니다: FTS5 lexical
   retrieval, chunk-level vector, typed query expansion, RRF, configured reranking.
   Tier-2 LLM/HyDE expansion은 기본적으로 recovery-only이며 raw lexical/vector

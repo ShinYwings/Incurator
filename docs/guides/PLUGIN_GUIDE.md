@@ -239,7 +239,17 @@ the original lines for exact quotations or edits. If the question itself
 or required images exceed the allowance, shorten the question or include
 fewer images.
 
-**Follow-up questions and sources.** Ask “What is the evidence for that?”
+**Follow-up questions and sources.**
+
+With Knowledge on, ask about an indexed note using a link like
+`[[03_Notes/Geometry#Constraints]]` and include the equation in dollar
+signs. Local Wiki evidence can include the expression, its source and
+a definition from the same section. The model sees claim verification and
+available formula status separately. This also applies to Quick Query when
+Wiki evidence arrives in time. Turning Knowledge off still skips automatic
+Wiki lookup.
+
+Ask “What is the evidence for that?”
 in the same note to look up the previous topic again. Use the new term
 when changing topics. A question about what would happen if a value changed
 stays a reading question. Quick Query keeps the source you selected when

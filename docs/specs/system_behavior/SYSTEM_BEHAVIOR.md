@@ -1,4 +1,4 @@
-# Incurator - System Behavior (v0.83.0)
+# Incurator - System Behavior (v0.84.0)
 
 This document represents the most concrete layer (`spec`) of the documentation hierarchy (`philosophy` -> `guides` -> `spec`). It is the absolute behavior source of truth. It defines how the backend, plugin, MCP tools, and workspace agents interact. Schema details live in `docs/specs/curator_schema/SCHEMA.md`.
 
@@ -4219,6 +4219,18 @@ item if needed to fit.
 P3).
 
 ### 28.4 Route Candidate And Evidence Limits
+
+**Local mathematical evidence (v0.84.0).** Preserve original explicit
+references through English query derivation. An actual negative classification
+still skips retrieval. Apply whole-item policy and give direct matches and
+a distinct in-section symbol explanation first consideration before normal
+budgeting. The explanation needs explicit defining text with a matching
+symbol, source and section. Never infer adjacency from SQLite row order.
+Keep ranked search and graph evidence available even under small budgets.
+Use distinct evidence ids for spans or units sharing a projection. Preserve
+verification and expansion of old packs. Carry the indexed formula status
+when available, without inferring one from source linkage. Both the query
+synthesis input and plugin must distinguish unchecked and verified claims.
 
 Every route enforces explicit per-route limits:
 

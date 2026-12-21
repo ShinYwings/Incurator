@@ -96,6 +96,13 @@ Long hits use a passage around a matching query term when available.
 The same rule applies to search hits in `curator_fetch_context`. The source
 identifiers and full content are preserved.
 
+In lexical and hybrid modes, include a registered note reference such as
+`[[03_Notes/Geometry#Constraints]]` and the original expression
+`$x^T F y = 0$` to bring matching L1 passages forward. Explicit source
+references survive translation. Use `curator_fetch_context` for source
+locators, claim support and optional `formula_state`. The local context
+can pair an expression with a separately identified definition in its section.
+
 - **Role**: Search the entire vault using DB-native hybrid search: FTS5 lexical
   retrieval, chunk-level vectors, typed query expansion, RRF, and configured
   reranking. Tier-2 LLM/HyDE expansion is recovery-only by default, engaging when

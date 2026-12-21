@@ -1,4 +1,4 @@
-# Incurator Search Engine Schema (v0.83.0)
+# Incurator Search Engine Schema (v0.84.0)
 
 Audience: Incurator backend, Obsidian plugin, MCP clients, and coding agents.
 
@@ -64,6 +64,22 @@ Query expansion is a separate provider concern from embeddings and reranking:
   lexical hit count, vector confidence, thresholds, and whether HyDE was used.
 
 ## 2. Indexed Corpus Boundary
+
+**Direct L1 references (v0.84.0).** Lexical and hybrid search can use
+explicit Markdown wikilinks and mathematical expressions in the original
+question alongside the normal English working query. Match registered
+source paths, unambiguous basenames and optional headings. Limit new
+candidates to indexed source spans. Verify ordered, case-sensitive notation
+inside math delimiters after gathering candidates with the existing FTS.
+A text match does not prove mathematical equivalence. Use exact indexed
+passages for previews and preserve the full body on hydrated reads. An
+index match describes the indexed revision, without attesting to later edits.
+
+Direct hits have priority over native alternatives within the result limit.
+Respect family and workspace scope. Vector-only mode keeps its original
+semantics. Record the final search result once. Context fetches keep their
+single parent trace. Do not persist raw expressions in ranking diagnostics.
+No changes to the D2 lexical ranker, embeddings or index format.
 
 Search reads authoritative DB records materialized into `search_documents`;
 `.curator/Collections/` markdown projection pages are not the canonical search
