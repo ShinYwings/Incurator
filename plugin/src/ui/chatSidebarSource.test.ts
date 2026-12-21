@@ -251,8 +251,8 @@ describe("chat sidebar context chip source contract", () => {
     expect(providerContext).toContain("shouldResolveLatestUserPdfReferences({");
     expect(providerContext).toContain("resolveSelectionReferencesBlockAsync(");
     expect(providerContext).toContain("        query,");
-    expect(providerContext).toContain("radius: 0");
-    expect(providerContext).toContain("maxPages: 1");
+    expect(providerContext).toContain("this.pdfReferenceReader(pdf, sourcePath, sourceStatus?.sourceId)");
+    expect(providerContext).toContain("reader.fetchPage");
     expect(providerContext.indexOf("if (resolvedReferencesBlock)"))
       .toBeLessThan(providerContext.indexOf("<pdf_window document="));
     expect(providerContext.indexOf("shouldResolveLatestUserPdfReferences({"))
@@ -267,7 +267,7 @@ describe("chat sidebar context chip source contract", () => {
       source.indexOf("private async timedContextCall")
     );
 
-    expect(providerContext).toContain("client.fetchContext(query");
+    expect(providerContext).toContain("client.fetchContext(searchQuery");
     expect(providerContext).toContain("formatCuratorContextPack");
     expect(providerContext).not.toContain("client.curatorQuery(query");
     expect(providerContext).not.toContain("formatCuratorQueryResult(queryResult, query)");
@@ -346,7 +346,8 @@ describe("chat sidebar context chip source contract", () => {
 
     expect(source).toContain("const promptTabs = this.getPromptIncludedTabs(activeCtx);");
     expect(source).toContain("const hasMarkdown = promptTabs.some(");
-    expect(source).toContain("const pdfTabs = this.getPromptIncludedTabs(activeCtx).filter(");
+    expect(source).toContain("const includedTabs = this.getPromptIncludedTabs(activeCtx);");
+    expect(source).toContain("const pdfTabs = includedTabs.filter(");
   });
 
   it("turns a complete plugin update into an actual Obsidian reload", () => {
@@ -441,6 +442,14 @@ describe("chat sidebar context chip source contract", () => {
     expect(snipBlock).not.toContain('getActivePdfContext("text")');
   });
 
+  it("keeps the originating PDF identity for a dragged viewer page", () => {
+    const dir = fileURLToPath(new URL(".", import.meta.url));
+    const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
+    const drag = source.slice(source.indexOf("const dragLeaf ="), source.indexOf("// Fallback 2: Obsidian internal file drag"));
+    expect(drag).toContain("filePath: pdfCtx.filePath");
+    expect(drag).toContain("zoteroAttachmentKey: pdfCtx.zoteroAttachmentKey");
+  });
+
   it("materializeContextRefs routes crops by main-model vision (v0.28.0): direct image vs transcribe", () => {
     const dir = fileURLToPath(new URL(".", import.meta.url));
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
@@ -484,7 +493,8 @@ describe("chat sidebar context chip source contract", () => {
     // The v0.27.9 pattern (materialize inside the pre-render contextRefs literal)
     // must be gone; the refs to send are snapshotted, then materialized later.
     expect(source).not.toContain("...(await this.materializeContextRefs(this.pendingContextRefs)),");
-    expect(source).toContain("const pendingForSend = includedContextRefs(this.pendingContextRefs).map(");
+    expect(source).toContain("const pending = includedContextRefs(this.pendingContextRefs);");
+    expect(source).toContain("const pendingForSend = pending.map(");
 
     const hs = source.indexOf("private async handleSend(");
     expect(hs).toBeGreaterThanOrEqual(0);

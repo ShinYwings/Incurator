@@ -134,6 +134,20 @@ describe("G17-8: device registry writes use one async helper", () => {
 });
 
 describe("Quick Query PDF reference fetch", () => {
+  it("captures the originating PDF selection and crop before chat can change focus", () => {
+    const src = mainSource();
+    const command = src.slice(src.indexOf('id: "line-reference"'), src.indexOf('id: "snip-pdf-to-chat"'));
+    expect(command).not.toContain("window.getSelection()");
+    expect(command).toContain("getPdfSelection(leaf)");
+    expect(command).not.toContain('type: "text"');
+    const crop = src.slice(src.indexOf("pdfView.startSnippingMode("), src.indexOf('id: "open-ai-agent-chat"'));
+    for (const block of [command, crop]) {
+      const capture = block.slice(0, block.indexOf("this.ensureChatOpen()"));
+      expect(capture).toContain('type: "pdf-page"');
+      expect(capture).toContain("filePath:");
+      expect(capture).toContain("zoteroAttachmentKey:");
+    }
+  });
   it("uses backend PDF context before falling back to PDF.js viewer fetch", () => {
     const src = mainSource();
     const methodStart = src.indexOf("async fetchActivePdfPage(");
@@ -202,6 +216,16 @@ describe("Quick Query PDF reference fetch", () => {
     expect(body.indexOf("pinnedView.getDocumentId() !== pinnedDocumentId")).toBeLessThan(
       body.indexOf("this.transcribePdfCrop(")
     );
+  });
+
+  it("requires both PDF metadata and the live viewer to describe the captured document", () => {
+    const src = mainSource();
+    expect(src).toContain("context.pdfPage?.documentId === candidate.getDocumentId()");
+    expect(src).toContain("pdf?.documentId !== expectedDocumentId");
+    expect(src).toContain("pdf?.documentId === documentId");
+    const result = src.slice(src.indexOf("const page = await pinnedView.fetchPage(pageNum);"));
+    expect(result.split("return page")[0]).toContain("pinnedView.getDocumentId() !== pinnedDocumentId");
+    expect(result.split("return page")[0]).toContain("page?.pageNum !== pageNum");
   });
 });
 

@@ -104,6 +104,13 @@ describe("providerContextPolicy", () => {
     ).toBe(true);
   });
 
+  it("never lets active focus or the same path override a contradictory capture hash", () => {
+    expect(shouldResolveLatestUserPdfReferences({
+      target: { isActive: true, openTabKey: '["pdf","same.pdf",3]', fileHash: "new", filePath: "same.pdf" },
+      userContextRefs: [ref({ type: "pdf-page", fileHash: "old", filePath: "same.pdf" })],
+    })).toBe(false);
+  });
+
   it("resolves an inactive PDF only when primary user context identifies the same document", () => {
     const target = {
       isActive: false,

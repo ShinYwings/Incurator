@@ -84,6 +84,12 @@ describe("sidechat preparation scheduling", () => {
     await view.buildIncuratorProviderContext({}, "이건?", undefined, false);
     expect(fetchContext).toHaveBeenCalledTimes(2);
     expect(view.workspaceNotesFor).toHaveBeenCalledTimes(2);
+    await view.buildIncuratorProviderContext({}, "이건?", [{type: "pdf-page", label: "Selected Text",
+      filePath: "A.pdf", pageNum: 2, content: "Dual conic"}]);
+    expect(fetchContext).toHaveBeenLastCalledWith("Dual conic\n\n이건?", expect.anything());
+    await view.buildIncuratorProviderContext({}, "이건?", [{type: "pdf-page", label: "A p.2 (Selection)",
+      filePath: "A.pdf", pageNum: 2, content: "WHOLE PAGE"}]);
+    expect(fetchContext).toHaveBeenLastCalledWith("이건?", expect.anything());
   });
 
   it("skips automatic knowledge when off but retains explicit PDF references", async () => {
@@ -426,6 +432,18 @@ describe("assembled Knowledge-off chat", () => {
     expect(text).toContain("<think>inline</think>");
     expect(text).toContain("<thinking>literal</thinking>");
     expect(text).not.toContain("interrupted");
+  });
+
+  it("uses a short selection to locate a distant answer in a current pin before both size limits", async () => {
+    const {view, ctx} = turn("이게 뭐야?");
+    const selectedText = "방사휘도";
+    const pin = {type: "file", isPinned: true, label: "Notes.md", filePath: "Lab/Notes.md", content: ""};
+    const openTabs = [{...tabs[0], selectedText}, {...tabs[1], content: "본문 ".repeat(300000) + "\n## 방사휘도\nPIN_RESULT"}];
+    const refreshed = await view.refreshPinnedContextRef(pin, openTabs);
+    expect(refreshed.content).toContain("PIN_RESULT");
+    view.messages[2].contextRefs = [refreshed];
+    const messages = await view.buildLLMMessages({...ctx, openTabs: [openTabs[0]]});
+    expect(JSON.stringify(messages.at(-1))).toContain("PIN_RESULT");
   });
 
   it("keeps the live Markdown as an edit target once for Korean edits", async () => {

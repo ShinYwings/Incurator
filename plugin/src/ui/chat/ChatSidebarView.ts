@@ -61,6 +61,7 @@ import {
 } from "../../context/wikilinkResolver";
 import { truncateSystemPrompt } from "../../utils/promptTruncation";
 import { selectNoteWindow } from "../../context/noteWindow";
+import { buildRetrievalQuery, isReferentialFollowup, markdownFollowupQuestion } from "../../context/questionContext";
 import { fitMarkdownPassages, type MarkdownPassage } from "../../context/markdownBudget";
 import { parseEditLoopPhases, validateEditLoop, type EditLoopParse } from "../../context/editLoopContract";
 import { detectLanguage } from "../../context/languageBridge";
@@ -86,7 +87,10 @@ import { parseAnswerLinkTarget, type AnswerLinkTarget } from "../../context/answ
 import {
   resolveSelectionReferencesBlockAsync,
 } from "../../context/pdfReferenceContext";
+import { createPdfDocumentReader, type PdfDocumentReader } from "../../context/pdfDocumentReader";
+import { asksAboutBibliography, extractCitationNumbers } from "../../context/citationResolver";
 import {
+  pdfRefMatchesTarget,
   shouldResolveLatestUserPdfReferences,
   shouldRunCuratorDomainQuery,
   shouldUseBackendPdfContext,
@@ -173,6 +177,9 @@ export class ChatSidebarView extends ItemView {
   private fileHashByPath = new Map<string, string>();
   private prepareStatusText = "";
   private lastQueryTrace: CuratorQueryResult | null = null;
+  // Refetch must repeat the lookup that produced this exact result. Keep
+  // the transient selection out of both the displayed question and history.
+  private lastLookup?: { result: CuratorQueryResult; query: string; workspacePath: string };
   // Bug 2 (v0.14.1): serialize diff-review opens so a second pill click cannot
   // re-point the singleton DiffViewer mid-open (file-switch race).
   private reviewInFlight = false;
@@ -1083,6 +1090,7 @@ export class ChatSidebarView extends ItemView {
         (this.isOpenTabReady(tab) && pinned.has(this.getOpenTabKey(tab)))
       );
       this.lastQueryTrace = null;
+      this.lastLookup = undefined;
       this.messages.push(
         { id: this.generateId(), role: "user", content, timestamp: Date.now() },
         { id: this.generateId(), role: "assistant", content: formatOpenList(tabs, listLanguage), timestamp: Date.now() }
@@ -1101,6 +1109,7 @@ export class ChatSidebarView extends ItemView {
     }
 
     this.lastQueryTrace = null;
+    this.lastLookup = undefined;
     // Capture before materialization awaits: the composer can change for the next turn.
     const automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false;
     const capturedActiveCtx = this.capturePromptContext(this.plugin.refreshActiveContext());
@@ -1110,15 +1119,18 @@ export class ChatSidebarView extends ItemView {
     // (fixes the v0.27.9 residual block). Chips render now from the raw refs.
     // Save only a bounded snapshot, even if preparation later fails. Leave
     // the composer's full pin intact for a different question next turn.
-    const pendingForSend = includedContextRefs(this.pendingContextRefs).map((ref) => {
+    const pending = includedContextRefs(this.pendingContextRefs);
+    const pinQuestion = this.pinQuestion(content, capturedActiveCtx.openTabs, pending);
+    const pendingForSend = pending.map((ref) => {
       if (ref.type !== "file" || !/\.md$/i.test(ref.filePath ?? ref.label)) return ref;
       const budget = ref.isPinned ? this.contextLimit() : 50000;
-      return { ...ref, content: selectNoteWindow(ref.content, { question: content, budget }) };
+      return { ...ref, content: selectNoteWindow(ref.content, { question: ref.isPinned ? pinQuestion : content, budget }) };
     });
     const contextRefs = [
       ...this.buildAutoContextRefs(capturedActiveCtx),
       ...pendingForSend,
     ].filter(shouldIncludeContext);
+    const expectedPdf = this.localPdfDocumentId(capturedActiveCtx.openTabs, contextRefs);
     const userMsg: ChatMessage = {
       id: this.generateId(),
       role: "user",
@@ -1181,7 +1193,7 @@ export class ChatSidebarView extends ItemView {
       await this.persistCurrentSession();
       const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge);
       this.prepareStatusText = "";
-      await this.streamAssistantWithContinuation(llmMessages, assistantMsg);
+      await this.streamAssistantWithContinuation(llmMessages, assistantMsg, expectedPdf);
     } catch (err: unknown) {
       assistantMsg.isStreaming = false;
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -1222,14 +1234,16 @@ export class ChatSidebarView extends ItemView {
    */
   private async streamAssistantWithContinuation(
     llmMessages: LLMMessage[],
-    assistantMsg: ChatMessage
+    assistantMsg: ChatMessage,
+    expectedPdf: string | null
   ): Promise<void> {
-    let truncated = await this.streamOneRound(llmMessages, assistantMsg, true, "");
+    let truncated = await this.streamOneRound(llmMessages, assistantMsg, true, "", expectedPdf);
     if (truncated) {
       truncated = await this.runContinuationRounds(
         llmMessages,
         assistantMsg,
-        assistantMsg.continuationsDone ?? 0
+        assistantMsg.continuationsDone ?? 0,
+        expectedPdf
       );
     }
     // Still truncated after the cap → leave the flag set so the render path can
@@ -1249,7 +1263,8 @@ export class ChatSidebarView extends ItemView {
   private async runContinuationRounds(
     llmMessages: LLMMessage[],
     assistantMsg: ChatMessage,
-    startRounds: number
+    startRounds: number,
+    expectedPdf: string | null
   ): Promise<boolean> {
     let rounds = startRounds;
     let truncated = true;
@@ -1265,7 +1280,7 @@ export class ChatSidebarView extends ItemView {
         { role: "assistant", content: answer },
         { role: "user", content: buildContinuationPrompt(answer) },
       ];
-      truncated = await this.streamOneRound(continuationMessages, assistantMsg, false, base);
+      truncated = await this.streamOneRound(continuationMessages, assistantMsg, false, base, expectedPdf);
       assistantMsg.continuationsDone = rounds;
       // Zero-delta guard: a continuation that added nothing new means the model
       // is stuck — stop rather than spin to the cap (red_teamer #1).
@@ -1296,9 +1311,17 @@ export class ChatSidebarView extends ItemView {
       const allMessages = this.messages;
       const idx = allMessages.indexOf(assistantMsg);
       let built: LLMMessage[];
+      let expectedPdf: string | null;
       try {
         if (idx >= 0) this.messages = allMessages.slice(0, idx + 1);
-        built = await this.buildLLMMessages(this.plugin.refreshActiveContext());
+        // A manual continuation can happen days later. Only restore a PDF
+        // from this question's included sources, even if another one is open.
+        const refs = includedContextRefs([...this.messages].reverse().find(msg => msg.role === "user")?.contextRefs);
+        const captured = this.capturePromptContext(this.plugin.refreshActiveContext());
+        captured.openTabs = captured.openTabs.filter(tab =>
+          !tab.pdfPage || refs.some(ref => pdfRefMatchesTarget(ref, this.pdfTarget(tab))));
+        expectedPdf = this.localPdfDocumentId(captured.openTabs, refs);
+        built = await this.buildLLMMessages(captured);
       } finally {
         this.messages = allMessages;
       }
@@ -1307,7 +1330,7 @@ export class ChatSidebarView extends ItemView {
       const last = built[built.length - 1];
       const llmMessages =
         last && last.role === "assistant" ? built.slice(0, -1) : built;
-      const truncated = await this.runContinuationRounds(llmMessages, assistantMsg, 0);
+      const truncated = await this.runContinuationRounds(llmMessages, assistantMsg, 0, expectedPdf);
       assistantMsg.truncated = truncated;
     } catch (err) {
       assistantMsg.content += `\n\n❌ Continue failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -1332,7 +1355,8 @@ export class ChatSidebarView extends ItemView {
     messages: LLMMessage[],
     assistantMsg: ChatMessage,
     isFirstRound: boolean,
-    base: string
+    base: string,
+    expectedLocalPdfDocumentId: string | null
   ): Promise<boolean> {
     let truncated = false;
     let continuationBuf = "";
@@ -1347,7 +1371,7 @@ export class ChatSidebarView extends ItemView {
         }
       }
       this.renderAssistantMessage(assistantMsg);
-    });
+    }, { expectedLocalPdfDocumentId });
     return truncated;
   }
 
@@ -1554,33 +1578,12 @@ export class ChatSidebarView extends ItemView {
             if (body) {
               if (isPrimaryUserContext(ref)) {
                 textToPush += `<primary_focus_selection>\n${body}\n</primary_focus_selection>`;
-                // Follow any cross-reference (crop caption or dragged "see §X")
-                // to the target page/section so the model explains the referent,
-                // not the visible page. (report items 3/4/6/7)
-                // The SAME resolution the message box gets, not the sync one.
-                //
-                // A pointer typed into chat got the async path and could fetch a
-                // page the window does not hold; a pointer inside a PINNED passage
-                // got the sync path and could only match pages already present.
-                // Same reader action — follow this reference — resolved two ways
-                // depending on where the text happened to live, so pinning a
-                // passage quietly cost the reader the ability to follow a distant
-                // pointer inside it.
-                const resolvedBlock = ref.content && await resolveSelectionReferencesBlockAsync(
-                  ref.content,
-                  {
-                    outline: ref.outline,
-                    windowPages: ref.windowPages,
-                    pageNum: ref.pageNum,
-                    pageLabels: ref.pageLabels,
-                    documentKey: ref.fileHash || ref.filePath || undefined,
-                  },
-                  async (pageNum) =>
-                    (await this.plugin.fetchActivePdfPage(pageNum)) ?? undefined,
-                  undefined,
-                  lastUserMessage?.content || ""
-                );
-                if (resolvedBlock) textToPush += `\n${resolvedBlock}`;
+                // Replay earlier captures verbatim. Only this turn's actual
+                // PDF selection can initiate a new page or bibliography read.
+                if (msg === lastUserMessage && ref.type === "pdf-page" && ref.content) {
+                  const resolvedBlock = await this.resolvePdfAttachment(ref, promptTabs, msg.content);
+                  if (resolvedBlock) textToPush += `\n${resolvedBlock}`;
+                }
               } else {
                 textToPush += body;
               }
@@ -1649,7 +1652,27 @@ export class ChatSidebarView extends ItemView {
       if (first) message.content = `[Identical to assistant reply #${first} above.]`;
       else firstReply.set(text, replyNumber);
     }
-    fitMarkdownPassages(llmMessages, markdown, lastUserMessage?.content ?? "", this.contextLimit());
+    // A short continuation can revisit the previous user's topic only in
+    // the same unambiguous live source. Old pins and attachments keep the
+    // current question. Neither the transcript nor the provider query changes.
+    const question = lastUserMessage?.content ?? "";
+    const pinQuestion = this.pinQuestion(question, promptTabs, latestRefs);
+    for (const note of markdown) {
+      if (note.current && note.kind === "pin") note.question = pinQuestion;
+    }
+    if (promptTabs.length === 1 && promptTabs[0].viewType === "markdown" &&
+        !promptTabs[0].selectedText?.trim() && !lastUserHasPrimaryContext && isReferentialFollowup(question)) {
+      const previous = this.messages.filter(msg => msg.role === "user").at(-2);
+      const sources = includedContextRefs(previous?.contextRefs);
+      if (previous && sources.length === 1 && sources[0].sourceViewType === "auto" &&
+          !this.isMarkdownEditRequest(previous.content)) {
+        const live = markdown.find(note => note.kind === "live");
+        if (live) live.question = markdownFollowupQuestion(question, promptTabs[0].filePath, {
+          question: previous.content, filePath: sources[0].filePath,
+        });
+      }
+    }
+    fitMarkdownPassages(llmMessages, markdown, question, this.contextLimit());
     return llmMessages;
   }
 
@@ -1743,13 +1766,108 @@ export class ChatSidebarView extends ItemView {
     return parts;
   }
 
+  // An included explicit focus takes precedence over any incidental editor
+  // selection. Only text can supply a subject to a search or another file.
+  private selectionSubject(tabs: OpenTabContext[], refs?: ContextRef[]): string {
+    const primary = includedContextRefs(refs).filter(isPrimaryUserContext);
+    if (!primary.length) return tabs.find(tab => tab.isActive)?.selectedText ?? "";
+    return primary.find(ref => !ref.imageBase64 && !ref.pendingCropBase64 &&
+      (ref.type === "selection" || ref.type === "line-range" || ref.type === "text" ||
+       (ref.type === "pdf-page" && ref.label === "Selected Text")))?.content ?? "";
+  }
+
+  private pinQuestion(question: string, tabs: OpenTabContext[], refs?: ContextRef[]): string {
+    return isReferentialFollowup(question)
+      ? buildRetrievalQuery(this.selectionSubject(tabs, refs), question) : question;
+  }
+
   private isMarkdownEditRequest(content: string): boolean {
     // Match actions, not quantifiers or neutral questions like "why does
     // the sign change?". Korean requests typically end with the action.
     // Bare nouns also occur in reading questions like "변경 전 값이 뭐야?".
     // Keep short commands ("오타 수정") and polite edit requests eligible.
-    return /바꿔|고쳐|다듬|다시\s*써|추가해|삭제해|지워|변환해|(?:수정|변경|치환|교체|통일)\s*(?:해|하|할|좀|부탁|요청|바람|[.!]*$)/.test(content)
+    // A conditional or explanatory suffix belongs to that verb alone.
+    // A later explicit command in the same question is still actionable.
+    return /(?:바꿔|고쳐|다시\s*써|추가해|삭제해|지워|변환해)(?!도|야)|다듬(?!으면)|(?:수정|변경|치환|교체|통일)\s*(?:해(?!도|야)|하(?!면|는|지|려면)|할(?!\s*(?:때|경우))|좀|부탁|요청|바람|[.!]*$)/.test(content)
       || /(?:^|[.?!:,]|\b(?:please|pls|can you|could you|would you|want you to)\b)\s*(?:remove|delete|add|insert|convert|replace|change|edit|fix|rewrite|rename|relink|rephrase|reword|polish|proofread)\b/im.test(content);
+  }
+
+  private pdfTarget(tab: OpenTabContext) {
+    return {
+      isActive: tab.isActive,
+      openTabKey: this.getOpenTabKey(tab),
+      filePath: tab.pdfPage?.filePath || tab.filePath,
+      fileHash: tab.pdfPage?.fileHash,
+      zoteroAttachmentKey: tab.pdfPage?.zoteroAttachmentKey,
+    };
+  }
+
+  private localPdfDocumentId(tabs: OpenTabContext[], userContextRefs: ContextRef[]): string | null {
+    const active = tabs.find(tab => tab.isActive && tab.pdfPage?.documentId);
+    return active && shouldResolveLatestUserPdfReferences({ target: this.pdfTarget(active), userContextRefs })
+      ? active.pdfPage?.documentId ?? null : null;
+  }
+
+  // Resolve an explicit crop from its own source even on a different tab.
+  // The backend prefers file paths to hashes. A known replacement at the
+  // old path must leave only the capture's own window eligible for use.
+  private async resolvePdfAttachment(ref: ContextRef, tabs: OpenTabContext[], question: string) {
+    const matching = tabs.find(tab => tab.pdfPage && pdfRefMatchesTarget(ref, this.pdfTarget(tab)));
+    const live = matching?.pdfPage;
+    const replaced = !live && tabs.some(tab => tab.pdfPage && (
+      (ref.filePath && ref.filePath === (tab.pdfPage.filePath || tab.filePath)) ||
+      (ref.zoteroAttachmentKey && ref.zoteroAttachmentKey === tab.pdfPage.zoteroAttachmentKey)));
+    const pdf = {
+      ...live,
+      pageNum: ref.pageNum ?? live?.pageNum ?? 1,
+      pageCount: live?.documentId ? live.pageCount : undefined,
+      text: ref.content,
+      windowPages: ref.windowPages ?? live?.windowPages,
+      outline: ref.outline ?? live?.outline,
+      pageLabels: ref.pageLabels ?? live?.pageLabels,
+      fileHash: ref.fileHash || live?.fileHash,
+      zoteroAttachmentKey: ref.zoteroAttachmentKey || live?.zoteroAttachmentKey,
+    };
+    const reader = replaced ? undefined : this.pdfReferenceReader(
+      pdf, this.toAbsolutePath(live?.filePath || matching?.filePath || ref.filePath));
+    return resolveSelectionReferencesBlockAsync(
+      ref.content,
+      await this.pdfReferenceSource(pdf, reader, ref.content, question),
+      async page => reader?.fetchPage(page), undefined, question,
+    );
+  }
+
+  // A native page count measures rendered pages. Get the authoritative
+  // bibliography extent only for an actual citation or reference-list ask.
+  // Registered viewers invalidate their own cache on reload. Paths cannot.
+  private async pdfReferenceSource(
+    pdf: PdfPageContext, reader: PdfDocumentReader | undefined, selection: string, question: string,
+  ) {
+    const nativeLookup = reader && !pdf.documentId && (
+      asksAboutBibliography(question) || extractCitationNumbers(selection + "\n" + question).length > 0);
+    const source = nativeLookup ? await reader.prepare() : pdf;
+    return {
+      ...source,
+      documentKey: pdf.fileHash || pdf.documentId || reader?.documentKey,
+      cacheBibliography: Boolean(pdf.fileHash || pdf.documentId),
+    };
+  }
+
+  // Bind PDF.js to the captured document, even in an inactive split. The
+  // shared reader verifies the viewer again on both sides of the page await.
+  private pdfReferenceReader(pdf: PdfPageContext, filePath?: string, sourceId?: number) {
+    const client = this.plugin.settings.incuratorEnabled === false ? undefined : this.getIncuratorClient();
+    const documentId = pdf.documentId;
+    const view = documentId && this.app.workspace.getLeavesOfType(EXTERNAL_PDF_VIEW_TYPE)
+      .map(leaf => leaf.view as ExternalPdfView)
+      .find(candidate => candidate.getDocumentId?.() === documentId);
+    return createPdfDocumentReader(
+      { viewType: "pdf", pdfPage: { ...pdf, filePath } },
+      client?.available ? args => client.getPdfContext({ ...args, sourceId }) : undefined,
+      view && documentId ? {
+        documentId, getDocumentId: () => view.getDocumentId(), fetchPage: page => view.fetchPage(page),
+      } : undefined,
+    )!;
   }
 
   /**
@@ -1767,7 +1885,8 @@ export class ChatSidebarView extends ItemView {
     const sections: string[] = [];
     const client = this.getIncuratorClient();
 
-    const pdfTabs = this.getPromptIncludedTabs(activeCtx).filter(
+    const includedTabs = this.getPromptIncludedTabs(activeCtx);
+    const pdfTabs = includedTabs.filter(
       (tab) =>
         (tab.viewType === "pdf" || tab.viewType === EXTERNAL_PDF_VIEW_TYPE) &&
         tab.pdfPage
@@ -1778,8 +1897,13 @@ export class ChatSidebarView extends ItemView {
     // document read later fails. Enabled retrieval keeps its full quality/budget.
     const wsPath = this.contextWorkspacePath(activeCtx.filePath || "");
     const workspaceRelpath = workspaceRelpathForFile(activeCtx.filePath || "");
+    // Current textual focus supplies the subject of "what does this mean?".
+    // Never derive a search from a hidden chip, a whole file or an image.
+    const selected = this.selectionSubject(includedTabs, userContextRefs);
+    const searchQuery = automaticKnowledge && selected?.trim()
+      ? buildRetrievalQuery(selected, query) : query;
     const notesPending = automaticKnowledge
-      ? this.workspaceNotesFor(query, workspaceRelpath).catch((error) => {
+      ? this.workspaceNotesFor(searchQuery, workspaceRelpath).catch((error) => {
           logger.warn("Workspace note consultation failed:", error);
           return "";
         })
@@ -1790,7 +1914,7 @@ export class ChatSidebarView extends ItemView {
     );
     const evidencePending = automaticKnowledge && client.available &&
       shouldRunCuratorDomainQuery({ query, userContextRefs })
-      ? this.timedContextCall("curator_context_fetch", wsPath || "default", () => client.fetchContext(query, {
+      ? this.timedContextCall("curator_context_fetch", wsPath || "default", () => client.fetchContext(searchQuery, {
           workspacePath: wsPath,
           limitTokens: packLimit,
         })).catch((error) => {
@@ -1815,7 +1939,7 @@ export class ChatSidebarView extends ItemView {
       const sourcePath =
         this.toAbsolutePath(pdf.filePath) ||
         this.toAbsolutePath(tab.filePath) ||
-        (tab.isActive ? activeCtx.absolutePath : undefined);
+        (tab.isActive && !pdf.documentId ? activeCtx.absolutePath : undefined);
 
       const docLabel = tab.label.replace(/ p\.\d+$/, "");
       const statusRef: ContextRef = {
@@ -1870,69 +1994,22 @@ export class ChatSidebarView extends ItemView {
       let resolvedReferencesBlock = "";
       if (
         shouldResolveLatestUserPdfReferences({
-          target: {
-            isActive: tab.isActive,
-            openTabKey: this.getOpenTabKey(tab),
-            filePath: pdf.filePath || tab.filePath,
-            fileHash: pdf.fileHash,
-            zoteroAttachmentKey: pdf.zoteroAttachmentKey,
-          },
+          target: this.pdfTarget(tab),
           userContextRefs,
         })
       ) {
+        const reader = this.pdfReferenceReader(pdf, sourcePath, sourceStatus?.sourceId);
+        const selection = tab.selectedText ?? "";
+        const source = await this.pdfReferenceSource(pdf, reader, selection, query);
         resolvedReferencesBlock = await resolveSelectionReferencesBlockAsync(
-          query,
+          selection,
           {
-            outline,
-            windowPages,
-            pageNum: pdf.pageNum,
-            pageCount: backendCtx?.totalPages || pdf.pageCount || sourceStatus?.pageCount,
-            pageLabels: pdf.pageLabels,
-            // The sidechat builds no BM25 index, so it has no searchDocumentId.
-            // Without a key the bibliography cache cannot run at all, which is
-            // how citation resolution silently never fired on this surface.
-            // Content hash first: it survives the file moving, and changes when
-            // the bytes change, so a revised attachment cannot serve the old
-            // document's references.
-            documentKey:
-              pdf.fileHash || pdf.zoteroAttachmentKey || pdf.filePath || undefined,
+            ...source,
+            outline: backendCtx?.outline ?? source.outline,
+            windowPages: backendCtx?.pages ?? source.windowPages,
+            pageCount: backendCtx?.totalPages || source.pageCount || sourceStatus?.pageCount,
           },
-          async (pageNum) => {
-            // Try backend first (for tracked/indexed PDFs).
-            if (
-              client.available &&
-              (sourcePath || sourceStatus?.sourceId || pdf.fileHash || pdf.zoteroAttachmentKey)
-            ) {
-              try {
-                const startedAt = performance.now();
-                const targetCtx = await client.getPdfContext({
-                  filePath: sourcePath,
-                  sourceId: sourceStatus?.sourceId,
-                  fileHash: pdf.fileHash,
-                  zoteroAttachmentKey: pdf.zoteroAttachmentKey,
-                  pageNum,
-                  radius: 0,
-                  maxPages: 1,
-                });
-                this.logContextTiming("backend_pdf_reference", startedAt, docLabel);
-                const text = targetCtx?.pages.find((page) => page.pageNum === pageNum)?.text;
-                if (text?.trim()) return text;
-              } catch {
-                // Backend failed; fall through to viewer fallback.
-              }
-            }
-            // Fallback: read directly from the PDF.js viewer. The viewer
-            // already has the full document in memory (regardless of source:
-            // local file, Zotero cloud, any URL) so this works even when the
-            // backend is offline or the PDF is untracked. Without this
-            // fallback, an unresolved distant reference forced CLI providers
-            // into a shell-command attempt that the headless sandbox denied
-            // ("jetski: no output produced").
-            const pinnedView = this.app.workspace.getActiveViewOfType(ExternalPdfView);
-            if (!pinnedView) return undefined;
-            const fetchedPage = await pinnedView.fetchPage(pageNum);
-            return fetchedPage?.text ?? undefined;
-          },
+          reader.fetchPage,
           // Whole-document locator. The adjacent probe only reaches +/-2 pages,
           // so asking about a formula 20+ pages away used to leave the
           // reference unresolved and force the provider to find it with its own
@@ -2068,21 +2145,8 @@ export class ChatSidebarView extends ItemView {
             memory_path_ids: contextPack.memory_path_ids,
             warnings: contextPack.warnings,
             context_pack: contextPack,
-            trace: {
-              matched_concepts: [],
-              source_ids: [],
-              source_paths: [],
-              trace_id: contextPack.trace_id,
-              route: contextPack.route,
-              pack_id: contextPack.pack_id,
-              snapshot: contextPack.snapshot,
-              budget: contextPack.budget,
-              prompt_trace_ids: [],
-              source_span_ids: contextPack.source_span_ids,
-              latency_ms: 0,
-              l3_complete: true,
-            },
           };
+          this.lastLookup = {result: this.lastQueryTrace, query: searchQuery, workspacePath: wsPath};
         }
       }
     }
@@ -2198,7 +2262,7 @@ export class ChatSidebarView extends ItemView {
   // chip replaces the tab's eye and therefore controls its automatic body.
   private coversWholeTab(ref: ContextRef): boolean {
     return ref.type === "file" || (ref.type === "pdf-page" &&
-      !ref.pendingCropBase64 && !/\((Crop|Selection)\)$/i.test(ref.label));
+      !ref.pendingCropBase64 && ref.label !== "Selected Text" && !/\((Crop|Selection)\)$/i.test(ref.label));
   }
 
   // Labels alone collide across folders. Keep revision, page, line range
@@ -2464,7 +2528,8 @@ export class ChatSidebarView extends ItemView {
     if (ref.type === "file" && ref.filePath) {
       // Refresh against the captured editor or the hidden pin's live text
       // before selecting a passage. The input box was cleared after Send.
-      const question = [...this.messages].reverse().find((msg) => msg.role === "user")?.content;
+      const latest = [...this.messages].reverse().find((msg) => msg.role === "user");
+      const question = this.pinQuestion(latest?.content ?? "", tabs, latest?.contextRefs);
       let text = captured?.content;
       if (text === undefined) {
         const vaultFile = this.app.vault.getAbstractFileByPath(ref.filePath);
@@ -3334,7 +3399,9 @@ export class ChatSidebarView extends ItemView {
 
   private async handleContextTraceRefetch(event: CustomEvent): Promise<void> {
     event.stopPropagation();
-    const query = this.lastQueryTrace?.question || "";
+    const result = this.lastQueryTrace;
+    const lookup = this.lastLookup?.result === result ? this.lastLookup : undefined;
+    const query = lookup?.query ?? result?.question ?? "";
     if (!query.trim()) {
       new Notice("Context refetch needs the original question.");
       return;
@@ -3344,7 +3411,7 @@ export class ChatSidebarView extends ItemView {
       new Notice("Incurator backend is not available.");
       return;
     }
-    const workspacePath = this.contextWorkspacePath();
+    const workspacePath = lookup?.workspacePath ?? this.contextWorkspacePath();
     const packLimit = Math.max(
       1000,
       Math.min(16000, Math.floor((this.plugin.settings.maxContextLength || 128000) * 0.18))
@@ -3353,6 +3420,7 @@ export class ChatSidebarView extends ItemView {
       workspacePath,
       limitTokens: packLimit,
     });
+    if (this.lastQueryTrace !== result) return;
     if (!refreshed.ok) {
       new Notice(refreshed.error || "Context refetch failed.");
       return;
@@ -3427,21 +3495,9 @@ export class ChatSidebarView extends ItemView {
     this.lastQueryTrace.synthesis_node_ids = pack.synthesis_node_ids;
     this.lastQueryTrace.memory_path_ids = pack.memory_path_ids;
     this.lastQueryTrace.warnings = pack.warnings;
-    this.lastQueryTrace.trace = {
-      ...(this.lastQueryTrace.trace || {
-        matched_concepts: [],
-        source_ids: [],
-        source_paths: [],
-        latency_ms: 0,
-        l3_complete: true,
-      }),
-      trace_id: pack.trace_id,
-      route: pack.route,
-      pack_id: pack.pack_id,
-      snapshot: pack.snapshot,
-      budget: pack.budget,
-      source_span_ids: pack.source_span_ids,
-    };
+    // A context pack reports its own route and provenance, but does not
+    // measure the old query's latency or L3 status.
+    delete this.lastQueryTrace.trace;
   }
 
   private attachAssistantAnswerLinkNavigation(container: HTMLElement): void {
@@ -4739,6 +4795,9 @@ export class ChatSidebarView extends ItemView {
               label: `${view.getDisplayText()} p.${pdfCtx.pageNum}`,
               content: pdfCtx.text,
               imageBase64: pdfCtx.imageBase64,
+              filePath: pdfCtx.filePath,
+              fileHash: pdfCtx.fileHash,
+              zoteroAttachmentKey: pdfCtx.zoteroAttachmentKey,
               pageNum: pdfCtx.pageNum,
               pageLabels: pdfCtx.pageLabels,
             });
