@@ -110,6 +110,30 @@ describe("quick query context builder", () => {
     expect(background).toContain("03_Notes/Vision/foo.md");
   });
 
+  it("keeps the Markdown excerpt and the selection behind very long headings", () => {
+    const fileContent = "# " + "x".repeat(200_000) + "\nselection\n"
+      + ("## " + "z".repeat(180) + "\n").repeat(100) + "방사휘도 결과 98";
+    const background = buildActiveBackgroundContext(
+      { viewType: "markdown", filePath: "Lab.md", fileContent },
+      { selectedText: "selection", question: "방사휘도에 대한 결론은?", maxBackgroundLength: 2000 }
+    );
+    expect(background.length).toBeLessThanOrEqual(2000);
+    expect(background).toContain("selection");
+    expect(background).toContain("방사휘도 결과 98");
+    expect(background).toContain("</active_markdown>");
+  });
+
+  it("uses the question to locate a distant passage in a Markdown pin", () => {
+    const messages = buildQuickQueryMessages({
+      selectedText: "local quote", question: "What does IrisBackprop do?",
+      pinnedContextRefs: [{
+        type: "file", label: "Lab.md", isPinned: true,
+        content: "filler ".repeat(3000) + "IrisBackprop result 42",
+      }],
+    });
+    expect(String(messages[1].content)).toContain("IrisBackprop result 42");
+  });
+
   it("includes PDF window and outline as background", () => {
     const activeCtx: ActiveContext = {
       viewType: "pdf",

@@ -65,9 +65,46 @@ describe("choosing which part of a long note to carry", () => {
     expect(selectNoteWindow(note, { selection: opening + "new", budget: 500 })).toContain("new");
   });
 
-  it("stays within budget", () => {
-    const out = selectNoteWindow(LONG, { budget: 600, question: "rasterisation" });
-    expect(out.length).toBeLessThanOrEqual(900); // budget plus the elision markers
+  it.each(["", "# Heading\n"])("finds a rare term in one long line with prefix %j", (prefix) => {
+    const note = prefix + "common ".repeat(50_000) + "IrisBackprop gives 42";
+    const out = selectNoteWindow(note, { budget: 400, question: "Common result for irisbackprop?" });
+    expect(out).toContain("IrisBackprop gives 42");
+    expect(out.length).toBeLessThanOrEqual(400);
+  });
+
+  it("keeps a short literal selection and a distant Korean question target in document order", () => {
+    const selection = "    $$x = 3$$  ";
+    const note = "첫 문단 ".repeat(400) + "손실 42 " + "중간 ".repeat(4000) + selection + "\n마지막.";
+    const out = selectNoteWindow(note, { budget: 500, question: "손실은 얼마야?", selection });
+    expect(out).toContain("손실 42");
+    expect(out).toContain(selection);
+    expect(out.indexOf("손실")).toBeLessThan(out.indexOf(selection));
+    expect(out.length).toBeLessThanOrEqual(500);
+  });
+
+  it("searches inside Select All, preserving surrogate pairs at excerpt boundaries", () => {
+    const note = "😀".repeat(4000) + "방사휘도 98" + "😀".repeat(4000);
+    for (const budget of [301, 302, 303, 304]) {
+      const out = selectNoteWindow(note, { budget, question: "방사휘도에 대한 결론은?", selection: note });
+      expect(out).toContain("방사휘도 98");
+      expect(out).not.toMatch(/[\uD800-\uDFFF]/u);
+      expect(out.length).toBeLessThanOrEqual(budget);
+    }
+  });
+
+  it("recognizes a short Korean noun whose last character resembles a particle", () => {
+    const note = "중간 ".repeat(4000) + "결과 42";
+    expect(selectNoteWindow(note, { budget: 300, question: "결과?" })).toContain("결과 42");
+  });
+
+  it("charges omission markers even with many tiny sections or very little space", () => {
+    const note = "## A\nmiss\n## B\nhit\n".repeat(1000);
+    for (const question of ["hit", ""]) {
+      for (const budget of [0, 1, 10, 100, 600]) {
+        const out = selectNoteWindow(note, { budget, question });
+        expect(out.length).toBeLessThanOrEqual(budget);
+      }
+    }
   });
 
   it("says where it cut, so the model does not read a gap as the end", () => {

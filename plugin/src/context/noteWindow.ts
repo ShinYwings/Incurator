@@ -12,8 +12,8 @@
  * head. The reader's actions — select a passage, ask a question — say where they
  * are, so the window follows them instead.
  *
- * Pure. No Obsidian API, no vault, no retrieval service: a note is small enough
- * that a term overlap over its own sections beats a round-trip.
+ * Search the captured editor text locally. A single heading or a long line
+ * can hide an entire paper, including changes that only exist in the editor.
  */
 
 export interface NoteWindowOptions {
@@ -26,7 +26,6 @@ export interface NoteWindowOptions {
 }
 
 interface Section {
-  index: number;
   heading: string;
   text: string;
 }
@@ -40,7 +39,7 @@ function sections(markdown: string): Section[] {
   const flush = () => {
     const text = buf.join("\n");
     if (text.trim() || heading) {
-      out.push({ index: out.length, heading, text });
+      out.push({ heading, text });
     }
   };
   for (const line of lines) {
@@ -74,137 +73,102 @@ export function localLinkContext(markdown: string, selection: string): string {
   return local.slice(Math.max(0, start - 1200), start + selection.length + 1200);
 }
 
-/** Content words, lowercased. Short tokens carry no signal and cost matches. */
-function terms(text: string): Set<string> {
-  return new Set(
-    (text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(
-      (w) => !STOP.has(w)
-    )
-  );
-}
-
 const STOP = new Set([
   "the", "and", "for", "was", "with", "that", "this", "what", "did", "how",
   "why", "about", "have", "has", "are", "were", "from", "into", "not", "but",
   "you", "your", "its", "it's", "write", "wrote", "said", "say",
+  "to", "of", "do", "is", "it", "as", "at", "in", "an", "on", "or", "by",
 ]);
 
-/**
- * The slice of `markdown` most likely to answer the reader, within `budget`.
- *
- * Sections are scored by term overlap with the selection and the question, the
- * selection weighted higher because it is what the reader is literally pointing
- * at. Chosen sections are emitted in DOCUMENT ORDER with an explicit marker where
- * text was dropped — a gap the model reads as the end of the note is worse than a
- * gap it can see.
- */
-export function selectNoteWindow(
-  markdown: string,
-  opts: NoteWindowOptions
-): string {
-  if (!markdown) return "";
-  if (markdown.length <= opts.budget) return markdown;
-
-  const secs = sections(markdown);
-  // A single section needs no ranking. Keep the original, byte-exact head
-  // for early anchors and bulk edits. Shift it only for a distant highlight.
-  if (secs.length <= 1) {
-    const at = opts.selection ? markdown.indexOf(opts.selection) : -1;
-    if (at > opts.budget / 2) return windowAt(markdown, at, opts.budget);
-    return `${markdown.slice(0, opts.budget)}\n[...truncated]`;
-  }
-
-  const qTerms = terms(opts.question ?? "");
-  const sTerms = terms(opts.selection ?? "");
-  const scored = secs.map((s) => {
-    const t = terms(`${s.heading}\n${s.text}`);
-    let score = 0;
-    for (const w of qTerms) if (t.has(w)) score += 1;
-    for (const w of sTerms) if (t.has(w)) score += 2;
-    // The literal selection beating a term match: the reader is inside this one.
-    if (opts.selection && s.text.includes(opts.selection.slice(0, 80))) {
-      score += 50;
-    }
-    return { s, score };
-  });
-
-  const ranked = [...scored].sort((a, b) => b.score - a.score);
-  const keep = new Set<number>();
-  const windowed = new Map<number, string>();
-  let used = 0;
-  for (const { s, score } of ranked) {
-    if (score === 0) continue;
-    if (used + s.text.length <= opts.budget) {
-      keep.add(s.index);
-      used += s.text.length;
-      continue;
-    }
-    // The section is bigger than the budget. That is the COMMON case, not an
-    // edge one: a note with few headings has enormous sections, and dropping it
-    // whole would send us back to the head — the exact failure being fixed. Take
-    // a window inside it, around the best match.
-    const room = opts.budget - used;
-    if (room < 200 || windowed.size > 0) continue;
-    const inner = windowAround(s.text, qTerms, sTerms, opts.selection, room);
-    if (!inner) continue;
-    keep.add(s.index);
-    windowed.set(s.index, inner);
-    used += inner.length;
-  }
-  // Nothing matched, or nothing fit: fall back to the head, which is at least
-  // where a note states what it is about.
-  if (keep.size === 0) {
-    return `${markdown.slice(0, opts.budget)}\n[...truncated]`;
-  }
-
-  const parts: string[] = [];
-  let gap = false;
-  for (const s of secs) {
-    if (keep.has(s.index)) {
-      if (gap) parts.push("[... unrelated sections omitted ...]");
-      parts.push(windowed.get(s.index) ?? s.text);
-      gap = false;
-    } else {
-      gap = true;
-    }
-  }
-  if (gap) parts.push("[... later sections omitted ...]");
-  return parts.join("\n").trim();
+interface Span {
+  start: number;
+  end: number;
 }
 
-/**
- * A slice of one oversized section, centred on where the reader's words land.
- *
- * Returns "" when nothing in the section matches, so the caller can move on
- * rather than emit an arbitrary slab of the middle.
- */
-function windowAround(
-  text: string,
-  qTerms: Set<string>,
-  sTerms: Set<string>,
-  selection: string | undefined,
-  room: number
-): string {
-  const lower = text.toLowerCase();
-  let at = -1;
-  if (selection) at = text.indexOf(selection.slice(0, 80));
-  if (at === -1) {
-    for (const w of [...sTerms, ...qTerms]) {
-      const i = lower.indexOf(w);
-      if (i !== -1) {
-        at = i;
-        break;
-      }
-    }
+/** Search the entire draft without building a section index. Rank specific
+ * terms ahead of repeated prose. Bound both the number of scans and retained
+ * matches independently of the note size and of a pasted question. */
+function questionTargets(markdown: string, question: string, offset: number): Span[] {
+  const words = new Set<string>();
+  for (const [token] of question.matchAll(/[\p{L}\p{N}]+/gu)) {
+    // Korean particles attach to the subject, e.g. "손실은" asks about "손실".
+    if (token.length > 80) continue;
+    const raw = token.toLowerCase();
+    const stem = raw.replace(/(?:에서|으로|은|는|이|가|을|를|에|의|과|와|로)$/u, "");
+    const word = stem.length >= 2 ? stem : raw;
+    if (word.length < 2 || STOP.has(word)) continue;
+    words.add(word);
+    if (words.size === 16) break;
   }
-  return at === -1 ? "" : windowAt(text, at, room);
+
+  const hits = [];
+  for (const word of words) {
+    // Words contain only letters and numbers. Match on the source itself so
+    // Unicode lowercasing cannot move offsets relative to the editor.
+    const pattern = new RegExp(word, "giu");
+    const first = pattern.exec(markdown);
+    if (!first) continue;
+    let count = 1;
+    while (count < 8 && pattern.exec(markdown)) count++;
+    const start = offset + first.index;
+    hits.push({ start, end: start + first[0].length, count });
+  }
+  return hits.sort((a, b) => a.count - b.count || (b.end - b.start) - (a.end - a.start));
 }
 
-function windowAt(text: string, at: number, room: number): string {
-  const half = Math.floor(room / 2);
-  const start = Math.max(0, at - half);
-  const end = Math.min(text.length, at + half);
-  const head = start > 0 ? "[... earlier in this section omitted ...]\n" : "";
-  const tail = end < text.length ? "\n[... rest of this section omitted ...]" : "";
-  return `${head}${text.slice(start, end).trim()}${tail}`;
+/** Shift unused room at the file edges to the other side. Keep source lines
+ * verbatim and move any cut through a surrogate pair into the omitted gap. */
+function around(text: string, focus: Span, size: number): Span {
+  const centered = Math.floor((focus.start + focus.end - size) / 2);
+  let start = Math.max(0, Math.min(text.length - size, centered));
+  let end = start + size;
+  if (/[\uDC00-\uDFFF]/.test(text[start])) start++;
+  if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+  return { start, end };
+}
+
+/** Keep a literal highlight and the most specific question evidence. If they
+ * are too far apart for one window, charge a gap and emit both in source order. */
+export function selectNoteWindow(markdown: string, opts: NoteWindowOptions): string {
+  const budget = Math.floor(opts.budget);
+  if (budget <= 0) return "";
+  if (markdown.length <= budget) return markdown;
+  const selection = opts.selection ?? "";
+  const at = selection ? markdown.indexOf(selection) : -1;
+
+  // The bulk edit path has no reading question. SEARCH depends on keeping
+  // its exact source allowance before adding the existing truncation cue.
+  if (opts.question === undefined && at <= budget / 2) return `${markdown.slice(0, budget)}\n[...truncated]`;
+
+  const head = budget < 200 ? "…" : "[... earlier in this section omitted ...]\n";
+  const tail = budget < 200 ? "…" : "\n[... rest of this section omitted ...]";
+  const gap = "\n[... omitted ...]\n";
+  const room = budget - head.length - tail.length;
+  if (room <= 0) return "…";
+
+  // Select All is a search space, not a request to send the entire file again.
+  const oversized = at >= 0 && selection.length > room;
+  const targets = questionTargets(oversized ? selection : markdown, opts.question ?? "", oversized ? at : 0);
+  const focus = at >= 0 && !oversized
+    ? { start: at, end: at + selection.length }
+    : targets[0] ?? { start: Math.max(0, at), end: Math.max(0, at) };
+  const other = targets.find(t => t.end <= focus.start || t.start >= focus.end);
+  let passage = around(markdown, focus, room);
+  if (other) {
+    const [a, b] = focus.start < other.start ? [focus, other] : [other, focus];
+    const splitRoom = room - gap.length;
+    if (b.end - a.start <= room) {
+      passage = around(markdown, { start: a.start, end: b.end }, room);
+    } else if (splitRoom >= (a.end - a.start) + (b.end - b.start)) {
+      // Start with equal shares, then make room for a longer literal highlight.
+      const maxLeft = splitRoom - (b.end - b.start);
+      const leftSize = Math.max(a.end - a.start, Math.min(Math.floor(splitRoom / 2), maxLeft));
+      const left = around(markdown, a, leftSize);
+      const right = around(markdown, b, splitRoom - leftSize);
+      return (left.start ? head : "") + markdown.slice(left.start, left.end)
+        + gap + markdown.slice(right.start, right.end) + (right.end < markdown.length ? tail : "");
+    }
+  }
+  return (passage.start ? head : "") + markdown.slice(passage.start, passage.end)
+    + (passage.end < markdown.length ? tail : "");
 }
