@@ -366,3 +366,25 @@ expired OAuth. Three independent reviewers supplied counterexamples. Plan
 Work on feature/natural-questions-long-graph verified. All review cases
 closed, acceptance archived in fa74395c. Next verify PR #218 remote checks,
 merge and install, preserving the active Knowledge setting and draft.
+
+### Update (2026-12-21, Codex LLM Wiki v0.85.0 shipped)
+
+Original checkout on master. PR #218 merged at e2e2c2de after six green
+checks. Completed local and remote branch pruned. Archive fa74395c.
+Local backend 2238 and plugin 1690 tests passed. CLI status ready, isolated
+testbed MCP check passed. Claude review unavailable due to expired OAuth.
+Recorded waiver applied. All six independently reproduced findings closed.
+
+Private benchmark results in local-only .cache/natural/LLM-Wiki-QA-KR.md.
+Local Qwen2.5 answered the real-note samples. Private DB copies, retrieved
+excerpts and raw answers removed. No external provider received user notes
+for this experiment. The user-authorized Obsidian model gpt-6-astra was
+restored after gpt-6.3-astra again rejected even a synthetic request.
+Verified selected, client and persisted values. Synthetic formula and id
+returned via gpt-6-astra. Global Codex config unchanged.
+
+Backend and running Obsidian verified at 0.85.0, Knowledge off retained,
+line chip intact, installed formatter verified with synthetic evidence.
+Production root remains second_brain. No reindex, migration or live ingest.
+Historical jobs still require a retry. Original output.md and lifetime
+worktree untouched. Use the next free minor for that independent work.
