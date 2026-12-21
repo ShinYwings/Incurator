@@ -84,20 +84,22 @@ export function buildPrimarySelectionBlock(selectedText: string): string {
   return `<primary_focus_selection>\n${selectedText.trim()}\n</primary_focus_selection>`;
 }
 
-export function buildMarkdownOutline(markdown: string): string {
-  return markdown
-    .split(/\r?\n/)
-    .map((line) => {
-      const match = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
-      if (!match) return "";
-      const level = match[1].length - 1;
-      const title = match[2].replace(/\s+#*$/, "").trim();
-      if (!title) return "";
-      return `${"  ".repeat(level)}- ${title}`;
-    })
-    .filter(Boolean)
-    .slice(0, 80)
-    .join("\n");
+export function buildMarkdownOutline(markdown: string, budget = 4000): string {
+  // An ATX heading can itself be longer than the whole provider allowance.
+  // Bound both title size and total outline before appending the excerpt.
+  const lines: string[] = [];
+  for (const [, marks, raw] of markdown.matchAll(/^(#{1,6})[ \t]+([^\r\n]+)/gm)) {
+    const title = raw.length > 160
+      ? raw.slice(0, 159).replace(/[\uD800-\uDBFF]$/, "") + "…"
+      : raw.replace(/\s+#*\s*$/, "").trim();
+    if (!title) continue;
+    const line = `${"  ".repeat(marks.length - 1)}- ${title}`;
+    if (line.length > budget) break;
+    lines.push(line);
+    budget -= line.length + 1;
+    if (lines.length === 80) break;
+  }
+  return lines.join("\n");
 }
 
 export function buildActiveBackgroundContext(
@@ -116,7 +118,7 @@ export function buildActiveBackgroundContext(
   const label = activeCtx.displayName || activeCtx.filePath || "active view";
 
   if (activeCtx.viewType === "markdown" && activeCtx.fileContent?.trim()) {
-    const outline = buildMarkdownOutline(activeCtx.fileContent);
+    const outline = buildMarkdownOutline(activeCtx.fileContent, Math.min(4000, Math.floor(maxLength / 4)));
     if (outline) {
       sections.push(
         `<markdown_outline document="${escapeAttribute(label)}">\n${outline}\n</markdown_outline>`
@@ -220,12 +222,17 @@ const PINNED_SOURCE_LIMIT = 6000;
  * Format sidechat pinned context refs as a background block for the popover.
  * Each pinned source is wrapped with its label so the LLM can cite it.
  */
-export function buildPinnedSourcesBlock(refs: ContextRef[] | undefined): string {
+export function buildPinnedSourcesBlock(refs: ContextRef[] | undefined, question?: string): string {
   const pinned = (refs ?? []).filter((r) => r.isPinned && r.includeInPrompt !== false && r.content?.trim());
   if (pinned.length === 0) return "";
   const entries = pinned.map((ref) => {
     const label = escapeAttribute(ref.label || ref.filePath || "pinned source");
-    const content = truncateForProviderContext(ref.content.trim(), Math.floor(PINNED_SOURCE_LIMIT / pinned.length));
+    // The same distant passage must be reachable when a note is pinned.
+    const budget = Math.floor(PINNED_SOURCE_LIMIT / pinned.length);
+    const markdown = ref.type === "file" && (ref.sourceViewType === "markdown" || /\.md$/i.test(ref.filePath || ref.label));
+    const content = markdown && question
+      ? selectNoteWindow(ref.content, { budget, question })
+      : truncateForProviderContext(ref.content.trim(), budget);
     return `<pinned_source label="${label}">\n${content}\n</pinned_source>`;
   });
   return `<pinned_sources>\n${entries.join("\n")}\n</pinned_sources>`;
@@ -264,7 +271,7 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
     : undefined;
   const resolvedReferencesBlock = args.resolvedReferencesBlock ?? buildResolvedReferencesBlock(inline ?? []);
 
-  const pinnedBlock = buildPinnedSourcesBlock(args.pinnedContextRefs);
+  const pinnedBlock = buildPinnedSourcesBlock(args.pinnedContextRefs, args.question);
 
   // A pre-resolved reference can outlive its viewer. Select the instruction
   // from the captured material, and leave the tool boundary to the pinned end.

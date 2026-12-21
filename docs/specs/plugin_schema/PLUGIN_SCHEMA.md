@@ -455,6 +455,28 @@ adding the file path and selection. Keep the source lines unmodified for SEARCH.
 Compare select-all against the original editor snapshot before clipping. Bound
 long selection hints when the text is present or exceeds the source budget.
 
+**Long Markdown questions (v0.82.12).** For sidebar reading turns reserve
+room for system instructions, the entire conversation, other provider input
+and the reply. Share a conservative UTF-8 allowance across included editor
+buffers, file attachments, pinned snapshots and Markdown selections. Return
+unused space from short notes. Fit the body before adding focus boundaries.
+Use the latest question to search the captured text locally, including long
+lines and notes without headings. Preserve short highlights and label gaps.
+When a selection itself is too long, search within it and keep its primary
+status. Never use an excerpt to replace a stored editable range. Keep
+historical chat records intact and refresh enabled pins on the next Send.
+Choose an excerpt before saving a newly attached oversized Markdown file.
+An incomplete live body cannot stand in for a different pinned revision.
+Limit the length of Markdown outlines on both reading surfaces and
+share outline space across included tabs. If a current Markdown line
+reference outlives the editor highlight, use its path, original line and
+literal text to locate the surrounding passage without changing its range. Explicit
+same-note links still resolve against the complete captured editor text.
+Reserve the current nonblank focus ahead of historical file evidence.
+Prefer a matching ATX heading to a table-of-contents mention. Share
+identical complete same-source file bodies before dividing space. A Korean
+question about a change stays on the reading path unless it asks for an edit.
+
 ```typescript
 interface PluginSettings {
   // LLM provider selection
@@ -582,9 +604,9 @@ Rules:
   Selecting a model from another provider must update both `provider` and `model`.
 - AI Provider settings must show model context-window information on the
   **Model** row, not as a separate setting row. Catalogue context windows are
-  provider/CLI token capacities. The current per-document context clipping
-  helper is a conservative character guard, not an exact tokenizer or a claim
-  that the full model window is available to one attached document.
+  provider/CLI token capacities. The sidebar estimates space for Markdown
+  questions from the assembled input. Other document guards use character
+  limits. Neither method computes exact provider tokenization.
 - `incuratorDefaultDestination` defaults to `"04_Resources"` for new installs.
 - `incuratorDefaultImportMode` defaults to `"reference"` (no file copy).
 - `incuratorPdfAssetFolder` defaults to `""` (v0.5.6). When empty the plugin

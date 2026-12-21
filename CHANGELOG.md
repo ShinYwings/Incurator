@@ -2,6 +2,18 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.82.12] - 2026-12-21
+
+### Fixed
+
+- Share available input space across Markdown notes, selections, attachments
+  and pinned evidence when asking sidebar questions. Retain the question,
+  conversation and original editable ranges. Keep large headings and Select
+  All from crowding out the relevant passage.
+- Locate passages near question terms and highlights in sidebar and Quick
+  Query, including Korean text and long notes without headings. Choose
+  Markdown file excerpts after the question is known.
+
 ## [0.82.11] - 2026-12-16
 
 ### Fixed

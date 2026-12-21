@@ -65,9 +65,74 @@ describe("choosing which part of a long note to carry", () => {
     expect(selectNoteWindow(note, { selection: opening + "new", budget: 500 })).toContain("new");
   });
 
-  it("stays within budget", () => {
-    const out = selectNoteWindow(LONG, { budget: 600, question: "rasterisation" });
-    expect(out.length).toBeLessThanOrEqual(900); // budget plus the elision markers
+  it.each(["", "\n## After\n" + "D".repeat(12000)])("keeps a fitting edit selection that straddles the first window %#", after => {
+    const selection = "B".repeat(2600) + "TARGET_EXACT_SEARCH_LINE" + "C".repeat(800);
+    const note = "# Intro\n" + "A".repeat(1900) + "\n## Body\n" + selection + after;
+    expect(selectNoteWindow(note, { selection, budget: 4096 })).toContain(selection);
+  });
+
+  it("keeps the exact bulk-edit head when a long highlight reaches the file end", () => {
+    const note = "A".repeat(500000) + "OMITTED_MIDDLE" + "B".repeat(99986);
+    const out = selectNoteWindow(note, { selection: note.slice(150000), budget: 500000 });
+    expect(out).toBe(note.slice(0, 500000) + "\n[...truncated]");
+  });
+
+  it.each([undefined, "# Contents"])("prefers a distant heading over links and code with selection %s", selection => {
+    const note = "# Contents\n" + "- [Zephyr calibration](#zephyr-calibration)\n".repeat(12)
+      + "\n```python\n# Zephyr calibration\nFAKE_RESULT\n```\n" + "ordinary text\n".repeat(10_000)
+      + "## Zephyr calibration\nThe measurement is 82834.\n";
+    const out = selectNoteWindow(note, { budget: 6000, question: "What is Zephyr calibration?", selection });
+    expect(out).toContain("The measurement is 82834.");
+    if (selection) expect(out).toContain(selection);
+    expect(out.length).toBeLessThanOrEqual(6000);
+  });
+
+  it("finds a Korean section behind a repeated table of contents heading", () => {
+    const note = "목차\n[방사휘도](#방사휘도)\n" + "다른 내용\n".repeat(20_000)
+      + "\n## 방사휘도\n결론 98";
+    expect(selectNoteWindow(note, { budget: 300, question: "방사휘도는?" })).toContain("결론 98");
+  });
+
+  it.each(["", "# Heading\n"])("finds a rare term in one long line with prefix %j", (prefix) => {
+    const note = prefix + "common ".repeat(50_000) + "IrisBackprop gives 42";
+    const out = selectNoteWindow(note, { budget: 400, question: "Common result for irisbackprop?" });
+    expect(out).toContain("IrisBackprop gives 42");
+    expect(out.length).toBeLessThanOrEqual(400);
+  });
+
+  it("keeps a short literal selection and a distant Korean question target in document order", () => {
+    const selection = "    $$x = 3$$  ";
+    const note = "첫 문단 ".repeat(400) + "손실 42 " + "중간 ".repeat(4000) + selection + "\n마지막.";
+    const out = selectNoteWindow(note, { budget: 500, question: "손실은 얼마야?", selection });
+    expect(out).toContain("손실 42");
+    expect(out).toContain(selection);
+    expect(out.indexOf("손실")).toBeLessThan(out.indexOf(selection));
+    expect(out.length).toBeLessThanOrEqual(500);
+  });
+
+  it("searches inside Select All, preserving surrogate pairs at excerpt boundaries", () => {
+    const note = "😀".repeat(4000) + "방사휘도 98" + "😀".repeat(4000);
+    for (const budget of [301, 302, 303, 304]) {
+      const out = selectNoteWindow(note, { budget, question: "방사휘도에 대한 결론은?", selection: note });
+      expect(out).toContain("방사휘도 98");
+      expect(out).not.toMatch(/[\uD800-\uDFFF]/u);
+      expect(out.length).toBeLessThanOrEqual(budget);
+    }
+  });
+
+  it("recognizes a short Korean noun whose last character resembles a particle", () => {
+    const note = "중간 ".repeat(4000) + "결과 42";
+    expect(selectNoteWindow(note, { budget: 300, question: "결과?" })).toContain("결과 42");
+  });
+
+  it("charges omission markers even with many tiny sections or very little space", () => {
+    const note = "## A\nmiss\n## B\nhit\n".repeat(1000);
+    for (const question of ["hit", ""]) {
+      for (const budget of [0, 1, 10, 100, 600]) {
+        const out = selectNoteWindow(note, { budget, question });
+        expect(out.length).toBeLessThanOrEqual(budget);
+      }
+    }
   });
 
   it("says where it cut, so the model does not read a gap as the end", () => {

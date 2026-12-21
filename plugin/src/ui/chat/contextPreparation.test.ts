@@ -185,6 +185,163 @@ describe("assembled Knowledge-off chat", () => {
     expect(fetchContext).not.toHaveBeenCalled();
   });
 
+  it("shares one reading budget across Korean notes and a saved pin without trimming dialogue", async () => {
+    const {view, ctx, fetchContext} = turn("방사휘도에 대한 결론은?");
+    view.plugin.settings.provider = "openai";
+    view.plugin.settings.maxContextLength = 32000;
+    const first = "처음 " + "측정 ".repeat(17000) + "방사휘도 결과 ALPHA";
+    const second = "# " + "m".repeat(40000) + "\n## 방사휘도\n결과 BETA";
+    const live = [{...tabs[0], content: first, selectedText: first},
+      {...tabs[1], content: second}, tabs[2]];
+    const saved = {type: "file", filePath: "older.md", label: "older.md", isPinned: true,
+      content: "a".repeat(90000) + " 방사휘도 결과 OLD"};
+    view.messages[0].contextRefs = [saved];
+    view.messages[1].content = "Before " + "prior ".repeat(1300) + "after";
+    const before = JSON.stringify(view.messages);
+    const messages = await view.buildLLMMessages({...ctx, fileContent: first, openTabs: live});
+    const payload = JSON.stringify(messages);
+    expect(Buffer.byteLength(payload)).toBeLessThan(32000);
+    for (const part of ["방사휘도에 대한 결론은?", "ALPHA", "BETA", "OLD", view.messages[1].content,
+      "</primary_focus_selection>", "</background_reference_only>", "First question"]) {
+      expect(payload).toContain(part);
+    }
+    expect(payload).not.toContain("DraftBody2");
+    expect(fetchContext).not.toHaveBeenCalled();
+    expect(JSON.stringify(view.messages)).toBe(before);
+  });
+
+  it("searches fresh editor text again on a follow-up and keeps the short highlight", async () => {
+    const {view, ctx} = turn("Where is the spectrometer?");
+    const selectedText = "$$x=1$$";
+    const first = selectedText + " padding".repeat(30000) + " spectrometer FOUND";
+    const active = {...tabs[0], content: first, selectedText};
+    const ask = () => view.buildLLMMessages({...ctx, openTabs: [active], fileContent: active.content});
+    const one = JSON.stringify(await ask());
+    expect(one).toContain("spectrometer FOUND");
+    expect(one).toContain("<primary_focus_selection>\\n$$x=1$$");
+    active.content += " z".repeat(120000) + " radiometer UPDATED";
+    view.messages[2].content = "Where is the radiometer?";
+    const two = JSON.stringify(await ask());
+    expect(two).toContain("radiometer UPDATED");
+    expect(two).toContain("</background_reference_only>");
+  });
+
+  it("projects an oversized explicit line range for reading only and keeps exact edit input", async () => {
+    const {view} = turn("What is the zephyr measurement?");
+    view.plugin.settings.maxContextLength = 16000;
+    const original = "abc\n".repeat(30000) + "zephyr measurement 283";
+    const ref = {type: "line-range", filePath: "a.md", label: "a:L1-30001", lineStart: 1,
+      lineEnd: 30001, content: original};
+    view.messages[2].contextRefs = [ref];
+    const text = JSON.stringify(await view.buildLLMMessages({openTabs: []}));
+    expect(text.length).toBeLessThan(16000);
+    expect(text).toContain("zephyr measurement 283");
+    expect(text).toContain("a:L1-30001");
+    expect(text).toContain("<primary_focus_selection>");
+    expect(text).toContain("omitted");
+    expect(text).not.toContain("<edit_review_loop>");
+    expect(ref).toMatchObject({content: original, lineStart: 1, lineEnd: 30001});
+    view.messages[2].content = "Please rewrite these lines.";
+    const edited = await view.buildLLMMessages({openTabs: []});
+    expect(edited.at(-1).content[0].text).toContain(original);
+  });
+
+  it("keeps a short visible source whole and shares it with the same exact pin", async () => {
+    const {view, ctx} = turn("Find the occlusion parameter");
+    const tab = {...tabs[0], content: "short ".repeat(80) + "EXACT_SHORT"};
+    const pin = {type: "file", filePath: tab.filePath, label: tab.label, isPinned: true,
+      content: tab.content};
+    view.messages[2].contextRefs = [pin, {...pin, filePath: "Other.md"}];
+    const long = {...tabs[1], content: "x ".repeat(110000) + "occlusion CORRECT"};
+    const messages = await view.buildLLMMessages({...ctx, openTabs: [long, tab]});
+    const text = JSON.stringify(messages);
+    expect(text.split(tab.content)).toHaveLength(3);
+    expect(text).toContain("occlusion CORRECT");
+  });
+
+  it.each([true, false])("allocates one full body before dividing identical live and attached files (pin=%s)", async isPinned => {
+    const {view, ctx} = turn("Summarize this note");
+    const content = "UNIQUE_START " + "hello ".repeat(10000) + "TAIL_ANSWER";
+    const tab = {...tabs[0], content};
+    view.messages[2].contextRefs = [{type: "file", label: tab.label, filePath: tab.filePath, content, isPinned}];
+    const messages = await view.buildLLMMessages({...ctx, openTabs: [tab], fileContent: content});
+    const payload = JSON.stringify(messages);
+    expect(payload.split("UNIQUE_START")).toHaveLength(2);
+    expect(payload).toContain("TAIL_ANSWER");
+    if (!isPinned) expect(payload).toContain("<primary_focus_selection>\\n[See live tab]");
+  });
+
+  it.each(["line-range", "live"])("reserves the latest %s highlight before older pins", async kind => {
+    const {view, ctx} = turn("Explain the selection");
+    view.plugin.settings.maxContextLength = 32000;
+    view.messages[1].content = "previous answer ".repeat(1430);
+    view.messages[0].contextRefs = Array.from({length: 12}, (_, i) => ({
+      type: "file", filePath: i + ".md", label: i + ".md", isPinned: true, content: "p".repeat(3000)
+    }));
+    const selectedText = "FocusSample ".repeat(8);
+    const tab = {...tabs[0], content: "a".repeat(2500) + selectedText, selectedText};
+    if (kind === "line-range") {
+      view.messages[2].contextRefs = [{type: kind, label: "a:L1", content: selectedText, filePath: "a.md",
+        lineStart: 1, lineEnd: 1}];
+    }
+    const messages = await view.buildLLMMessages({...ctx, openTabs: kind === "live" ? [tab] : []});
+    expect(JSON.stringify(messages.at(-1))).toContain("<primary_focus_selection>\\n" + selectedText);
+  });
+
+  it("ignores a whitespace-only selection and keeps questions about changes on the reading path", async () => {
+    const {view, ctx} = turn("방사휘도 변경 전 값이 뭐야?");
+    view.plugin.settings.maxContextLength = 32000;
+    const selectedText = " ".repeat(50000);
+    const content = selectedText + "방사휘도 12345";
+    const text = JSON.stringify(await view.buildLLMMessages({...ctx, fileContent: content,
+      openTabs: [{...tabs[0], content, selectedText}]}));
+    expect(text).toContain("방사휘도 12345");
+    expect(text).not.toContain("<open_markdown_edit_targets>");
+    expect(text).not.toContain("</primary_focus_selection>");
+  });
+
+  it("uses the current referenced line when the same words occur earlier and the highlight has cleared", async () => {
+    const {view, ctx} = turn("이게 뭐야?");
+    const content = "EARLY duplicate\n" + "filler\n".repeat(50000) + "duplicate LATE_DETAIL";
+    view.messages[2].contextRefs = [{type: "line-range", label: "Writing:L50002", filePath: tabs[0].filePath,
+      lineStart: 50002, lineEnd: 50002, content: "duplicate"}];
+    const ask = () => view.buildLLMMessages({...ctx, fileContent: content, openTabs: [{...tabs[0], content}]});
+    const text = JSON.stringify(await ask());
+    expect(text).toContain("LATE_DETAIL");
+    expect(text).not.toContain("EARLY");
+    expect(text.split("</primary_focus_selection>")).toHaveLength(2);
+    view.messages[2].contextRefs[0].lineStart = 2;
+    const stale = JSON.stringify(await ask());
+    expect(stale).not.toContain("LATE_DETAIL");
+  });
+
+  it("reserves a current live note and enabled pin before older evidence even under pressure", async () => {
+    const {view, ctx} = turn("방사휘도에 대한 결론은?");
+    view.plugin.settings.maxContextLength = 32000;
+    view.messages[1].content = "previous answer ".repeat(1430);
+    view.messages[0].contextRefs = Array.from({length: 13}, (_, i) => ({
+      type: "file", label: "Writing.md", filePath: tabs[0].filePath, isPinned: true,
+      content: "old ".repeat(750) + i
+    }));
+    view.messages[2].contextRefs = [{type: "file", label: "Current.md", filePath: "Current.md",
+      isPinned: true, content: "pin ".repeat(1000) + "방사휘도 PIN_VALUE"}];
+    const tab = {...tabs[0], content: "live ".repeat(1500) + "방사휘도 LIVE_VALUE"};
+    const text = JSON.stringify(await view.buildLLMMessages({...ctx, openTabs: [tab]}));
+    expect(text).toContain("LIVE_VALUE");
+    expect(text).toContain("PIN_VALUE");
+  });
+
+  it("reserves space for the actual text when many tabs have large outlines", async () => {
+    const {view, ctx} = turn("방사휘도 값은?");
+    view.plugin.settings.maxContextLength = 32000;
+    const openTabs = Array.from({length: 8}, (_, i) => ({...tabs[0], filePath: i+".md",
+      content: ("# " + "시작".repeat(100) + "\n").repeat(40) + "방사휘도 VALUE" + i}));
+    const messages = await view.buildLLMMessages({...ctx, openTabs});
+    const text = JSON.stringify(messages);
+    expect(Buffer.byteLength(text)).toBeLessThan(32000);
+    expect(text).toContain("VALUE7");
+  });
+
   it("omits interrupted reasoning without deleting literal tags from code examples", async () => {
     const {view, ctx} = turn("Show the example again");
     view.messages[1].content = "Example `<think>inline</think>`\n```xml\n<thinking>literal</thinking>\n```\n<think>interrupted";
@@ -203,7 +360,7 @@ describe("assembled Knowledge-off chat", () => {
     expect(text.split("DraftBody1")).toHaveLength(2);
   });
 
-  it.each(["Remove all links in this note", "Delete every image from this Markdown file",
+  it.each(["링크를 변경해줘", "링크를 바꿔줄래?", "Remove all links in this note", "Delete every image from this Markdown file",
     "Convert all Markdown image links to HTML.", "모든 이미지 링크를 상대 경로로 변환해줘",
     "노트의 모든 링크 지워줘", "Could you please delete these links?"])("keeps bulk edit instructions for %s", async (request) => {
     const {view, ctx} = turn(request);
@@ -225,7 +382,7 @@ describe("assembled Knowledge-off chat", () => {
     const selectedText = "$$x=1$$";
     view.plugin.settings.maxContextLength = source.length;
     const tab = { ...tabs[0], content: source, selectedText };
-    const parts = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, true);
+    const parts = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, true, [], []);
     const text = parts[0].text;
     expect(text).toContain("Lab/Writing.md");
     expect(text.split(source)).toHaveLength(2);
@@ -238,7 +395,7 @@ describe("assembled Knowledge-off chat", () => {
     const source = "A".repeat(500000) + "OMITTED_MIDDLE" + "B".repeat(99986);
     view.plugin.settings.maxContextLength = 500000;
     const tab = { ...tabs[0], content: source, selectedText: source.slice(offset) };
-    const text = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, true)[0].text;
+    const text = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, true, [], [])[0].text;
     expect(text.length).toBeLessThan(501000);
     expect(text.split(source.slice(0, 500000) + "\n[...truncated]")).toHaveLength(2);
     expect(text).not.toContain("OMITTED_MIDDLE");
@@ -250,10 +407,10 @@ describe("assembled Knowledge-off chat", () => {
     const {view, ctx} = turn("Explain this");
     const selectedText = "$$x=1$$";
     const tab = { ...tabs[0], content: "See " + selectedText, selectedText };
-    const parts = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, false);
-    expect(parts[0].text).toContain(selectedText);
+    const messages = await view.buildLLMMessages({ ...ctx, openTabs: [tab] });
+    expect(messages.at(-1).content[0].text).toContain(selectedText);
     const pdf = { ...tab, viewType: "pdf", filePath: "Paper.pdf", pdfPage: { pageNum: 1, text: tab.content } };
-    expect(view.buildActiveContextParts({ ...ctx, openTabs: [pdf] }, false)[0].text).toContain(selectedText);
+    expect(view.buildActiveContextParts({ ...ctx, openTabs: [pdf] }, false, [], [])[0].text).toContain(selectedText);
   });
 
   it("does not follow links from an excluded editor but resolves user links", async () => {
@@ -328,10 +485,10 @@ describe("assembled Knowledge-off chat", () => {
     expect(JSON.stringify(view.messages)).toBe(original);
   });
 
-  it("retains full pins when the visible note is windowed and keeps equal bodies from other files", async () => {
+  it.each(["A".repeat(260), "가".repeat(110)])("retains full pins when the visible note is windowed and keeps equal bodies from other files %#", async prefix => {
     const {view} = turn("Explain");
     view.plugin.settings.maxContextLength = 256;
-    const tab = { ...tabs[0], content: "A".repeat(260) + "FILE_TAIL" };
+    const tab = { ...tabs[0], content: prefix + "FILE_TAIL" };
     const pin = {type: "file", label: "Writing.md", content: tab.content, filePath: tab.filePath, isPinned: true};
     view.messages[2].contextRefs = [pin, {...pin, filePath: "Elsewhere/Writing.md"}];
     const text = JSON.stringify(await view.buildLLMMessages({...tab, openTabs: [tab]}));

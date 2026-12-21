@@ -90,7 +90,7 @@ describe("chat sidebar context chip source contract", () => {
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
 
     expect(source).toContain("isMarkdownEditRequest");
-    expect(source).toContain("this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies)");
+    expect(source).toContain("this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies, markdown, latestRefs)");
     expect(source).toContain("<open_markdown_edit_targets>");
     expect(source).toContain("editMarkdown && ref.type === \"file\"");
   });
@@ -484,7 +484,7 @@ describe("chat sidebar context chip source contract", () => {
     // The v0.27.9 pattern (materialize inside the pre-render contextRefs literal)
     // must be gone; the refs to send are snapshotted, then materialized later.
     expect(source).not.toContain("...(await this.materializeContextRefs(this.pendingContextRefs)),");
-    expect(source).toContain("const pendingForSend = this.pendingContextRefs;");
+    expect(source).toContain("const pendingForSend = includedContextRefs(this.pendingContextRefs).map(");
 
     const hs = source.indexOf("private async handleSend(");
     expect(hs).toBeGreaterThanOrEqual(0);
