@@ -11,8 +11,9 @@ import {
   buildQuickQueryMessages as buildQuickQueryContextMessages,
   buildQuickQueryRetrievalQuery,
   type QuickQueryTurn,
+  type VaultEvidenceBlock,
 } from "../context/quickQueryContext";
-import { formatCuratorContextPack } from "../context/providerContextFormat";
+import { prepareCuratorContextPack } from "../context/providerContextFormat";
 import { resolveWorkspacePath } from "../context/workspaceScope";
 import { KNOWLEDGE_UNAVAILABLE, shouldRunCuratorDomainQuery } from "../context/providerContextPolicy";
 import { logger } from "../utils/logger";
@@ -164,11 +165,11 @@ export class QuickQueryPopover {
    *  selection does not change between turns, so the same 59-99 s retrieval
    *  was being re-issued for every follow-up. Cache the final evidence or
    *  failure notice. A timeout leaves the pending lookup intact. */
-  private vaultEvidenceCache: string | undefined;
+  private vaultEvidenceCache: VaultEvidenceBlock | undefined;
 
   /** The in-flight fetch, so a turn that times out does not discard it. The
    *  result still lands in `vaultEvidenceCache` for the next question. */
-  private vaultEvidencePending: Promise<string> | undefined;
+  private vaultEvidencePending: Promise<VaultEvidenceBlock> | undefined;
   private isProcessing = false;
   private turns: QuickQueryTurn[] = [];
   private titleEl: HTMLElement | null = null;
@@ -612,7 +613,7 @@ export class QuickQueryPopover {
     }
 
     const selectionOnly = activeContext.viewType === "other";
-    let readyVaultEvidence: string | undefined;
+    let readyVaultEvidence: VaultEvidenceBlock | undefined;
     const vaultEvidencePending = selectionOnly ? undefined : this.vaultEvidenceFor(question, (block) => {
       readyVaultEvidence = block;
     }).catch((error) => {
@@ -894,8 +895,8 @@ export class QuickQueryPopover {
    *    the sidechat already skips retrieval for those and this did not. */
   private async vaultEvidenceFor(
     question: string,
-    onReady?: (block: string | undefined) => void
-  ): Promise<string | undefined> {
+    onReady?: (block: VaultEvidenceBlock | undefined) => void
+  ): Promise<VaultEvidenceBlock | undefined> {
     // The SAME gate the sidebar uses, not a narrower one. Both surfaces are
     // answering "should I even go to the vault for this", and the popover's copy
     // knew only about edit requests — so a bare "again" / "다시 해줘" still paid
@@ -928,7 +929,7 @@ export class QuickQueryPopover {
         // LABELLED with the question, not the retrieval query: the label says
         // what the evidence was gathered for, and the retrieval query opens with
         // the passage the model is already looking at.
-        this.vaultEvidenceCache = pack.ok ? formatCuratorContextPack(pack, question) : KNOWLEDGE_UNAVAILABLE;
+        this.vaultEvidenceCache = pack.ok ? prepareCuratorContextPack(pack, question) : KNOWLEDGE_UNAVAILABLE;
         return this.vaultEvidenceCache;
       })
       .catch((e) => {

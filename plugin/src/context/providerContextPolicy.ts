@@ -3,10 +3,7 @@ import { includedContextRefs, isPrimaryUserContext } from "./chatContextPriority
 
 const SHORT_FOLLOW_UP_RE = /^(again|retry|redo|regenerate|once more|다시|다시 해줘|한번 더|재시도)$/i;
 
-// A failed fetch can contain private diagnostics. Share only its outcome.
-export const KNOWLEDGE_UNAVAILABLE =
-  "<incurator_lookup_status>Automatic Knowledge lookup unavailable for this answer. " +
-  "Matching notes may still exist. Cite only supplied or independently verified sources.</incurator_lookup_status>";
+export { KNOWLEDGE_UNAVAILABLE } from "./providerContextFormat";
 
 /** Is this an instruction to ACT ON the selected text, rather than a question
  *  about it?

@@ -228,6 +228,23 @@ describe("sidechat preparation scheduling", () => {
     expect(text).not.toContain("incurator_lookup_status");
   });
 
+  it("distinguishes a failed search inside a successful pack and preserves independent evidence", async () => {
+    const {view, fetchContext} = harness();
+    const warnings = ["search unavailable: PRIVATE_FAILURE_PATH", "vector_failed: Error: PRIVATE_VECTOR"];
+    const pack = {ok: true, warnings, items: []};
+    fetchContext.mockResolvedValueOnce(pack);
+    const empty = await view.buildIncuratorProviderContext({}, "Related notes?");
+    expect(empty).toContain("<incurator_lookup_status>");
+    expect(empty).not.toMatch(/PRIVATE|incurator_evidence_pack/);
+
+    fetchContext.mockResolvedValueOnce({...pack, items: [{detail: "Independent graph support"}]} as any);
+    const mixed = await view.buildIncuratorProviderContext({}, "Related notes?");
+    expect(mixed).toContain("<incurator_lookup_status>");
+    expect(mixed).toContain("Independent graph support");
+    expect(mixed).not.toContain("PRIVATE");
+    expect(pack.warnings[0]).toContain("PRIVATE_FAILURE_PATH");
+  });
+
   it("marks only failed automatic lookups without forwarding backend diagnostics", async () => {
     const {view, fetchContext} = harness();
     const settings = view.plugin.settings;
