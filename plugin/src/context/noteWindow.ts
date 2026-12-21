@@ -160,18 +160,36 @@ function around(text: string, focus: Span, size: number): Span {
 
 // Line references can outlive the editor selection. Never move a stale
 // reference to another occurrence of the same words in an unrelated section.
-function selectionOffset(text: string, selection: string, lineStart?: number): number {
+function selectionOffset(text: string, selection: string, opts: NoteWindowOptions): number {
   if (!selection) return -1;
+  const { lineStart } = opts;
   if (lineStart !== undefined) {
+    let previous = 0;
     let start = 0;
     for (let line = 1; line < lineStart; line++) {
+      previous = start;
       const newline = text.indexOf("\n", start);
-      if (newline < 0) return -1;
+      if (newline < 0) {
+        // A deleted line can leave the reference one past the final line.
+        if (line !== lineStart - 1) return -1;
+        start = text.length;
+        break;
+      }
       start = newline + 1;
     }
+    // Only the beginning of a multi-line selection must be on this line.
     const end = text.indexOf("\n", start);
-    const at = text.indexOf(selection, start);
-    return end >= 0 && at > end ? -1 : at;
+    const at = text.slice(start, end < 0 ? text.length : end + selection.length).indexOf(selection);
+    if (at >= 0) return start + at;
+
+    // For background reading alone, accept a one-line shift. Limit the
+    // extra full-buffer scans on repetitive text and reject even overlapping
+    // duplicates. Never change the saved location or move an edit target.
+    if (opts.question === undefined || selection.length > Math.min(opts.budget, 2048) || !selection.trim()) return -1;
+    const first = text.indexOf(selection);
+    const nextEnd = end < 0 ? -1 : text.indexOf("\n", end + 1);
+    if (first < previous || (nextEnd >= 0 && first > nextEnd)) return -1;
+    return text.indexOf(selection, first + 1) < 0 ? first : -1;
   }
   // A repeated prefix makes a forward scan of a large suffix costly.
   return text.endsWith(selection) ? text.length - selection.length : text.indexOf(selection);
@@ -184,7 +202,7 @@ export function selectNoteWindow(markdown: string, opts: NoteWindowOptions): str
   if (budget <= 0) return "";
   if (markdown.length <= budget) return markdown;
   const selection = opts.selection ?? "";
-  const at = selectionOffset(markdown, selection, opts.lineStart);
+  const at = selectionOffset(markdown, selection, opts);
 
   // SEARCH keeps its full source allowance before adding omission cues.
   // Preserve the opening for bulk suffix edits, but move a window when an

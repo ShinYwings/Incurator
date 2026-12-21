@@ -818,6 +818,8 @@ allowance. The plugin finds passages in the captured text using the question
 and selection, including when automatic Knowledge is off. This requires no
 vault indexing. Omissions are marked in the provider copy. Stored dialogue,
 editable ranges and explicit heading resolution retain their original sources.
+For reading context only, a short unique quote that moved by one line in
+the same buffer can still locate the surrounding passage.
 
 Every Obsidian sidechat provider shares one grounded vault-link contract. When
 the prompt already contains the exact vault-relative path of an existing target

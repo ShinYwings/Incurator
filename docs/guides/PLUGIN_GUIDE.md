@@ -203,6 +203,10 @@ For a precise answer, include a distinctive term, select a passage or name
 table of contents. Your current selection takes priority over earlier files.
 A line attached with Cmd+Shift+L can still locate the surrounding passage
 after you clear the highlight, provided the text remains on that line.
+If a short quote moves one line up or down, the agent can still read its
+surroundings when the exact quote occurs only once in that note and fits
+the excerpt. This extra check covers up to 2,048 UTF-16 units. The saved
+reference and edit location stay on the original line.
 An excerpt cannot establish that something is absent from
 the whole file. If the conversation alone exceeds the model window, start
 a new chat to ask about the same note. Your earlier chat remains available.

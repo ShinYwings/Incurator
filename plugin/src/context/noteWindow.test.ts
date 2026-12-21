@@ -140,6 +140,29 @@ describe("choosing which part of a long note to carry", () => {
     expect(out).toContain("omitted");
   });
 
+  it.each([2, 4])("recovers a unique third-line quote for reading from L%i only", lineStart => {
+    const note = "OPEN" + "a".repeat(1000) + "\n\n## Unique\nDETAIL";
+    const opts = { selection: "Unique", lineStart, budget: 240 };
+    const excerpt = selectNoteWindow(note, { ...opts, question: "이건?" });
+    expect(excerpt).toContain("## Unique\nDETAIL");
+    expect(excerpt.length).toBeLessThanOrEqual(opts.budget);
+    expect(selectNoteWindow(note, opts)).not.toContain("DETAIL");
+  });
+
+  it("recovers a shifted last line when the original line is past the end", () => {
+    const note = "a".repeat(1000) + "\nQuote DETAIL";
+    expect(selectNoteWindow(note, {budget: 200, question: "", selection: "Quote", lineStart: 3})).toContain("DETAIL");
+  });
+
+  it.each([
+    ["zzzz", "zzz", 2], ["Quote\nother Quote", "Quote", 2],
+    ["Quote", "Quote", 1], ["Quote", "quote", 2], ["   ", "   ", 2],
+    ["b".repeat(2049), "b".repeat(2049), 2],
+  ] as const)("declines ambiguous, distant or ineligible references %#", (tail, selection, lineStart) => {
+    const note = "a".repeat(10000) + "\n\nDETAIL " + tail;
+    expect(selectNoteWindow(note, {budget: 4000, question: "", selection, lineStart})).not.toContain("DETAIL");
+  });
+
   it("falls back to the head when nothing matches", () => {
     const out = selectNoteWindow(LONG, { budget: 400, question: "quantum chromodynamics" });
     expect(out.length).toBeGreaterThan(0);
