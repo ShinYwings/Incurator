@@ -1959,28 +1959,18 @@ def build_server() -> FastMCP:
         except Exception:
             _log.debug("Query translation unavailable; using original query", exc_info=True)
 
+        # A translated or boosted query can hit only out-of-scope data.
+        # Commit its trace on success, otherwise the original owns the trace.
         try:
-            results = search.query(
-                paths,
-                query,
-                mode=mode,
-                limit=limit,
-                min_score=min_score,
-                hydrate=True,
-                rerank=True,
-                literal_question=base_query, policy=policy,
-            )
-            if len(results) == 0 and query != base_query:
+            for attempt in dict.fromkeys((query, base_query)):
                 results = search.query(
-                    paths,
-                    base_query,
-                    mode=mode,
-                    limit=limit,
-                    min_score=min_score,
-                    hydrate=True,
-                    rerank=True,
-                    policy=policy,
+                    paths, attempt, mode=mode, limit=limit, min_score=min_score,
+                    hydrate=True, rerank=True, literal_question=base_query, policy=policy,
+                    workspace_id=policy.workspace_id if policy else "default",
+                    persist_empty=attempt == base_query,
                 )
+                if results:
+                    break
         except search.SearchBackendError as e:
             return {"error": f"search error: {e}", "hits": []}
 

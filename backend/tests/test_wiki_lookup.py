@@ -157,6 +157,15 @@ def test_mcp_keeps_literal_note_through_translation_and_honors_the_lens(paths, m
     fn = mcp_server.build_server()._tool_manager._tools["search_curator"].fn
     result = fn(query=f"[[{NOTE}#Own]]의 설명", mode="lex", workspace_path=str(workspace), min_score=0)
     assert [h["docid"] for h in result["hits"]] == [target]
+    # A translation can find only excluded material. The final attempt
+    # (including an empty one) owns the single durable workspace trace.
+    for original, expected in [("user explanation", [target]), ("nohits", [])]:
+        result = fn(query=original, mode="lex", workspace_path=str(workspace), min_score=0)
+        assert [h["docid"] for h in result["hits"]] == expected
+    traces = db.list_query_traces(paths.state_db)
+    assert len(traces) == 3
+    assert {t["workspace_id"] for t in traces} == {"Test"}
+    assert sorted(t["source_span_ids"] for t in traces) == [[], [target], [target]]
 
 
 def test_prose_excerpt_keeps_a_nearby_equation_intact():
@@ -177,3 +186,36 @@ def test_direct_formula_has_an_explicit_marker_when_too_long_for_the_preview(pat
     hit = search.query(paths, body, mode="lex", persist=False).hits[0]
     assert hit.docid == target and hit.passage == body
     assert "excerpt" in hit.snippet and "$$" not in hit.snippet
+
+
+def test_scoped_native_search_omits_private_ids_even_in_context_diagnostics(paths):
+    from curator.retrieval import evidence
+
+    target = add(paths, body="openallowed")
+    other = add(paths, OTHER, body="privateblocked")
+    policy, _ = curate_yml.resolve_curate_policy("")
+    policy = replace(policy, source_exclude=("02_Wiki/**",))
+    request = QueryRequest(question=f"[[{NOTE}]]", english_query="privateblocked")
+    hits = search.query(paths, request.working_query, mode="lex", persist=False,
+                        literal_question=request.question, policy=policy)
+    assert [h.docid for h in hits] == [target]
+    assert "fused" not in hits.retrieval_trace
+    pack = evidence.build_evidence(paths, request, "local", policy=policy)
+    assert other not in str(pack.retrieval_trace)
+    assert pack.omitted_counts["policy_excluded"] == 1
+    assert not db.list_query_traces(paths.state_db)
+
+
+def test_canonically_equivalent_policy_patterns_on_link_and_native_search(paths):
+    import unicodedata
+
+    target = add(paths, body="projection")
+    nfd = unicodedata.normalize("NFD", "03_Notes/기하/**")
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE source_spans SET relpath=?", (unicodedata.normalize("NFD", NOTE),))
+    policy, _ = curate_yml.resolve_curate_policy("")
+    exclude = replace(policy, source_exclude=(nfd,))
+    include = replace(policy, source_include=(nfd,))
+    for raw in [f"[[{NOTE}]]", "projection"]:
+        assert not search.query(paths, raw, mode="lex", policy=exclude).hits
+        assert search.query(paths, raw, mode="lex", policy=include).hits[0].docid == target

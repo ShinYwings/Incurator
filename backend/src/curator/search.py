@@ -211,6 +211,7 @@ def query(
     families: set[str] | None = None,
     workspace_id: str = "default",
     persist: bool = True,
+    persist_empty: bool = True,
     literal_question: str | None = None,
     policy: CurationPolicy | None = None,
 ) -> SearchResults:
@@ -237,8 +238,9 @@ def query(
         families:     Optional record-type filter (route-scoped retrieval).
         workspace_id: KRS/workspace id recorded on the persisted query trace.
         persist:      Persist a durable `QTR-` query trace.
+        persist_empty: Disable on an intermediate query that will retry an empty result.
         literal_question: Original notation and links before translation.
-        policy:       Restrict direct source lookup to this workspace.
+        policy:       Restrict return values and diagnostics to this workspace.
     """
     from .retrieval import lexical, providers
     from .retrieval.engine import HybridEngine
@@ -275,7 +277,7 @@ def query(
     # ContextService owns its root trace. In a standalone composite request
     # persist only after merging, so the trace and public output agree.
     scoped = bool(policy and (policy.source_include or policy.source_exclude))
-    composite = bool(direct or warnings or (scoped and persist))
+    composite = bool(direct or warnings or scoped or not persist_empty)
     result = engine.search(
         question,
         families=families,
@@ -289,9 +291,10 @@ def query(
     )
     warnings.extend(result.warnings)
     native = result.hits
-    # Standalone MCP search has no subsequent ContextService scope filter.
+    # A parent can reuse this trace even on a non-persisting read. Remove
+    # excluded document identities and keep only their count for budgeting.
     # Never discard individual backing spans from mixed-source claims.
-    if scoped and persist and policy is not None:
+    if scoped and policy is not None:
         from .retrieval.evidence import _scope_filter_spans
 
         permitted = set(_scope_filter_spans(
@@ -299,6 +302,8 @@ def query(
         ))
         native = [h for h in native if h.source_span_ids and permitted.issuperset(h.source_span_ids)]
         result.retrieval_trace.pop("fused", None)
+        if len(native) < len(result.hits):
+            result.retrieval_trace["policy_excluded"] = len(result.hits) - len(native)
 
     # Two distinct spans can share a CTX page. Only an identical typed
     # record is a duplicate. Keep all remaining native alternatives in order.
@@ -332,7 +337,7 @@ def query(
         trace["literal"] = {"formula": sum(bool(m.focus) for m in direct),
                             "note": sum(not m.focus for m in direct)}
         trace["latency_ms"] = int((time.monotonic() - started) * 1000)
-        if persist:
+        if persist and (hits or persist_empty):
             ids = [m.doc_id for m in direct] + [h.doc_id for h in native]
             result.trace_id = db.insert_query_trace(
                 paths.state_db, route="local", route_reason="scoped_hybrid_search",
