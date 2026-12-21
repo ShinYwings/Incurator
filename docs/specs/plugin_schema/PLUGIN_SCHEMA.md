@@ -451,6 +451,11 @@ wait alongside reference preparation and retains the result for follow-ups;
 this does not reduce the enabled retrieval quality or cap provider generation.
 With Knowledge off, check the setting before reusing cached or pending popup
 evidence. Keep document references, selected material, pins and follow-ups.
+If an eligible automatic lookup fails or the popup still lacks a response
+after its wait and document preparation, send a fixed `<incurator_lookup_status>`
+notice in place of that evidence. Keep backend errors and failed items out
+of the prompt. A successful empty result, a policy skip and disabled
+Knowledge must not produce a failure notice.
 Sidebar conversation messages are sent once, without a second recent-message
 summary. Exclude empty assistant placeholders and generated thinking blocks
 from replay and continuation requests without editing persisted messages.

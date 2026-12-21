@@ -63,6 +63,12 @@ consulted once per turn, including when reading Markdown. This removes serial
 preparation waits without reducing the enabled lookup’s evidence quality.
 Provider generation time is separate from context preparation.
 
+If an automatic Knowledge lookup fails or its result is still pending when
+Quick Query answers, the model receives a short notice without the backend
+error text. It can still use supplied documents and selections. A failed
+lookup gives no indication of whether matching notes exist. Turning
+Knowledge off skips both the lookup and the notice.
+
 ---
 
 ## 3. Inline Edit
