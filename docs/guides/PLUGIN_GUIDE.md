@@ -223,7 +223,9 @@ to project and vault search, including the configured query processing
 provider. A refreshed result uses the same search and workspace. Knowledge
 off keeps automatic lookup disabled. The original question stays visible.
 Sources & Trace shows latency and L3 completeness only when reported.
-Switching chats clears the live lookup. The popup follows the selection even if focus changes before you click Ask AI.
+Switching chats clears the live lookup. If you leave a chat while Continue
+is preparing an answer, you can still retry from that reply when you return.
+The popup follows the selection even if focus changes before you click Ask AI.
 
 
 

@@ -121,3 +121,7 @@ identifies the correct target. Use a whole matching snippet when literal,
 and bind clipped anchors to the selected source line. Require an explicit
 downstream request when the verb uses 하면서. Reproduce each negative
 control before the fix and keep the earlier positive controls green.
+
+When switching chats during a manual continuation, preserve the last known
+truncation flag until a round resolves. Exercise the actual persisted clone
+in addition to verifying that the requesting session stays complete.
