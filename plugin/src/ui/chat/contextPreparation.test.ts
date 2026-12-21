@@ -46,6 +46,46 @@ function harness(tabs: any[] = []) {
 }
 
 describe("sidechat preparation scheduling", () => {
+  it("searches the current selected text, preserves attribution and refetches in the same workspace", async () => {
+    const {view, fetchContext} = harness([{isActive: true, viewType: "markdown", selectedText: "incidental"}]);
+    const question = "이게 뭐야? 내가 쓴 관련 노트가 있어?";
+    const ref = {type: "line-range", label: "Note:L4", content: "Gaussian Splatting", isPinned: true};
+    fetchContext.mockResolvedValue({ok: true, trace_id: "QTR-test"} as any);
+    const pack = await view.buildIncuratorProviderContext({}, question, [
+      {...ref, content: "SECRET", includeInPrompt: false}, ref,
+    ]);
+    const search = ref.content + "\n\n" + question;
+    expect(fetchContext).toHaveBeenCalledWith(search, expect.objectContaining({workspacePath: "/vault/01_Workspaces/Lab"}));
+    expect(view.workspaceNotesFor).toHaveBeenCalledWith(search, expect.any(String));
+    expect(pack).toContain('query="' + question + '"');
+    expect(view.lastQueryTrace.question).toBe(question);
+    expect(view.lastQueryTrace.trace).toBeUndefined();
+    view.contextWorkspacePath = () => "/other";
+    view.renderMessages = vi.fn();
+    await view.handleContextTraceRefetch({stopPropagation: vi.fn()});
+    expect(fetchContext.mock.calls[1]).toEqual(fetchContext.mock.calls[0]);
+    expect(view.lastQueryTrace.trace).toBeUndefined();
+    const stale = deferred<any>();
+    fetchContext.mockReturnValueOnce(stale.promise);
+    const refreshing = view.handleContextTraceRefetch({stopPropagation: vi.fn()});
+    view.lastQueryTrace = {question: "새 질문"};
+    stale.resolve({ok: true, trace_id: "OLD"});
+    await refreshing;
+    expect(view.lastQueryTrace).toEqual({question: "새 질문"});
+  });
+
+  it("uses only the included active highlight for automatic queries when no explicit selection exists", async () => {
+    const {view, fetchContext} = harness([{isActive: false, selectedText: "INACTIVE"},
+      {isActive: true, viewType: "markdown", selectedText: "ResNet"}]);
+    await view.buildIncuratorProviderContext({}, "이건?", [{type: "file", label: "x", sourceViewType: "auto", content: "ALL"}]);
+    expect(fetchContext).toHaveBeenCalledWith("ResNet\n\n이건?", expect.anything());
+    await view.buildIncuratorProviderContext({}, "다른 질문", [{type: "image", label: "Crop", content: "IMAGE"}]);
+    expect(fetchContext).toHaveBeenLastCalledWith("다른 질문", expect.anything());
+    await view.buildIncuratorProviderContext({}, "이건?", undefined, false);
+    expect(fetchContext).toHaveBeenCalledTimes(2);
+    expect(view.workspaceNotesFor).toHaveBeenCalledTimes(2);
+  });
+
   it("skips automatic knowledge when off but retains explicit PDF references", async () => {
     const { view, fetchContext } = harness([{ label: "paper", isActive: true, viewType: "pdf", pdfPage: { text: "visible", pageNum: 1 } }]);
     const text = await view.buildIncuratorProviderContext({}, "Explain equation 4", undefined, false);
@@ -208,6 +248,26 @@ describe("assembled Knowledge-off chat", () => {
     expect(payload).not.toContain("DraftBody2");
     expect(fetchContext).not.toHaveBeenCalled();
     expect(JSON.stringify(view.messages)).toBe(before);
+  });
+
+  it("finds fresh evidence for a short same-note follow-up without replaying a topic in another file", async () => {
+    const {view, ctx, fetchContext} = turn("그럼 그 근거는?");
+    const content = "본문 ".repeat(100000) + "\n## 방사휘도\nFRESH_EVIDENCE";
+    const tab = {...tabs[0], content};
+    view.messages[0].content = "방사휘도에 대한 결론은?";
+    view.messages[0].contextRefs = [{type: "file", label: tab.label, filePath: tab.filePath, sourceViewType: "auto", content: ""}];
+    const ask = async (active = tab, openTabs = [active]) =>
+      JSON.stringify((await view.buildLLMMessages({...ctx, filePath: active.filePath, fileContent: content, openTabs})).at(-1));
+    expect(await ask()).toContain("FRESH_EVIDENCE");
+    expect(fetchContext).not.toHaveBeenCalled();
+    expect(await ask({...tab, filePath: "Different/Writing.md"})).not.toContain("FRESH_EVIDENCE");
+    expect(await ask(tab, [tab, tabs[1]])).not.toContain("FRESH_EVIDENCE");
+    expect(await ask({...tab, selectedText: "본문"} as typeof tab)).not.toContain("FRESH_EVIDENCE");
+    view.messages[2].content = "그럼 손실함수는?";
+    expect(await ask()).not.toContain("FRESH_EVIDENCE");
+    view.messages[2].content = "왜?";
+    view.messages[0].contextRefs.push({...view.messages[0].contextRefs[0], filePath: "other.md"});
+    expect(await ask()).not.toContain("FRESH_EVIDENCE");
   });
 
   it("searches fresh editor text again on a follow-up and keeps the short highlight", async () => {
@@ -387,7 +447,8 @@ describe("assembled Knowledge-off chat", () => {
     expect(text).toContain("every match");
   });
 
-  it.each(["Why does the Jacobian change sign?", "How does the algorithm fix this error?",
+  it.each(["방사휘도를 변경하면 왜 결과가 달라져?", "식을 수정하면 무슨 일이 일어나?", "계수를 바꿔도 괜찮아?",
+    "왜 이걸 수정해야 해?", "Why does the Jacobian change sign?", "How does the algorithm fix this error?",
     "What does this fix?", "How does this change the result?", "모든 링크의 경로가 뭐야?"])("omits edit examples for %s", async (request) => {
     const {view, ctx} = turn(request);
     expect(JSON.stringify(await view.buildLLMMessages(ctx))).not.toContain("<edit_review_loop>");
