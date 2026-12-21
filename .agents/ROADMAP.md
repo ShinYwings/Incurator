@@ -9,6 +9,7 @@ phase, order is free; across phases it is not.
 ## To-Do (Queuing)
 
 - **ACTIVE v0.85.1 — scoped graph retry and Knowledge answer verification.** 2026-12-21
+  PR 219, plan 16 P4d. Zero English hits disable scoped native recovery. A missing source can have a stale graph paragraph or equation replaced by an apparently current native item. Reject the group when the current graph conflicts with it. Review lower-scoring distractor sections.
   P4b — Metal probe still timed out on a natural language question. Sampled sidebar child observed in page_get_textpage → fz_run_page → pdf_run_page. Cold CLI processes reparse the entire book for graph spans. Preserve exact full text and never trust collapsed/truncated previews.
   P4 live incident. Knowledge enabled, isolated questions 4, 12 and 3 each took 120s. fetchContext returned unavailable and zero items while the answer model generated an answer. The ranker defaulted to CPU despite a Metal build. A synthetic eight-passage rank check exceeded 80s under CPU contention. Plan 16_grounding.md, P4.
   그럼 지식그래프 생성 실패했던 26개 다시 돌려보고 Knowledge 켜서 gpt-6-astra로 아까 질문 12개 다시 테스트해줘. 여전히 수식 못 찾거나 답변 틀리는 경우는 원인 찾아서 개선해줘
