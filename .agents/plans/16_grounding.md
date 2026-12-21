@@ -42,3 +42,7 @@ C with B's critique. Carry lens information and intact cited math into the exist
 - **P3 — Core Logic**: Red tests before PDF hydration, bounded math and locator fixes. Check pytest and Ruff.
 - **P4 — Integration**: Red provider fixtures before projection corrections. Re-evaluate via actual profile. Resolve review cases before release.
 - **P5 — Testbed Smoke**: Check production and testbed separately, CI, merge, verify installed backend and plugin.
+
+### P4 incident amendment · 2026-12-21
+
+USER_REPORT ground truth preserved in grounding_arena/00_problem.md. Retrieve all candidates within the normal deadline on the user's Apple Silicon hardware. A and B independently advise keeping rank-only acceleration guarded by Darwin arm64, the default Qwen GGUF and the offload capability probe. Missing or throwing probe, or failed GPU initialization, must admit the existing CPU path. A warns of near-tie floating-point differences, so require relevance ordering, not bit equality. B checked a relevant passage at 0.974 vs 0.0046/0.010 and 0.865 vs 0.0079 on a Korean pair. The measured eight-passage sequential Metal path was faster than batched. Keep scalar relevance, cap, model, embedding and deadlines. Test guards and real Knowledge end-to-end. If retrieval still fails, tell the model it did so. No evidence may be invented. Roll back only provider initialization on regression.

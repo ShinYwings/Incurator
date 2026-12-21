@@ -9,6 +9,7 @@ phase, order is free; across phases it is not.
 ## To-Do (Queuing)
 
 - **ACTIVE v0.85.1 — scoped graph retry and Knowledge answer verification.** 2026-12-21
+  P4 live incident. Knowledge enabled, isolated questions 4, 12 and 3 each took 120s. fetchContext returned unavailable and zero items while the answer model generated an answer. The ranker defaulted to CPU despite a Metal build. A synthetic eight-passage rank check exceeded 80s under CPU contention. Plan 16_grounding.md, P4.
   그럼 지식그래프 생성 실패했던 26개 다시 돌려보고 Knowledge 켜서 gpt-6-astra로 아까 질문 12개 다시 테스트해줘. 여전히 수식 못 찾거나 답변 틀리는 경우는 원인 찾아서 개선해줘
 
 - **v0.85.0 — DONE, natural questions and long-document graph construction.**

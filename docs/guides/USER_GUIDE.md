@@ -621,6 +621,8 @@ A natural question can match several short equations in the same section. The lo
 
 When a worker refreshes search after each source, it can reuse up to eight unchanged PDF span indexes in memory. It checks the linked file and its contents before reuse. A restart requires a fresh parse.
 
+On Apple Silicon, supported llama.cpp builds accelerate the default Qwen3 reranker with Metal. The same model can load on the CPU if Metal initialization fails. No index rebuild is needed.
+
 When compiling long PDFs and Markdown, span registration and claim checks
 share database connections in batches. A final unreadable graph response
 can trigger two smaller requests once. Each half must pass its evidence

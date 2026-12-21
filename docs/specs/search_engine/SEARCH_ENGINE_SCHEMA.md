@@ -2,6 +2,8 @@
 
 **Local mathematical grounding.** Consider meaningful words from the original question together with the working query. A short group of directly supported or strongly corroborated Markdown displays can accompany the answering passage within the existing evidence budget. Treat section-level matches as candidates. Preserve explicit anchors, first-choice verified equations, source permissions and complete citations. Do not infer equation order from row IDs. A stale location alone cannot establish identity. Require matching current source and structural evidence before recovering a moved passage.
 
+On Apple Silicon the bundled Qwen3 0.6B reranker may use Metal when llama.cpp reports GPU support. Retry CPU initialization if offload is unavailable. Keep candidate count, score interpretation and embedding identity unchanged.
+
 **Natural language mathematical evidence (v0.85.0).** For local
 questions with no explicit source anchor, use existing support edges to
 reach indexed equations. Verify claim identity and source scope before
