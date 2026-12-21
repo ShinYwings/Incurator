@@ -1942,7 +1942,9 @@ def build_server() -> FastMCP:
                 }
 
         base_query = query
+        policy = None
         if curate_spec is not None:
+            policy = _cym.compile_curate_policy(curate_spec, ws_path)
             # Apply confidence floor + boost query with domain/topic terms (KRS lens).
             min_score = max(min_score, curate_spec.min_confidence)
             query = curate_spec.boost_query(query)
@@ -1966,6 +1968,7 @@ def build_server() -> FastMCP:
                 min_score=min_score,
                 hydrate=True,
                 rerank=True,
+                literal_question=base_query, policy=policy,
             )
             if len(results) == 0 and query != base_query:
                 results = search.query(
@@ -1976,6 +1979,7 @@ def build_server() -> FastMCP:
                     min_score=min_score,
                     hydrate=True,
                     rerank=True,
+                    policy=policy,
                 )
         except search.SearchBackendError as e:
             return {"error": f"search error: {e}", "hits": []}

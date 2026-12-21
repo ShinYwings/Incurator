@@ -120,3 +120,60 @@ def test_formula_labels_survive_only_for_the_matching_ranked_unit(paths):
     hit, = search.query(paths, "radiance", mode="lex", persist=False)
     assert hit.formula_status == "uncertain"
     assert hit.support_status == "unchecked"
+
+
+def test_macos_decomposed_span_path_and_inline_code_in_heading(paths):
+    import unicodedata
+
+    title = "The `camera` convention"
+    target = add(paths, heading=title)
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE source_spans SET relpath=?", (unicodedata.normalize("NFD", NOTE),))
+    for question in [f"[[{NOTE}#{title}]]", f"${EXPR}$"]:
+        hits = search.query(paths, question, mode="lex", persist=False).hits
+        assert hits[0].docid == target and hits[0].anchor
+    example = search.query(paths, "other", literal_question=f"`[[{NOTE}]]`", mode="lex", persist=False)
+    assert not example.hits
+
+
+def test_mcp_keeps_literal_note_through_translation_and_honors_the_lens(paths, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from curator import llm, mcp_server, query
+
+    (paths.internal / "settings.yml").write_text("{}")
+    target = add(paths, heading="Own", body="user explanation")
+    add(paths, path=OTHER, body="private unrelated")
+    workspace = paths.root / "01_Workspaces/Test"
+    workspace.mkdir(parents=True)
+    (workspace / "curate.yml").write_text(
+        'project: Test\nsources:\n  include: ["03_Notes/**"]\n  exclude: ["02_Wiki/**"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("VAULT_ROOT", str(paths.root))
+    monkeypatch.setenv("CURATOR_DISABLE_INGEST_WORKER", "1")
+    monkeypatch.setattr(llm, "build_client", lambda _: MagicMock())
+    monkeypatch.setattr(query, "translate_to_english", lambda *_: "private unrelated")
+    fn = mcp_server.build_server()._tool_manager._tools["search_curator"].fn
+    result = fn(query=f"[[{NOTE}#Own]]의 설명", mode="lex", workspace_path=str(workspace), min_score=0)
+    assert [h["docid"] for h in result["hits"]] == [target]
+
+
+def test_prose_excerpt_keeps_a_nearby_equation_intact():
+    from curator.retrieval.lexical import parse_query
+
+    intro = "Radiance " + "a" * 1181 + "\n"
+    expression = r"$$L(x)=\frac{I(x)}{\pi}$$"
+    body = intro + expression + "tail" * 100
+    actual = search._matched_passage(body, parse_query("radiance"), 1200)
+    assert actual in body and len(actual) <= 1200
+    assert actual.count("$$") in {0, 2}
+    assert "Radiance" in actual
+
+
+def test_direct_formula_has_an_explicit_marker_when_too_long_for_the_preview(paths):
+    body = "$$" + "x+" * 170 + "y = 0$$"
+    target = add(paths, body=body)
+    hit = search.query(paths, body, mode="lex", persist=False).hits[0]
+    assert hit.docid == target and hit.passage == body
+    assert "excerpt" in hit.snippet and "$$" not in hit.snippet
