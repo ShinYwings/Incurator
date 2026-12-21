@@ -619,7 +619,7 @@ source link. A candidate alone cannot verify a derivation.
 
 A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question.
 
-When a worker refreshes search after each source, it can reuse up to eight unchanged PDF span indexes in memory. It checks the linked file and its contents before reuse. A restart requires a fresh parse.
+When a worker refreshes search after each source, it can reuse up to eight unchanged PDF span indexes in memory. It checks the linked file and its contents before reuse. For separate sidebar requests, the machine-local PDF cache keeps a replaceable copy of parsed spans per source. It is outside the synced vault. The first read after a file or parser change can still take time.
 
 On Apple Silicon, supported llama.cpp builds accelerate the default Qwen3 reranker with Metal. The same model can load on the CPU if Metal initialization fails. No index rebuild is needed.
 

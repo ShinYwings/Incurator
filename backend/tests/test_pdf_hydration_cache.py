@@ -98,3 +98,28 @@ def test_pdf_sweeps_are_bounded_and_reference_specific(tmp_path, decoder):
         _point(stub, files[0])
         compiler._reparse_hash_index(config.WikiPaths(root), stub.name)
     assert decoder.call_count == 12
+
+
+def test_fresh_process_uses_only_verified_pdf_map(tmp_path, decoder):
+    paths = config.WikiPaths(tmp_path)
+    paths.config_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.config_file.write_text("version: 2")
+    paper = tmp_path / "sensitive.pdf"
+    paper.write_text("original  content")
+    expected = compiler._reparse_hash_index(paths, paper.name)
+    compiler._pdf_span_index.cache_clear()
+    assert compiler._reparse_hash_index(paths, paper.name) == expected
+    assert decoder.call_count == 1
+    files = list((paths.pdf_pages / "spans").glob("*.json"))
+    assert len(files) == 1 and "sensitive" not in str(files[0].name)
+    assert files[0].stat().st_mode & 0o077 == 0
+    for damaged in (b"{}", b"broken", files[0].read_bytes().replace(b"original", b"modified")):
+        compiler._pdf_span_index.cache_clear()
+        files[0].write_bytes(damaged)
+        assert compiler._reparse_hash_index(paths, paper.name) == expected
+    assert decoder.call_count == 4
+    compiler._pdf_span_index.cache_clear()
+    paper.write_text("modified  content")
+    assert compiler._reparse_hash_index(paths, paper.name) != expected
+    assert decoder.call_count == 5
+    assert list(files[0].parent.glob("*.json")) == files

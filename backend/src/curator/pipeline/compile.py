@@ -21,12 +21,13 @@ import hashlib
 from dataclasses import dataclass, field
 from collections.abc import Callable
 from functools import lru_cache
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 from .. import config as cfg
 from .. import constants as consts
-from .. import db, parsers
+from .. import db, durable_io, parsers
 from ..retrieval import materializer
 from . import (
     authored_topology,
@@ -250,13 +251,56 @@ def _pdf_digest(target: Path) -> bytes:
     return digest.digest()
 
 
+def _pdf_cache_identity(target: Path, digest: bytes) -> str:
+    # Bump the segmentation revision if the parser or span boundaries change.
+    versions = []
+    for package in ("pymupdf", "pymupdf4llm"):
+        try:
+            versions.append(metadata.version(package))
+        except metadata.PackageNotFoundError:
+            return ""
+    key = json.dumps(["pdf-spans-v1", *versions, str(target), digest.hex()])
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _read_pdf_map(cache: Path, identity: str) -> dict[str, str] | None:
+    # Bind the complete map (including omissions) to the current PDF revision.
+    # A partially copied map must never make a genuine citation look missing.
+    try:
+        checksum, body = cache.read_text(encoding="utf-8").split("\n", 1)
+        if checksum != hashlib.sha256((identity + body).encode()).hexdigest():
+            return None
+        index = json.loads(body)
+        if isinstance(index, dict) and all(
+            isinstance(text, str) and source_spans._hash(text) == key for key, text in index.items()
+        ):
+            return index
+    except (OSError, ValueError, RecursionError):
+        return None
+    return None
+
+
 @lru_cache(maxsize=8)
-def _pdf_span_index(_source: Path, target: Path, digest: bytes) -> dict[str, str]:
+def _pdf_span_index(_source: Path, target: Path, digest: bytes, cache: Path | None) -> dict[str, str]:
     # Each L2 publish hydrates the whole corpus. Keep only private span indexes,
     # isolated by registered path, and never cache a PDF that changed mid-parse.
+    # Each Obsidian question starts a new CLI. Reuse exactly one disposable
+    # per-source copy in the machine PDF cache, never in the synced vault.
+    identity = _pdf_cache_identity(target, digest) if cache else ""
+    if cache and identity:
+        cached = _read_pdf_map(cache, identity)
+        if cached is not None:
+            return cached
     index = _span_text_index(target)
     if _pdf_digest(target) != digest:
         raise SpanTextUnavailable("PDF changed during hydration")
+    if cache and identity:
+        body = json.dumps(index, ensure_ascii=False, separators=(",", ":"))
+        checksum = hashlib.sha256((identity + body).encode()).hexdigest()
+        try:
+            durable_io.atomic_write_text(cache, checksum + "\n" + body, mode=0o600)
+        except OSError:
+            logger.warning("PDF hydration cache unavailable", exc_info=True)
     return index
 
 
@@ -272,7 +316,11 @@ def _reparse_hash_index(paths: cfg.WikiPaths, relpath: str) -> dict[str, str]:
     if resolved.suffix.lower() != ".pdf":
         # Preserve extension-based dispatch for a link to an extensionless file.
         return _span_text_index(target)
-    index = _pdf_span_index(source, resolved, _pdf_digest(resolved))
+    cache = None
+    if paths.config_file.is_file():
+        name = hashlib.sha256(str(source).encode()).hexdigest()
+        cache = paths.pdf_pages / "spans" / f"{name}.json"
+    index = _pdf_span_index(source, resolved, _pdf_digest(resolved), cache)
     if _resolve_reference_source(paths, source).resolve(strict=True) != resolved:
         raise SpanTextUnavailable("PDF reference changed during hydration")
     return index
