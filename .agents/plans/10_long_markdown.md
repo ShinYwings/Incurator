@@ -61,3 +61,23 @@ Fix only the broken input path in a patch, with no new public surface.
 - **P5 — Testbed Smoke**: compare the 11 cases and check provider input, testbed
   status and read-only reference handling. Review, release, verify, merge and
   install after green CI.
+
+## PR #213 review addendum
+
+The verbatim review from USER_REPORT.md is preserved in the Arena file
+04_review.md. The first two proposals favored either exact owner grouping
+or keeping a second body whenever a live view is partial. The cross-check
+identified a whole-file drop that also needs a primary label. Group only
+proven exact, same-source whole documents that fit in full. Otherwise give
+the pin its own allocation. Current selections need priority before replayed
+background attachments. Never synthesize a selection out of whitespace.
+
+**P0** Reproduce the recorded TOC, exact duplicate, saturated history, Korean
+question, whitespace and repeated suffix. **P1** Document that a named heading
+outranks a link, and that edit verbs differ from change descriptions.
+**P2** Red tests at selector and message boundaries, including Korean edit pairs.
+**P3** Prefer ATX title hits on the original source, check an exact suffix
+before a potentially quadratic scan, preselect complete duplicate owners and
+reserve fresh focus. **P4** Re-run local checks and original reproducers,
+then review the revision. **P5** Validate release bundle and remote checks.
+All objective, safety and rollback conditions from the parent remain in force.
