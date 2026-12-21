@@ -2,6 +2,19 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.83.0] - 2026-12-21
+
+### Added
+
+- Ask the sidebar or Quick Query to analyze a whole Markdown note. When
+  necessary, the agent reads every section in order and combines the
+  findings. It can use unsaved editor text and newly attached files.
+- Continue an oversized sidebar conversation. Earlier messages can be
+  analyzed in bounded groups for the current question. The stored
+  transcript stays intact. Short conversations still replay directly.
+- Monitor progress and stop multi-pass analysis. Multiple calls to the
+  configured provider can take more time and increase cost.
+
 ## [0.82.14] - 2026-12-21
 
 ### Fixed
