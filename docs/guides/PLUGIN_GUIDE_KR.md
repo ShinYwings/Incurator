@@ -728,7 +728,7 @@ grounding되지 않았다면 assistant는 이름을 plain text로 남겨야 합�
 hover 동작이 유지됩니다. 포함된 Markdown/PDF context에는 plugin이 검증된 완성형
 `vault_link_target` literal을 제공하므로 작은 local model도 display label에서 경로를
 다시 조립하지 않고 정확한 링크를 복사할 수 있습니다. 외부 또는 지원하지 않는 file
-path에는 이 target을 제공하지 않습니다. Markdown의 절을 인용할 때는 해당 노트에 대해 Obsidian이 기록한 제목 목록을 확인합니다. 제목이 확인되지 않으면 파일로 연결합니다. 가져올 때 붙인 문서 제목이 실제 절 제목과 다를 수 있습니다.
+path에는 이 target을 제공하지 않습니다. Markdown의 절을 인용할 때는 해당 노트에 대해 Obsidian이 기록한 제목 목록을 확인합니다. 제목이 확인되지 않으면 파일로 연결합니다. 가져올 때 붙인 문서 제목이 실제 절 제목과 다를 수 있습니다. 운영체제에서 악센트가 있는 파일명을 다르게 표기한 경우 Obsidian에서 확인한 경로로 연결합니다.
 
 ### Curator DAG 위키링크
 

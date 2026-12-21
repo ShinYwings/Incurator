@@ -1,6 +1,6 @@
 # Incurator Plugin Schema & API Contract (v0.85.0)
 
-For Knowledge Markdown citations, check an exact heading against Obsidian metadata for the same file. Fall back to the file when the heading cannot be verified. Keep block and PDF targets. Never mutate the backend trace.
+For Knowledge Markdown citations, check an exact heading against Obsidian metadata for the same file. Fall back to the file when the heading cannot be verified. Keep block and PDF targets. Never mutate the backend trace. Use the exact path and heading spelling verified by Obsidian, including the NFC path when the raw spelling failed.
 
 **Knowledge projection.** Preserve valid persona, applied filters and declared distinctions from context fetch. Missing or malformed filters do not imply an unrestricted lens. Preserve a complete bounded original equation appended to its cited L1 passage, including supplementary Unicode characters. An ellipsis line inside that equation belongs to the source text. Retain the ordinary detail cap elsewhere, the twelve-item limit and the serialized request budget.
 
