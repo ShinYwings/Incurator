@@ -113,3 +113,11 @@ Do not assign a temporary history slice to the public chat while waiting
 for a continuation. Supply it to assembly and attachment projection directly.
 Keep an explicit simultaneous-action command (“수정하면서 … 유지해줘”)
 on the edit path as a counterexample to the conditional gate.
+
+## Boundary validation after the second pass
+The counterexamples from USER_REPORT.md and 04_review.md refine the same
+two conditions. Neither a shared spelling nor a simultaneous verb alone
+identifies the correct target. Use a whole matching snippet when literal,
+and bind clipped anchors to the selected source line. Require an explicit
+downstream request when the verb uses 하면서. Reproduce each negative
+control before the fix and keep the earlier positive controls green.
