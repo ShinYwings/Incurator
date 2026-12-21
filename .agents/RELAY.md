@@ -349,3 +349,9 @@ The actual Knowledge setting remains off. Unsent draft and line chip
 restored, Obsidian model gpt-6-astra unchanged. Global Codex config
 unchanged. Existing output.md and independent lifetime worktree preserved.
 Use the next available minor for that work when ready.
+
+### Update (2026-12-21, Codex natural questions and long-document graphs)
+
+Branch feature/natural-questions-long-graph from a1907dd6. Active v0.85.0
+brief in natural_graph_arena/00_problem.md. Use an isolated DB copy. No
+production data change or reindex. Preserve independent lifetime branch.
