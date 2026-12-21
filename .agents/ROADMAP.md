@@ -8,6 +8,9 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **v0.82.12 — ACTIVE, long Markdown hotfix.** A long note can block
+  Obsidian Agent questions. See `.agents/plans/10_long_markdown.md`.
+
 - **v0.82.11 — DONE, Obsidian input audit follow-up.**
   PR #212 merged at bafee7a7 on 2026-12-16 and deployed. Verified local tab
   lists, PDF and pin reuse, popup evidence and follow-ups, exact reply reuse

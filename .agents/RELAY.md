@@ -197,3 +197,15 @@ MCP exclusions for Quick Query while retaining explicit sidebar requests.
 Antigravity normally loads tool definitions on demand. Large HTML results
 are a separate potential cost when URL tools are used. Billing delta unknown.
 The separate lifetime worktree has an unfinished merge. Leave it untouched.
+
+### Update (2026-12-21, Codex long Markdown hotfix)
+
+Branch `hotfix/v0.82.12-long-markdown` from 6d3c7f16. Investigating blocked
+questions on large Markdown in Obsidian Agent. Arena in long_markdown_arena.
+Preserve complete chat history, active editor truth and original user files,
+including output.md. Leave separate lifetime worktree untouched.
+
+Arena completed with independent retrieval, budget and safety proposals,
+cross-critiques and defenses. Active master plan 10_long_markdown.md. Reproduced
+overlong requests and lost evidence via real Send and CLI serialization with
+mocked host/inference. Next steps are docs, red tests and implementation.
