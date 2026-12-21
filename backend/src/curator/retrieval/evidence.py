@@ -211,7 +211,7 @@ def _search_hits(
     paths: cfg.WikiPaths, query: str, limit: int, warnings: list[str]
 ) -> tuple[list[EvidenceItem], dict]:
     """DB-native hybrid search hits."""
-    from .lexical import matched_passage, parse_query
+    from .lexical import parse_query
 
     try:
         from .. import search
@@ -231,7 +231,7 @@ def _search_hits(
     for hit in results.hits:
         # The answer has room for more context than the search preview.
         # Apply the preview's anchor rule to the full body.
-        text = matched_passage(hit.full_content or hit.snippet or "", parsed, 1200)
+        text = search._matched_passage(hit.full_content or hit.snippet or "", parsed, 1200)
         # A search hit over a report or synthesis node IS L3/L4 evidence. The
         # engine knows the record type; dropping it here made real L4 content
         # arrive as an anonymous `search_hit` with an empty `synthesis_node_id`,

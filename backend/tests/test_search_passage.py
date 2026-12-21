@@ -30,6 +30,7 @@ def _insert(paths: cfg.WikiPaths, body: str) -> None:
     )
 
 
+@pytest.mark.parametrize("hydrate", [True, False], ids=["full", "preview-only"])
 @pytest.mark.parametrize(("query", "body", "passage"), [
     ("방사휘도", "본문 " * 850 + "방사휘도\n  정답 274", "방사휘도\n  정답 274"),
     # Lowercasing İ expands its length. Match offsets must address the original text.
@@ -42,11 +43,11 @@ def _insert(paths: cfg.WikiPaths, body: str) -> None:
      "UNIQUE_274: final answer"),
 ], ids=["korean-tail", "quoted-middle", "long-quote", "specific-term-after-long-hint"])
 def test_ranked_hit_retains_verbatim_match(
-    paths: cfg.WikiPaths, query: str, body: str, passage: str
+    paths: cfg.WikiPaths, query: str, body: str, passage: str, hydrate: bool
 ) -> None:
     _insert(paths, body)
-    hit, = search.query(paths, query, mode="lex", persist=False).hits
-    assert hit.full_content == body
+    hit, = search.query(paths, query, mode="lex", hydrate=hydrate, persist=False).hits
+    assert hit.full_content == (body if hydrate else "")
     assert hit.docid == "KNU-274"
     assert hit.source_span_ids == ["SPN-274"]
     assert hit.support_status == "uncertain"

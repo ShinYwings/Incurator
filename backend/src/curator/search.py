@@ -16,9 +16,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Iterable
+from itertools import islice
+from typing import TYPE_CHECKING, Iterable
 
 from . import config as cfg
+
+if TYPE_CHECKING:
+    from .retrieval.lexical import LexicalQuery
 
 
 def _uses_llama_cpp_search_model(search_config: dict, *, include_reranker: bool = True) -> bool:
@@ -223,7 +227,7 @@ def query(
         workspace_id: KRS/workspace id recorded on the persisted query trace.
         persist:      Persist a durable `QTR-` query trace.
     """
-    from .retrieval import providers
+    from .retrieval import lexical, providers
     from .retrieval.engine import HybridEngine
 
     config = cfg.load_config(paths)
@@ -257,12 +261,15 @@ def query(
         persist=persist,
     )
 
+    # Preview-only requests still need a matched passage. Project it from
+    # the ranked body before omitting that body from the public result.
+    parsed = lexical.parse_query(question)
     hits = [
         SearchHit(
             full_path=h.full_path,
             title=h.title,
             score=h.score,
-            snippet=h.snippet,
+            snippet=_matched_passage(h.full_content or h.snippet, parsed, 280),
             full_content=h.full_content if hydrate else "",
             docid=h.record_id,
             source_span_ids=h.source_span_ids,
@@ -278,6 +285,62 @@ def query(
         trace_id=result.trace_id,
         retrieval_trace=result.retrieval_trace,
     )
+
+
+def _matched_passage(body: str, parsed: LexicalQuery, width: int) -> str:
+    """Project an already ranked hit without changing the authoritative text."""
+    if len(body) <= width:
+        return body
+
+    # Lowercase once for fast literal scans. If Unicode casing expands the
+    # source (e.g. İ), match on the original so offsets remain valid.
+    text = body.lower()
+    flags = 0
+    if len(text) != len(body):
+        text, flags = body, re.IGNORECASE
+
+    # Favor exact phrases while allowing different spacing in the source.
+    phrases = parsed.phrases[:4]
+    if not phrases and not parsed.excludes and len(parsed.terms) > 1:
+        phrases = (parsed.raw,)
+    for phrase in phrases:
+        if len(phrase) > 280:
+            continue
+        words = (phrase if flags else phrase.lower()).split()
+        pattern = r"\s+".join(map(re.escape, words))
+        match = re.search(pattern, text, flags)
+        if match and len(match[0]) <= width:
+            break
+    else:
+        # Sample both ends so a pasted selection cannot crowd out a trailing
+        # subject. Prefer a distinctive term over a repeated heading. Cap
+        # term scans and occurrence counts independently of document size.
+        terms = parsed.terms
+        if not terms and parsed.phrases:
+            # A quote may be longer than the preview. Recover its words at
+            # the edges without splitting the entire pasted quotation.
+            phrase = parsed.phrases[0]
+            terms = tuple(phrase.split(None, 8)[:8] + phrase.rsplit(None, 8)[-8:])
+        if len(terms) > 16:
+            terms = terms[:8] + terms[-8:]
+        candidates = []
+        for term in dict.fromkeys(terms):
+            if len(term) > 280:
+                continue
+            hits = re.finditer(re.escape(term if flags else term.lower()), text, flags)
+            first = next(hits, None)
+            if first:
+                repeats = sum(1 for _ in islice(hits, 7))
+                candidates.append((repeats, -len(term), first))
+        if not candidates:
+            return body[:width]
+        match = min(candidates, key=lambda candidate: candidate[:2])[2]
+
+    # Leave more space for the explanation following a heading, shifting
+    # unused room at either edge back onto the source. Return a verbatim slice.
+    start = match.start() - (width - len(match[0])) // 3
+    start = max(0, min(start, len(body) - width))
+    return body[start:start + width]
 
 
 def _snippet(text: str, query: str, *, width: int = 320) -> str:

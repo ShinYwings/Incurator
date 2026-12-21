@@ -247,3 +247,8 @@ retrieval. No change to the lifetime branch, existing output.md or vault.
 
 Plan 12_grounded_questions.md approved after independent reproductions and
 cross-review. Next are English and Korean documentation, TDD and verification.
+
+v0.82.14 synthetic Codex follow-up returned the exact tail code and 41
+observations. Keeping the evaluated engine byte-identical and applying
+the excerpt projection at public search and evidence assembly. Verify D2
+fingerprints without touching the benchmark or its tests.

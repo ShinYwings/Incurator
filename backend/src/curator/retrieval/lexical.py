@@ -17,7 +17,6 @@ from __future__ import annotations
 import re
 import sqlite3
 from dataclasses import dataclass
-from itertools import islice
 
 from .. import db
 from .evidence import _STOP
@@ -90,62 +89,6 @@ def parse_query(raw: str) -> LexicalQuery:
         excludes=tuple(excludes),
         is_cjk=bool(_CJK_RE.search(raw)),
     )
-
-
-def matched_passage(body: str, parsed: LexicalQuery, width: int) -> str:
-    """Project an already ranked hit without changing the authoritative text."""
-    if len(body) <= width:
-        return body
-
-    # Lowercase once for fast literal scans. If Unicode casing expands the
-    # source (e.g. İ), match on the original so offsets remain valid.
-    text = body.lower()
-    flags = 0
-    if len(text) != len(body):
-        text, flags = body, re.IGNORECASE
-
-    # Favor exact phrases while allowing different spacing in the source.
-    phrases = parsed.phrases[:4]
-    if not phrases and not parsed.excludes and len(parsed.terms) > 1:
-        phrases = (parsed.raw,)
-    for phrase in phrases:
-        if len(phrase) > 280:
-            continue
-        words = (phrase if flags else phrase.lower()).split()
-        pattern = r"\s+".join(map(re.escape, words))
-        match = re.search(pattern, text, flags)
-        if match and len(match[0]) <= width:
-            break
-    else:
-        # Sample both ends so a pasted selection cannot crowd out a trailing
-        # subject. Prefer a distinctive term over a repeated heading. Cap
-        # term scans and occurrence counts independently of document size.
-        terms = parsed.terms
-        if not terms and parsed.phrases:
-            # A quote may be longer than the preview. Recover its words at
-            # the edges without splitting the entire pasted quotation.
-            phrase = parsed.phrases[0]
-            terms = tuple(phrase.split(None, 8)[:8] + phrase.rsplit(None, 8)[-8:])
-        if len(terms) > 16:
-            terms = terms[:8] + terms[-8:]
-        candidates = []
-        for term in dict.fromkeys(terms):
-            if len(term) > 280:
-                continue
-            hits = re.finditer(re.escape(term if flags else term.lower()), text, flags)
-            first = next(hits, None)
-            if first:
-                repeats = sum(1 for _ in islice(hits, 7))
-                candidates.append((repeats, -len(term), first))
-        if not candidates:
-            return body[:width]
-        match = min(candidates, key=lambda candidate: candidate[:2])[2]
-
-    # Leave more space for the explanation following a heading, shifting
-    # unused room at either edge back onto the source. Return a verbatim slice.
-    start = match.start() - (width - len(match[0])) // 3
-    start = max(0, min(start, len(body) - width))
-    return body[start:start + width]
 
 
 def build_fts_match(parsed: LexicalQuery, *, prefix: bool = True, trigram: bool = False) -> str:

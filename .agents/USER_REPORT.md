@@ -9,8 +9,3 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
-
-- v0.82.14 validation of plan 12_grounded_questions.md. D2 binds engine.py
-  and lexical.py to their exact evaluated content. Leave both and the
-  holdout result unchanged. Generate previews at the public SearchHit
-  boundary where the original question and full ranked body are available.
