@@ -1,6 +1,6 @@
 import type { MarkdownRenderer as MarkdownRendererType } from "obsidian";
 import type ObsidianAIAgent from "../../main";
-import type { LLMMessage, StreamChunk } from "../types";
+import type { ActiveContext, LLMMessage, StreamChunk } from "../types";
 import {
   buildQuickQueryMessages as buildQuickQueryContextMessages,
   buildQuickQueryRetrievalQuery,
@@ -145,6 +145,10 @@ export class QuickQueryPopover {
   private buttonEl: HTMLElement | null = null;
   private popoverEl: HTMLElement | null = null;
   private capturedSelection = "";
+  private source?: {
+    activeContext: ActiveContext;
+    pdfReader: ReturnType<ObsidianAIAgent["createActivePdfReader"]>;
+  };
   private bibliographyIntent: { documentKey: string; question: string } | undefined;
 
   /** One fetch per popover. `runQuery` is also the follow-up path and the
@@ -357,6 +361,7 @@ export class QuickQueryPopover {
     session.activeDoc = this.activeDoc;
     session.anchorRange = this.anchorRange?.cloneRange() ?? null;
     session.capturedSelection = this.capturedSelection;
+    session.captureSource();
     session.onPopoverRemoved = (popover) => {
       this.childPopovers.delete(popover);
     };
@@ -513,6 +518,27 @@ export class QuickQueryPopover {
     this.dragState = null;
   }
 
+  // A popup outlives the active tab. Capture its origin when it opens,
+  // then refresh only that same note or PDF. Do not hold other open drafts.
+  private captureSource() {
+    const activeContext = this.plugin.refreshActiveContext();
+    if (this.source) {
+      const original = this.source.activeContext;
+      const sameNote = original.viewType === "markdown" && activeContext.viewType === "markdown"
+        && original.filePath && original.filePath === activeContext.filePath;
+      const pdf = original.pdfPage;
+      const current = activeContext.pdfPage;
+      const samePage = pdf && current && pdf.pageNum === current.pageNum &&
+        (pdf.documentId || pdf.fileHash || pdf.zoteroAttachmentKey || pdf.filePath || original.filePath) &&
+        pdf.documentId === current.documentId && pdf.fileHash === current.fileHash &&
+        pdf.zoteroAttachmentKey === current.zoteroAttachmentKey &&
+        (pdf.filePath ?? original.filePath) === (current.filePath ?? activeContext.filePath);
+      if (!sameNote && !samePage) return this.source;
+    }
+    const pdfReader = this.plugin.createActivePdfReader(activeContext);
+    return this.source = {activeContext: {...activeContext, openTabs: undefined}, pdfReader};
+  }
+
   private async runQuery(
     question: string,
     answerEl: HTMLElement,
@@ -529,11 +555,10 @@ export class QuickQueryPopover {
     });
     this.startThinkingTimer(loadingEl);
 
-    const activeContext = this.plugin.refreshActiveContext();
-    const pdfReader = this.plugin.createActivePdfReader(activeContext);
+    const {activeContext, pdfReader} = this.captureSource();
     // Pin identity before any parallel work; vault evidence and document
     // references are independent, so their waits overlap instead of adding.
-    const pinnedDocumentId = this.plugin.getActivePdfDocumentId();
+    const pinnedDocumentId = pdfReader?.searchDocumentId ?? activeContext.pdfPage?.documentId;
     let readyVaultEvidence: string | undefined;
     const vaultEvidencePending = this.vaultEvidenceFor(question, (block) => {
       readyVaultEvidence = block;
@@ -616,11 +641,8 @@ export class QuickQueryPopover {
           // PDF — and `resolveSelectionReferencesAsync` writes whatever it
           // fetches back into `searchDocumentId`'s BM25 index, so foreign text
           // would also contaminate this document's index for later queries.
-          // `fetchActivePdfPage`'s identity guard is opt-in (it only fires when
-          // an expected id is supplied), exactly as the local PDF tool runner
-          // opts in (main.ts). Omitting it here was the bug.
-          (pageNum) =>
-            pdfReader ? pdfReader.fetchPage(pageNum) : this.plugin.fetchActivePdfPage(pageNum, pinnedDocumentId),
+          // A failed source lookup must never fall through to the new tab.
+          async (pageNum) => pdfReader?.fetchPage(pageNum),
           undefined,
           // The typed question, not just the highlight. Asking "reference 12의
           // 제목이 뭐야?" without re-selecting the bracket used to resolve
@@ -687,7 +709,8 @@ export class QuickQueryPopover {
           // Tool isolation (v0.19.0): the popover is an ephemeral, read-only
           // reading assistant — never inject MCP tools, so it cannot run scripts
           // or traverse the filesystem.
-          { toolPolicy: POPOVER_PROFILE.toolPolicy, signal: requestController.signal }
+          { toolPolicy: POPOVER_PROFILE.toolPolicy, signal: requestController.signal,
+            expectedLocalPdfDocumentId: pinnedDocumentId ?? null }
         );
       } else {
         // Ephemeral popover: no tools / OS-sandboxed CLI (v0.23.0).
@@ -758,7 +781,7 @@ export class QuickQueryPopover {
         text: provenanceLine,
       });
     }
-    this.turns.push({ question, answer: finalText });
+    this.turns.push({ question, answer: finalText, filePath: activeContext.filePath });
     this.turns = this.turns.slice(-3);
     input.value = "";
     input.placeholder = "Ask a follow-up…";
@@ -786,7 +809,9 @@ export class QuickQueryPopover {
     // implementation; a second copy of a policy drifts by construction.
     // Check before the cache and any in-flight lookup from a previous turn.
     if (this.plugin.settings.sidechatKnowledgeEnabled === false) return undefined;
-    if (!shouldRunCuratorDomainQuery({ query: question })) return undefined;
+    if (!shouldRunCuratorDomainQuery({ query: question, userContextRefs: [
+      {type: "selection", label: "Quick Query", content: this.capturedSelection},
+    ] })) return undefined;
     if (this.vaultEvidenceCache !== undefined) return this.vaultEvidenceCache || undefined;
 
     const client = this.plugin.incuratorClient;
@@ -847,7 +872,7 @@ export class QuickQueryPopover {
    *  `workspace_id=default`, which is what a plain vault question wants. */
   private vaultWorkspacePath(): string {
     const vaultBase = (this.plugin.app.vault.adapter as any).getBasePath?.() || "";
-    const activeRelpath = this.plugin.app.workspace.getActiveFile()?.path || "";
+    const activeRelpath = this.source?.activeContext.filePath || "";
     return resolveWorkspacePath(vaultBase, activeRelpath) || vaultBase;
   }
 
