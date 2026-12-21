@@ -185,6 +185,80 @@ describe("assembled Knowledge-off chat", () => {
     expect(fetchContext).not.toHaveBeenCalled();
   });
 
+  it("shares one reading budget across Korean notes and a saved pin without trimming dialogue", async () => {
+    const {view, ctx, fetchContext} = turn("방사휘도에 대한 결론은?");
+    view.plugin.settings.provider = "openai";
+    view.plugin.settings.maxContextLength = 32000;
+    const first = "처음 " + "측정 ".repeat(17000) + "방사휘도 결과 ALPHA";
+    const second = "# " + "m".repeat(40000) + "\n## 방사휘도\n결과 BETA";
+    const live = [{...tabs[0], content: first, selectedText: first},
+      {...tabs[1], content: second}, tabs[2]];
+    const saved = {type: "file", filePath: "older.md", label: "older.md", isPinned: true,
+      content: "a".repeat(90000) + " 방사휘도 결과 OLD"};
+    view.messages[0].contextRefs = [saved];
+    view.messages[1].content = "Before " + "prior ".repeat(1300) + "after";
+    const before = JSON.stringify(view.messages);
+    const messages = await view.buildLLMMessages({...ctx, fileContent: first, openTabs: live});
+    const payload = JSON.stringify(messages);
+    expect(Buffer.byteLength(payload)).toBeLessThan(32000);
+    for (const part of ["방사휘도에 대한 결론은?", "ALPHA", "BETA", "OLD", view.messages[1].content,
+      "</primary_focus_selection>", "</background_reference_only>", "First question"]) {
+      expect(payload).toContain(part);
+    }
+    expect(payload).not.toContain("DraftBody2");
+    expect(fetchContext).not.toHaveBeenCalled();
+    expect(JSON.stringify(view.messages)).toBe(before);
+  });
+
+  it("searches fresh editor text again on a follow-up and keeps the short highlight", async () => {
+    const {view, ctx} = turn("Where is the spectrometer?");
+    const selectedText = "$$x=1$$";
+    const first = selectedText + " padding".repeat(30000) + " spectrometer FOUND";
+    const active = {...tabs[0], content: first, selectedText};
+    const ask = () => view.buildLLMMessages({...ctx, openTabs: [active], fileContent: active.content});
+    const one = JSON.stringify(await ask());
+    expect(one).toContain("spectrometer FOUND");
+    expect(one).toContain("<primary_focus_selection>\\n$$x=1$$");
+    active.content += " z".repeat(120000) + " radiometer UPDATED";
+    view.messages[2].content = "Where is the radiometer?";
+    const two = JSON.stringify(await ask());
+    expect(two).toContain("radiometer UPDATED");
+    expect(two).toContain("</background_reference_only>");
+  });
+
+  it("projects an oversized explicit line range for reading only and keeps exact edit input", async () => {
+    const {view} = turn("What is the zephyr measurement?");
+    view.plugin.settings.maxContextLength = 16000;
+    const original = "abc\n".repeat(30000) + "zephyr measurement 283";
+    const ref = {type: "line-range", filePath: "a.md", label: "a:L1-30001", lineStart: 1,
+      lineEnd: 30001, content: original};
+    view.messages[2].contextRefs = [ref];
+    const text = JSON.stringify(await view.buildLLMMessages({openTabs: []}));
+    expect(text.length).toBeLessThan(16000);
+    expect(text).toContain("zephyr measurement 283");
+    expect(text).toContain("a:L1-30001");
+    expect(text).toContain("<primary_focus_selection>");
+    expect(text).toContain("omitted");
+    expect(text).not.toContain("<edit_review_loop>");
+    expect(ref).toMatchObject({content: original, lineStart: 1, lineEnd: 30001});
+    view.messages[2].content = "Please rewrite these lines.";
+    const edited = await view.buildLLMMessages({openTabs: []});
+    expect(edited.at(-1).content[0].text).toContain(original);
+  });
+
+  it("keeps a short visible source whole and shares it with the same exact pin", async () => {
+    const {view, ctx} = turn("Find the occlusion parameter");
+    const tab = {...tabs[0], content: "short ".repeat(80) + "EXACT_SHORT"};
+    const pin = {type: "file", filePath: tab.filePath, label: tab.label, isPinned: true,
+      content: tab.content};
+    view.messages[2].contextRefs = [pin, {...pin, filePath: "Other.md"}];
+    const long = {...tabs[1], content: "x ".repeat(110000) + "occlusion CORRECT"};
+    const messages = await view.buildLLMMessages({...ctx, openTabs: [long, tab]});
+    const text = JSON.stringify(messages);
+    expect(text.split(tab.content)).toHaveLength(3);
+    expect(text).toContain("occlusion CORRECT");
+  });
+
   it("omits interrupted reasoning without deleting literal tags from code examples", async () => {
     const {view, ctx} = turn("Show the example again");
     view.messages[1].content = "Example `<think>inline</think>`\n```xml\n<thinking>literal</thinking>\n```\n<think>interrupted";
