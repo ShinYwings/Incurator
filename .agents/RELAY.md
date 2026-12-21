@@ -322,3 +322,7 @@ output.md and the independent lifetime worktree. No production reindex.
 User clarified the focus on LLM Wiki note and formula understanding.
 Plan 14_contextual_retrieval.md agreed. Baseline 9/40 and 23/40 top-one
 on private lexical source probes. No actual content leaves this machine.
+
+On feature/contextual-retrieval, PR #217. Local gates green on 1c1ec14f.
+Claude code review OAuth expired. Three independent reviewers reproduced
+scope, citation, label and focus defects. P4 follow-up active.

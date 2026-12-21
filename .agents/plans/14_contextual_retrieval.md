@@ -47,3 +47,20 @@ artifacts. The unrelated lifetime worktree and output.md stay untouched.
 - P4. Cross-review and compare identical private samples. Validate real
   ContextService, plugin, CLI/MCP, guardrails and no extra model calls.
 - P5. Local QA and PR, review, CI, release and installed verification.
+
+### P4 addendum for the review of PR #217
+The USER_REPORT.md reproductions are archived verbatim in
+contextual_retrieval_arena/04_review.md. Three independent counterexample
+reviews challenge the first design. Accept the following refinements.
+
+1. Check balanced tags including suffixes. Prefer later anchors across
+   mixed types. Apply the same normalized heading predicate in SQLite
+   before both limits. Avoid unbounded span-id lists and offset changes.
+2. A healthy oversized graph copy must not bury the matched passage.
+   Loss and stale markings win. Test prose annotations and code as
+   false definitions. Render safe in-vault locators for synthesis.
+3. Source policy must precede exposure even with persistence off. Preserve
+   omission counts without excluded doc ids. Normalize patterns with
+   paths. Persist one result in the requested workspace on fallback.
+4. Refine the spec and guides, reproduce each case in failing tests,
+   implement, run targeted suites then repeat full gates and field checks.

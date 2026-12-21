@@ -11,6 +11,7 @@ phase, order is free; across phases it is not.
 - **v0.84.0 — ACTIVE, contextual retrieval.** 2026-12-21. Cursor IDE랑 비교해서 우리 RAG 시스템 개선할만한거 있는지 체크한다음에 개편해줘. 멀티에이전트 써도 좋아
   Compare current retrieval and evidence assembly with documented Cursor
   behavior. Measure the gaps on private fixtures before implementation.
+  PR #217 review items triaged to plan P4 (notation, scope, citations).
 
 - **v0.83.0 — DONE, whole Markdown analysis and over-window history.**
   2026-12-21. 그럼 긴 md파일 전체를 분석해야 하는 경우랑 대화 기록 자체가 context 범위를 초과하는 경우도 보통 어떻게 해결하는지 찾아서 적용해줘
