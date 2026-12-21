@@ -16,6 +16,8 @@
  * can hide an entire paper, including changes that only exist in the editor.
  */
 
+import { withoutKoreanParticle } from "./questionContext";
+
 export interface NoteWindowOptions {
   /** Characters of note text this turn can carry. */
   budget: number;
@@ -120,9 +122,7 @@ function questionTargets(markdown: string, question: string, offset: number): Sp
   for (const [token] of question.matchAll(/[\p{L}\p{N}]+/gu)) {
     // Korean particles attach to the subject, e.g. "손실은" asks about "손실".
     if (token.length > 80) continue;
-    const raw = token.toLowerCase();
-    const stem = raw.replace(/(?:에서|으로|은|는|이|가|을|를|에|의|과|와|로)$/u, "");
-    const word = stem.length >= 2 ? stem : raw;
+    const word = withoutKoreanParticle(token.toLowerCase());
     if (word.length < 2 || STOP.has(word)) continue;
     words.add(word);
     if (words.size === 16) break;

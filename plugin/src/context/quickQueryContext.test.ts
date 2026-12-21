@@ -123,6 +123,35 @@ describe("quick query context builder", () => {
     expect(background).toContain("</active_markdown>");
   });
 
+  it("looks up a follow-up in the original note while preserving the question and selection", () => {
+    const question = "그럼 그 근거는?";
+    const activeContext = {
+      viewType: "markdown" as const, filePath: "A/Note.md",
+      fileContent: "selection\n" + "x".repeat(300_000) + "\n## 방사휘도\nunique proof",
+    };
+    const send = (filePath: string, query = question) => String(buildQuickQueryMessages({
+      selectedText: "selection", question: query, activeContext,
+      previousTurns: [{ question: "방사휘도에 대한 결론은?", answer: "other answer", filePath }],
+    })[1].content);
+    expect(send(activeContext.filePath)).toContain("unique proof");
+    expect(send(activeContext.filePath)).toContain("Question: " + question);
+    expect(send(activeContext.filePath)).toContain("<primary_focus_selection>\nselection\n");
+    expect(send("B/Note.md")).not.toContain("unique proof");
+    expect(send(activeContext.filePath, "그럼 손실함수는?")).not.toContain("unique proof");
+  });
+
+  it("uses a selection to search current Markdown pins without losing a new explicit subject", () => {
+    const send = (question: string) => String(buildQuickQueryMessages({
+      selectedText: "방사휘도 " + Array.from({ length: 20 }, (_, i) => "token" + i).join(" "), question,
+      pinnedContextRefs: [{
+        type: "file", label: "Lab.md", isPinned: true,
+        content: "x".repeat(9000) + "\n방사휘도 first proof\n" + "x".repeat(9000) + "\n손실함수 second proof",
+      }],
+    })[1].content);
+    expect(send("이건 어떤 개념이야?")).toContain("first proof");
+    expect(send("그럼 손실함수는?")).toContain("second proof");
+  });
+
   it("uses the question to locate a distant passage in a Markdown pin", () => {
     const messages = buildQuickQueryMessages({
       selectedText: "local quote", question: "What does IrisBackprop do?",

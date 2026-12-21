@@ -8,6 +8,7 @@ import { contextPriorityInstruction } from "./chatContextPriority";
 import { resolveSelectionReferences } from "./pdfReferenceContext";
 import { buildResolvedReferencesBlock, quotedPagePrefixes } from "./crossReferenceResolver";
 import { selectNoteWindow } from "./noteWindow";
+import { buildRetrievalQuery, isReferentialFollowup, markdownFollowupQuestion } from "./questionContext";
 import { fitTurnBudget } from "./turnBudget";
 import {
   buildRecencyAnchor,
@@ -19,6 +20,7 @@ import type { ActiveContext, ContextRef, LLMMessage, PdfWindowPage } from "../ty
 export interface QuickQueryTurn {
   question: string;
   answer: string;
+  filePath?: string;
 }
 
 export interface QuickQueryMessageArgs {
@@ -249,15 +251,10 @@ export function buildPinnedSourcesBlock(refs: ContextRef[] | undefined, question
  *
  * The selection is capped because a drag can span a page: retrieval needs the
  * subject, not the whole passage. */
-export const QUICK_QUERY_RETRIEVAL_SELECTION_CHARS = 600;
-
-export function buildQuickQueryRetrievalQuery(
-  selectedText: string,
-  question: string
-): string {
-  const selection = (selectedText || "").trim().slice(0, QUICK_QUERY_RETRIEVAL_SELECTION_CHARS);
-  return [selection, (question || "").trim()].filter(Boolean).join("\n\n");
-}
+export {
+  RETRIEVAL_SELECTION_CHARS as QUICK_QUERY_RETRIEVAL_SELECTION_CHARS,
+  buildRetrievalQuery as buildQuickQueryRetrievalQuery,
+} from "./questionContext";
 
 export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage[] {
   // Fail closed: no provider named means the restrictive wording. Promising a
@@ -271,7 +268,11 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
     : undefined;
   const resolvedReferencesBlock = args.resolvedReferencesBlock ?? buildResolvedReferencesBlock(inline ?? []);
 
-  const pinnedBlock = buildPinnedSourcesBlock(args.pinnedContextRefs, args.question);
+  // A pin can be another file. Only the current highlight can supply a
+  // missing subject there. Keep the prior user topic on its original note.
+  const pinQuestion = isReferentialFollowup(args.question)
+    ? buildRetrievalQuery(args.selectedText, args.question) : args.question;
+  const pinnedBlock = buildPinnedSourcesBlock(args.pinnedContextRefs, pinQuestion);
 
   // A pre-resolved reference can outlive its viewer. Select the instruction
   // from the captured material, and leave the tool boundary to the pinned end.
@@ -289,7 +290,9 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
     - resolvedReferencesBlock.length;
   const background = buildActiveBackgroundContext(args.activeContext, {
     selectedText: args.selectedText,
-    question: args.question,
+    question: markdownFollowupQuestion(
+      args.question, args.activeContext?.filePath, args.previousTurns?.[args.previousTurns.length - 1]
+    ),
     maxBackgroundLength: args.maxBackgroundLength,
     quotedPages: afterReferences >= 0
       ? inline ? quotedPagePrefixes(inline, args.activeContext?.pdfPage?.windowPages) : args.quotedPages

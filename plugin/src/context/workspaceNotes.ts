@@ -23,6 +23,8 @@
  * reuses it until the workspace's files actually change.
  */
 import { PdfDocumentIndexService } from "./pdfDocumentIndex";
+import { selectNoteWindow } from "./noteWindow";
+import { withoutKoreanParticle } from "./questionContext";
 import { WORKSPACES_DIR } from "./workspaceScope";
 
 /** One note available for consultation. */
@@ -139,13 +141,32 @@ export async function searchWorkspaceNotes(
     cache.set(workspaceRelpath, cached);
   }
 
-  return cached.service
-    .search(workspaceRelpath, query, { topK })
-    .map((hit) => ({
-      path: cached!.paths[hit.pageNum] ?? "",
-      score: hit.score,
-      snippet: hit.snippet,
-    }))
+  // Keep literal nouns that happen to end like particles, and add bare
+  // forms before the index decomposes Hangul into individual jamo.
+  const terms = query.normalize("NFC").replace(/[\p{L}\p{N}]+/gu, word => {
+    const stem = withoutKoreanParticle(word);
+    return stem === word ? word : word + " " + stem;
+  });
+  // The search query can start with a long selection. Let the reader's
+  // final question enter the window's limited term set before that prefix.
+  const split = query.lastIndexOf("\n\n");
+  const question = split < 0 ? query : query.slice(split + 2) + "\n" + query.slice(0, split);
+  const { service, paths } = cached;
+  return service
+    .search(workspaceRelpath, terms, { topK })
+    .map(hit => {
+      // Anchor on the actual matching line, including normalized matches
+      // like Plucker vs Plücker. A clipped line may no longer be literal,
+      // so also locate the typed terms anywhere in the cached winner.
+      const text = service.getPage(workspaceRelpath, hit.pageNum)?.text;
+      return {
+        path: paths[hit.pageNum] ?? "",
+        score: hit.score,
+        snippet: text ? selectNoteWindow(text, {
+          budget: SNIPPET_LIMIT, question, selection: hit.snippet,
+        }) : hit.snippet,
+      };
+    })
     .filter((hit) => hit.path);
 }
 
