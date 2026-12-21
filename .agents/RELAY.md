@@ -326,3 +326,7 @@ on private lexical source probes. No actual content leaves this machine.
 On feature/contextual-retrieval, PR #217. Local gates green on 1c1ec14f.
 Claude code review OAuth expired. Three independent reviewers reproduced
 scope, citation, label and focus defects. P4 follow-up active.
+
+P4 complete on feature/contextual-retrieval. PR #217 final checks pending.
+Plan and acceptance archived at d8bf8253. Review findings covered. Local
+gates green. Next merge and verify deployment in original checkout.
