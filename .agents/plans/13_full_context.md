@@ -82,3 +82,8 @@ boundary for identical answers. On overflow use the original assistant
 content where a repeat pointer would refer to a different reply. Keep
 original turn labels on retained and condensed messages when a historical
 attachment points to another turn. Exact fitting replay remains unchanged.
+
+Capture provider and model values before launch verification. Check
+them before authentication, on every provider round, after credential
+resolution and before fallback. Test mutable settings across the guard for
+both streaming and nonstreaming launches. A turn cannot change its recipient.

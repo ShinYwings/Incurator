@@ -229,7 +229,8 @@ Your original messages remain available. The intermediate findings are
 temporary and a later question can read the original history again.
 
 Multiple passes take extra time and may cost more. You can stop during
-preparation. If a section fails, the agent reports the interruption.
+preparation. Changing the provider or model during preparation interrupts
+the request. If a section fails, the agent reports the interruption.
 A synthesis can miss details even when every section was processed. Select
 the original lines for exact quotations or edits. If the question itself
 or required images exceed the allowance, shorten the question or include

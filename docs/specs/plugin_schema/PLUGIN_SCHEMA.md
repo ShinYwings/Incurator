@@ -492,7 +492,8 @@ reserve and a separate limit for Claude's command-line argument.
 Process oversized textual input in ordered, labelled ranges with no gaps.
 Keep recent turns when possible. Intermediate reads use the configured
 provider with the ephemeral no-plugin-tools policy, an explicit owner
-signal and no PDF reader. Combine oversized findings in bounded passes.
+signal and no PDF reader. Check the selected provider and model across
+asynchronous launch verification before sending any text. Combine oversized findings in bounded passes.
 Reject empty, failed, reported partial or cancelled stages and nonprogress.
 Never publish intermediate results as chat messages or apply edits from
 them. Stop and switching sessions invalidate pending reads. Check growing
