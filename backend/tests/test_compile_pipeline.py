@@ -750,3 +750,13 @@ def test_compile_global_l3_attempts_l4_even_when_a_report_prose_failed(
         raise AssertionError("expected L3 to report the refused report")
 
     assert called, "L4 was never attempted because a report prose failed"
+
+
+def test_repeated_compile_supports_the_reconciled_claim_not_a_retired_candidate(vault):
+    first = compile_mod.compile_source_l2(vault, DynamicFakeClient(), 1)
+    assert first.ok
+    second = compile_mod.compile_source_l2(vault, DynamicFakeClient(), 1)
+    assert second.ok and second.knowledge_unit_ids == first.knowledge_unit_ids
+    with db.connect(vault.state_db) as conn:
+        ids = {row[0] for row in conn.execute("SELECT knowledge_unit_id FROM graph_relation_supports")}
+    assert ids == set(first.knowledge_unit_ids)

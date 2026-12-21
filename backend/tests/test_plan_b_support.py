@@ -1015,3 +1015,68 @@ def test_revalidation_clears_formula_support_when_span_no_longer_declared(vault)
         )
     validate_claim_support(vault.state_db, unit_id)
     assert "SPAN-pb000003" not in _formula_support_spans(vault, unit_id)
+
+
+@pytest.mark.parametrize("owner", ["discarded", "authoritative", "staged", "missing",
+                                    "mismatched", "retired", "partial", "no_source"])
+def test_audit_separates_only_proven_inactive_history_from_publish(vault, owner):
+    from curator.pipeline.compile import _run_publish_gate
+
+    case = next(c for c in GOLD["support_cases"] if c["id"] == "SUP01")
+    uid = _seed(vault, case["declared"], case["statement"])
+    validate_claim_support(vault.state_db, uid)
+    with db.connect(vault.state_db) as conn:
+        conn.execute("DELETE FROM source_spans WHERE id=?", (case["declared"][0],))
+        status = owner if owner in ("authoritative", "staged") else "discarded"
+        conn.execute("UPDATE compiler_generations SET status=?", (status,))
+        if owner == "missing":
+            conn.execute("DELETE FROM knowledge_units WHERE id=?", (uid,))
+        elif owner == "mismatched":
+            conn.execute("UPDATE compiler_generations SET source_id=2")
+        elif owner == "retired":
+            conn.execute("UPDATE knowledge_units SET retired_at='retired' WHERE id=?", (uid,))
+        elif owner == "partial":
+            conn.execute("UPDATE knowledge_units SET generation_id=NULL WHERE id=?", (uid,))
+        elif owner == "no_source":
+            conn.execute("DELETE FROM sources WHERE id=1")
+    report = run_compiler_audit(vault.state_db)
+    assert uid in report.dangling_supports and uid in report.release_blocking
+    if owner == "discarded":
+        assert not report.publish_blocking and not report.ok
+        _run_publish_gate(vault.state_db, 2)
+        assert db.list_claim_supports(vault.state_db, uid)
+        report.formula_inconsistencies.append(uid)
+        assert uid in report.publish_blocking
+    else:
+        with pytest.raises(RuntimeError, match="compiler audit blocked"):
+            _run_publish_gate(vault.state_db, 2)
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_staged_reconciliation_cannot_resurrect_discarded_or_unselected_claims(vault, partial):
+    case = next(c for c in GOLD["support_cases"] if c["id"] == "SUP01")
+    uid = _seed(vault, case["declared"], case["statement"])
+    validate_claim_support(vault.state_db, uid)
+    with db.connect(vault.state_db) as conn:
+        conn.execute("UPDATE compiler_generations SET status='discarded'")
+        if partial:
+            conn.execute("UPDATE knowledge_units SET generation_id=NULL")
+    new = db.create_compiler_generation(vault.state_db, prompt_contract_version="v3", source_id=1)
+    reconcile_source(vault.state_db, 1, candidate_unit_ids=[], generation_id=new)
+    assert db.list_generation_units(vault.state_db, new) == []
+
+
+def test_audit_bulk_reads_report_entity_evidence(vault, monkeypatch):
+    from curator.pipeline.claim_support import _broad_fallback_findings
+
+    reports = [{"id": "r", "entity_ids": ["a", "b", "missing"], "source_span_ids": ["x", "y"]}]
+    monkeypatch.setattr(db, "list_community_reports", lambda _: reports)
+    with db.connect(vault.state_db) as conn:
+        for eid, sid in [("a", "x"), ("b", "y")]:
+            conn.execute(
+                "INSERT INTO graph_entities(id,canonical_name,entity_type,source_span_ids,created_at,updated_at)"
+                " VALUES(?,?,'method',?,datetime('now'),datetime('now'))", (eid, eid, '["' + sid + '"]'))
+    monkeypatch.setattr(db, "get_graph_entity", lambda *_: pytest.fail("per-entity database open"))
+    assert _broad_fallback_findings(vault.state_db) == [
+        {"id": "r", "type": "community_report", "owner": "plan_c"}
+    ]

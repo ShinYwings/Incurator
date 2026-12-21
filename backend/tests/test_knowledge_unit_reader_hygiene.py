@@ -34,14 +34,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "sync-revision watermark: collects ids/timestamps to compute a successor "
         "revision. Including a partial can only move the watermark forward, which "
         "is what a new row should do.",
-    ("pipeline/claim_support.py", "select distinct cs.knowledge_unit_id as uid from claim_supports"):
-        "the dangling-support scan. A partial's supports point at rows that exist "
-        "(its own units and live spans), so it produces no dangling finding; "
-        "conditional discard deletes supports before units.",
-    ("pipeline/claim_support.py", "select id, statement, source_span_ids, semantic_hash, support"):
-        "reconcile_source: safe by ORDERING, not by the query. compile.py stamps "
-        "generation_id onto every returned unit before reconcile runs, and an "
-        "adopted partial is in candidate_unit_ids, which reconcile skips.",
     ("pipeline/compile.py", "select atom_node_id from knowledge_units where source_id = ? and"):
         "requires atom_node_id IS NOT NULL AND != ''. _persist_units never sets "
         "atom_node_id, so a partial is excluded by that clause.",

@@ -424,15 +424,21 @@ def compile_source_l2(
                 str(relpath),
                 source_text,
             )
-        with db.connect(paths.state_db) as conn:
-            for uid in ku_result.unit_ids:
-                conn.execute(
-                    "UPDATE knowledge_units SET generation_id = ? WHERE id = ?",
-                    (gen_id, uid),
-                )
+        db_path = paths.state_db
+        with db.connect(db_path) as conn:
+            conn.executemany(
+                "UPDATE knowledge_units SET generation_id = ? WHERE id = ?",
+                ((gen_id, uid) for uid in ku_result.unit_ids),
+            )
         span_texts = {str(item["id"]): str(item["text"]) for item in span_inputs}
-        for unit_id in ku_result.unit_ids:
-            validate_claim_support(paths.state_db, unit_id, span_texts=span_texts)
+        # One transaction per group amortizes validation reads and writes
+        # while releasing the writer between groups on book-length sources.
+        # All groups remain staged and resumable until the publish gate.
+        group_size = 256
+        for start in range(0, len(ku_result.unit_ids), group_size):
+            with db.connect(db_path) as conn:
+                for uid in ku_result.unit_ids[start:start + group_size]:
+                    validate_claim_support(db_path, uid, span_texts=span_texts, conn=conn)
         # Graph LLM extraction runs DURING staging (returning data IN MEMORY) so a
         # graph failure occurs BEHIND the publish gate: it discards the staged
         # units and never leaves a published generation without its graph (§26.3).
@@ -455,11 +461,16 @@ def compile_source_l2(
         fingerprint = _source_content_hash(paths.state_db, source_id)
         authored_graph = authored_topology.AuthoredPersistence()
         with db.connect(paths.state_db) as conn:
+            # Bind graph support to the final ids of exactly the units the
+            # extractor saw. A carried omission never asserted this relation.
+            stable_ids: dict[str, str] = {}
             reconcile_source(
                 paths.state_db, source_id,
                 current_span_ids=span_ids, candidate_unit_ids=ku_result.unit_ids,
-                generation_id=gen_id, conn=conn,
+                generation_id=gen_id, stable_ids=stable_ids, conn=conn,
             )
+            for unit in staged_units:
+                unit["id"] = stable_ids.get(unit["id"], unit["id"])
             graph = graph_index.persist_graph_data(
                 paths.state_db, graph_data, conn=conn,
                 units=staged_units, source_lineage_hash=source["content_hash"],
@@ -571,7 +582,7 @@ def compile_source_l2(
         atom_ids=atom_ids,
         knowledge_unit_ids=[str(unit["id"]) for unit in units],
         entity_ids=sorted(
-            set(graph.entity_ids.values()) | set(authored_graph.entity_ids)
+            graph.resolved_entity_ids | set(authored_graph.entity_ids)
         ),
         prompt_trace_ids=trace_ids,
     )
