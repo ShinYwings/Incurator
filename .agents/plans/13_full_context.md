@@ -87,3 +87,14 @@ Capture provider and model values before launch verification. Check
 them before authentication, on every provider round, after credential
 resolution and before fallback. Test mutable settings across the guard for
 both streaming and nonstreaming launches. A turn cannot change its recipient.
+
+## Review addendum at 769b1043
+See 04_review.md. Independent scope and budget reviewers reproduced negative
+and quoted requests widening to an excluded document. Do not infer a positive
+source from an exclusion. Stop mixed file scopes before the ordinary excerpt
+path too. Keep positive quoted paths, isolate intent outside quotes and test
+negated necessity. Recipient review reproduced Ollama A to B between reads.
+The independent critique confirms that checks within one launch are insufficient.
+Share a by-value recipient assertion with the reader, transport, both entry
+points and live whole continuation, including host changes only for Ollama.
+Test with no live server. Keep abort ownership separate. No new settings.
