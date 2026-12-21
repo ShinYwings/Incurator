@@ -1,5 +1,7 @@
 # Incurator Plugin Schema & API Contract (v0.85.0)
 
+**Knowledge projection.** Preserve valid persona, applied filters and declared distinctions from context fetch. Missing or malformed filters do not imply an unrestricted lens. Preserve a complete bounded original equation appended to its cited L1 passage, including supplementary Unicode characters. Retain the ordinary detail cap elsewhere, the twelve-item limit and the serialized request budget.
+
 **Natural questions (v0.85.0).** Automatic local Wiki evidence may
 include cited source equations for a natural-language question. Keep
 source identifiers and candidate qualifications when assembling context.

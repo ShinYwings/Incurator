@@ -110,6 +110,8 @@ L1 구절이 우선됩니다. 번역을 거쳐도 명시한 원문 참조를 유
 수식을 인용하거나 관련 절의 식을 후보로 제시할 수 있습니다. 각 식의 출처를
 따로 확인하세요. 후보만으로 유도 과정의 타당성이 검증되지는 않습니다.
 
+자연어 질문에는 같은 절의 짧은 수식 여러 개가 함께 검색될 수 있습니다. 검색어와 질문의 원래 표현을 함께 확인하며 각 후보에는 개별 출처가 붙습니다. 질문에 주어진 가정에 어느 식이 맞는지 확인하세요.
+
 - **역할**: DB-native hybrid search로 저장소 전체를 검색합니다: FTS5 lexical
   retrieval, chunk-level vector, typed query expansion, RRF, configured reranking.
   Tier-2 LLM/HyDE expansion은 기본적으로 recovery-only이며 raw lexical/vector

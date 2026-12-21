@@ -617,6 +617,10 @@ center. Local answers can cite an indexed equation via a verified claim
 or show candidate equations from the matching section. Check the separate
 source link. A candidate alone cannot verify a derivation.
 
+A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question.
+
+When a worker refreshes search after each source, it can reuse up to eight unchanged PDF span indexes in memory. It checks the linked file and its contents before reuse. A restart requires a fresh parse.
+
 When compiling long PDFs and Markdown, span registration and claim checks
 share database connections in batches. A final unreadable graph response
 can trigger two smaller requests once. Each half must pass its evidence

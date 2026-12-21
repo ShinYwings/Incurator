@@ -388,3 +388,11 @@ line chip intact, installed formatter verified with synthetic evidence.
 Production root remains second_brain. No reindex, migration or live ingest.
 Historical jobs still require a retry. Original output.md and lifetime
 worktree untouched. Use the next free minor for that independent work.
+
+### Update (2026-12-21, Codex live graph and Astra)
+
+Branch fix/knowledge-grounding from 8278a9da. User authorized retry of
+26 failed graph jobs and Knowledge on with gpt-6-astra. Preflight verified
+IDs 167–192. Isolated backups under .cache/retry. Keep user files, global
+settings, lifetime work and output.md unchanged. Arena in grounding_arena.
+Arena accepted. Plan 16_grounding.md active. Scoped graph jobs and initial Knowledge requests in progress.

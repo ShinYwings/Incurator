@@ -247,6 +247,10 @@ center. Local answers can cite an indexed equation via a verified claim
 or show candidate equations from the matching section. Check the separate
 source link. A candidate alone cannot verify a derivation.
 
+A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question.
+
+Knowledge passes valid workspace filters and persona information through to the answer model. A bounded original equation appended to an excerpt stays intact even when it would cross the usual detail limit. The overall request budget still applies.
+
 With Knowledge on, ask about an indexed note using a link like
 `[[03_Notes/Geometry#Constraints]]` and include the equation in dollar
 signs. Local Wiki evidence can include the expression, its source and

@@ -1,5 +1,7 @@
 # Incurator - System Behavior (v0.85.0)
 
+**Repeated PDF hydration.** While a worker rematerializes search after each source, it may reuse up to eight PDF span indexes in memory. Resolve and check the current target and fingerprint its bytes before reuse. Verify the same target and contents after parsing. An unavailable or changed document cannot be hydrated from an earlier cache entry. Markdown stays uncached.
+
 **Long source compilation (v0.85.0).** Keep first-occurrence identity
 when registering repeated spans. Batch SQLite work for registration and
 stage validation. No provider runs under that write lock. On a final

@@ -112,6 +112,8 @@ center. Local answers can cite an indexed equation via a verified claim
 or show candidate equations from the matching section. Check the separate
 source link. A candidate alone cannot verify a derivation.
 
+A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question.
+
 - **Role**: Search the entire vault using DB-native hybrid search: FTS5 lexical
   retrieval, chunk-level vectors, typed query expansion, RRF, and configured
   reranking. Tier-2 LLM/HyDE expansion is recovery-only by default, engaging when

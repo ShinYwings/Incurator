@@ -1,0 +1,17 @@
+# C Proposal: Preserve citations and equations through the last sidebar conversion
+Date: 2026-12-21 | Agent Persona: Provider grounding reviewer
+
+## 1. Core Logic & Implementation
+
+Use a fresh single-question sidebar without open tabs, attachments, edited text, previous answers or selection. Test the Knowledge switch in memory first. The actual path is `plugin_api.fetch_context` with the Korean question, workspace root, automatic routing and 16,000 tokens for the configured window, then `IncuratorClient.fetchContext`, `ChatSidebarView.buildLLMMessages` and `LLMClient.messagesToCliPrompt`. A direct answer from the backend exercises a different prompt. Supply the real pack behind the client's injected JSON transport just as the client test does. Isolate writes and traces from the user's DB, preferences, active conversation, CLI configuration and notes. Exclude filesystem or secondary retrieval from the answer test. Record which model actually derived terms separately from the selected answer model. Record every classified refusal, fallback and unavailable result. Keep the answer key out of the prompt.
+
+Compare source retrieval, complete formula and locator in the serialized question, substantive correctness of the Korean reply, and attribution separately. Inspect sign, indices, normalization, assumptions and edge cases. Equivalent algebra can be correct. A candidate in the same section alone cannot prove the answer. Retain aggregate results only in the tracked plan.
+
+Two independent defects survive backend-only tests.
+
+- `IncuratorClient.normalizeContextPack` drops `policy` and `persona` although PLUGIN_SCHEMA requires both and the existing provider formatter consumes both. Admit valid values through the current allowlist, guarding filter and exclusion array shapes. Leave absent fields absent. Keep the distinction between no lens, an inert lens and requested but unenforced distinctions. Test through the real client and formatter together, including malformed and older responses.
+- `evidence.py` can supply one indexed L1 item with a 1,200-character answering passage, the omission separator and a complete formula of up to 900 characters. The current 1,600-character detail cut retained only the opening pair of dollar signs in a synthetic 609-character display. Preserve this bounded source passage and its complete terminal formula together, even when the joining point falls just before the display limit. Scope this to a self-citing L1 record with a bounded, complete formula supplement. Keep the ordinary truncation rule and the twelve-item cap. Test inline and display delimiters, Korean prose, exact source link and truncation of unrelated large details. Count the actual complete provider request against the existing input limit.
+
+## 2. Pros & Cons
+
+These are transport and projection corrections under an existing contract. No new model instructions, schema, routing policy, retrieval score, external tool permissions or stored prompt versions. A complete bounded supplement can cost more than a cut fragment. Reuse existing budget enforcement. A new mathematical answering instruction would require separate evidence of a reasoning error with intact supplied material and its own prompt review. First isolate evidence loss from response quality. The sidebar and popover share this formatter, so test both surfaces and keep disabled Knowledge disabled except where explicitly requested by the user.

@@ -1,0 +1,44 @@
+# v0.85.1 Master Implementation Plan
+
+Date: 2026-12-21
+Status: APPROVED — Arena debate concluded. Specs are authored, tests are spec-first.
+
+## 1. Objective
+
+Retry the exact failed L2 sources, exercise all twelve unchanged Korean questions through the active Knowledge path with Astra, and fix demonstrated breaks between mathematical sources and answers. Protect downstream citations and measure time.
+
+## 2. Explicit Non-Goals
+
+No settings change outside the requested Obsidian toggle/model. No manual DB edits, corpus reset, hand-authored answer keys in retrieval, note edits, migration or schema change. No new prompt registry contracts.
+
+## 3. Strict Quality Conditions & Release Gates
+
+Account individually for 26 L2 terminals, global synthesis and every question. Score link, complete expression, assumptions and answer separately. Exercise exclusions, stale inputs, false positives and warm vs cold hydration. Test + lint each phase and run all gates. Release as a patch for defects under existing contracts.
+
+## 4. Locked Design Decisions (Arena Consensus)
+
+A with C's critique. Scope retries using project APIs, refresh changed sources at their existing IDs, do global generation once without deleting its predecessors first. Reuse parsed PDF hydration only when current resolved inputs prove safe. Cache bounded, per-process, never persist it.
+
+B with A's critique. Keep the best passage, validated support and literal precedence. Extend local evidence only under corroborated relevance, using the question as well as its translation. Supply compact, complete Markdown math candidates. Use direct citations over associating unrelated regions. Check against current file structure for drift. Decline uncertain relocations. No foreign roots or unchecked paths.
+
+C with B's critique. Carry lens information and intact cited math into the existing bounded sidebar context. Test the actual serializer with no open notes and an empty history. Revisit instruction text only when actual evidence reveals a reasoning defect.
+
+## 5. Scope Exclusions & Stop Conditions
+
+- **Exclusions**: No repair of unrelated historic jobs or unrelated roadmap work.
+- **Stop Conditions**: A changed source invalidates old provenance. Recheck registration. Do not discard checkpoints or bypass validation to mark a failed job successful.
+
+## 6. Evidence Ledger
+
+- **Current Repository & Schema Reality**: v0.85.0 at 8278a9da, schema 14. Arena records under grounding_arena. Baseline in 16_roadmap_evidence.md.
+- **Current Dirty Worktree**: Pre-existing output.md and independent lifetime work stay untouched.
+- **Rollback Requirements**: Production SQLite backup checked, generated files saved privately. Roll back release code separately from production knowledge. No restoration over new user work.
+
+## 7. Execution Phases (Follow TDD and CI at each phase)
+
+- **P0 — Research & Measured Baseline**: Match jobs, compare normalized source hashes and collect actual requests.
+- **P1 — Contract Specification**: Update static specs, then English and Korean guides.
+- **P2 — DB Schema**: No schema changes. Verify same identity, missing/current path and parser invalidation fixtures.
+- **P3 — Core Logic**: Red tests before PDF hydration, bounded math and locator fixes. Check pytest and Ruff.
+- **P4 — Integration**: Red provider fixtures before projection corrections. Re-evaluate via actual profile. Resolve review cases before release.
+- **P5 — Testbed Smoke**: Check production and testbed separately, CI, merge, verify installed backend and plugin.
