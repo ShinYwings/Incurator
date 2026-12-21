@@ -23,11 +23,24 @@ def _context_evidence_block(items: list[dict[str, Any]]) -> str:
     chunks: list[str] = []
     sep = "\n\n"
     for item in items:
-        chunk = (
+        # Keep the citation header intact. A linked span identifies a source,
+        # while only the separate support and formula checks assess the claim.
+        lines = [
             f"[{item.get('kind') or ''} {item.get('record_id') or item.get('item_id') or ''}] "
-            f"{item.get('summary') or ''}\n{item.get('detail') or ''}"
-        ).strip()
-        chunks.append(chunk)
+            f"{item.get('summary') or ''}"
+        ]
+        states = [
+            f"{key}={value}" for key in ("truth", "freshness", "support", "formula")
+            if (value := item.get(f"{key}_state"))
+        ]
+        if states:
+            lines.append("state: " + " ".join(states))
+        spans = item.get("source_span_ids") or []
+        if spans:
+            more = f" (+{len(spans) - 8} more)" if len(spans) > 8 else ""
+            lines.append("source_spans: " + ", ".join(spans[:8]) + more)
+        lines.append(item.get("detail") or "")
+        chunks.append("\n".join(lines).strip())
     return sep.join(chunks)
 
 

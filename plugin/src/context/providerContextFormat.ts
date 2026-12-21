@@ -260,19 +260,25 @@ export function formatCuratorContextPack(pack: CuratorContextPack, query: string
   }
 
   const items = pack.items ?? [];
-  for (const item of items.slice(0, 12)) {
+  const visible = items.slice(0, 12);
+  for (const item of visible) {
     const label = [item.kind, item.record_id].filter(Boolean).join(" ");
     const summary = item.summary || item.title || item.claim || label;
     const detail = item.detail || "";
     lines.push(`### ${summary}`);
     if (label) lines.push(`id: ${label}`);
-    if (item.truth_state || item.freshness_state) {
-      lines.push(
-        `state: truth=${item.truth_state || "unknown"} freshness=${item.freshness_state || "unknown"}`
-      );
-    }
+    // A resolved source link does not validate a compiled claim or its formula.
+    const states = [
+      item.truth_state && `truth=${item.truth_state}`,
+      item.freshness_state && `freshness=${item.freshness_state}`,
+      item.support_state && `support=${item.support_state}`,
+      item.formula_state && `formula=${item.formula_state}`,
+    ].filter(Boolean);
+    if (states.length) lines.push(`state: ${states.join(" ")}`);
     if (item.source_span_ids?.length) {
-      lines.push(`source_spans: ${item.source_span_ids.slice(0, 8).join(", ")}`);
+      const spans = item.source_span_ids;
+      const more = spans.length > 8 ? ` (+${spans.length - 8} more)` : "";
+      lines.push(`source_spans: ${spans.slice(0, 8).join(", ")}${more}`);
     }
     const vaultLinkTarget = formatVaultLocatorWikilink(item.locator);
     if (vaultLinkTarget) {
@@ -284,6 +290,9 @@ export function formatCuratorContextPack(pack: CuratorContextPack, query: string
       );
     }
     if (detail) lines.push(truncateForProviderContext(detail, 1600));
+  }
+  if (items.length > visible.length) {
+    lines.push(`omitted_pack_items: ${items.length - visible.length}`);
   }
   if (pack.next?.length) {
     lines.push(`omitted_expansion_handles: ${pack.next.length}`);

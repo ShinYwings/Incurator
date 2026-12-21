@@ -458,6 +458,7 @@ def _item_payload(
         # "unchecked" would report a validation failure that never applied to
         # them — the same overstatement in the opposite direction.
         "support_state": item.support_status or "not_applicable",
+        **({"formula_state": item.formula_status} if item.formula_status else {}),
         "freshness_state": freshness_state,
         "source_span_ids": item.source_span_ids,
         "locator": locator,

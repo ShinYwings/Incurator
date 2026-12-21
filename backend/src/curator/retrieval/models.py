@@ -166,6 +166,8 @@ class EvidenceItem:
     support_status: str = ""
     # §29.5: resolved sub-document locator; None when no backing source_span_id.
     locator: StructuredLocator | None = None
+    # Indexed formula preservation verdict, independent of claim support.
+    formula_status: str = ""
 
 
 @dataclass

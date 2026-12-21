@@ -566,6 +566,8 @@ export interface CuratorContextItem {
   claim?: string;
   truth_state?: string;
   freshness_state?: string;
+  support_state?: string;
+  formula_state?: string;
   source_span_ids?: string[];
   locator?: Record<string, unknown> | null;
   token_cost?: number;

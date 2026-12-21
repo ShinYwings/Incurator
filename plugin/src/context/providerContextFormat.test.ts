@@ -245,5 +245,39 @@ describe("providerContextFormat", () => {
     expect(out).toContain("VER-1");
     expect(out).toContain("vault_link_target: [[02_Wiki/Residual Learning#Optimization]]");
     expect(out).not.toContain("<incurator_answer");
+    expect(out).not.toContain("support=");
+    expect(out).not.toContain("formula=");
+    expect(out).not.toContain("omitted_pack_items");
+  });
+
+  it("distinguishes claim and formula checks even when both claims link to a note", () => {
+    const out = formatCuratorContextPack({
+      ok: true,
+      items: ["verified", "unchecked"].map((support, i) => ({
+        kind: "search_hit", record_id: "KNU-" + i,
+        truth_state: "source_supported", freshness_state: "ok",
+        support_state: support, formula_state: i ? "uncertain" : "preserved_in_text",
+        source_span_ids: Array.from({ length: 10 }, (_, j) => "SPAN-" + j),
+        detail: "$L(x)=I(x)/\\pi$",
+      })),
+    }, "방사휘도 수식?");
+    expect(out).toContain("support=verified formula=preserved_in_text");
+    expect(out).toContain("support=unchecked formula=uncertain");
+    expect(out).toContain("SPAN-7 (+2 more)");
+    expect(out).toContain("$L(x)=I(x)/\\pi$");
+  });
+
+  it("reports the display limit separately from backend expansion", () => {
+    const out = formatCuratorContextPack({
+      ok: true,
+      items: Array.from({ length: 14 }, (_, i) => ({
+        kind: "source_span", record_id: "SPAN-" + i,
+      })),
+      next: [{ expansion_handle: "EXP-1" }],
+    }, "q");
+    expect(out).toContain("SPAN-11");
+    expect(out).not.toContain("SPAN-12");
+    expect(out).toContain("omitted_pack_items: 2");
+    expect(out).toContain("omitted_expansion_handles: 1");
   });
 });
