@@ -244,3 +244,6 @@ reference and neighbors present. Preserved the unsent input and selection.
 On release/v0.82.14 for the requested broad QA review. The independent
 agents reproduced loss of question subject, wrong-tab answers and clipped
 retrieval. No change to the lifetime branch, existing output.md or vault.
+
+Plan 12_grounded_questions.md approved after independent reproductions and
+cross-review. Next are English and Korean documentation, TDD and verification.
