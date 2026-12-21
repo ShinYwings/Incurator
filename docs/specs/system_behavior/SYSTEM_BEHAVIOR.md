@@ -1,4 +1,18 @@
-# Incurator - System Behavior (v0.84.0)
+# Incurator - System Behavior (v0.85.0)
+
+**Long source compilation (v0.85.0).** Keep first-occurrence identity
+when registering repeated spans. Batch SQLite work for registration and
+stage validation. No provider runs under that write lock. On a final
+malformed graph response with several units and separate valid evidence,
+try one deterministic split. Reuse validated results by exact input hash,
+scope relation endpoints to their producing batch, and publish only the
+complete graph. Refusals, transport failures, invalid evidence and further
+parse errors remain visible failures. A retry can reuse the valid child.
+Only prior authoritative rows are eligible for stable reuse or omission
+carry in a fresh staged compile. A missing span on an inactive discarded
+unit remains a lint finding without blocking a sound generation. This
+exception does not cover missing owners, retired claims, live claims or
+other audit findings.
 
 This document represents the most concrete layer (`spec`) of the documentation hierarchy (`philosophy` -> `guides` -> `spec`). It is the absolute behavior source of truth. It defines how the backend, plugin, MCP tools, and workspace agents interact. Schema details live in `docs/specs/curator_schema/SCHEMA.md`.
 

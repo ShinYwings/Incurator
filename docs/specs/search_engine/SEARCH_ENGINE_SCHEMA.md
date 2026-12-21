@@ -1,4 +1,12 @@
-# Incurator Search Engine Schema (v0.84.0)
+# Incurator Search Engine Schema (v0.85.0)
+
+**Natural language mathematical evidence (v0.85.0).** For local
+questions with no explicit source anchor, use existing support edges to
+reach indexed equations. Verify claim identity and source scope before
+following a citation. Bounded same-section math can also be supplied as
+context with its own citation. It cannot certify a generated claim. Keep
+the original hit, other ranked alternatives and existing budget checks.
+There is no additional model call or persistent index for this step.
 
 Audience: Incurator backend, Obsidian plugin, MCP clients, and coding agents.
 

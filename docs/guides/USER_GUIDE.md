@@ -611,6 +611,21 @@ You can also ask about Equation (29a) if the indexed LaTeX uses
 `\tag{29a}`. The last two distinct expressions or labels take priority.
 A code example alone does not establish a symbol's meaning.
 
+You can ask in plain language without a filename or a formula. For
+example, ask how to update the weight of a point close to an estimated
+center. Local answers can cite an indexed equation via a verified claim
+or show candidate equations from the matching section. Check the separate
+source link. A candidate alone cannot verify a derivation.
+
+When compiling long PDFs and Markdown, span registration and claim checks
+share database connections in batches. A final unreadable graph response
+can trigger two smaller requests once. Each half must pass its evidence
+checks before the source can publish. A normal retry can reuse validated
+work. Earlier discarded claims with missing source spans still appear in
+`wiki lint` but no longer block unrelated work when their inactive ownership
+is proven. Existing failed jobs require a retry. Updating the software
+does not reprocess your documents.
+
 
 
 **The pack says which curation lens built it, and carries the vault persona**

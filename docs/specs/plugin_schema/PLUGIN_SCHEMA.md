@@ -1,4 +1,9 @@
-# Incurator Plugin Schema & API Contract (v0.84.0)
+# Incurator Plugin Schema & API Contract (v0.85.0)
+
+**Natural questions (v0.85.0).** Automatic local Wiki evidence may
+include cited source equations for a natural-language question. Keep
+source identifiers and candidate qualifications when assembling context.
+The Knowledge toggle continues to govern automatic retrieval.
 
 Audience: Obsidian plugin developers, frontend contributors, and coding agents.
 

@@ -241,6 +241,12 @@ fewer images.
 
 **Follow-up questions and sources.**
 
+You can ask in plain language without a filename or a formula. For
+example, ask how to update the weight of a point close to an estimated
+center. Local answers can cite an indexed equation via a verified claim
+or show candidate equations from the matching section. Check the separate
+source link. A candidate alone cannot verify a derivation.
+
 With Knowledge on, ask about an indexed note using a link like
 `[[03_Notes/Geometry#Constraints]]` and include the equation in dollar
 signs. Local Wiki evidence can include the expression, its source and

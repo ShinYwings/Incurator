@@ -106,6 +106,12 @@ With a source filter, search results need permitted backing spans.
 Canonically equivalent Unicode paths match the same source patterns.
 A retry in the original language leaves one final workspace trace.
 
+You can ask in plain language without a filename or a formula. For
+example, ask how to update the weight of a point close to an estimated
+center. Local answers can cite an indexed equation via a verified claim
+or show candidate equations from the matching section. Check the separate
+source link. A candidate alone cannot verify a derivation.
+
 - **Role**: Search the entire vault using DB-native hybrid search: FTS5 lexical
   retrieval, chunk-level vectors, typed query expansion, RRF, and configured
   reranking. Tier-2 LLM/HyDE expansion is recovery-only by default, engaging when
