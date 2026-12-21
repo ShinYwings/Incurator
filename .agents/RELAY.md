@@ -280,3 +280,9 @@ did not reuse the prior topic on a different note. The conditional switched
 from a 275119-character edit prompt on v0.82.13 to 34243 characters for
 reading on v0.82.14. No additional work remains on these reports. The
 separate lifetime and provider parity work retain their existing scope.
+
+### Update (2026-12-21, Codex full-context questions)
+
+Branch feature/whole-note-and-history from 692b3afc. Arena in full_context_arena.
+Preserve H2 history semantics and stored sessions. Existing lifetime worktree
+and output.md remain separate. Production second_brain is on v0.82.14.
