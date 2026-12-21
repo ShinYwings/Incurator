@@ -14,6 +14,7 @@ All notable changes to Incurator are documented here.
   Verify the current file and section before recovering a moved Markdown note.
 - Preserve source restrictions, complete equation excerpts and citations in
   Knowledge prompts. Tell the assistant when automatic evidence lookup fails.
+  Link to the note itself when Obsidian cannot confirm an imported section title.
 
 ## [0.85.0] - 2026-12-21
 

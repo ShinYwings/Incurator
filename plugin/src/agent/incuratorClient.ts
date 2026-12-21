@@ -195,7 +195,8 @@ export class IncuratorClient {
   constructor(
     private readonly settings: PluginSettings,
     public readonly pluginVersion: string = "0.3.1",
-    private readonly backendJson?: BackendJsonRunner
+    private readonly backendJson?: BackendJsonRunner,
+    private readonly metadata?: {getCache(path: string): {headings?: {heading: string}[]} | null}
   ) {}
 
   get available(): boolean {
@@ -1080,6 +1081,23 @@ export class IncuratorClient {
     };
   }
 
+  private withVerifiedHeading<T extends {locator?: Record<string, unknown> | null}>(item: T): T {
+    const loc = item?.locator;
+    if (!this.metadata || !loc || loc.locator_status !== "exact" || loc.block_id || loc.external_uri ||
+        (loc.source_kind !== "vault_markdown" && loc.source_kind !== "promoted_wiki") ||
+        typeof loc.relpath !== "string" || !/\.md$/i.test(loc.relpath) ||
+        typeof loc.heading !== "string" || !loc.heading) return item;
+    // Import assigns a section title even to headingless notes. Validate
+    // against the exact vault file, since its title can also be a real H1.
+    const heading = loc.heading.normalize("NFC");
+    // macOS can supply a decomposed file path while Obsidian indexes NFC.
+    const path = loc.relpath.normalize("NFC");
+    const cache = this.metadata.getCache(loc.relpath) ??
+      (path !== loc.relpath ? this.metadata.getCache(path) : null);
+    if (cache?.headings?.some(h => h.heading.normalize("NFC") === heading)) return item;
+    return {...item, locator: {...loc, heading: null, page_number: null, locator_status: "fallback_file"}};
+  }
+
   private normalizeContextPack(
     result: unknown,
     empty: CuratorContextPack
@@ -1112,8 +1130,12 @@ export class IncuratorClient {
           ? (r.coverage as Record<string, unknown>)
           : undefined,
       actions: Array.isArray(r.actions) ? (r.actions as Array<Record<string, unknown>>) : undefined,
-      items: Array.isArray(r.items) ? (r.items as CuratorContextPack["items"]) : undefined,
-      evidence: Array.isArray(r.evidence) ? (r.evidence as CuratorContextPack["evidence"]) : undefined,
+      items: Array.isArray(r.items)
+        ? (r.items as NonNullable<CuratorContextPack["items"]>).map(item => this.withVerifiedHeading(item))
+        : undefined,
+      evidence: Array.isArray(r.evidence)
+        ? (r.evidence as NonNullable<CuratorContextPack["evidence"]>).map(item => this.withVerifiedHeading(item))
+        : undefined,
       source_span_ids: Array.isArray(r.source_span_ids) ? (r.source_span_ids as string[]) : undefined,
       community_report_ids: Array.isArray(r.community_report_ids)
         ? (r.community_report_ids as string[])

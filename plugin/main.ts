@@ -205,7 +205,8 @@ export default class ObsidianAIAgent extends Plugin {
     this.incuratorClient = new IncuratorClient(
       this.settings,
       this.manifest.version,
-      this.runBackendJsonCommand.bind(this)
+      this.runBackendJsonCommand.bind(this),
+      this.app?.metadataCache
     );
     // The key lives in the backend's encrypted store, so it can only be read
     // once the client exists. AWAITED: the first request must not race the

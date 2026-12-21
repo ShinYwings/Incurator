@@ -2774,7 +2774,8 @@ export class ChatSidebarView extends ItemView {
       this.incuratorClient = new IncuratorClient(
         this.plugin.settings,
         this.plugin.manifest.version,
-        this.plugin.runBackendJsonCommand.bind(this.plugin)
+        this.plugin.runBackendJsonCommand.bind(this.plugin),
+        this.plugin.app?.metadataCache
       );
       // Run version check asynchronously
       this.incuratorClient.checkBackendVersion();
