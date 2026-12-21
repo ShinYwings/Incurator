@@ -299,7 +299,7 @@ describe("assembled Knowledge-off chat", () => {
     const selectedText = "$$x=1$$";
     view.plugin.settings.maxContextLength = source.length;
     const tab = { ...tabs[0], content: source, selectedText };
-    const parts = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, true);
+    const parts = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, true, [], []);
     const text = parts[0].text;
     expect(text).toContain("Lab/Writing.md");
     expect(text.split(source)).toHaveLength(2);
@@ -312,7 +312,7 @@ describe("assembled Knowledge-off chat", () => {
     const source = "A".repeat(500000) + "OMITTED_MIDDLE" + "B".repeat(99986);
     view.plugin.settings.maxContextLength = 500000;
     const tab = { ...tabs[0], content: source, selectedText: source.slice(offset) };
-    const text = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, true)[0].text;
+    const text = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, true, [], [])[0].text;
     expect(text.length).toBeLessThan(501000);
     expect(text.split(source.slice(0, 500000) + "\n[...truncated]")).toHaveLength(2);
     expect(text).not.toContain("OMITTED_MIDDLE");
@@ -324,10 +324,10 @@ describe("assembled Knowledge-off chat", () => {
     const {view, ctx} = turn("Explain this");
     const selectedText = "$$x=1$$";
     const tab = { ...tabs[0], content: "See " + selectedText, selectedText };
-    const parts = view.buildActiveContextParts({ ...ctx, openTabs: [tab] }, false);
-    expect(parts[0].text).toContain(selectedText);
+    const messages = await view.buildLLMMessages({ ...ctx, openTabs: [tab] });
+    expect(messages.at(-1).content[0].text).toContain(selectedText);
     const pdf = { ...tab, viewType: "pdf", filePath: "Paper.pdf", pdfPage: { pageNum: 1, text: tab.content } };
-    expect(view.buildActiveContextParts({ ...ctx, openTabs: [pdf] }, false)[0].text).toContain(selectedText);
+    expect(view.buildActiveContextParts({ ...ctx, openTabs: [pdf] }, false, [], [])[0].text).toContain(selectedText);
   });
 
   it("does not follow links from an excluded editor but resolves user links", async () => {

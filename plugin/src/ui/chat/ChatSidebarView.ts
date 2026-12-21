@@ -61,6 +61,7 @@ import {
 } from "../../context/wikilinkResolver";
 import { truncateSystemPrompt } from "../../utils/promptTruncation";
 import { selectNoteWindow } from "../../context/noteWindow";
+import { fitMarkdownPassages, type MarkdownPassage } from "../../context/markdownBudget";
 import { parseEditLoopPhases, validateEditLoop, type EditLoopParse } from "../../context/editLoopContract";
 import { detectLanguage } from "../../context/languageBridge";
 import {
@@ -1413,7 +1414,8 @@ export class ChatSidebarView extends ItemView {
     // Choose owners before awaiting other evidence. A windowed edit target
     // cannot stand in for a full pin, even if their paths are identical.
     const visibleBodies: ContextRef[] = [];
-    const activeContextParts = this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies);
+    const markdown: MarkdownPassage[] = [];
+    const activeContextParts = this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies, markdown);
     const incuratorContext = await this.buildIncuratorProviderContext(
       activeCtx,
       lastUserMessage?.content || "",
@@ -1509,8 +1511,8 @@ export class ChatSidebarView extends ItemView {
     // attention-critical material last on purpose — the recency anchor exists for
     // that reason, and the resolved-wikilinks block and the edit-loop contract sit
     // beside it — so a head-keeping slice removed exactly what was placed there to
-    // survive attention decay. Individual file contexts still cut from the head,
-    // where losing the tail of one document is the lesser harm.
+    // survive attention decay. Markdown passages are fitted separately after
+    // the fixed text of the entire request is known.
     llmMessages.push({
       role: "system",
       content: truncateSystemPrompt(systemText, this.contextLimit()),
@@ -1535,6 +1537,18 @@ export class ChatSidebarView extends ItemView {
         for (const {ref, body, imageAt} of attachments.get(msg) ?? []) {
           if (body || ref.imageBase64) {
             let textToPush = `[${contextPromptLabel(ref)}]\n`;
+            // Project the body only. Keep the original ref (especially editable
+            // line endpoints) independent of this question's temporary excerpt.
+            const readingNote = !latestIsMarkdownEditRequest && body && body === ref.content &&
+              !ref.imageBase64 && /\.md$/i.test(ref.filePath ?? ref.label) &&
+              (ref.type === "file" || ref.type === "selection" || ref.type === "line-range");
+            if (readingNote) {
+              const part = { type: "text" as const, text: textToPush };
+              contentParts.push(part);
+              markdown.push({ part, source: body, key: this.contextSourceKey(ref),
+                kind: isPrimaryUserContext(ref) ? "primary" : "pin" });
+              continue;
+            }
             if (body) {
               if (isPrimaryUserContext(ref)) {
                 textToPush += `<primary_focus_selection>\n${body}\n</primary_focus_selection>`;
@@ -1633,6 +1647,7 @@ export class ChatSidebarView extends ItemView {
       if (first) message.content = `[Identical to assistant reply #${first} above.]`;
       else firstReply.set(text, replyNumber);
     }
+    fitMarkdownPassages(llmMessages, markdown, lastUserMessage?.content ?? "", this.contextLimit());
     return llmMessages;
   }
 
@@ -1684,7 +1699,8 @@ export class ChatSidebarView extends ItemView {
   private buildActiveContextParts(
     activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
     editMarkdown: boolean,
-    visibleBodies?: ContextRef[]
+    visibleBodies: ContextRef[],
+    markdown: MarkdownPassage[]
   ): LLMContentPart[] {
     const parts: LLMContentPart[] = [];
     const canSendImages = modelSupportsVision(
@@ -1693,9 +1709,19 @@ export class ChatSidebarView extends ItemView {
       this.plugin.settings.model
     );
 
+    // The first eligible leaf owns the captured text and highlight for a
+    // tab key. Delay reading windows until history and attachments are known.
+    const tabs = new Map(this.getPromptIncludedTabs(activeCtx).map(tab => [this.getOpenTabKey(tab), tab]));
     for (const ref of this.buildAutoContextRefs(activeCtx, editMarkdown, visibleBodies)) {
       if (!shouldIncludeContext(ref)) continue;
-      if (ref.content) {
+      if (!editMarkdown && ref.type === "file") {
+        const tab = tabs.get(ref.openTabKey!);
+        if (!tab?.content) continue;
+        const part = { type: "text" as const, text: `[${contextPromptLabel(ref)}]\n` };
+        parts.push(part);
+        markdown.push({ part, source: tab.content, key: this.contextSourceKey(ref),
+          kind: "live", selection: tab.selectedText });
+      } else if (ref.content) {
         // Edit targets already name the source path. A background label would
         // contradict the request to edit that file.
         const text = editMarkdown && ref.type === "file"
@@ -2239,17 +2265,14 @@ export class ChatSidebarView extends ItemView {
       const openTabKey = this.getOpenTabKey(tab);
       const autoContextReady = this.isOpenTabReady(tab);
       if (tab.viewType === "markdown" && tab.filePath) {
-        // Windowed on the selection, not cut at the head — the same fix the
-        // popover got. Head truncation on a long note can remove the selected
-        // passage outright, and the `includes(sel)` check below then fails, so the
-        // reader's own highlight arrived detached from the text around it.
-        let finalContent = tab.content
-          ? selectNoteWindow(tab.content, {
-              budget: this.contextLimit(),
-              selection: tab.selectedText,
-            })
-          : "";
-        if (editMarkdown) {
+        // Chips and session bookkeeping only need metadata. Ranking a large
+        // draft during each render would block Send before the spinner starts.
+        let finalContent = "";
+        if (editMarkdown && this.shouldIncludeOpenTabContext(tab)) {
+          finalContent = selectNoteWindow(tab.content ?? "", {
+            budget: this.contextLimit(), selection: tab.selectedText,
+          });
+          if (finalContent === tab.content) fullBody = finalContent;
           // SEARCH needs the exact editor lines, including inline math and
           // indentation. Put focus and path outside the budgeted source.
           // Compare select-all before windowing. A partial highlight can
@@ -2263,31 +2286,16 @@ export class ChatSidebarView extends ItemView {
           }
           const focus = cue.trim() ? `<primary_focus_selection>\n${cue}\n</primary_focus_selection>\n` : "";
           finalContent = `${focus}<open_markdown_edit_targets>\n<file path="${escapeAttribute(tab.filePath)}">\n${finalContent}\n</file>\n</open_markdown_edit_targets>`;
-        } else if (tab.selectedText && tab.selectedText.trim()) {
-          const sel = tab.selectedText;
-          if (finalContent.includes(sel)) {
-            finalContent = finalContent.replace(sel, () => `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n`);
-            finalContent = `<background_reference_only>\n${finalContent}\n</background_reference_only>`;
-          } else {
-            finalContent = `\n<primary_focus_selection>\n${sel}\n</primary_focus_selection>\n\n<background_reference_only>\n${finalContent}\n</background_reference_only>`;
-          }
-        } else {
-          finalContent = `<background_reference_only>\n${finalContent}\n</background_reference_only>`;
         }
         ref = {
           type: "file",
           label: tab.filePath.split("/").pop() || tab.label,
-          content: editMarkdown ? finalContent : this.truncateContext(finalContent),
+          content: finalContent,
           filePath: tab.filePath,
           sourceViewType: "auto",
           openTabKey,
           autoContextReady,
         };
-        // A selection can insert markup into the source. Test completeness
-        // before the insertion and after any final wrapper truncation.
-        if (tab.content && tab.content.length <= this.contextLimit() && ref.content === finalContent) {
-          fullBody = tab.content;
-        }
       } else if (tab.viewType === "pdf" || tab.viewType === EXTERNAL_PDF_VIEW_TYPE) {
         if (!tab.pdfPage) {
           ref = {
