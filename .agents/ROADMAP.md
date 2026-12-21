@@ -8,14 +8,9 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **ACTIVE v0.85.1 — scoped graph retry and Knowledge answer verification.** 2026-12-21
-  PR #219 review, Plan 16 P4e. When search.query raises RuntimeError('PRIVATE_FAILURE_PATH'), ContextService.context_fetch returns ok=True,items=[],warnings=['search unavailable: PRIVATE_FAILURE_PATH']. Sidebar and Quick Query forward raw diagnostics without a fixed notice. Suppress error details including vector_failed and retain independent evidence. Quick Query with 1,900 chars remaining slices a 1,200-character passage followed by a 900-character display to exactly one $$ delimiter. Preserve whole items and disclose omitted evidence.
-  PR #219 review, Plan 16 P4d. A self-cited SPAN-1 with a 1,200-character excerpt and a 455-character inline expression built from '$x_1+\n…\n+x_n=' + 'a+b+'*110 + '1$' loses its tail at 1,600 UTF-16 units. An ellipsis line inside the formula was mistaken for the omission separator.
-  PR 219 P4d. A Korean question with 502 distinct two-character terms can exceed the SQLite expression depth in the optional native lookup under a 1000-node limit. Preserve ordinary results.
-  PR 219, plan 16 P4d. Zero English hits disable scoped native recovery. A missing source can have a stale graph paragraph or equation replaced by an apparently current native item. Reject the group when the current graph conflicts with it. Review lower-scoring distractor sections.
-  PR 219. A graph subject citing a code span and display was promoted when a duplicate search_document for the display made the count match the citation list. Require exact current membership. A live 27-second query failed with database is locked while publishing projections. Rehearse writer contention during trace recording and preserve failure reporting on unavailability.
-  P4b — Metal probe still timed out on a natural language question. Sampled sidebar child observed in page_get_textpage → fz_run_page → pdf_run_page. Cold CLI processes reparse the entire book for graph spans. Preserve exact full text and never trust collapsed/truncated previews.
-  P4 live incident. Knowledge enabled, isolated questions 4, 12 and 3 each took 120s. fetchContext returned unavailable and zero items while the answer model generated an answer. The ranker defaulted to CPU despite a Metal build. A synthetic eight-passage rank check exceeded 80s under CPU contention. Plan 16_grounding.md, P4.
+- **v0.85.1 — PR #219, scoped graph retry and Knowledge grounding.**
+  Review and test evidence archived in a534ceac. Final individual answer
+  validation and release verification in progress.
   그럼 지식그래프 생성 실패했던 26개 다시 돌려보고 Knowledge 켜서 gpt-6-astra로 아까 질문 12개 다시 테스트해줘. 여전히 수식 못 찾거나 답변 틀리는 경우는 원인 찾아서 개선해줘
 
 - **v0.85.0 — DONE, natural questions and long-document graph construction.**

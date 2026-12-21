@@ -406,3 +406,8 @@ and six skipped. Deterministic graph and search materialized, audit clean.
 Global prose and embeddings left out of scope. v0.85.1 installed, active
 Knowledge with gpt-6-astra, line chip restored. Verification, review and local
 gates green. Rate-limited individual answers are being retried separately.
+
+Implementation archived in a534ceac. Review follow-ups covered and remote checks
+passed. Final release CI in progress. The twelve actual prompts match the installed
+plugin byte-for-byte. After projection, six earlier questions retrieved the target
+display and span again, all in the first seven slots.
