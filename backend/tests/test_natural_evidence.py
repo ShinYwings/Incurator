@@ -374,3 +374,45 @@ def test_moved_source_requires_current_unique_structural_proof(paths, fault):
         assert ids[-1] in [item.id for item in pack.items]
         assert all(item.locator.relpath == "A.md" for item in pack.items if item.id in ids)
         assert db.get_source_spans_by_ids(paths.state_db, ids)[0]["relpath"] == "Old.md"
+
+
+NATIVE = replace(QUERY, question="공간에서 직선과 평면의 관계를 알려줘")
+
+
+def test_translated_question_keeps_supported_match_and_native_section(paths):
+    # A correct atomic identity may only be a special case of the note's derivation.
+    exact = claim(paths)
+    prose = span(paths, "공간 직선과 평면의 관계", source=2, kind="paragraph")
+    display = span(paths, "$$a x+b y+c z+d=0$$", source=2)
+    pack = evidence.build_evidence(paths, NATIVE, "local")
+    ids = [it.id for it in pack.items]
+    assert ids[1:4] == [exact, prose, display]
+    assert set([exact, prose, display]) <= set(pack.source_span_ids)
+
+
+@pytest.mark.parametrize("fault", ["weak", "stale", "policy", "literal", "excluded", "phrase", "fence"])
+def test_native_lookup_does_not_reinterpret_restricted_queries_or_leak(paths, fault):
+    claim(paths)
+    body = "공간의 평면" if fault == "weak" else "공간 직선과 평면의 관계"
+    span(paths, body, source=2, kind="paragraph")
+    display = span(paths, "$$z=xy$$", source=2)
+    if fault == "stale":
+        with db.connect(paths.state_db) as conn:
+            conn.execute("UPDATE source_spans SET text_preview='',content_hash='old' WHERE source_id=2 AND span_type='paragraph'")
+    if fault == "fence":
+        span(paths, "```text\n" + body + "\n```", source=2, kind="code")
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("B.md",)) if fault == "policy" else None
+    suffix = {"literal": " $r=t+2$", "excluded": " -평면", "phrase": ' "다른 내용"'}.get(fault, "")
+    pack = evidence.build_evidence(paths, replace(NATIVE, question=NATIVE.question + suffix), "local", policy=policy)
+    assert display not in pack.source_span_ids
+
+
+def test_prose_only_overview_does_not_consume_a_native_equation_slot(paths):
+    claim(paths)
+    span(paths, "관계 공간 평면 직선 그림", source=2, section="overview", kind="paragraph")
+    targets = []
+    for i in range(2):
+        span(paths, f"공간 평면 직선 {i}", source=2, section=str(i), kind="paragraph")
+        targets.append(span(paths, f"$$x={i}$$", source=2, section=str(i)))
+    pack = evidence.build_evidence(paths, NATIVE, "local")
+    assert set(targets) <= set(pack.source_span_ids)

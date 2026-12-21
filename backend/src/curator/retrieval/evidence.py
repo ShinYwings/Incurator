@@ -24,7 +24,7 @@ from ..pipeline.claim_support import _formula_tokens
 from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
 from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
-from .natural import _ANNOTATION, natural_equations
+from .natural import _ANNOTATION, native_sections, natural_equations
 from .notation import _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
@@ -768,6 +768,19 @@ def build_evidence(
                 promoted[eq.id] = replace(item, title=eq.title, text=body)
             direct = list(promoted.values())
             pack.retrieval_trace["natural_equations"] = {kind: len({eq.id for eq in equations})}
+
+    if not anchors and scoped:
+        primary = direct or scoped[:1]
+        extra = native_sections(db_path, request, policy, moved, primary)
+        if extra:
+            from .lexical import parse_query
+
+            parsed = parse_query(request.question)
+            direct = primary + [
+                replace(it, text=_matched_passage(it.text, parsed, 1200)) if len(it.text) > 1200 else it
+                for it in extra
+            ]
+            pack.retrieval_trace["original_language_items"] = len(extra)
 
     # A graph span and the same indexed L1 hit need one slot. Preserve
     # independent claims even if they cite that span. Alternate the rest so

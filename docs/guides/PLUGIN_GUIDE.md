@@ -253,7 +253,7 @@ center. Local answers can cite an indexed equation via a verified claim
 or show candidate equations from the matching section. Check the separate
 source link. A candidate alone cannot verify a derivation.
 
-A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question.
+A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question. If an English query misses the original Korean wording, the lookup can also find Korean passages sharing several terms with the question and include equations from those sections. It checks equations cited by the graph against their source passages.
 
 Knowledge passes valid workspace filters and persona information through to the answer model. A bounded original equation appended to an excerpt stays intact even when it would cross the usual detail limit. The overall request budget still applies.
 

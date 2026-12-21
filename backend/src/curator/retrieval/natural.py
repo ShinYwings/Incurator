@@ -154,12 +154,14 @@ def _graph(
     sections = {(r["source_id"], r["toc_id"], r["section_title"], r["page_number"]) for r in rows}
     if len(rows) != len(refs) or len(sections) != 1 or any(not _usable(r, policy, moved) for r in rows):
         return []
-    displays = {r["id"]: r for r in rows if r["span_type"] == "equation"}
-    if (len(displays) > 3 or sum(len(r["body"]) for r in displays.values()) > _MAX_CHARS
-            or any(not r["body"].startswith("$$") or not _REGIONS.fullmatch(r["body"]) for r in displays.values())):
+    items = [
+        _item(row, moved[row["id"]].text if row["id"] in moved else row["body"], "Graph equation candidate")
+        for row in rows if row["span_type"] == "equation"
+    ]
+    if (len(items) > 3 or sum(len(it.text) for it in items) > _MAX_CHARS
+            or any(not it.text.startswith("$$") or not _REGIONS.fullmatch(it.text) for it in items)):
         return []
-    return [_item(displays[sid], displays[sid]["body"], "Graph equation candidate")
-            for sid in refs if sid in displays]
+    return sorted(items, key=lambda it: refs.index(it.id))
 
 
 def _section(
@@ -257,3 +259,76 @@ def natural_equations(
         if section:
             return "section", section
     return "", []
+
+
+def native_sections(
+    path: Path, request: QueryRequest, policy: CurationPolicy | None,
+    moved: dict[str, EvidenceItem], primary: list[EvidenceItem],
+) -> list[EvidenceItem]:
+    """Recover highly specific Korean paragraphs lost in English query derivation."""
+    from .lexical import lexical_search, parse_query
+
+    raw = request.question[-8192:]
+    working = request.working_query[-8192:]
+    if raw == working or _LINK.search(raw) or has_notation(raw):
+        return []
+    parsed = parse_query(raw + " " + working)
+    terms = {t for t in _terms(raw) if "가" <= t[0] <= "힣"}
+    if len(terms) < 3 or parsed.excludes or parsed.phrases:
+        return []
+    # BM25 nominates paragraphs only. Check the source body separately so a
+    # shared heading, FTS prefix, or stale preview cannot confer relevance.
+    hits = lexical_search(path, " ".join(sorted(terms)), families={"source_span"}, limit=18)
+    if not hits:
+        return []
+    with db.connect(path) as conn:
+        conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
+        marks = ",".join("?" for _ in hits)
+        rows = conn.execute(
+            f"""SELECT {_FIELDS}, d.doc_id, s.source_id, s.toc_id, s.page_number {_SPANS}
+                WHERE d.doc_id IN ({marks}) AND src.file_type='md' AND s.toc_id<>''
+                  AND s.span_type='paragraph'""", tuple(h.doc_id for h in hits),
+        )
+        by_id = {row["doc_id"]: row for row in rows}
+        candidates = []
+        for h in hits:
+            row = by_id.get(h.doc_id)
+            if not row or row["id"] != h.record_id or not _usable(row, policy, moved):
+                continue
+            overlap = len(terms & _terms(row["body"]))
+            if overlap >= 3:
+                # A section named for the subject is more specific than one
+                # that mentions several of the same words in passing.
+                heading = len(terms & _terms(row["section_title"] or ""))
+                candidates.append((overlap + 2 * heading, row))
+        seen = {it.id for it in primary}
+        result: list[EvidenceItem] = []
+        sections = set()
+        included = 0
+        remaining = _MAX_CHARS
+        for score, row in sorted(candidates, key=lambda pair: -pair[0]):
+            key = row["source_id"], row["toc_id"], row["section_title"], row["page_number"]
+            if key in sections:
+                continue
+            sections.add(key)
+            hit = SearchHit(full_path=row["current_path"], docid=row["id"], full_content=row["body"])
+            group = _section(conn, hit, policy, score, moved)
+            if not group:
+                continue
+            displays = [item for item in group if item.id not in seen]
+            chars = sum(len(it.text) for it in displays)
+            if not displays or chars > remaining:
+                continue
+            # Never split a derivation or evict verified equations to fit in
+            # the provider's first twelve slots. Reserve space for other hits.
+            additions = [] if hit.docid in seen else [_item(row, row["body"], "Matching passage")]
+            additions.extend(displays)
+            if len(primary) + len(result) + len(additions) > 10:
+                continue
+            result.extend(additions)
+            remaining -= chars
+            seen.update(item.id for item in additions)
+            included += 1
+            if included == 2:
+                break
+        return result

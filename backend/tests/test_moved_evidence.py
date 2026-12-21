@@ -149,3 +149,21 @@ def test_supported_display_uses_original_unclipped_proof(moved, long):
     pack = evidence.build_evidence(paths, QUESTION, "local")
     assert pack.retrieval_trace.get("natural_equations") == {"supported": 1}
     assert any(i.id == ids[-1] and ("$d=x-y$" if long else equation) in i.text for i in pack.items)
+
+
+def test_graph_citations_keep_the_verified_multiline_display(moved):
+    from curator.retrieval import natural
+    from curator.search import SearchHit
+
+    formula = "$$\na+b=c\n$$"
+    paths, ids = moved(formula)
+    eid = db.upsert_graph_entity(
+        paths.state_db, canonical_name="Sum", entity_type="concept", description="Addition", source_span_ids=ids,
+    )
+    hit = SearchHit(full_path="graph/" + eid, docid=eid, record_type="graph_entity",
+                    title="Sum", full_content="Addition", source_span_ids=ids)
+    item = EvidenceItem(id=eid, kind="search_hit", title="Sum", text="Addition", source_span_ids=ids)
+    proof = evidence._moved_passages(paths, [item], None)
+    with db.connect(paths.state_db) as conn:
+        conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
+        assert [it.text for it in natural._graph(conn, hit, None, proof)] == [formula]
