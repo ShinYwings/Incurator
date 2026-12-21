@@ -263,7 +263,7 @@ def natural_equations(
 
 def native_sections(
     path: Path, request: QueryRequest, policy: CurationPolicy | None,
-    moved: dict[str, EvidenceItem], primary: list[EvidenceItem],
+    moved: dict[str, EvidenceItem], primary: list[EvidenceItem], graph: dict[str, EvidenceItem],
 ) -> list[EvidenceItem]:
     """Recover highly specific Korean paragraphs lost in English query derivation."""
     from .lexical import lexical_search, parse_query
@@ -304,9 +304,13 @@ def native_sections(
         seen = {it.id for it in primary}
         result: list[EvidenceItem] = []
         sections = set()
-        included = 0
+        first: tuple[int, int] | None = None
         remaining = _MAX_CHARS
         for score, row in sorted(candidates, key=lambda pair: -pair[0]):
+            # The second promotion is reserved for equally strong support
+            # in the same note. Ordinary ranked results remain available.
+            if first and first != (score, row["source_id"]):
+                continue
             key = row["source_id"], row["toc_id"], row["section_title"], row["page_number"]
             if key in sections:
                 continue
@@ -315,20 +319,29 @@ def native_sections(
             group = _section(conn, hit, policy, score, moved)
             if not group:
                 continue
+            # A graph copy can establish loss or staleness that an indexed
+            # preview alone cannot detect. Check every member before dedup.
+            anchor = _item(row, row["body"], "Matching passage")
+            if any(
+                (copy := moved.get(item.id) or graph.get(item.id)) is not None
+                and (copy.evidence_status != "ok" or copy.text.split() != item.text.split())
+                for item in [anchor, *group]
+            ):
+                continue
             displays = [item for item in group if item.id not in seen]
             chars = sum(len(it.text) for it in displays)
             if not displays or chars > remaining:
                 continue
             # Never split a derivation or evict verified equations to fit in
             # the provider's first twelve slots. Reserve space for other hits.
-            additions = [] if hit.docid in seen else [_item(row, row["body"], "Matching passage")]
+            additions = [] if hit.docid in seen else [anchor]
             additions.extend(displays)
             if len(primary) + len(result) + len(additions) > 10:
                 continue
             result.extend(additions)
             remaining -= chars
             seen.update(item.id for item in additions)
-            included += 1
-            if included == 2:
+            if first:
                 break
+            first = (score, row["source_id"])
         return result

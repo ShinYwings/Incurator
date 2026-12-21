@@ -769,9 +769,9 @@ def build_evidence(
             direct = list(promoted.values())
             pack.retrieval_trace["natural_equations"] = {kind: len({eq.id for eq in equations})}
 
-    if not anchors and scoped:
+    if not anchors and (scoped or pack.retrieval_trace):
         primary = direct or scoped[:1]
-        extra = native_sections(db_path, request, policy, moved, primary)
+        extra = native_sections(db_path, request, policy, moved, primary, graph_spans)
         if extra:
             from .lexical import parse_query
 

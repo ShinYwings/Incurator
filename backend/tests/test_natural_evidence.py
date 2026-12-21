@@ -416,3 +416,39 @@ def test_prose_only_overview_does_not_consume_a_native_equation_slot(paths):
         targets.append(span(paths, f"$$x={i}$$", source=2, section=str(i)))
     pack = evidence.build_evidence(paths, NATIVE, "local")
     assert set(targets) <= set(pack.source_span_ids)
+
+
+def test_empty_translation_still_allows_native_evidence(paths):
+    prose = span(paths, "공간 직선과 평면의 관계", kind="paragraph")
+    display = span(paths, "$$a+b=0$$")
+    pack = evidence.build_evidence(paths, NATIVE, "local")
+    assert [it.id for it in pack.items] == [prose, display]
+
+
+@pytest.mark.parametrize("unavailable", ["paragraph", "display"])
+def test_native_lookup_cannot_supersede_stale_graph_evidence(paths, monkeypatch, unavailable):
+    claim(paths)
+    text = "공간 직선과 평면의 관계"
+    prose = span(paths, text, source=2, kind="paragraph")
+    display = span(paths, "$$a+b=0$$", source=2)
+    db.upsert_graph_entity(
+        paths.state_db, canonical_name="Signed", entity_type="concept", source_span_ids=[prose, display],
+    )
+    stale = prose if unavailable == "paragraph" else display
+    monkeypatch.setattr(evidence, "_hydrate_full_texts", lambda *_: {
+        sid: body for sid, body in [(prose, text), (display, "$$a+b=0$$")] if sid != stale
+    })
+    pack = evidence.build_evidence(paths, NATIVE, "local")
+    assert [it.evidence_status for it in pack.items if it.id == stale] == ["stale"]
+    assert "original_language_items" not in pack.retrieval_trace
+
+
+def test_native_expansion_does_not_fill_the_pack_with_weaker_unrelated_equations(paths):
+    claim(paths)
+    span(paths, "공간 평면 직선 관계", source=2, section="answer", kind="paragraph")
+    answer = span(paths, "$$x=5$$", source=2, section="answer")
+    span(paths, "공간 평면 직선", source=2, section="incidental", kind="paragraph")
+    extra = span(paths, "$$y=7$$", source=2, section="incidental")
+    pack = evidence.build_evidence(paths, NATIVE, "local")
+    assert answer in pack.source_span_ids
+    assert extra not in pack.source_span_ids
