@@ -91,6 +91,10 @@ wiki mcp install obsidian
 ### 3.1 검색 및 탐색
 
 #### `search_curator`
+긴 검색 결과에서는 가능한 경우 검색어와 일치한 부분의 주변 내용을 발췌합니다.
+`curator_fetch_context`의 검색 결과에도 같은 규칙을 적용합니다. 출처 식별자와
+전체 본문은 그대로 유지됩니다.
+
 - **역할**: DB-native hybrid search로 저장소 전체를 검색합니다: FTS5 lexical
   retrieval, chunk-level vector, typed query expansion, RRF, configured reranking.
   Tier-2 LLM/HyDE expansion은 기본적으로 recovery-only이며 raw lexical/vector

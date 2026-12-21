@@ -230,6 +230,12 @@ An orchestrated query owns exactly one authoritative `QTR-` row. Its
 internal engine search performed while assembling orchestrated evidence must
 not persist a disconnected second `QTR-`. Public hydrated search hits preserve
 their `source_span_ids` through evidence assembly.
+For long ranked hits, locate a matching query passage when producing
+the search snippet (280 characters) and the search-hit evidence (1,200
+characters). Keep the existing opening when there is no literal match.
+Preserve the full body, rank, identifiers, support flags and provenance.
+This projection runs at read time and requires no index rebuild.
+
 
 `QTR-` traces are durable first-class records so the plugin dashboard and MCP
 clients can list and inspect query evidence after the immediate response.

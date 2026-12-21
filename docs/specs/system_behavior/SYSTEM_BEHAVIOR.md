@@ -820,6 +820,12 @@ vault indexing. Omissions are marked in the provider copy. Stored dialogue,
 editable ranges and explicit heading resolution retain their original sources.
 For reading context only, a short unique quote that moved by one line in
 the same buffer can still locate the surrounding passage.
+On a short referential follow-up, a matching Markdown source can use the
+preceding user question to locate evidence. A fresh subject or selection
+takes priority. Query-matched search excerpts retain their original source
+identifiers. Historical attachments never trigger a lookup in another
+document. Quick Query keeps its selection, workspace and source together.
+
 
 Every Obsidian sidechat provider shares one grounded vault-link contract. When
 the prompt already contains the exact vault-relative path of an existing target

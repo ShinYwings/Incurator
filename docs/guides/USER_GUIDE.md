@@ -590,6 +590,10 @@ one attached `RTR-*` retrieval execution, a reproducible snapshot id, explicit
 budget accounting, source locators, omission reasons, and expansion/verification
 handles. Future `wiki query` synthesis uses the exact same pack rather than
 running a separate retrieval path.
+For long search hits, the snippet and evidence include text around a
+matching query term when possible. This can bring a conclusion near the
+end of a note into the answer. No index rebuild is needed.
+
 
 
 **The pack says which curation lens built it, and carries the vault persona**

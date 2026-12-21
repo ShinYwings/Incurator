@@ -481,6 +481,21 @@ Prefer a matching ATX heading to a table-of-contents mention. Share
 identical complete same-source file bodies before dividing space. A Korean
 question about a change stays on the reading path unless it asks for an edit.
 
+**Question grounding (v0.82.14).** Keep the user's literal question for
+routing and presentation. On a brief referential continuation, same-source
+Markdown lookup can use a prior user topic. Never infer a topic from an
+assistant answer. A new topic or explicit selection wins. With Knowledge on,
+an included selection can contribute up to 600 UTF-16 units to project and
+vault searches. Refetch uses the captured query and workspace. Render the
+matching passage in the workspace note. Disabled Knowledge skips automatic
+retrieval. Preserve original source labels and edit coordinates.
+
+Resolve fresh PDF references only against the captured matching document.
+Historical attachments retain their text without a new page lookup. Keep
+a popup tied to the source and workspace of its selection across tab
+switches. Recheck viewer identity before relying on a local page reader.
+
+
 ```typescript
 interface PluginSettings {
   // LLM provider selection

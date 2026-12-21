@@ -92,6 +92,10 @@ does not reliably inherit the shell `PATH` that finds a bare `wiki`.
 ### 3.1 Search & Discovery
 
 #### `search_curator`
+Long hits use a passage around a matching query term when available.
+The same rule applies to search hits in `curator_fetch_context`. The source
+identifiers and full content are preserved.
+
 - **Role**: Search the entire vault using DB-native hybrid search: FTS5 lexical
   retrieval, chunk-level vectors, typed query expansion, RRF, and configured
   reranking. Tier-2 LLM/HyDE expansion is recovery-only by default, engaging when
