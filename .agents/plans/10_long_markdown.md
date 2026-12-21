@@ -82,3 +82,11 @@ reserve fresh focus. **P4** Re-run local checks and original reproducers,
 then review the revision. **P5** Validate release bundle and remote checks.
 All objective, safety and rollback conditions from the parent remain in force.
 The selection gate also exercises a fitting edit range straddling the old head and a live selection under historical attachment pressure. Keep SEARCH literals and the oversized bulk tests.
+
+Revision checks extend the same reproduction matrix to a final headed section,
+a UTF-8 short pin, live context competing with historical versions, aggregate
+outline pressure and an explicit line-range whose editor selection is now
+empty. Match a current literal against its original line and path. A mismatch
+cannot acquire a new line number. Resolve context before provider projection,
+with no extra/editable focus or source access. Preserve the user draft on
+activation. See 04_review.md for the additional reviewer inputs.
