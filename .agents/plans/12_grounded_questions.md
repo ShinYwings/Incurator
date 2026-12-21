@@ -69,3 +69,11 @@ A successful fetchContext pack carries root identifiers. The synthetic
 legacy trace attributed zero latency and L3 completeness without a measured
 value. Keep the root IDs for rendering and require absence of unsupported
 metrics on fetch and refetch. Preserve genuine legacy traces where provided.
+
+## Validation adjustment from USER_REPORT.md
+Full CI caught both D2 fingerprint assertions. The ranked engine and
+lexical evaluator must stay byte-identical to 1a6656bc. Keep the change
+at the public SearchHit boundary where both the literal user query and
+the full ranked hit are available, including non-hydrated callers.
+Share the projection with answer evidence. Validate both frozen-code
+assertions unchanged, hydrate=False and the original answer regressions.
