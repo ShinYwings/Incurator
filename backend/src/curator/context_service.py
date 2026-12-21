@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import time
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -892,7 +894,11 @@ class ContextService:
             "selected_items": selected_payloads,
             "omitted_items": omitted_payloads,
         }
-        db.insert_query_trace(
+        # A concurrent graph projection may hold SQLite's writer longer
+        # than one busy timeout. Keep the same trace identity and pack for
+        # each attempt. Repeating retrieval could mix two graph generations.
+        write_trace = partial(
+            db.insert_query_trace,
             self.paths.state_db,
             trace_id=trace_id,
             workspace_id=policy.workspace_id,
@@ -908,6 +914,16 @@ class ContextService:
             warnings=pack.warnings,
             latency_ms=int((time.monotonic() - started) * 1000),
         )
+
+        for attempt in range(3):
+            try:
+                write_trace()
+                break
+            except sqlite3.OperationalError as exc:
+                # Python 3.10 does not expose sqlite_errorname.
+                busy = getattr(exc, "sqlite_errorname", "") == "SQLITE_BUSY" or str(exc) == "database is locked"
+                if not busy or attempt == 2:
+                    raise
 
         items = selected_payloads
         coverage = "partial" if pack.warnings or omitted_counts else "sufficient"

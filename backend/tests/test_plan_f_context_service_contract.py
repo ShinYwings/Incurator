@@ -1431,3 +1431,42 @@ def test_the_fixture_matches_what_context_fetch_actually_returns(tmp_path) -> No
     assert set(live["policy"]["declared"]) == set(documented["policy"]["declared"]), (
         "the `declared` block drifted from the documented shape"
     )
+
+
+@pytest.mark.parametrize(("error", "failures", "attempts"), [
+    ("database is locked", 2, 3),
+    ("database is locked", 4, 3),
+    ("disk I/O error", 1, 1),
+])
+def test_final_trace_contention_is_bounded_and_never_restarts_retrieval(
+    tmp_path: Path, monkeypatch, error, failures, attempts,
+):
+    import sqlite3
+    from unittest.mock import Mock
+
+    from curator import context_service as cs
+
+    paths, _ = _seed_context_vault(tmp_path)
+    search = Mock(wraps=cs.evidence_mod.build_evidence)
+    monkeypatch.setattr(cs.evidence_mod, "build_evidence", search)
+    original = db.insert_query_trace
+    ids = []
+
+    def contend(*args, **kwargs):
+        ids.append(kwargs["trace_id"])
+        if len(ids) <= failures:
+            raise sqlite3.OperationalError(error)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(db, "insert_query_trace", contend)
+    service = cs.ContextService(paths)
+    request = QueryRequest(question="residual connection", mode="local")
+    if failures < attempts:
+        response = service.context_fetch(request)
+        assert response["trace_id"] == ids[0]
+        assert db.get_query_trace(paths.state_db, ids[0])
+    else:
+        with pytest.raises(sqlite3.OperationalError, match=error):
+            service.context_fetch(request)
+    assert len(ids) == attempts and len(set(ids)) == 1
+    assert search.call_count == 1
