@@ -98,3 +98,28 @@ The independent critique confirms that checks within one launch are insufficient
 Share a by-value recipient assertion with the reader, transport, both entry
 points and live whole continuation, including host changes only for Ollama.
 Test with no live server. Keep abort ownership separate. No new settings.
+
+## Verification and review
+Both examples use the real sidebar assembly and CLI serialization. With
+a marker provider, the 452010-byte note or oversized chat individually
+took four calls. Together they took seven, including final synthesis.
+All six markers reached synthesis and all original dialogue remained.
+Each serialized text input measured at most 203925 bytes against 204000.
+All eleven prior long-Markdown probes passed. No live user note, draft or
+history was sent to a provider.
+
+The initial four synthetic Codex reading calls succeeded. Synthesis was
+rate-limited and succeeded on a separate retry using the selected Obsidian
+profile. A fresh end-to-end test on that profile (gpt-6-astra, read only)
+processed two input groups plus the answer. The answer included AMBER-431,
+TEAL-825, INDIGO-512 and the user's revised 9.25 in place of 7.5.
+Only the Obsidian model setting was changed, with explicit approval.
+
+The official /code-review:code-review 216 invocation failed due to expired
+Claude OAuth. The prior recorded waiver applied. Three independent reviewers
+covered the five lenses, recorded counterexamples in 04_review.md and
+retested the fixes. No successful Claude review is claimed. Backend tests
+2063 passed, six skipped, four expected failures. The ten spec sync tests,
+Ruff, mypy (134 files), testbed status, TypeScript and production build
+passed. Changes leave the stored transcript, schema 14 and index intact.
+Plugin tests passed on both local runners (1688 passed, three skipped).
