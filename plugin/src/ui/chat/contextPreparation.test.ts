@@ -16,6 +16,9 @@ vi.mock("../externalPdfRegistry", () => ({ registerExternalPdf: vi.fn() }));
 vi.mock("../../context/pdfReferenceContext", () => ({ resolveSelectionReferencesBlockAsync: vi.fn(async () => "explicit reference") }));
 
 import { ChatSidebarView } from "./ChatSidebarView";
+import { IncuratorClient } from "../../agent/incuratorClient";
+import { LLMClient } from "../../agent/llmClient";
+import { inputBudget } from "../../context/fullContext";
 import { DEFAULT_SETTINGS } from "../../types";
 import { composePdfContextText } from "../../context/pdfCapture";
 
@@ -46,6 +49,47 @@ function harness(tabs: any[] = []) {
 }
 
 describe("sidechat preparation scheduling", () => {
+  it("preserves the Knowledge lens, source citations and complete equations in a fresh CLI question", async () => {
+    const {view} = harness();
+    const question = "노트에서 이 확률 분포의 정의를 찾아줘";
+    // One cut lands inside a display. The other falls before the separator
+    // because the backend counts Unicode code points and JS counts UTF-16 units.
+    const display = "정".repeat(1200) + "\n…\n$$p=" + "x".repeat(894) + "$$";
+    const inline = "𝛼".repeat(1200) + "\n…\n$p=𝛼$";
+    const backend = vi.fn(async () => ({
+      ok: true,
+      persona: {text: "Geometry research", verification_philosophy: "proof", output_intent: "researcher"},
+      policy: {
+        workspace_id: "Lab", excluded: ["explore"],
+        applied_filters: [{filter: "source_include", value: ["Lab/**"]},
+          {filter: "exploration_enabled", value: false}, {filter: "max_explore_followups", value: 0}],
+        declared: {avoid_merges: ["A != B"]},
+      },
+      items: [display, inline].map((detail, i) => ({
+        kind: i ? "source_span" : "search_hit", detail, record_id: "SPAN-" + i, source_span_ids: ["SPAN-" + i],
+        locator: {source_kind: "vault_markdown", relpath: "Lab/Probability.md", heading: "Proof", locator_status: "exact"},
+      })),
+    }));
+    const settings = view.plugin.settings;
+    Object.assign(settings, {provider: "openai", sidechatKnowledgeEnabled: true, maxContextLength: 128000});
+    Object.assign(view.plugin, {getAvailableModels: () => ({}), sessionData: {chatSessions: []}});
+    Object.assign(view, {
+      messages: [{role: "user", content: question}, {role: "assistant", content: "", isStreaming: true}],
+      pendingContextRefs: [], loadCursorStyleRules: () => "", workspaceNotesFor: async () => "",
+      getIncuratorClient: () => new IncuratorClient(settings, "0.85.1", backend),
+    });
+    const messages = await view.buildLLMMessages({openTabs: []});
+    const prompt = Object.create(LLMClient.prototype).messagesToCliPrompt(messages);
+    expect(backend).toHaveBeenCalledTimes(1);
+    for (const part of [question, "Geometry research", "Verification: proof", "researcher", "workspace Lab",
+      "source_include=Lab/**", "exploration_enabled=false", "max_explore_followups=0", "lens_excluded: explore",
+      "keep_distinct (requested, not enforced): A != B", "id: search_hit SPAN-0", "id: source_span SPAN-1",
+      "[[Lab/Probability#Proof]]", display, inline]) {
+      expect.soft(prompt.includes(part), part.slice(-48)).toBe(true);
+    }
+    expect(Buffer.byteLength(prompt)).toBeLessThan(inputBudget(settings.maxContextLength, settings.provider));
+  });
+
   it.each(["switch", "delete"])("invalidates a selection search and pending preparation on session %s", async action => {
     const {view, fetchContext} = harness();
     const other = {id: "B", messages: [{role: "assistant", content: "B answer"}]};

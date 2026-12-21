@@ -267,6 +267,23 @@ describe("providerContextFormat", () => {
     expect(out).toContain("$L(x)=I(x)/\\pi$");
   });
 
+  it("keeps the ordinary cap outside bounded, complete supplements from a single L1 record", () => {
+    const equation = "$$y=" + "x".repeat(500) + "$$";
+    const detail = "k".repeat(1200) + "\n…\n" + equation;
+    const span = {kind: "search_hit", record_id: "SPAN-1", source_span_ids: ["SPAN-1"], detail};
+    for (const change of [
+      {kind: "entity"}, {source_span_ids: ["SPAN-2"]}, {source_span_ids: ["SPAN-1", "SPAN-2"]},
+      {record_id: "", source_span_ids: [""]}, {record_id: "KNU-1", source_span_ids: ["KNU-1"]},
+      {detail: "k" + detail}, {detail: detail.slice(0, -1)}, {detail: detail + "more"},
+      {detail: detail.replace("…", "...")}, {detail: detail.replace("$$y", "y")},
+      {detail: detail.replace("y", "y".repeat(400))}, {detail: detail.replace("y", () => "y$$ and $$y")},
+    ]) {
+      const item = {...span, ...change};
+      const out = formatCuratorContextPack({ok: true, items: [item]}, "q");
+      expect(out).toContain(item.detail.slice(0, 1600) + "\n[...truncated]");
+    }
+  });
+
   it("reports the display limit separately from backend expansion", () => {
     const out = formatCuratorContextPack({
       ok: true,

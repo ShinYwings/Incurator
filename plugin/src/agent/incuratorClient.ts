@@ -50,6 +50,49 @@ function readString(record: unknown, key: string): string {
   return typeof value === "string" ? value : "";
 }
 
+function stringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
+function normalizePolicy(raw: unknown): CuratorContextPack["policy"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const policy = raw as Record<string, unknown>;
+  const filters = policy.applied_filters;
+  // Only an explicit empty list establishes that retrieval was unrestricted.
+  // Dropping a broken entry could silently make that assertion false.
+  if (!Array.isArray(filters) || !filters.every((entry) => {
+    if (!entry) return false;
+    const {filter, value} = entry;
+    if (filter === "exploration_enabled") return typeof value === "boolean";
+    if (filter === "max_explore_followups") return Number.isInteger(value);
+    return ["source_include", "source_exclude", "allowed_routes"].includes(filter) && stringList(value);
+  })) return undefined;
+  const declared: Record<string, unknown> | undefined =
+    policy.declared && typeof policy.declared === "object" && !Array.isArray(policy.declared)
+      ? {...policy.declared} : undefined;
+  if (declared && !stringList(declared.avoid_merges)) delete declared.avoid_merges;
+  return {
+    workspace_id: readString(policy, "workspace_id") || undefined,
+    project: readString(policy, "project") || undefined,
+    applied_filters: filters,
+    excluded: stringList(policy.excluded) ? policy.excluded : undefined,
+    declared,
+  };
+}
+
+function normalizePersona(raw: unknown): CuratorContextPack["persona"] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const persona = raw as Record<string, unknown>;
+  return {
+    area: readString(persona, "area") || undefined,
+    text: readString(persona, "text") || undefined,
+    verification_philosophy: readString(persona, "verification_philosophy") || undefined,
+    output_intent: readString(persona, "output_intent") || undefined,
+    knowledge_artifacts: stringList(persona.knowledge_artifacts) ? persona.knowledge_artifacts : undefined,
+    disambiguation_keywords: stringList(persona.disambiguation_keywords) ? persona.disambiguation_keywords : undefined,
+  };
+}
+
 export interface IncuratorHit {
   title?: string;
   path?: string;
@@ -1054,6 +1097,8 @@ export class IncuratorClient {
       route: typeof r.route === "string" ? r.route : undefined,
       route_reason: typeof r.route_reason === "string" ? r.route_reason : undefined,
       workspace_id: typeof r.workspace_id === "string" ? r.workspace_id : undefined,
+      policy: normalizePolicy(r.policy),
+      persona: normalizePersona(r.persona),
       snapshot:
         r.snapshot && typeof r.snapshot === "object" && !Array.isArray(r.snapshot)
           ? (r.snapshot as Record<string, unknown>)

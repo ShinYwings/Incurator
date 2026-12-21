@@ -6,6 +6,7 @@
  * (and the few needed settings) explicitly and return strings.
  */
 import type {
+  CuratorContextItem,
   CuratorContextPack,
   CuratorQueryResult,
   PdfOutlineItem,
@@ -195,6 +196,25 @@ export function formatCuratorQueryResult(result: CuratorQueryResult, query: stri
   return text;
 }
 
+function formatEvidenceDetail(item: CuratorContextItem, detail: string): string {
+  if (detail.length <= 1600) return detail;
+  // retrieval/evidence.py appends a distant equation to its own L1 passage.
+  // Check the complete excerpt before the ordinary cut. Python bounds count
+  // code points, each of which can occupy two UTF-16 units in this string.
+  if ((item.kind === "source_span" || item.kind === "search_hit") &&
+      /^SPAN-\S+$/.test(item.record_id) &&
+      item.source_span_ids?.length === 1 && item.source_span_ids[0] === item.record_id &&
+      detail.length <= 2 * (1200 + 900) + 3) {
+    const separator = detail.lastIndexOf("\n…\n");
+    if (separator > 0) {
+      const formula = detail.slice(separator + 3);
+      if ([...detail.slice(0, separator)].length <= 1200 && [...formula].length <= 900 &&
+          /^(\${1,2})(?:\\.|(?!\n[ \t]*\r?\n)[^\\$])+\1$/u.test(formula)) return detail;
+    }
+  }
+  return truncateForProviderContext(detail, 1600);
+}
+
 export function formatCuratorContextPack(pack: CuratorContextPack, query: string): string {
   const snapshotId = typeof pack.snapshot?.snapshot_id === "string" ? pack.snapshot.snapshot_id : "";
   const budgetUsed = typeof pack.budget?.used_tokens === "number" ? pack.budget.used_tokens : undefined;
@@ -289,7 +309,7 @@ export function formatCuratorContextPack(pack: CuratorContextPack, query: string
         `handles: expansion=${item.expansion_handle || "none"} verification=${item.verification_handle || "none"}`
       );
     }
-    if (detail) lines.push(truncateForProviderContext(detail, 1600));
+    if (detail) lines.push(formatEvidenceDetail(item, detail));
   }
   if (items.length > visible.length) {
     lines.push(`omitted_pack_items: ${items.length - visible.length}`);

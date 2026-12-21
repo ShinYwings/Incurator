@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("obsidian", () => ({ moment: (value: string) => ({ format: () => value }) }));
 
 import { IncuratorClient } from "./incuratorClient";
+import { formatCuratorContextPack } from "../context/providerContextFormat";
 import type { PluginSettings } from "../types";
 import localBuildManifest from "../generated/buildManifest.json";
 
@@ -601,6 +602,29 @@ describe("IncuratorClient", () => {
     expect(result.pack_id).toBe("PACK-1234abcd");
     expect(result.items?.[0]?.record_id).toBe("SPAN-1234abcd");
     expect((result as any).answer).toBeUndefined();
+  });
+
+  it("distinguishes empty, absent and malformed lenses without dropping valid evidence", async () => {
+    const format = async (policy?: unknown) => {
+      const client = new IncuratorClient(settings(), "0.85.1", async () => ({
+        ok: true, policy, persona: {text: "Math vault", output_intent: ["bad"]},
+        items: [{kind: "source_span", record_id: "SPAN-1", detail: "Evidence preserved"}],
+      }));
+      const prompt = formatCuratorContextPack(await client.fetchContext("q"), "q");
+      expect(prompt).toContain("vault_persona: Math vault");
+      expect(prompt).toContain("Evidence preserved");
+      expect(prompt).not.toContain("bad");
+      return prompt;
+    };
+    expect(await format({applied_filters: []})).toContain("no filters applied");
+    for (const applied_filters of [undefined, {}, [null], [{}], [{filter: "source_include", value: [{}]}]]) {
+      expect(await format({applied_filters})).not.toContain("curation_lens");
+    }
+    expect(await format()).not.toContain("curation_lens");
+    const prompt = await format({applied_filters: [{filter: "allowed_routes", value: ["local"]}],
+      excluded: "bad", declared: {avoid_merges: "bad"}});
+    expect(prompt).toContain("allowed_routes=local");
+    expect(prompt).not.toMatch(/lens_excluded|keep_distinct/);
   });
 
   it("expandContext and verifyContext call hidden context commands", async () => {
