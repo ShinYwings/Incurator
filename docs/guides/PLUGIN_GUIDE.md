@@ -211,7 +211,9 @@ An excerpt cannot establish that something is absent from the whole file.
 
 **Reading the whole note.** Ask “Analyze the entire note” or “이 노트 전체를
 분석해줘”. For a file you just attached, ask “Summarize the entire attached
-Markdown file”. Identify the file if several could match. Quick Query can
+Markdown file”. Identify the file if several could match. For requests
+that exclude a file, turn off that file in the context chips and ask for
+the included files or name the file you want. Quick Query can
 read the Markdown note that owns the selection. Ordinary passage questions
 still use local excerpts. A whole-note reading request can send the entire
 included text, including unsaved changes, to your configured model even
@@ -229,8 +231,9 @@ Your original messages remain available. The intermediate findings are
 temporary and a later question can read the original history again.
 
 Multiple passes take extra time and may cost more. You can stop during
-preparation. Changing the provider or model during preparation interrupts
-the request. If a section fails, the agent reports the interruption.
+preparation. Changing the provider, model or active Ollama host during
+preparation interrupts the request. To continue a cut-off whole-note reply,
+use the same model and provider destination. If a section fails, the agent reports the interruption.
 A synthesis can miss details even when every section was processed. Select
 the original lines for exact quotations or edits. If the question itself
 or required images exceed the allowance, shorten the question or include
