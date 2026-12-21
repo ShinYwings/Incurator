@@ -11,14 +11,18 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections import Counter
+from itertools import zip_longest
 from pathlib import Path
 
 from ..source_identity import normalize_relpath
 from .. import config as cfg
 from .. import curate_yml, db
 from ..pipeline import memory_paths as mp
-from ..pipeline.source_spans import classify_span_loss, describe_span_loss
+from ..pipeline.claim_support import _formula_tokens
+from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
+from .notation import _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
 
@@ -45,13 +49,19 @@ def _hydrate_full_texts(db_path: Path, span_ids: list[str]) -> dict[str, str]:
 
 
 def _span_relpaths(db_path: Path, span_ids: list[str]) -> dict[str, str]:
-    """Map span_id -> source relpath, for policy source-scope filtering (§28.1)."""
+    """Authorize only a span whose path still names its registered source."""
     if not span_ids:
         return {}
-    return {
-        row["id"]: row.get("relpath", "")
-        for row in db.get_source_spans_by_ids(db_path, span_ids)
-    }
+    # macOS can return decomposed characters. A genuinely different path,
+    # unlike an NFC/NFD pair, cannot establish the provenance of this text.
+    with db.connect(db_path) as conn:
+        marks = ",".join("?" for _ in span_ids)
+        rows = conn.execute(
+            "SELECT s.id, s.relpath, src.relpath FROM source_spans s "
+            f"JOIN sources src ON src.id=s.source_id WHERE s.id IN ({marks})", span_ids,
+        )
+        return {sid: normalize_relpath(current) for sid, stored, current in rows
+                if current and normalize_relpath(stored) == normalize_relpath(current)}
 
 
 def _scope_filter_spans(
@@ -63,10 +73,10 @@ def _scope_filter_spans(
 
     A ``None`` policy is the open default — all spans pass.
     """
-    if policy is None or not span_ids:
+    if policy is None or not span_ids or not (policy.source_include or policy.source_exclude):
         return list(span_ids)
     relpaths = _span_relpaths(db_path, span_ids)
-    return [s for s in span_ids if policy.allows_source(relpaths.get(s, ""))]
+    return [s for s in span_ids if s in relpaths and policy.allows_source(relpaths[s])]
 
 
 def _item_in_scope(
@@ -208,7 +218,10 @@ def seed_terms(query: str, limit: int = 8) -> list[str]:
 
 
 def _search_hits(
-    paths: cfg.WikiPaths, query: str, limit: int, warnings: list[str]
+    paths: cfg.WikiPaths, query: str, limit: int, warnings: list[str], *,
+    literal_question: str | None = None,
+    policy: curate_yml.CurationPolicy | None = None,
+    anchors: dict[str, str] | None = None,
 ) -> tuple[list[EvidenceItem], dict]:
     """DB-native hybrid search hits."""
     from .lexical import parse_query
@@ -221,6 +234,7 @@ def _search_hits(
         results = search.query(
             paths, query, mode="hybrid", limit=limit, min_score=0.0,
             hydrate=True, rerank=True, persist=False,
+            literal_question=literal_question, policy=policy,
         )
     except Exception as e:  # backend error → degrade gracefully
         warnings.append(f"search unavailable: {e}")
@@ -228,20 +242,27 @@ def _search_hits(
     warnings.extend(results.warnings if hasattr(results, "warnings") else [])
     items: list[EvidenceItem] = []
     parsed = parse_query(query)
+    path_counts = Counter(hit.full_path for hit in results.hits)
     for hit in results.hits:
-        # The answer has room for more context than the search preview.
-        # Apply the preview's anchor rule to the full body.
-        text = search._matched_passage(hit.full_content or hit.snippet or "", parsed, 1200)
+        # Re-projecting a literal match with the English terms would lose it.
+        text = hit.passage or search._matched_passage(hit.full_content or hit.snippet or "", parsed, 1200)
         # A search hit over a report or synthesis node IS L3/L4 evidence. The
         # engine knows the record type; dropping it here made real L4 content
         # arrive as an anonymous `search_hit` with an empty `synthesis_node_id`,
         # so the pack's own counters reported zero synthesis while serving it.
         record_type = getattr(hit, "record_type", "") or ""
+        # L1 spans share one context path and L2 units may share an atom.
+        # Their expansion and verification handles must address separate rows.
+        use_record = record_type == "source_span" or path_counts[hit.full_path] > 1
+        item_id = hit.docid if use_record and hit.docid else hit.full_path
+        if anchors is not None and hit.anchor:
+            anchors[item_id] = hit.anchor
         items.append(
             EvidenceItem(
-                id=hit.full_path, kind="search_hit", title=hit.title or hit.full_path,
+                id=item_id, kind="search_hit", title=hit.title or hit.full_path,
                 text=text, score=hit.score, source_span_ids=hit.source_span_ids,
                 support_status=getattr(hit, "support_status", "") or "",
+                formula_status=hit.formula_status,
                 community_report_id=(
                     hit.docid if record_type == "community_report" else ""
                 ),
@@ -251,6 +272,79 @@ def _search_hits(
             )
         )
     return items, results.retrieval_trace
+
+
+# Definitions must name a symbol. A mention alone, or a case-insensitive
+# textual match between a matrix and a different variable, is insufficient.
+_ANNOTATION = re.compile(r"\\(?:text[a-z]*|mbox|operatorname|label|tag)\*?\s*\{(?:[^{}]|\{[^{}]*\})*\}")
+_DEFINITION = re.compile(
+    r"(?<!\$)\$\s*(\\[A-Za-z]+|[A-Za-z])\s*\$(?!\$)\s*"
+    r"(?:(?:denotes|means|represents|stands for|is (?:a|an|the|defined as))\b"
+    r"|[은는이가]\s*[^.!?\n]{1,160}(?:이다|입니다|의미한다|나타낸다|뜻한다|로 정의))"
+)
+
+
+def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
+    """Find a single indexed explanation in the equation's own section."""
+    from .literal import _current
+
+    # Use the same Markdown regions as retrieval. Neither an inline code
+    # example nor the letters of a TeX annotation introduce variables.
+    expressions = [r["math"] for r in _REGIONS.finditer(equation.text) if r["math"]]
+    if (len(expressions) != 1 or equation.source_span_ids != [equation.id]
+            or equation.evidence_status != "ok"):
+        return None
+    symbols = set(_formula_tokens(_ANNOTATION.sub(" ", expressions[0])))
+    # The splitter stores no reliable offsets. Require the same source,
+    # section and page, and decline ambiguity instead of using row order.
+    with db.connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT s.id, d.title, d.body, s.content_hash, s.text_preview,
+                   a.relpath AS anchor_path, s.relpath
+            FROM source_spans a JOIN source_spans s
+              ON s.source_id = a.source_id AND s.id <> a.id
+             AND s.toc_id IS a.toc_id AND s.section_title IS a.section_title
+             AND s.page_number IS a.page_number
+            JOIN search_documents d ON d.record_type = 'source_span'
+             AND d.record_id = s.id AND d.source_id = s.source_id
+            WHERE a.id = ? AND (a.toc_id <> '' OR a.section_title <> '')
+              AND s.span_type IN ('paragraph', 'heading_section')
+              AND length(d.body) <= 1200
+            LIMIT 65
+            """, (equation.id,),
+        ).fetchall()
+    if len(rows) > 64:
+        return None
+    matches = [
+        row for row in rows
+        if normalize_relpath(row["relpath"]) == normalize_relpath(row["anchor_path"])
+        and _current(row)
+        and any(
+            region["math"] and (m := _DEFINITION.match(row["body"], region.start())) and m[1] in symbols
+            for region in _REGIONS.finditer(row["body"])
+        )
+    ]
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    return EvidenceItem(
+        id=match["id"], kind="search_hit", title=match["title"], text=match["body"],
+        source_span_ids=[match["id"]],
+    )
+
+
+def _prefer_passage(hit: EvidenceItem, spans: dict[str, EvidenceItem]) -> EvidenceItem:
+    """Keep a focused index slice when the complete graph span would crowd it out."""
+    span = spans.get(hit.id)
+    if span is None:
+        return hit
+    # Preserve loss descriptions, stale markers and richer short bodies.
+    # A capped preview or text from another revision cannot win this slot.
+    if (span.evidence_status == "ok" and len(span.text) > 1200
+            and len(hit.text) > _PREVIEW_CHARS and hit.text in span.text):
+        return hit
+    return span
 
 
 def _add_search_hits(
@@ -521,11 +615,41 @@ def build_evidence(
         _apply_policy_scope(db_path, pack, policy)
         return pack
 
-    # local: entities + their spans + search hits.
+    # Language derivation can lose an equation. Carry the original reference
+    # alongside the English query through the same scoped retrieval.
     ent_items, span_ids = _entity_evidence(db_path, q)
-    pack.items.extend(ent_items)
-    pack.items.extend(_span_items(db_path, span_ids))
-    pack.source_span_ids = span_ids
-    _add_search_hits(pack, paths, q, limit)
+    anchors: dict[str, str] = {}
+    hits, pack.retrieval_trace = _search_hits(
+        paths, q, limit, warnings, literal_question=request.question, policy=policy, anchors=anchors,
+    )
+    pack.items = ent_items + _span_items(db_path, span_ids) + hits
+    # Search already removed restricted candidates. Count them once before
+    # whole-item policy filtering adds any excluded graph evidence.
+    if excluded := pack.retrieval_trace.get("policy_excluded"):
+        pack.omitted_counts["policy_excluded"] = excluded
     _apply_policy_scope(db_path, pack, policy)
+    graph_spans = {it.id: it for it in pack.items if it.kind == "source_span"}
+    scoped = [_prefer_passage(it, graph_spans) for it in pack.items if it.kind == "search_hit"]
+    direct = [it for it in scoped if it.id in anchors]
+    formulas = [it for it in direct if anchors[it.id] == "formula"]
+    # A natural-language question may retrieve a standalone equation by
+    # meaning. Incidental inline notation in a prose hit is not this signal.
+    if not direct and scoped and re.fullmatch(r"\$\$.*\$\$", scoped[0].text.strip(), re.DOTALL):
+        formulas = [scoped[0]]
+    if len(formulas) == 1:
+        definition = _definition(db_path, formulas[0])
+        if definition and definition.id not in anchors:
+            if not direct:
+                direct.append(formulas[0])
+            direct.append(graph_spans.get(definition.id, definition))
+
+    # A graph span and the same indexed L1 hit need one slot. Preserve
+    # independent claims even if they cite that span. Alternate the rest so
+    # graph volume cannot bury the best normal hit before budgeting.
+    seen = {it.id for it in direct}
+    ranked = [it for it in scoped if it.id not in seen]
+    seen.update(it.id for it in ranked)
+    graph = [it for it in pack.items if it.kind != "search_hit" and it.id not in seen]
+    pack.items = direct + [it for pair in zip_longest(ranked, graph) for it in pair if it is not None]
+    pack.source_span_ids = sorted({sid for item in pack.items for sid in item.source_span_ids})
     return pack

@@ -17,6 +17,7 @@ from . import constants as consts
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+import unicodedata
 
 import yaml
 
@@ -456,6 +457,10 @@ def _source_patterns_from(key: str, d: dict, workspace_path: Path) -> list[str]:
 
 def _matches_any(paths: set[str], pattern: str) -> bool:
     import re
+    # A macOS vault path and its YAML glob may encode Hangul differently.
+    # Normalize both operands before wildcard expansion, even for exclusions.
+    pattern = unicodedata.normalize("NFC", pattern)
+    paths = {unicodedata.normalize("NFC", path) for path in paths}
     # Convert glob pattern to regex
     # Escaping special characters but keeping * and **
     regex_pattern = re.escape(pattern.lstrip("/"))

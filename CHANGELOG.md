@@ -2,6 +2,26 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.84.0] - 2026-12-21
+
+### Added
+
+- Find indexed L1 passages with an explicit note link, section, displayed
+  or inline equation, or a numbered LaTeX tag. Literal references survive
+  English search-term extraction. No embedding or index rebuild is required.
+- Pair a matching equation with a separately cited symbol definition from
+  the same section when the definition is unambiguous. Keep ranked evidence
+  visible alongside graph context on local questions.
+- Show claim support and available formula status in synthesis and Obsidian
+  evidence. Disclose items omitted from the provider prompt.
+
+### Fixed
+
+- Keep distinct verification and expansion handles for records sharing
+  a projection. Resolve equivalent Unicode paths across macOS and SQLite.
+- Apply workspace source restrictions to direct MCP search and avoid
+  presenting a clipped mathematical expression as complete.
+
 ## [0.83.0] - 2026-12-21
 
 ### Added
