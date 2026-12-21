@@ -286,3 +286,6 @@ separate lifetime and provider parity work retain their existing scope.
 Branch feature/whole-note-and-history from 692b3afc. Arena in full_context_arena.
 Preserve H2 history semantics and stored sessions. Existing lifetime worktree
 and output.md remain separate. Production second_brain is on v0.82.14.
+
+Arena and plan 13_full_context.md approved. Baseline Send on testbed ResNet
+missed middle and tail. Overflow dialogue alone serialized 596779 bytes.

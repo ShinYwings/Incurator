@@ -1,0 +1,69 @@
+# v0.83.0 Master Implementation Plan
+
+Date: 2026-12-21
+Status: APPROVED following the three independent proposals and cross-reviews in full_context_arena.
+
+## 1. Objective
+Answer explicit whole Markdown questions over an entire included snapshot.
+Support continued discussion when replay alone would overflow by reading
+all prior text across bounded requests. Honor the H2 reversal of a recent-only
+window. The saved transcript always remains the source for subsequent turns.
+
+## 2. Explicit Non-Goals
+No destructive history window, stored summary, schema or index changes,
+model substitution, general tool-loop rewrite, bulk edits from summaries,
+or expansion of the active selection to every open note without scope.
+Keep popup history ephemeral. Leave the incomplete lifetime WIP intact.
+
+## 3. Strict Quality Conditions & Release Gates
+Require tests covering direct replay, giant single turns, first/middle/last
+facts, combined documents and dialogue, recent corrections, raw inputs,
+duplicate basenames, exclusion, Stop, activation, partial outputs and budget
+checks on actual provider requests. Verify with the testbed and isolated
+synthetic model calls. Stop a failing analysis before claiming completion.
+
+## 4. Locked Design Decisions (Arena Consensus)
+- Domain A, Markdown. Recognize explicit read scope in the current request.
+  Capture included editor text, uniquely identified files or fresh pins
+  before clipping. Popup uses the selection owner. Keep edit coordinates
+  separate. Prefer a single complete call when possible.
+- Domain B, conversation. Preserve the normal provider representation of
+  fitting turns. Keep the current question, recent exchanges and image parts
+  where possible. On overflow read the earlier conversation in order with
+  role labels and immutable documents with ranges. Split large spans with
+  Unicode-safe forward progress. Reduce only while needed. Require measurable
+  shrinkage. Never silently discard a reply, old instruction or summary.
+- Domain C, provider. Charge UTF-8 bytes and reserve output room, including
+  a transport limit for Claude. Sequential reads use the existing provider
+  and ephemeral tool policy. Own cancellation through all stages. Reject
+  reported truncation, tool activity, empty, failed or cancelled reads.
+  Display progress and leave intermediate material out of saved sessions.
+  Recheck automatic and manual continuation. No extra model for short Q&A.
+- Supporting references include Google Cloud's map/reduce walkthrough
+  https://cloud.google.com/blog/products/ai-machine-learning/long-document-summarization-with-workflows-and-gemini-models
+  and Anthropic's compaction discussion
+  https://www.anthropic.com/research/effective-context-engineering-for-ai-agents
+
+## 5. Scope Exclusions & Stop Conditions
+- **Exclusions**: No destructive data operations, migration, new permissions,
+  vault-wide discovery or reindex. No universal claim of exact model recall.
+- **Stop Conditions**: If fixed instructions, question, or indivisible inputs
+  are too large, surface the limit. Stop on nonprogress or lost ownership.
+
+## 6. Evidence Ledger
+- **Current Repository & Schema Reality**: master 692b3afc, v0.82.14, schema
+  14. H2 rejected dropping older turns. Current provider window 272000.
+  Previous Send serialized 596779 bytes for dialogue and 600633 combined.
+  The 452010-byte ResNet fixture missed the middle and tail.
+- **Current Dirty Worktree**: preserve output.md and separate worktree
+  Incurator-lifetime-dev at 52783718. Its planned minor has never shipped.
+- **Rollback Requirements**: back up v0.82.14 before installing. No user
+  data mutation. Validate active bundle, draft and configuration.
+
+## 7. Execution Phases (Follow TDD and CI at each phase)
+- P0. Measure raw provider inputs on the active ResNet testbed and verify H2.
+- P1. English then Korean guides, static specs, no storage changes.
+- P2. Reproduce each failure with tests. Leave schema 14 intact.
+- P3. Implement exact source selection, bounded reading and provider ownership.
+- P4. Sidebar and popup integration, cancellation, continuation, review and CI.
+- P5. Testbed Send smoke, synthetic provider checks, release and installed probe.
