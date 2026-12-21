@@ -20,6 +20,7 @@ import logging
 import hashlib
 from dataclasses import dataclass, field
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -120,10 +121,15 @@ class CompileResult:
 
 def _section_dicts(paths: cfg.WikiPaths, relpath: str):
     """Re-parse a source into structural sections (full text)."""
-    from ..ingest_raw import _extract_structural_sections, _resolve_reference_source
+    from ..ingest_raw import _resolve_reference_source
 
-    file_path = paths.root / relpath
-    parsed = parsers.parse(_resolve_reference_source(paths, file_path))
+    return _parse_sections(_resolve_reference_source(paths, paths.root / relpath))
+
+
+def _parse_sections(target: Path) -> tuple[str, list[dict]]:
+    from ..ingest_raw import _extract_structural_sections
+
+    parsed = parsers.parse(target)
     return parsed.title, _extract_structural_sections(parsed)
 
 
@@ -223,13 +229,53 @@ def _paths_from_state_db(db_path: Path) -> cfg.WikiPaths:
     return cfg.paths_from_config(root)
 
 
-def _reparse_hash_index(paths: cfg.WikiPaths, relpath: str) -> dict[str, str]:
-    """Map ``content_hash -> exact full span text`` by re-parsing one source."""
-    _title, sections = _section_dicts(paths, relpath)
+def _span_text_index(target: Path) -> dict[str, str]:
+    _title, sections = _parse_sections(target)
     return {
         record.content_hash: record.text
         for record in source_spans.spans_from_sections(sections)
     }
+
+
+def _pdf_digest(target: Path) -> bytes:
+    # Cache hits must respect the parser's regular-file and cloud access checks.
+    from .. import file_access
+
+    if file_access.probe(target) is not file_access.Reachability.OK:
+        raise SpanTextUnavailable(f"PDF unavailable: {target.name}")
+    digest = hashlib.sha256()
+    with target.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.digest()
+
+
+@lru_cache(maxsize=8)
+def _pdf_span_index(_source: Path, target: Path, digest: bytes) -> dict[str, str]:
+    # Each L2 publish hydrates the whole corpus. Keep only private span indexes,
+    # isolated by registered path, and never cache a PDF that changed mid-parse.
+    index = _span_text_index(target)
+    if _pdf_digest(target) != digest:
+        raise SpanTextUnavailable("PDF changed during hydration")
+    return index
+
+
+def _reparse_hash_index(paths: cfg.WikiPaths, relpath: str) -> dict[str, str]:
+    """Map content hashes to full text at the current reference target."""
+    from ..ingest_raw import _resolve_reference_source
+
+    source = paths.root / relpath
+    target = _resolve_reference_source(paths, source)
+    if target.suffix.lower() != ".pdf":
+        return _span_text_index(target)
+    resolved = target.resolve(strict=True)
+    if resolved.suffix.lower() != ".pdf":
+        # Preserve extension-based dispatch for a link to an extensionless file.
+        return _span_text_index(target)
+    index = _pdf_span_index(source, resolved, _pdf_digest(resolved))
+    if _resolve_reference_source(paths, source).resolve(strict=True) != resolved:
+        raise SpanTextUnavailable("PDF reference changed during hydration")
+    return index
 
 
 def hydrate_span_text(db_path: Path, span_id: str) -> str:
