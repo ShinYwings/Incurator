@@ -599,7 +599,8 @@ export class ChatSidebarView extends ItemView {
         const ref: ContextRef = {
           type: "file",
           label: `📄 ${file.name}`,
-          content: text.slice(0, 50000), // Cap at 50K chars
+          // The reader may ask about a passage beyond 50K. Choose it at Send.
+          content: ext === "md" ? text : text.slice(0, 50000),
         };
         this.addContextRef(ref);
         new Notice(`Attached file: ${file.name}`);
@@ -634,11 +635,12 @@ export class ChatSidebarView extends ItemView {
     } else {
       // Read text from vault
       try {
-        const text = await this.app.vault.read(file);
+        // A dropped editor may have unsaved changes. Freeze its current text.
+        const text = ext === "md" ? await this.readCurrentVaultFileContent(file) : await this.app.vault.read(file);
         const ref: ContextRef = {
           type: "file",
           label: `📄 ${file.name}`,
-          content: text.slice(0, 50000),
+          content: ext === "md" ? text : text.slice(0, 50000),
           filePath: file.path,
         };
         this.addContextRef(ref);
@@ -1105,7 +1107,13 @@ export class ChatSidebarView extends ItemView {
     // cleared below, but DON'T materialize (crop VLM / image work) yet — that is
     // deferred to AFTER the thinking indicator renders so Send never freezes
     // (fixes the v0.27.9 residual block). Chips render now from the raw refs.
-    const pendingForSend = this.pendingContextRefs;
+    // Save only a bounded snapshot, even if preparation later fails. Leave
+    // the composer's full pin intact for a different question next turn.
+    const pendingForSend = includedContextRefs(this.pendingContextRefs).map((ref) => {
+      if (ref.type !== "file" || !/\.md$/i.test(ref.filePath ?? ref.label)) return ref;
+      const budget = ref.isPinned ? this.contextLimit() : 50000;
+      return { ...ref, content: selectNoteWindow(ref.content, { question: content, budget }) };
+    });
     const contextRefs = [
       ...this.buildAutoContextRefs(capturedActiveCtx),
       ...pendingForSend,
@@ -2366,7 +2374,7 @@ export class ChatSidebarView extends ItemView {
     return {
       type: "file",
       label: file.name,
-      content: this.truncateContext(content),
+      content: file.extension.toLowerCase() === "md" ? content : this.truncateContext(content),
       filePath: file.path,
       isPinned: true,
       sourceViewType: viewType,
@@ -2438,14 +2446,18 @@ export class ChatSidebarView extends ItemView {
   private async refreshPinnedContextRef(ref: ContextRef, tabs: OpenTabContext[] = []): Promise<ContextRef> {
     const captured = tabs.find((tab) => this.getOpenTabKey(tab) === this.getAutoContextKey(ref));
     if (ref.type === "file" && ref.filePath) {
-      if (captured?.content !== undefined) return { ...ref, content: this.truncateContext(captured.content) };
-      const vaultFile = this.app.vault.getAbstractFileByPath(ref.filePath);
-      if (vaultFile instanceof TFile) {
-        return {
-          ...ref,
-          content: this.truncateContext(await this.readCurrentVaultFileContent(vaultFile)),
-        };
+      // Refresh against the captured editor or the hidden pin's live text
+      // before selecting a passage. The input box was cleared after Send.
+      const question = [...this.messages].reverse().find((msg) => msg.role === "user")?.content;
+      let text = captured?.content;
+      if (text === undefined) {
+        const vaultFile = this.app.vault.getAbstractFileByPath(ref.filePath);
+        if (!(vaultFile instanceof TFile)) return { ...ref };
+        text = await this.readCurrentVaultFileContent(vaultFile);
       }
+      return { ...ref, content: /\.md$/i.test(ref.filePath)
+        ? selectNoteWindow(text, { question, budget: this.contextLimit() })
+        : this.truncateContext(text) };
     }
 
     if (ref.type === "pdf-page" && this.coversWholeTab(ref)) {
