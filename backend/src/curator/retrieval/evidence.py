@@ -19,9 +19,10 @@ from ..source_identity import normalize_relpath
 from .. import config as cfg
 from .. import curate_yml, db
 from ..pipeline import memory_paths as mp
-from ..pipeline.claim_support import _extract_latex, _formula_tokens
-from ..pipeline.source_spans import classify_span_loss, describe_span_loss
+from ..pipeline.claim_support import _formula_tokens
+from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
+from .notation import _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
 
@@ -275,6 +276,7 @@ def _search_hits(
 
 # Definitions must name a symbol. A mention alone, or a case-insensitive
 # textual match between a matrix and a different variable, is insufficient.
+_ANNOTATION = re.compile(r"\\(?:text[a-z]*|mbox|operatorname|label|tag)\*?\s*\{(?:[^{}]|\{[^{}]*\})*\}")
 _DEFINITION = re.compile(
     r"(?<!\$)\$\s*(\\[A-Za-z]+|[A-Za-z])\s*\$(?!\$)\s*"
     r"(?:(?:denotes|means|represents|stands for|is (?:a|an|the|defined as))\b"
@@ -286,11 +288,13 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
     """Find a single indexed explanation in the equation's own section."""
     from .literal import _current
 
-    expressions = _extract_latex(equation.text)
+    # Use the same Markdown regions as retrieval. Neither an inline code
+    # example nor the letters of a TeX annotation introduce variables.
+    expressions = [r["math"] for r in _REGIONS.finditer(equation.text) if r["math"]]
     if (len(expressions) != 1 or equation.source_span_ids != [equation.id]
             or equation.evidence_status != "ok"):
         return None
-    symbols = set(_formula_tokens(expressions[0]))
+    symbols = set(_formula_tokens(_ANNOTATION.sub(" ", expressions[0])))
     # The splitter stores no reliable offsets. Require the same source,
     # section and page, and decline ambiguity instead of using row order.
     with db.connect(db_path) as conn:
@@ -316,7 +320,10 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
         row for row in rows
         if normalize_relpath(row["relpath"]) == normalize_relpath(row["anchor_path"])
         and _current(row)
-        and any(m[1] in symbols for m in _DEFINITION.finditer(row["body"]))
+        and any(
+            region["math"] and (m := _DEFINITION.match(row["body"], region.start())) and m[1] in symbols
+            for region in _REGIONS.finditer(row["body"])
+        )
     ]
     if len(matches) != 1:
         return None
@@ -325,6 +332,19 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
         id=match["id"], kind="search_hit", title=match["title"], text=match["body"],
         source_span_ids=[match["id"]],
     )
+
+
+def _prefer_passage(hit: EvidenceItem, spans: dict[str, EvidenceItem]) -> EvidenceItem:
+    """Keep a focused index slice when the complete graph span would crowd it out."""
+    span = spans.get(hit.id)
+    if span is None:
+        return hit
+    # Preserve loss descriptions, stale markers and richer short bodies.
+    # A capped preview or text from another revision cannot win this slot.
+    if (span.evidence_status == "ok" and len(span.text) > 1200
+            and len(hit.text) > _PREVIEW_CHARS and hit.text in span.text):
+        return hit
+    return span
 
 
 def _add_search_hits(
@@ -603,11 +623,13 @@ def build_evidence(
         paths, q, limit, warnings, literal_question=request.question, policy=policy, anchors=anchors,
     )
     pack.items = ent_items + _span_items(db_path, span_ids) + hits
+    # Search already removed restricted candidates. Count them once before
+    # whole-item policy filtering adds any excluded graph evidence.
+    if excluded := pack.retrieval_trace.get("policy_excluded"):
+        pack.omitted_counts["policy_excluded"] = excluded
     _apply_policy_scope(db_path, pack, policy)
-    # Scope first. Resolve duplicate L1 hits in favour of the graph's
-    # hydrated text, explicit loss description or stale status.
     graph_spans = {it.id: it for it in pack.items if it.kind == "source_span"}
-    scoped = [graph_spans.get(it.id, it) for it in pack.items if it.kind == "search_hit"]
+    scoped = [_prefer_passage(it, graph_spans) for it in pack.items if it.kind == "search_hit"]
     direct = [it for it in scoped if it.id in anchors]
     formulas = [it for it in direct if anchors[it.id] == "formula"]
     # A natural-language question may retrieve a standalone equation by

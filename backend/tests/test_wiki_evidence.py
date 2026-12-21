@@ -89,6 +89,19 @@ def test_ambiguous_definition_is_not_attached(paths, monkeypatch):
     assert [item.id for item in pack.items] == [equation.docid]
 
 
+@pytest.mark.parametrize(("formula", "example"), [
+    (r"$$L=\text{camera}$$", "$a$ denotes an unrelated coefficient."),
+    (r"$$J=\operatorname{diag}(A)$$", "$i$ denotes the index."),
+    (r"$$J=A\tag{a}$$", "$a$ denotes the coefficient."),
+    ("$$J=AB$$", "\x60$J$ means an example.\x60"),
+    ("$$J=AB$$", "~~~\n$J$ means an example.\n~~~"),
+])
+def test_definitions_ignore_code_and_annotation_characters(paths, monkeypatch, formula, example):
+    hit = _span(paths, formula, kind="equation")
+    _span(paths, example)
+    assert [it.id for it in _local(paths, monkeypatch, [hit]).items] == [hit.docid]
+
+
 def test_semantically_ranked_display_equation_keeps_definition_without_a_literal_hint(paths, monkeypatch):
     equation = _span(paths, "$$J = A B$$", kind="equation")
     equation.anchor = ""
@@ -108,6 +121,31 @@ def test_graph_span_keeps_richer_body_or_stale_label(paths, monkeypatch, hydrate
     item, = _local(paths, monkeypatch, [hit]).items
     assert item.text == (original if hydrated else original[:200])
     assert item.evidence_status == ("ok" if hydrated else "stale")
+
+
+def test_long_duplicate_keeps_the_exact_passage_within_budget(paths, monkeypatch):
+    body = "intro " * 1400 + "$J=A+B$ exact result"
+    hit = _span(paths, body)
+    hit.anchor, hit.passage = "formula", body[-1200:]
+    monkeypatch.setattr(evidence, "_entity_evidence", lambda *_: ([], [hit.docid]))
+    monkeypatch.setattr(evidence, "_hydrate_full_texts", lambda *_: {hit.docid: body})
+    pack = _local(paths, monkeypatch, [hit])
+    selected, omitted, _ = _apply_budget(pack.items, limit_tokens=1600)
+    assert not omitted
+    assert [(it.id, it.text) for it in selected] == [(hit.docid, hit.passage)]
+
+
+def test_search_and_graph_scope_omissions_are_counted_once(paths, monkeypatch):
+    excluded = _span(paths, "out of scope", source=2)
+    entity = EvidenceItem("ENT-1", "entity", "hidden", "secret", source_span_ids=[excluded.docid])
+    monkeypatch.setattr(evidence, "_entity_evidence", lambda *_: ([entity], []))
+    monkeypatch.setattr(search, "query", Mock(return_value=search.SearchResults(
+        retrieval_trace={"policy_excluded": 2},
+    )))
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("Other.md",))
+    pack = evidence.build_evidence(paths, QueryRequest(question="topic"), "local", policy=policy)
+    assert pack.omitted_counts == {"policy_excluded": 3}
+    assert not pack.items
 
 
 def test_real_fetch_retains_separate_equation_and_definition_citations(paths, monkeypatch):
