@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,12 +25,13 @@ __all__ = [
     "backfill_span_loss",
     "classify_span_loss",
     "describe_span_loss",
+    "markdown_regions",
     "spans_from_sections",
     "store_source_spans",
 ]
 
-_CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
-_EQUATION_BLOCK = re.compile(r"\$\$.*?\$\$", re.DOTALL)
+_FENCE_START = re.compile(r"^ {0,3}(?:`{3}|~~~)", re.MULTILINE)
+_INLINE_OR_DISPLAY = re.compile(r"(?<!\\)(?P<ticks>`+).*?(?:(?P=ticks)|$)|\$\$", re.MULTILINE)
 _PREVIEW_CHARS = 200
 
 # SCHEMA §20.4a states this verdict shares `formula_recovery.LOSS_VERDICTS`'s
@@ -171,19 +173,46 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
+def markdown_regions(text: str) -> Iterator[tuple[int, int, bool]]:
+    """Yield disjoint (start, end, fenced) ranges for heading and span extraction."""
+    from .authored_topology import _fenced_region_end
+
+    # Use the same fence rules as authored links, including longer closing
+    # delimiters and an unfinished example extending to the end of the text.
+    cursor = 0
+    for marker in _FENCE_START.finditer(text):
+        if marker.start() < cursor:
+            continue
+        end = _fenced_region_end(text, marker.start())
+        if end is not None:
+            yield cursor, marker.start(), False
+            yield marker.start(), end, True
+            cursor = end
+    yield cursor, len(text), False
+
+
 def _block_spans(
     text: str, *, page: int | None, title: str | None, toc_id: str | None
 ) -> list[SpanRecord]:
     """Pull fenced code and ``$$`` blocks out as spans, splitting the remaining
     prose into paragraph spans, preserving document order."""
     spans: list[SpanRecord] = []
-    # Record (start, end, type) for every special block.
+    # Pair display delimiters only within one prose interval. Inline code
+    # remains in its paragraph, but cannot open or close an equation.
     blocks: list[tuple[int, int, str]] = []
-    for m in _CODE_BLOCK.finditer(text):
-        blocks.append((m.start(), m.end(), "code"))
-    for m in _EQUATION_BLOCK.finditer(text):
-        blocks.append((m.start(), m.end(), "equation"))
-    blocks.sort()
+    for start, end, fenced in markdown_regions(text):
+        if fenced:
+            blocks.append((start, end, "code"))
+            continue
+        opening = None
+        for marker in _INLINE_OR_DISPLAY.finditer(text, start, end):
+            if marker["ticks"]:
+                opening = None
+            elif opening is None:
+                opening = marker.start()
+            else:
+                blocks.append((opening, marker.end(), "equation"))
+                opening = None
 
     cursor = 0
 

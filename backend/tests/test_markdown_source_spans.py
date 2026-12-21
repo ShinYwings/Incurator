@@ -5,6 +5,8 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from curator import db
 from curator.pipeline import source_spans as ss
 
@@ -39,6 +41,49 @@ def test_code_block_is_its_own_span() -> None:
     code = [s for s in spans if s.span_type == "code"]
     assert len(code) == 1
     assert "print('hi')" in code[0].text
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~"])
+@pytest.mark.parametrize("example", ["$$x=0$$", "$$unclosed"])
+def test_code_examples_leave_only_the_real_display(fence: str, example: str) -> None:
+    code = f"{fence}md\n{example}\n{fence}"
+    text = f"Before\n\n{code}\n\n$$x=1$$\n\nAfter"
+    spans = ss.spans_from_sections(_sections_from_markdown(text))
+    assert [(s.span_type, s.text) for s in spans] == [
+        ("paragraph", "Before"), ("code", code), ("equation", "$$x=1$$"), ("paragraph", "After"),
+    ]
+
+
+def test_inline_examples_remain_part_of_the_paragraph() -> None:
+    paragraph = "Examples `$$x=0$$` and ``a ` $$``."
+    spans = ss.spans_from_sections(_sections_from_markdown(paragraph + "\n\n$$x=1$$"))
+    assert [(s.span_type, s.text) for s in spans] == [
+        ("paragraph", paragraph), ("equation", "$$x=1$$"),
+    ]
+
+
+def test_code_fence_inside_section_owns_its_heading_and_dollars() -> None:
+    from curator.ingest_raw import _extract_markdown_sections
+
+    code = "~~~~md\n# Example\n~~~\n$$x=0$$\n~~~~"
+    text = f"# Start\n{code}\n## Real\n$$x=1$$\n~~~\n$$unclosed=2$$"
+    sections = _extract_markdown_sections(text, default_title="Book")
+    assert [s["title"] for s in sections] == ["Start", "Real"]
+    spans = ss.spans_from_sections(sections)
+    assert [(s.section_title, s.span_type, s.text) for s in spans] == [
+        ("Start", "code", code), ("Real", "equation", "$$x=1$$"),
+        ("Real", "code", "~~~\n$$unclosed=2$$"),
+    ]
+
+
+def test_fenced_example_before_first_heading_survives() -> None:
+    from curator.ingest_raw import _extract_markdown_sections
+
+    code = "```md\n# Example\n$$x=0$$\n```"
+    sections = _extract_markdown_sections(f"{code}\n# Actual\n$$x=1$$", default_title="Book")
+    assert [(s.section_title, s.span_type, s.text) for s in ss.spans_from_sections(sections)] == [
+        ("Book", "code", code), ("Actual", "equation", "$$x=1$$"),
+    ]
 
 
 def test_single_chunk_section_is_heading_section() -> None:

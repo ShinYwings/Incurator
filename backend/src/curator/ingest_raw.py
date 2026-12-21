@@ -922,26 +922,37 @@ def _plain_local_heading_wikilinks(text: str, source_stems: frozenset[str] = fro
 
 def _extract_markdown_sections(text: str, *, default_title: str) -> list[dict]:
     """Split text into structural sections without using an LLM."""
-    matches = list(re.finditer(r"(?m)^(#{1,6})\s+(.+?)\s*$", text or ""))
-    if not matches:
-        return [
+    from .pipeline.source_spans import markdown_regions
+
+    # An example heading would otherwise split its fence before the span
+    # parser can distinguish the sample equations from the author's math.
+    heading_pattern = re.compile(r"(?m)^(#{1,6})\s+(.+?)\s*$")
+    regions = list(markdown_regions(text or ""))
+    matches = [
+        match for start, end, fenced in regions if not fenced
+        for match in heading_pattern.finditer(text, start, end)
+    ]
+    sections: list[dict] = []
+    # Preserve a leading code example even when its sample heading was
+    # the only heading before the first real section.
+    if not matches or any(fenced and start < matches[0].start() for start, _, fenced in regions):
+        sections.append(
             {
                 "id": _section_id(1),
                 "level": 2,
                 "title": _clean_section_title(default_title, "Document"),
                 "page": 1,
-                "text": (text or "").strip(),
+                "text": (text[:matches[0].start()] if matches else text or "").strip(),
             }
-        ]
+        )
 
-    sections: list[dict] = []
     for idx, match in enumerate(matches, 1):
         next_start = matches[idx].start() if idx < len(matches) else len(text)
         heading = _clean_section_title(match.group(2), f"Section {idx}")
         body = text[match.end() : next_start].strip()
         sections.append(
             {
-                "id": _section_id(idx),
+                "id": _section_id(len(sections) + 1),
                 "level": min(len(match.group(1)), 6),
                 "title": heading,
                 "page": 1,
