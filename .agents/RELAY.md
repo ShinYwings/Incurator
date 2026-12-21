@@ -355,3 +355,6 @@ Use the next available minor for that work when ready.
 Branch feature/natural-questions-long-graph from a1907dd6. Active v0.85.0
 brief in natural_graph_arena/00_problem.md. Use an isolated DB copy. No
 production data change or reindex. Preserve independent lifetime branch.
+
+Arena and plan 15_natural_graph.md approved. Private baseline collected.
+Review the complete source lifecycle, including discarded and reused IDs.
