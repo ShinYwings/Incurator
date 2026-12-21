@@ -1,5 +1,6 @@
 import { logger } from "../../utils/logger";
 import { watchAgyQuota } from "./agyQuotaWatch";
+import { bindRecipient } from "./bindRecipient";
 import { requestUrl, Notice } from "obsidian";
 import { execFile, spawn } from "child_process";
 import {
@@ -1322,6 +1323,7 @@ export class LLMClient {
     onChunk: (chunk: StreamChunk) => void,
     opts?: { toolPolicy?: ToolPolicy; signal?: AbortSignal; expectedLocalPdfDocumentId?: string | null }
   ): Promise<string> {
+    const checkRecipient = bindRecipient(() => this.settings);
     const controller = this.beginRequest(opts?.signal);
     try {
       if (controller.signal.aborted) {
@@ -1329,6 +1331,7 @@ export class LLMClient {
         return "";
       }
       await this.beforeProviderLaunch?.();
+      checkRecipient();
       if (controller.signal.aborted) {
         onChunk({ text: "", done: true });
         return "";
@@ -1380,6 +1383,7 @@ export class LLMClient {
     let iteration = 0;
 
     while (iteration < MAX_RECURSION) {
+      checkRecipient();
       iteration++;
       const isLastTurn = iteration === MAX_RECURSION;
       // Don't pass tools if it's the last turn to force a final answer
@@ -1501,6 +1505,7 @@ export class LLMClient {
   ): Promise<{ text: string; tool_calls?: any[]; toolReply?: { content: string; reasoning_content: string } }> {
     const ownsController = requestController === undefined;
     const controller = requestController ?? this.beginRequest();
+    const checkRecipient = bindRecipient(() => this.settings);
     try {
       const provider = this.settings.provider;
 
@@ -1525,6 +1530,7 @@ export class LLMClient {
       : provider === "deepseek"
         ? { type: "bearer" as const, token: this.settings.deepseekApiKey || process.env.DEEPSEEK_API_KEY || "" }
       : await this.auth.resolveCredential(provider);
+    checkRecipient();
 
     // Guard: DeepSeek requires an API key — reject early before making a request
     // that will return a 400 error with a confusing "Invalid assistant message" error.
@@ -1580,6 +1586,7 @@ export class LLMClient {
           }
           this.auth.invalidate(provider);
           new Notice(`${provider} HTTP auth failed. Retrying through the provider CLI login session.`);
+          checkRecipient();
           const text = await this.streamChatViaCli(
             messages,
             onChunk,
@@ -1685,12 +1692,14 @@ export class LLMClient {
     messages: LLMMessage[],
     opts?: { model?: string; toolPolicy?: ToolPolicy; signal?: AbortSignal }
   ): Promise<string> {
+    const checkRecipient = bindRecipient(() => this.settings);
     const controller = this.beginRequest(opts?.signal);
     try {
       if (controller.signal.aborted) {
         throw new DOMException("aborted", "AbortError");
       }
       await this.beforeProviderLaunch?.();
+      checkRecipient();
       if (controller.signal.aborted) {
         throw new DOMException("aborted", "AbortError");
       }
@@ -1739,6 +1748,7 @@ export class LLMClient {
     const credential = provider === "deepseek"
       ? { type: "bearer" as const, token: this.settings.deepseekApiKey || process.env.DEEPSEEK_API_KEY || "" }
       : await this.auth.resolveCredential(provider);
+    checkRecipient();
 
     let url = adapter.buildUrl(model);
     const headers = adapter.buildHeaders(credential);
@@ -1775,6 +1785,7 @@ export class LLMClient {
         new Notice(`${provider} HTTP auth failed. Retrying through the provider CLI login session.`);
         // Same `await` requirement as the primary CLI path above: without it the
         // enclosing `finally` tears the request down at launch.
+        checkRecipient();
         return await this.completeViaCli(messages, toolPolicy, model, controller.signal);
       }
       if (isQuotaErrorMessage(msg)) {

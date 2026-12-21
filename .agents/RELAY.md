@@ -280,3 +280,17 @@ did not reuse the prior topic on a different note. The conditional switched
 from a 275119-character edit prompt on v0.82.13 to 34243 characters for
 reading on v0.82.14. No additional work remains on these reports. The
 separate lifetime and provider parity work retain their existing scope.
+
+### Update (2026-12-21, Codex full-context questions)
+
+Branch feature/whole-note-and-history from 692b3afc. Arena in full_context_arena.
+Preserve H2 history semantics and stored sessions. Existing lifetime worktree
+and output.md remain separate. Production second_brain is on v0.82.14.
+
+Arena and plan 13_full_context.md approved. Baseline Send on testbed ResNet
+missed middle and tail. Overflow dialogue alone serialized 596779 bytes.
+
+PR #216 on feature/whole-note-and-history verified locally. Plan and review
+archived in b1b4d239. Whole Markdown and ordered replay verified with
+synthetic materials. Next verify final checks, merge, prune and activate
+while preserving the unsent composer and independent lifetime worktree.

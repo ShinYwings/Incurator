@@ -1,4 +1,4 @@
-# Incurator - System Behavior (v0.82.0)
+# Incurator - System Behavior (v0.83.0)
 
 This document represents the most concrete layer (`spec`) of the documentation hierarchy (`philosophy` -> `guides` -> `spec`). It is the absolute behavior source of truth. It defines how the backend, plugin, MCP tools, and workspace agents interact. Schema details live in `docs/specs/curator_schema/SCHEMA.md`.
 
@@ -813,7 +813,15 @@ synthesis. If the latest turn is centered on selected Markdown, a line-range
 edit, a PDF page reference, or a selected PDF/image crop, sidechat treats that
 selected context as primary.
 
-On a reading turn, long Markdown files share the remaining sidebar input
+For explicit whole Markdown analysis, read the entire requested included
+snapshot in one call or in ordered sections followed by synthesis. The
+sidebar keeps fitting history intact. If replay overflows, analyze the
+older dialogue in order for that question while keeping recent turns as
+space permits. Never delete older messages to make the prompt fit.
+Intermediate evidence is temporary. Show progress, respect cancellation
+and surface incomplete reads. Multiple passes can increase provider cost.
+
+On an ordinary reading turn, long Markdown files share the remaining sidebar input
 allowance. The plugin finds passages in the captured text using the question
 and selection, including when automatic Knowledge is off. This requires no
 vault indexing. Omissions are marked in the provider copy. Stored dialogue,

@@ -90,7 +90,7 @@ describe("chat sidebar context chip source contract", () => {
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
 
     expect(source).toContain("isMarkdownEditRequest");
-    expect(source).toContain("this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies, markdown, latestRefs)");
+    expect(source).toContain("this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies, markdown, latestRefs, whole)");
     expect(source).toContain("<open_markdown_edit_targets>");
     expect(source).toContain("editMarkdown && ref.type === \"file\"");
   });
@@ -494,7 +494,7 @@ describe("chat sidebar context chip source contract", () => {
     // must be gone; the refs to send are snapshotted, then materialized later.
     expect(source).not.toContain("...(await this.materializeContextRefs(this.pendingContextRefs)),");
     expect(source).toContain("const pending = includedContextRefs(this.pendingContextRefs);");
-    expect(source).toContain("const pendingForSend = pending.map(");
+    expect(source).toContain("const pendingForSend = fullRefs.map(");
 
     const hs = source.indexOf("private async handleSend(");
     expect(hs).toBeGreaterThanOrEqual(0);
@@ -571,17 +571,17 @@ describe("chat sidebar context chip source contract", () => {
     const tryIdx = source.indexOf("try {\n      // Deferred crop materialization");
     expect(tryIdx).toBeGreaterThan(-1);
     const materializeIdx = source.indexOf(
-      "const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs);",
+      "const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs, pinBodies, pending);",
       tryIdx
     );
     const buildIdx = source.indexOf(
-      "const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge);",
+      "const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole);",
       tryIdx
     );
     expect(materializeIdx).toBeGreaterThan(tryIdx);
     expect(buildIdx).toBeGreaterThan(materializeIdx);
     // The old pre-try call site must not exist.
-    expect(source).not.toContain("const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge);\n    this.prepareStatusText");
+    expect(source).not.toContain("const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole);\n    this.prepareStatusText");
   });
 
   it("G14-2: renderAssistantMessage targets message by data-msg-id, not always the last bubble", () => {
