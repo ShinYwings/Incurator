@@ -74,3 +74,4 @@ needs a failing regression, targeted checks, full gates and private replay.
 - Recompile only the permitted source generation or legacy initial units,
   then audit the selected ids transactionally. Never adopt a discarded
   claim or consume a live resumable checkpoint in the DB-only helper.
+- Track asserting units by producing trace and apply stable substitutions at persistence. Test identical spans in two different batches.

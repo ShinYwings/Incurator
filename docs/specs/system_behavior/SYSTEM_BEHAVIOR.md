@@ -13,6 +13,13 @@ carry in a fresh staged compile. A missing span on an inactive discarded
 unit remains a lint finding without blocking a sound generation. This
 exception does not cover missing owners, retired claims, live claims or
 other audit findings.
+DB-only publication excludes discarded work and preserves resumable
+extractions. Each extracted entity and relation needs its own citation.
+A shared span does not transfer a relation to claims in another batch.
+New Markdown parsing excludes fenced code from equation segmentation.
+A future compile may therefore refresh an affected batch. Old indexes
+retain a same-section code check. Never discard an answering paragraph
+merely because its equation was also selected.
 
 This document represents the most concrete layer (`spec`) of the documentation hierarchy (`philosophy` -> `guides` -> `spec`). It is the absolute behavior source of truth. It defines how the backend, plugin, MCP tools, and workspace agents interact. Schema details live in `docs/specs/curator_schema/SCHEMA.md`.
 

@@ -625,6 +625,9 @@ work. Earlier discarded claims with missing source spans still appear in
 `wiki lint` but no longer block unrelated work when their inactive ownership
 is proven. Existing failed jobs require a retry. Updating the software
 does not reprocess your documents.
+Code examples stay separate from displayed equations. Recompiling a
+section that mixed them may extract that section again. Graph relations
+require cited evidence from their own batch even after a retry.
 
 
 
