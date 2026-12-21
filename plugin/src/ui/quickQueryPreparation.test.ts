@@ -3,7 +3,6 @@ vi.mock("../context/pdfReferenceContext", () => ({ resolveSelectionContextAsync:
 vi.mock("../context/quickQueryContext", () => ({
   buildQuickQueryMessages: vi.fn(() => []), buildQuickQueryRetrievalQuery: (_selection: string, query: string) => query,
 }));
-vi.mock("../context/providerContextFormat", () => ({ formatCuratorContextPack: () => "READY_EVIDENCE" }));
 import { resolveSelectionContextAsync } from "../context/pdfReferenceContext";
 import { buildQuickQueryMessages } from "../context/quickQueryContext";
 import { QuickQueryPopover } from "./quickQueryPopover";
@@ -39,11 +38,12 @@ describe("popover evidence preparation", () => {
     const answerEl = { empty: vi.fn(), createSpan: vi.fn() };
     const pending = popover.runQuery("Explain this", answerEl, {}, {});
     await vi.advanceTimersByTimeAsync(5000);
-    evidence.resolve({ ok: true });
+    evidence.resolve({ ok: true, items: [{ detail: "READY_EVIDENCE" }] });
     await vi.advanceTimersByTimeAsync(5000);
     references.resolve({ block: "explicit reference" });
     await pending;
-    expect(vi.mocked(buildQuickQueryMessages).mock.lastCall?.[0].vaultEvidenceBlock).toBe("READY_EVIDENCE");
+    expect(vi.mocked(buildQuickQueryMessages).mock.lastCall?.[0].vaultEvidenceBlock)
+      .toMatchObject({text: expect.stringContaining("READY_EVIDENCE")});
     await popover.runQuery("again", answerEl, {}, {});
     expect(vi.mocked(buildQuickQueryMessages).mock.lastCall?.[0].vaultEvidenceBlock).toBeUndefined();
     expect(fetchContext).toHaveBeenCalledOnce();
@@ -76,10 +76,16 @@ describe("popover evidence preparation", () => {
     references.resolve({ block: "explicit reference" });
     await pending;
     expect(streamChat).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(buildQuickQueryMessages).mock.lastCall?.[0].vaultEvidenceBlock)
+      .toContain("<incurator_lookup_status>");
     // Reuse the same still-pending background lookup after the first turn.
-    evidence.resolve({ ok: false });
+    evidence.resolve({ ok: false, error: "PRIVATE" });
     await Promise.resolve();
-    await popover.vaultEvidenceFor("What else?");
+    const failed = await popover.vaultEvidenceFor("What else?");
+    expect(failed).toContain("<incurator_lookup_status>");
+    expect(failed).not.toContain("PRIVATE");
+    popover.plugin.settings.sidechatKnowledgeEnabled = false;
+    expect(await popover.vaultEvidenceFor("What else?")).toBeUndefined();
     expect(fetchContext).toHaveBeenCalledTimes(1);
   });
 });

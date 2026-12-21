@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("obsidian", () => ({ moment: (value: string) => ({ format: () => value }) }));
 
 import { IncuratorClient } from "./incuratorClient";
+import { formatCuratorContextPack } from "../context/providerContextFormat";
 import type { PluginSettings } from "../types";
 import localBuildManifest from "../generated/buildManifest.json";
 
@@ -603,6 +604,29 @@ describe("IncuratorClient", () => {
     expect((result as any).answer).toBeUndefined();
   });
 
+  it("distinguishes empty, absent and malformed lenses without dropping valid evidence", async () => {
+    const format = async (policy?: unknown) => {
+      const client = new IncuratorClient(settings(), "0.85.1", async () => ({
+        ok: true, policy, persona: {text: "Math vault", output_intent: ["bad"]},
+        items: [{kind: "source_span", record_id: "SPAN-1", detail: "Evidence preserved"}],
+      }));
+      const prompt = formatCuratorContextPack(await client.fetchContext("q"), "q");
+      expect(prompt).toContain("vault_persona: Math vault");
+      expect(prompt).toContain("Evidence preserved");
+      expect(prompt).not.toContain("bad");
+      return prompt;
+    };
+    expect(await format({applied_filters: []})).toContain("no filters applied");
+    for (const applied_filters of [undefined, {}, [null], [{}], [{filter: "source_include", value: [{}]}]]) {
+      expect(await format({applied_filters})).not.toContain("curation_lens");
+    }
+    expect(await format()).not.toContain("curation_lens");
+    const prompt = await format({applied_filters: [{filter: "allowed_routes", value: ["local"]}],
+      excluded: "bad", declared: {avoid_merges: "bad"}});
+    expect(prompt).toContain("allowed_routes=local");
+    expect(prompt).not.toMatch(/lens_excluded|keep_distinct/);
+  });
+
   it("expandContext and verifyContext call hidden context commands", async () => {
     const calls: string[][] = [];
     const client = new IncuratorClient(settings(), "0.3.1", async (args: string[]) => {
@@ -1104,5 +1128,48 @@ describe("getSourceStatus with a Zotero attachment key", () => {
 
     expect(status.state).toBe("unknown");
     expect(called).toBe(false);
+  });
+});
+
+describe("Knowledge Markdown anchors", () => {
+  it.each([null, {}, {headings: [{heading: "Renamed"}]}])(
+    "falls back to a file when a section is synthetic or unconfirmed %j", async (cache) => {
+      const locator = {source_kind: "vault_markdown", locator_status: "exact", relpath: "A/Title.md",
+        heading: "Title", page_number: 1, toc_id: "s1"};
+      const item = {kind: "source_span", record_id: "SPAN-1", locator};
+      const client = new IncuratorClient(settings(), "0.85.1", async () => ({
+        ok: true, items: [item], evidence: [item],
+      }), {getCache: path => path === "A/Title.md" ? cache : {headings: [{heading: "Title"}]}});
+      const pack = await client.fetchContext("query");
+      expect(pack.items?.[0].locator).toMatchObject({heading: null, page_number: null, locator_status: "fallback_file"});
+      expect(pack.evidence?.[0].locator).toEqual(pack.items?.[0].locator);
+      expect(formatCuratorContextPack(pack, "query")).toContain("[[A/Title]]");
+      expect(locator.heading).toBe("Title");
+    });
+
+  it("prefers a real decomposed path over another normalized file", async () => {
+    const relpath = "B/한글.md".normalize("NFD");
+    const locator = {source_kind: "vault_markdown", locator_status: "exact", relpath, heading: "Body"};
+    const cache = vi.fn(() => ({headings: [{heading: "Body"}]}));
+    const client = new IncuratorClient(settings(), "0.85.1", async () => ({
+      ok: true, items: [{kind: "source_span", locator}],
+    }), {getCache: cache});
+    const pack = await client.fetchContext("query");
+    expect(pack.items?.[0].locator).toEqual(locator);
+    expect(cache.mock.calls).toEqual([[relpath]]);
+  });
+
+  it("keeps real same-name headings, PDF pages and explicit blocks", async () => {
+    const note = {source_kind: "vault_markdown", locator_status: "exact", relpath: "B/한글.md".normalize("NFD"), heading: "한글"};
+    const locators = [note, {...note, source_kind: "vault_pdf", relpath: "B/Doc.pdf", page_number: 4},
+      {...note, block_id: "id", heading: "Missing"}];
+    const client = new IncuratorClient(settings(), "0.85.1", async () => ({
+      ok: true, items: locators.map(locator => ({kind: "source_span", locator})),
+    }), {getCache: path => path === "B/한글.md" ? {headings: [{heading: "한글".normalize("NFD")}]} : null});
+    const pack = await client.fetchContext("query");
+    const resolved = {...note, relpath: "B/한글.md", heading: "한글".normalize("NFD")};
+    expect(pack.items?.map(item => item.locator)).toEqual([resolved, ...locators.slice(1)]);
+    expect(formatCuratorContextPack(pack, "q")).toContain("[[B/한글#" + resolved.heading + "]]");
+    expect(note.relpath).toBe("B/한글.md".normalize("NFD"));
   });
 });

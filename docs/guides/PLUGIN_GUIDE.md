@@ -63,6 +63,18 @@ consulted once per turn, including when reading Markdown. This removes serial
 preparation waits without reducing the enabled lookup’s evidence quality.
 Provider generation time is separate from context preparation.
 
+If an automatic Knowledge lookup fails or its result is still pending when
+Quick Query answers, the model receives a short notice without the backend
+error text. It can still use supplied documents and selections. A failed
+lookup gives no indication of whether matching notes exist. Turning
+Knowledge off skips both the lookup and the notice.
+
+If a response contains a search failure alongside usable evidence, the
+sidebar and Quick Query keep that evidence and tell the model which search
+failed. Backend diagnostics stay out of the prompt. When Quick Query runs
+short of space, it leaves out whole evidence items and flags the omission
+so the model does not receive half of a displayed equation.
+
 ---
 
 ## 3. Inline Edit
@@ -246,6 +258,10 @@ example, ask how to update the weight of a point close to an estimated
 center. Local answers can cite an indexed equation via a verified claim
 or show candidate equations from the matching section. Check the separate
 source link. A candidate alone cannot verify a derivation.
+
+A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question. If an English query misses the original Korean wording, the lookup can also find Korean passages sharing several terms with the question and include equations from those sections. It checks equations cited by the graph against their source passages.
+
+Knowledge passes valid workspace filters and persona information through to the answer model. A bounded original equation appended to an excerpt stays intact even when it would cross the usual detail limit. The overall request budget still applies.
 
 With Knowledge on, ask about an indexed note using a link like
 `[[03_Notes/Geometry#Constraints]]` and include the equation in dollar
@@ -800,7 +816,7 @@ links are rendered and opened by Obsidian itself, preserving native click,
 modifier-click, and hover behavior. For included Markdown/PDF context, the plugin
 supplies the completed safe `vault_link_target` literal so smaller local models
 can copy the exact link instead of rebuilding a path from its display label;
-external or unsupported file paths never receive such a target.
+external or unsupported file paths never receive such a target. For a Markdown heading, the plugin checks the headings Obsidian recorded for that exact note. If it cannot verify the heading, the citation opens the file. A title assigned during import may not be an actual heading. When the operating system spells an accented filename differently, the link uses the path confirmed by Obsidian.
 
 ### Curator DAG Wikilinks
 

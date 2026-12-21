@@ -3,6 +3,8 @@ import { includedContextRefs, isPrimaryUserContext } from "./chatContextPriority
 
 const SHORT_FOLLOW_UP_RE = /^(again|retry|redo|regenerate|once more|다시|다시 해줘|한번 더|재시도)$/i;
 
+export { KNOWLEDGE_UNAVAILABLE } from "./providerContextFormat";
+
 /** Is this an instruction to ACT ON the selected text, rather than a question
  *  about it?
  *

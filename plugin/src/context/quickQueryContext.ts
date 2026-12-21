@@ -1,10 +1,12 @@
 import {
   escapeAttribute,
+  type prepareCuratorContextPack,
   formatOutline,
   formatPdfWindow,
   truncateForProviderContext,
 } from "./providerContextFormat";
 import { contextPriorityInstruction } from "./chatContextPriority";
+import { KNOWLEDGE_UNAVAILABLE } from "./providerContextPolicy";
 import { resolveSelectionReferences } from "./pdfReferenceContext";
 import { buildResolvedReferencesBlock, quotedPagePrefixes } from "./crossReferenceResolver";
 import { selectNoteWindow } from "./noteWindow";
@@ -22,6 +24,8 @@ export interface QuickQueryTurn {
   answer: string;
   filePath?: string;
 }
+
+export type VaultEvidenceBlock = string | ReturnType<typeof prepareCuratorContextPack>;
 
 export interface QuickQueryMessageArgs {
   selectedText: string;
@@ -57,7 +61,7 @@ export interface QuickQueryMessageArgs {
    *  background so the popover can search/use them without changing tool policy. */
   pinnedContextRefs?: ContextRef[];
   /** Vault-wide evidence for the question, resolved BEFORE the turn (§4.2) and
-   *  formatted by the same `formatCuratorContextPack` the sidechat uses.
+   *  formatted by the same `prepareCuratorContextPack` the sidechat uses.
    *
    *  Duty 2 — "remind me what I wrote" — needs the reader's OTHER notes, and the
    *  popover had no vault retrieval on its path at all: it assembled from the
@@ -67,7 +71,7 @@ export interface QuickQueryMessageArgs {
    *  only sections of the SAME note, while the vault held 21 published sources
    *  matching the topic. Pre-resolved here rather than fetched by the model:
    *  §2 forbids giving the popover tools, and §4.2 forbids making it chase. */
-  vaultEvidenceBlock?: string;
+  vaultEvidenceBlock?: VaultEvidenceBlock;
 }
 
 const DEFAULT_BACKGROUND_LIMIT = 12000;
@@ -284,10 +288,16 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
   const selection = buildPrimarySelectionBlock(args.selectedText);
   const question = `Question: ${args.question}`;
   const anchor = buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: true, pointers, reality });
+  const evidence = args.vaultEvidenceBlock;
+  // Keep a failure notice even if independent results cannot fit. A plain
+  // string has no trusted item boundaries, so it can only be kept whole.
+  const prepared = typeof evidence === "object" ? evidence : undefined;
+  const lookupStatus = evidence === KNOWLEDGE_UNAVAILABLE ? evidence : prepared?.status ?? "";
+  const vaultEvidenceBlock = typeof evidence === "string" && !lookupStatus ? evidence : prepared?.text ?? "";
   // References are the first optional block. Never point to them if the
   // pinned material could make the fitter drop or clip their text.
   const afterReferences = DEFAULT_TURN_BUDGET - selection.length - question.length - anchor.length
-    - resolvedReferencesBlock.length;
+    - resolvedReferencesBlock.length - lookupStatus.length;
   const background = buildActiveBackgroundContext(args.activeContext, {
     selectedText: args.selectedText,
     question: markdownFollowupQuestion(
@@ -328,7 +338,11 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
         label: "the open document",
       },
       { text: pinnedBlock, priority: 3, label: "pinned sources" },
-      { text: args.vaultEvidenceBlock ?? "", priority: 4, label: "vault evidence" },
+      { text: lookupStatus, priority: 0, pinned: Boolean(lookupStatus), label: "lookup status" },
+      {
+        text: vaultEvidenceBlock, priority: 4, label: "vault evidence",
+        fit: prepared?.fit ?? (() => ""),
+      },
       {
         text: followups,
         priority: 1,

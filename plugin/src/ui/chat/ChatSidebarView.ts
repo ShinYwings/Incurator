@@ -94,6 +94,7 @@ import {
 import { createPdfDocumentReader, type PdfDocumentReader } from "../../context/pdfDocumentReader";
 import { asksAboutBibliography, extractCitationNumbers } from "../../context/citationResolver";
 import {
+  KNOWLEDGE_UNAVAILABLE,
   pdfRefMatchesTarget,
   shouldResolveLatestUserPdfReferences,
   shouldRunCuratorDomainQuery,
@@ -2059,8 +2060,8 @@ export class ChatSidebarView extends ItemView {
       1000,
       Math.min(16000, Math.floor((this.plugin.settings.maxContextLength || 128000) * 0.18))
     );
-    const evidencePending = automaticKnowledge && client.available &&
-      shouldRunCuratorDomainQuery({ query, userContextRefs })
+    const lookupRequested = automaticKnowledge && shouldRunCuratorDomainQuery({ query, userContextRefs });
+    const evidencePending = lookupRequested && client.available
       ? this.timedContextCall("curator_context_fetch", wsPath || "default", () => client.fetchContext(searchQuery, {
           workspacePath: wsPath,
           limitTokens: packLimit,
@@ -2262,10 +2263,10 @@ export class ChatSidebarView extends ItemView {
     const workspaceNotesBlock = await notesPending;
     if (workspaceNotesBlock) sections.push(workspaceNotesBlock);
 
-    if (client.available && query.trim()) {
+    if (query.trim()) {
       // a conversational chat never binds an unrelated workspace: wsPath was
       // captured before document preparation started.
-      if (wsPath) {
+      if (client.available && wsPath) {
         sections.push(
           `<incurator_workspace path="${escapeAttribute(wsPath)}">\n` +
           `This is the active vault path for Incurator backend commands and external-agent MCP tools.\n` +
@@ -2273,8 +2274,8 @@ export class ChatSidebarView extends ItemView {
         );
       }
 
-      if (automaticKnowledge && shouldRunCuratorDomainQuery({ query, userContextRefs })) {
-        if (session === this.messages) this.setPrepareStatus("Fetching Incurator evidence pack...");
+      if (lookupRequested) {
+        if (client.available && session === this.messages) this.setPrepareStatus("Fetching Incurator evidence pack...");
         const contextPack = await evidencePending;
         if (contextPack?.ok) {
           sections.push(formatCuratorContextPack(contextPack, query));
@@ -2297,6 +2298,8 @@ export class ChatSidebarView extends ItemView {
             context_pack: contextPack,
           };
           this.lastLookup = {result: this.lastQueryTrace, query: searchQuery, workspacePath: wsPath};
+        } else {
+          sections.push(KNOWLEDGE_UNAVAILABLE);
         }
       }
     }
@@ -2771,7 +2774,8 @@ export class ChatSidebarView extends ItemView {
       this.incuratorClient = new IncuratorClient(
         this.plugin.settings,
         this.plugin.manifest.version,
-        this.plugin.runBackendJsonCommand.bind(this.plugin)
+        this.plugin.runBackendJsonCommand.bind(this.plugin),
+        this.plugin.app?.metadataCache
       );
       // Run version check asynchronously
       this.incuratorClient.checkBackendVersion();

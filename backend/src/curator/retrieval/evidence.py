@@ -24,7 +24,7 @@ from ..pipeline.claim_support import _formula_tokens
 from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
 from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
-from .natural import _ANNOTATION, natural_equations
+from .natural import _ANNOTATION, native_sections, natural_equations
 from .notation import _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
@@ -336,6 +336,87 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
     )
 
 
+def _moved_passages(
+    paths: cfg.WikiPaths, items: list[EvidenceItem], policy: curate_yml.CurationPolicy | None,
+) -> dict[str, EvidenceItem]:
+    """Resolve an interrupted Markdown move without mutating the source registry."""
+    from .. import ingest_raw, parsers
+    from ..pipeline.source_spans import spans_from_sections
+
+    # Restrict all reads to already-admitted hits. A stale path must never
+    # bypass a workspace lens, a current file or another registered owner.
+    ids = sorted({sid for item in items for sid in item.source_span_ids})
+    if not ids:
+        return {}
+    with db.connect(paths.state_db) as conn:
+        candidates = conn.execute(
+            f"""SELECT DISTINCT src.id,src.relpath,src.content_hash,s.relpath AS old
+                FROM source_spans s JOIN sources src ON s.source_id=src.id
+                WHERE s.id IN ({','.join('?' for _ in ids)}) AND src.file_type='md'
+                  AND src.is_reference=0 AND s.relpath<>src.relpath""", ids,
+        ).fetchall()
+        if not candidates:
+            return {}
+        # SQLite's path uniqueness is bytewise. A legacy decomposed spelling
+        # can conceal a second owner of either side of the move on macOS.
+        owners = Counter(normalize_relpath(row[0]) for row in conn.execute("SELECT relpath FROM sources"))
+    resolved: dict[str, EvidenceItem] = {}
+    root = paths.root.resolve()
+    for src in candidates:
+        old, new = (normalize_relpath(src[key]) for key in ("old", "relpath"))
+        if owners[old] or owners[new] != 1 or not new.lower().endswith(".md"):
+            continue
+        if any(Path(p).is_absolute() or Path(p).as_posix() != p for p in (old, new)):
+            continue
+        if policy and not (policy.allows_source(old) and policy.allows_source(new)):
+            continue
+        try:
+            current = root / new
+            # On case-sensitive Linux the original and NFC names can coexist.
+            former = {root / old, root / src["old"]}
+            if any(not f.is_relative_to(root) or f.resolve() != f for f in (current, *former)):
+                continue
+            if any(f.exists() or f.is_symlink() for f in former) or not current.is_file():
+                continue
+            parsed = parsers.parse(current)
+            if parsed.content_hash != src["content_hash"]:
+                continue
+            records = spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+        except (OSError, RuntimeError, parsers.ParserError):
+            continue
+        # Identical content can occur under two headings. A valid relocation
+        # needs one exact match including its original section and span type.
+        counts = Counter(rec.content_hash for rec in records)
+        unique = {rec.content_hash: rec for rec in records if counts[rec.content_hash] == 1}
+        with db.connect(paths.state_db) as conn:
+            spans = conn.execute(
+                """SELECT s.*, d.source_id AS indexed_source, d.body
+                   FROM source_spans s JOIN sources src ON src.id=s.source_id
+                   LEFT JOIN search_documents d ON d.record_type='source_span' AND d.record_id=s.id
+                   WHERE s.source_id=? AND s.relpath=? AND src.relpath=? AND src.content_hash=?""",
+                (src["id"], src["old"], src["relpath"], src["content_hash"]),
+            ).fetchall()
+        indexed = Counter(row["id"] for row in spans)
+        for row in spans:
+            rec = unique.get(row["content_hash"])
+            if (not rec or rec.span_type == "code" or rec.loss or
+                    any(row[k] != getattr(rec, k) for k in
+                        ("section_title", "page_number", "toc_id", "span_type", "text_preview"))):
+                continue
+            # A graph-only span can stand on its own. Where an indexed copy
+            # exists, require the exact source body or materializer preview.
+            if row["body"] is not None and (
+                indexed[row["id"]] != 1 or row["indexed_source"] != src["id"]
+                or row["body"] not in (rec.text, rec.text_preview.strip())
+            ):
+                continue
+            resolved[row["id"]] = EvidenceItem(
+                id=row["id"], kind="source_span", text=rec.text, title=rec.section_title or new,
+                source_span_ids=[row["id"]], locator=_build_locator({**row, "relpath": new}, {}),
+            )
+    return resolved
+
+
 def _prefer_passage(hit: EvidenceItem, spans: dict[str, EvidenceItem]) -> EvidenceItem:
     """Keep a focused index slice when the complete graph span would crowd it out."""
     span = spans.get(hit.id)
@@ -630,7 +711,18 @@ def build_evidence(
     if excluded := pack.retrieval_trace.get("policy_excluded"):
         pack.omitted_counts["policy_excluded"] = excluded
     _apply_policy_scope(db_path, pack, policy)
+    moved = _moved_passages(paths, pack.items, policy)
     graph_spans = {it.id: it for it in pack.items if it.kind == "source_span"}
+    # Recovered paragraphs can be much longer than a fallback preview.
+    # Focus them with the ordinary excerpt budget before graph interleaving.
+    if moved:
+        from .lexical import parse_query
+
+        query = parse_query(q)
+        graph_spans.update({
+            sid: replace(item, text=_matched_passage(item.text, query, 1200))
+            if len(item.text) > 1200 else item for sid, item in moved.items()
+        })
     scoped = [_prefer_passage(it, graph_spans) for it in pack.items if it.kind == "search_hit"]
     anchors = {key: hit.anchor for key, hit in records.items() if hit.anchor}
     direct = [it for it in scoped if it.id in anchors]
@@ -651,11 +743,11 @@ def build_evidence(
     # before bulk graph expansion, under the same budget and parent trace.
     if not direct and not formulas and scoped:
         kind, equations = natural_equations(
-            db_path, request, [records[it.id] for it in scoped if it.evidence_status == "ok"], policy,
+            db_path, request, [records[it.id] for it in scoped if it.evidence_status == "ok"], policy, moved,
         )
         if equations and all(
             eq.id not in graph_spans or (graph_spans[eq.id].evidence_status == "ok"
-                                         and eq.text in graph_spans[eq.id].text)
+                                         and eq.text in (moved.get(eq.id) or graph_spans[eq.id]).text)
             for eq in equations
         ):
             # Promote the existing passage when the same L1 id is already
@@ -677,13 +769,29 @@ def build_evidence(
             direct = list(promoted.values())
             pack.retrieval_trace["natural_equations"] = {kind: len({eq.id for eq in equations})}
 
+    if not anchors and (scoped or pack.retrieval_trace):
+        primary = direct or scoped[:1]
+        extra = native_sections(db_path, request, policy, moved, primary, graph_spans)
+        if extra:
+            from .lexical import parse_query
+
+            parsed = parse_query(request.question)
+            direct = primary + [
+                replace(it, text=_matched_passage(it.text, parsed, 1200)) if len(it.text) > 1200 else it
+                for it in extra
+            ]
+            pack.retrieval_trace["original_language_items"] = len(extra)
+
     # A graph span and the same indexed L1 hit need one slot. Preserve
     # independent claims even if they cite that span. Alternate the rest so
     # graph volume cannot bury the best normal hit before budgeting.
     seen = {it.id for it in direct}
     ranked = [it for it in scoped if it.id not in seen]
     seen.update(it.id for it in ranked)
-    graph = [it for it in pack.items if it.kind != "search_hit" and it.id not in seen]
+    graph = [graph_spans.get(it.id, it) for it in pack.items if it.kind != "search_hit" and it.id not in seen]
     pack.items = direct + [it for pair in zip_longest(ranked, graph) for it in pair if it is not None]
+    for item in pack.items:
+        if item.source_span_ids and (proof := moved.get(item.source_span_ids[0])):
+            item.locator = proof.locator
     pack.source_span_ids = sorted({sid for item in pack.items for sid in item.source_span_ids})
     return pack

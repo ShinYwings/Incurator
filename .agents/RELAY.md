@@ -388,3 +388,37 @@ line chip intact, installed formatter verified with synthetic evidence.
 Production root remains second_brain. No reindex, migration or live ingest.
 Historical jobs still require a retry. Original output.md and lifetime
 worktree untouched. Use the next free minor for that independent work.
+
+### Update (2026-12-21, Codex live graph and Astra)
+
+Branch fix/knowledge-grounding from 8278a9da. User authorized retry of
+26 failed graph jobs and Knowledge on with gpt-6-astra. Preflight verified
+IDs 167–192. Isolated backups under .cache/retry. Keep user files, global
+settings, lifetime work and output.md unchanged. Arena in grounding_arena.
+Arena accepted. Plan 16_grounding.md active. Scoped graph jobs and initial Knowledge requests in progress.
+
+Scoped jobs running, original plugin backed up and updated locally to 0.85.1.
+Knowledge enabled. Local scope includes 26 L2 retries and real Astra questions.
+Remote release pending, original user notes stay out of repository and CI.
+
+PR #219 opened on fix/knowledge-grounding. All 26 L2 jobs terminal, 20 published
+and six skipped. Deterministic graph and search materialized, audit clean.
+Global prose and embeddings left out of scope. v0.85.1 installed, active
+Knowledge with gpt-6-astra, line chip restored. Verification, review and local
+gates green. Rate-limited individual answers are being retried separately.
+
+Implementation archived in a534ceac. Review follow-ups covered and remote checks
+passed. Final release CI in progress. The twelve actual prompts match the installed
+plugin byte-for-byte. After projection, six earlier questions retrieved the target
+display and span again, all in the first seven slots.
+
+P4g addressed an unverified heading on a headingless Markdown note. Rechecked
+the affected answer and all 12 complete assembled prompts under the installed
+release. All 12 inputs contain the target expression and exact source ID.
+Answers cite the requested note via path or heading. 1704 plugin tests passed,
+three skipped, TypeScript and production build green. Waiting on PR #219 CI.
+
+P4g final Unicode follow-up ac734b1f. When the raw path was decomposed,
+Obsidian recognized only its NFC spelling. Retain the verified spelling in
+the presentation copy. All twelve prompts NFC-equivalent. Vitest 1705 green
+plus TypeScript and production build. Await final release gates.

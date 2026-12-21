@@ -617,6 +617,12 @@ center. Local answers can cite an indexed equation via a verified claim
 or show candidate equations from the matching section. Check the separate
 source link. A candidate alone cannot verify a derivation.
 
+A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question. If an English query misses the original Korean wording, the lookup can also find Korean passages sharing several terms with the question and include equations from those sections. It checks equations cited by the graph against their source passages. If a graph refresh briefly blocks the final trace write, the service can retry that write twice using the same evidence.
+
+When a worker refreshes search after each source, it can reuse up to eight unchanged PDF span indexes in memory. It checks the linked file and its contents before reuse. For separate sidebar requests, the machine-local PDF cache keeps a replaceable copy of parsed spans per source. It is outside the synced vault. The first read after a file or parser change can still take time.
+
+On Apple Silicon, supported llama.cpp builds accelerate the default Qwen3 reranker with Metal. The same model can load on the CPU if Metal initialization fails. No index rebuild is needed.
+
 When compiling long PDFs and Markdown, span registration and claim checks
 share database connections in batches. A final unreadable graph response
 can trigger two smaller requests once. Each half must pass its evidence

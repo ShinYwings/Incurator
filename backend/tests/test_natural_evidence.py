@@ -73,6 +73,96 @@ def claim(paths, *, equation="$$d = x - y$$", role="primary", extra=None, displa
 QUERY = QueryRequest(question="방향이 있는 변위는 어떻게 구해?", english_query="signed displacement", mode="local")
 
 
+def graph_hit(paths, refs, *, relation=False, description="Signed displacement along an axis."):
+    # Neither graph endpoint is a query seed. Only the ranked description
+    # connects this English question to the original mathematical evidence.
+    name = "Offset"
+    owner = db.upsert_graph_entity(
+        paths.state_db, canonical_name=name, entity_type="concept",
+        description="" if relation else description, source_span_ids=[] if relation else refs,
+    )
+    if relation:
+        other = db.upsert_graph_entity(paths.state_db, canonical_name="Distance", entity_type="concept")
+        owner = db.upsert_graph_relation(
+            paths.state_db, source_entity_id=owner, target_entity_id=other, relation_type="defines",
+            description=description, source_span_ids=refs, lifecycle_status="active",
+        )
+        name = "Offset defines Distance"
+    db.upsert_search_document(
+        paths.state_db, record_type="graph_relation" if relation else "graph_entity", record_id=owner,
+        source_id=1, title=name, body=description, content_hash="h", dependency_hash="d",
+        projection_path="graph/" + owner, provenance={"source_span_ids": refs},
+    )
+
+
+@pytest.mark.parametrize("relation", [False, True])
+def test_graph_hit_promotes_only_explicitly_cited_displays(paths, relation):
+    prose = span(paths, "좌표축에서 두 점의 차이.", kind="paragraph")
+    displays = [span(paths, "$$d=x-y$$"), span(paths, "$$x=y+d$$")]
+    span(paths, "$$z=x+y$$")
+    graph_hit(paths, [prose, *displays], relation=relation)
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    assert pack.items[0].id.startswith("graph/")
+    assert {it.id for it in pack.items[1:]} == set(displays)
+    assert all("candidate" in it.title.lower() for it in pack.items[1:])
+    assert pack.retrieval_trace["natural_equations"] == {"graph": 2}
+
+
+@pytest.mark.parametrize("relation", [False, True])
+def test_duplicate_index_row_cannot_stand_in_for_a_filtered_graph_citation(paths, relation):
+    code = span(paths, "~~~text\nexample\n~~~", kind="code")
+    display = span(paths, "$$d=x-y$$")
+    graph_hit(paths, [code, display], relation=relation)
+    # Filtering the code span still leaves two rows in the joined result.
+    db.upsert_search_document(
+        paths.state_db, doc_id="extra", record_type="source_span", record_id=display,
+        source_id=1, body="$$d=x-y$$", content_hash="h", dependency_hash="d",
+        provenance={"source_span_ids": [display]},
+    )
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    assert pack.items[0].id.startswith("graph/")
+    assert display not in [item.id for item in pack.items]
+    assert "natural_equations" not in pack.retrieval_trace
+
+
+@pytest.mark.parametrize("fault", [
+    "inactive", "redirected", "changed", "membership", "weak", "missing", "stale", "section",
+    "source", "policy", "code", "oversized", "unsupported format",
+])
+def test_graph_equations_require_a_current_scoped_citation_group(paths, fault):
+    prose = span(paths, "A short observation.", kind="paragraph")
+    formula = "$$d=x-y$$" if fault != "oversized" else "$$d=" + "x" * 901 + "$$"
+    target = span(paths, formula, source=2 if fault == "source" else 1, section="t" if fault == "section" else "s")
+    graph_hit(paths, [prose, target], relation=fault == "inactive",
+              description="Signed distance." if fault == "weak" else "Signed displacement.")
+    changes = {
+        "inactive": "UPDATE graph_relations SET lifecycle_status='retired'",
+        "redirected": "UPDATE graph_entities SET resolution_state='redirected'",
+        "changed": "UPDATE graph_entities SET description='Unrelated subject'",
+        "membership": "UPDATE graph_entities SET source_span_ids='[]'",
+        "stale": "UPDATE source_spans SET text_preview='other',content_hash='stale' WHERE span_type='paragraph'",
+        "missing": "DELETE FROM source_spans WHERE span_type='paragraph'",
+        "unsupported format": "UPDATE sources SET file_type='pdf'",
+    }
+    if fault in changes:
+        with db.connect(paths.state_db) as conn:
+            conn.execute(changes[fault])
+    if fault == "code":
+        span(paths, "~~~md\n" + formula + "\n~~~", kind="code")
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("A.md",)) if fault == "policy" else None
+    pack = evidence.build_evidence(paths, QUERY, "local", policy=policy)
+    assert target not in [it.id for it in pack.items]
+
+
+def test_graph_suggestion_cannot_displace_verified_exact_claim(paths):
+    preferred = claim(paths)
+    other = span(paths, "$$z=3$$")
+    graph_hit(paths, [other])
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    assert preferred in [it.id for it in pack.items]
+    assert other not in [it.id for it in pack.items]
+
+
 @pytest.mark.parametrize(("role", "display_only"), [("primary", False), ("formula", False), ("primary", True)])
 def test_verified_unit_and_exact_source_reach_the_same_budgeted_answer(paths, role, display_only):
     sid = claim(paths, role=role, display_only=display_only)
@@ -181,6 +271,44 @@ def test_korean_prose_leads_a_small_cited_section_group(paths):
     assert set(pack["source_span_ids"]) == {prose, *targets}
 
 
+@pytest.mark.parametrize("size", [5, 8])
+def test_compact_derivation_uses_both_original_and_translated_terms(paths, size):
+    # The first hit explains the English terms but misses the question's subject.
+    overview = span(paths, "Weighted residual", section="intro", kind="paragraph")
+    decoy = span(paths, "$$s=0$$", section="intro")
+    prose = span(paths, "거리와 편차를 이용한 residual model.", kind="paragraph")
+    targets = {span(paths, f"$$r_{i}=d_{i}-m$$") for i in range(size)}
+    request = QueryRequest(question="거리의 편차가 가중치에 미치는 영향은?", english_query="weighted residual")
+    pack = evidence.build_evidence(paths, request, "local")
+    assert pack.items[0].id == overview
+    assert prose in [it.id for it in pack.items]
+    assert {it.id for it in pack.items if "candidate" in it.title.lower()} == targets
+    assert decoy not in [it.id for it in pack.items]
+    assert pack.retrieval_trace["natural_equations"] == {"section": size}
+
+
+@pytest.mark.parametrize("fault", ["weak", "negated", "count", "length", "stale", "policy", "pdf"])
+def test_compact_derivation_declines_weak_or_incomplete_sections(paths, fault):
+    span(paths, "Distance weighted residual model.", kind="paragraph")
+    padding = "x" * 180 if fault == "length" else "m"
+    for i in range(9 if fault == "count" else 5):
+        sid = span(paths, f"$$r_{i}=d_{i}-{padding}$$")
+    with db.connect(paths.state_db) as conn:
+        if fault == "stale":
+            conn.execute("UPDATE search_documents SET body='$$stale$$' WHERE record_id=?", (sid,))
+        elif fault == "pdf":
+            conn.execute("UPDATE sources SET file_type='pdf'")
+    policy = None
+    if fault == "policy":
+        policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("A.md",))
+    question = {"weak": "weighted residual", "negated": "-distance weighted residual"}.get(
+        fault, "distance weighted residual",
+    )
+    request = QueryRequest(question=question, english_query="weighted residual")
+    pack = evidence.build_evidence(paths, request, "local", policy=policy)
+    assert all("candidate" not in it.title.lower() for it in pack.items)
+
+
 @pytest.mark.parametrize("ambiguous", [False, True])
 def test_unique_prose_symbol_disambiguates_a_large_section(paths, ambiguous):
     prose = span(paths, "Gaussian radius depends on the local scale $r_i$.", kind="paragraph")
@@ -221,3 +349,139 @@ def test_section_association_requires_relevant_unambiguous_complete_evidence(pat
         q = "[[A#Model]] Gaussian radius"
     pack = evidence.build_evidence(paths, QueryRequest(question=q), "local")
     assert all("candidate" not in it.title.lower() for it in pack.items)
+
+
+@pytest.mark.parametrize("fault", ["", "changed", "old", "symlink", "scope", "heading", "duplicate", "stub"])
+def test_moved_source_requires_current_unique_structural_proof(paths, fault):
+    from curator import ingest_raw, parsers
+    from curator.pipeline import source_spans
+
+    text = "# Model\n\nSigned displacement for a straight line.\n\n$$d = x - y$$"
+    if fault == "duplicate":
+        text += "\n\n$$d = x - y$$"
+    note = paths.root / "A.md"
+    note.write_text(text)
+    parsed = parsers.parse(note)
+    records = source_spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    ids = source_spans.store_source_spans(paths.state_db, 1, "Old.md", records)
+    for sid, rec in zip(ids, records):
+        db.upsert_search_document(
+            paths.state_db, record_type="source_span", source_id=1, record_id=sid,
+            title="Model", body=rec.text, content_hash="h", dependency_hash="d",
+            provenance={"source_span_ids": [sid]},
+        )
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE sources SET content_hash=?, is_reference=? WHERE id=1",
+                     (parsed.content_hash, int(fault == "stub")))
+        if fault == "heading":
+            conn.execute("UPDATE source_spans SET section_title='Different'")
+    if fault == "old":
+        (paths.root / "Old.md").write_text(text)
+    if fault == "changed":
+        note.write_text(text + "Changed.")
+    if fault == "symlink":
+        target = paths.root / "Other.md"
+        note.rename(target)
+        note.symlink_to(target)
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("Old.md",)) if fault == "scope" else None
+    pack = evidence.build_evidence(paths, QUERY, "local", policy=policy)
+    if fault:
+        assert not pack.retrieval_trace.get("natural_equations")
+    else:
+        assert ids[-1] in [item.id for item in pack.items]
+        assert all(item.locator.relpath == "A.md" for item in pack.items if item.id in ids)
+        assert db.get_source_spans_by_ids(paths.state_db, ids)[0]["relpath"] == "Old.md"
+
+
+NATIVE = replace(QUERY, question="공간에서 직선과 평면의 관계를 알려줘")
+
+
+def test_translated_question_keeps_supported_match_and_native_section(paths):
+    # A correct atomic identity may only be a special case of the note's derivation.
+    exact = claim(paths)
+    prose = span(paths, "공간 직선과 평면의 관계", source=2, kind="paragraph")
+    display = span(paths, "$$a x+b y+c z+d=0$$", source=2)
+    pack = evidence.build_evidence(paths, NATIVE, "local")
+    ids = [it.id for it in pack.items]
+    assert ids[1:4] == [exact, prose, display]
+    assert set([exact, prose, display]) <= set(pack.source_span_ids)
+
+
+@pytest.mark.parametrize("fault", ["weak", "stale", "policy", "literal", "excluded", "phrase", "fence"])
+def test_native_lookup_does_not_reinterpret_restricted_queries_or_leak(paths, fault):
+    claim(paths)
+    body = "공간의 평면" if fault == "weak" else "공간 직선과 평면의 관계"
+    span(paths, body, source=2, kind="paragraph")
+    display = span(paths, "$$z=xy$$", source=2)
+    if fault == "stale":
+        with db.connect(paths.state_db) as conn:
+            conn.execute("UPDATE source_spans SET text_preview='',content_hash='old' WHERE source_id=2 AND span_type='paragraph'")
+    if fault == "fence":
+        span(paths, "```text\n" + body + "\n```", source=2, kind="code")
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("B.md",)) if fault == "policy" else None
+    suffix = {"literal": " $r=t+2$", "excluded": " -평면", "phrase": ' "다른 내용"'}.get(fault, "")
+    pack = evidence.build_evidence(paths, replace(NATIVE, question=NATIVE.question + suffix), "local", policy=policy)
+    assert display not in pack.source_span_ids
+
+
+def test_prose_only_overview_does_not_consume_a_native_equation_slot(paths):
+    claim(paths)
+    span(paths, "관계 공간 평면 직선 그림", source=2, section="overview", kind="paragraph")
+    targets = []
+    for i in range(2):
+        span(paths, f"공간 평면 직선 {i}", source=2, section=str(i), kind="paragraph")
+        targets.append(span(paths, f"$$x={i}$$", source=2, section=str(i)))
+    pack = evidence.build_evidence(paths, NATIVE, "local")
+    assert set(targets) <= set(pack.source_span_ids)
+
+
+def test_empty_translation_still_allows_native_evidence(paths):
+    prose = span(paths, "공간 직선과 평면의 관계", kind="paragraph")
+    display = span(paths, "$$a+b=0$$")
+    pack = evidence.build_evidence(paths, NATIVE, "local")
+    assert [it.id for it in pack.items] == [prose, display]
+
+
+@pytest.mark.parametrize("unavailable", ["paragraph", "display"])
+def test_native_lookup_cannot_supersede_stale_graph_evidence(paths, monkeypatch, unavailable):
+    claim(paths)
+    text = "공간 직선과 평면의 관계"
+    prose = span(paths, text, source=2, kind="paragraph")
+    display = span(paths, "$$a+b=0$$", source=2)
+    db.upsert_graph_entity(
+        paths.state_db, canonical_name="Signed", entity_type="concept", source_span_ids=[prose, display],
+    )
+    stale = prose if unavailable == "paragraph" else display
+    monkeypatch.setattr(evidence, "_hydrate_full_texts", lambda *_: {
+        sid: body for sid, body in [(prose, text), (display, "$$a+b=0$$")] if sid != stale
+    })
+    pack = evidence.build_evidence(paths, NATIVE, "local")
+    assert [it.evidence_status for it in pack.items if it.id == stale] == ["stale"]
+    assert "original_language_items" not in pack.retrieval_trace
+
+
+def test_native_expansion_does_not_fill_the_pack_with_weaker_unrelated_equations(paths):
+    claim(paths)
+    span(paths, "공간 평면 직선 관계", source=2, section="answer", kind="paragraph")
+    answer = span(paths, "$$x=5$$", source=2, section="answer")
+    span(paths, "공간 평면 직선", source=2, section="incidental", kind="paragraph")
+    extra = span(paths, "$$y=7$$", source=2, section="incidental")
+    pack = evidence.build_evidence(paths, NATIVE, "local")
+    assert answer in pack.source_span_ids
+    assert extra not in pack.source_span_ids
+
+
+def test_long_native_input_cannot_overflow_sqlite_expression_depth(paths, monkeypatch):
+    from curator.retrieval import lexical
+
+    preferred = claim(paths)
+    original = lexical.lexical_search
+
+    def bounded(path, raw, **kwargs):
+        assert len(raw.split()) <= 64
+        return original(path, raw, **kwargs)
+
+    monkeypatch.setattr(lexical, "lexical_search", bounded)
+    question = " ".join(chr(0xAC00 + i) + "글" for i in range(502))
+    pack = evidence.build_evidence(paths, replace(NATIVE, question=question), "local")
+    assert preferred in pack.source_span_ids

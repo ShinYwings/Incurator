@@ -10,6 +10,8 @@ to FTS5-only (no embeddings) or RRF order (no rerank) rather than hard-failing.
 from __future__ import annotations
 
 import importlib.util
+import logging
+import platform
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -292,14 +294,27 @@ class LlamaCppReranker:
         self.provider = "llama-cpp"
         self.model = model
         self.model_path = model_path
-        # pooling_type=RANK (cross-encoder reranker output is a single logit).
-        self._llm = Llama(
-            model_path=model_path,
-            embedding=True,
-            pooling_type=getattr(__import__("llama_cpp"), "LLAMA_POOLING_TYPE_RANK", 4),
-            n_ctx=n_ctx,
-            verbose=False,
-        )
+        # On Apple Silicon CPU evaluation of 40 passages can outlast a whole
+        # sidebar request. Keep all passages and the same rank pooling on Metal.
+        import llama_cpp
+
+        def load(layers: int) -> Llama:
+            return Llama(
+                model_path=model_path, embedding=True, n_ctx=n_ctx, verbose=False,
+                pooling_type=getattr(llama_cpp, "LLAMA_POOLING_TYPE_RANK", 4),
+                n_gpu_layers=layers,
+            )
+
+        if (model == consts.DEFAULT_RERANK_MODEL and platform.system() == "Darwin"
+                and platform.machine() == "arm64"):
+            try:
+                if getattr(llama_cpp, "llama_supports_gpu_offload", lambda: False)():
+                    self._llm = load(-1)
+                    return
+            except Exception:
+                # Optional native device discovery and allocation can both fail.
+                logging.getLogger(__name__).warning("Metal reranker unavailable, retrying on CPU", exc_info=True)
+        self._llm = load(0)
 
     @property
     def fingerprint(self) -> str:

@@ -9,6 +9,7 @@ import {
   QUICK_QUERY_RETRIEVAL_SELECTION_CHARS,
 } from "./quickQueryContext";
 import { boundaryConstraints, POPOVER_PROFILE } from "./promptRegistry";
+import { KNOWLEDGE_UNAVAILABLE } from "./providerContextPolicy";
 import { resolveSelectionContextAsync } from "./pdfReferenceContext";
 import type { ActiveContext } from "../types";
 
@@ -444,6 +445,15 @@ describe("duty 2 — the popover surfaces the reader's own notes (v0.62.3)", () 
       question: "what is this?",
     });
     expect(messages.find((m) => m.role === "user")!.content).not.toContain("<incurator_evidence_pack");
+  });
+
+  it("keeps lookup status distinct from evidence even under budget pressure", () => {
+    const messages = buildQuickQueryMessages({
+      selectedText: "passage", question: "Related notes?",
+      resolvedReferencesBlock: "text ".repeat(12000), vaultEvidenceBlock: KNOWLEDGE_UNAVAILABLE,
+    });
+    expect(messages[1].content).toContain("<incurator_lookup_status>");
+    expect(messages[0].content).not.toContain("<incurator_evidence_pack>");
   });
 });
 

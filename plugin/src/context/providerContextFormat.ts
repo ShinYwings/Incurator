@@ -6,6 +6,7 @@
  * (and the few needed settings) explicitly and return strings.
  */
 import type {
+  CuratorContextItem,
   CuratorContextPack,
   CuratorQueryResult,
   PdfOutlineItem,
@@ -195,7 +196,51 @@ export function formatCuratorQueryResult(result: CuratorQueryResult, query: stri
   return text;
 }
 
+function formatEvidenceDetail(item: CuratorContextItem, detail: string): string {
+  if (detail.length <= 1600) return detail;
+  // retrieval/evidence.py appends a distant equation to its own L1 passage.
+  // Check the complete excerpt before the ordinary cut. Python bounds count
+  // code points, each of which can occupy two UTF-16 units in this string.
+  if ((item.kind === "source_span" || item.kind === "search_hit") &&
+      /^SPAN-\S+$/.test(item.record_id) &&
+      item.source_span_ids?.length === 1 && item.source_span_ids[0] === item.record_id &&
+      detail.length <= 2 * (1200 + 900) + 3) {
+    // The equation itself may contain another line with just an ellipsis.
+    const tail = /\n…\n((\${1,2})(?:\\.|(?!\n[ \t]*\r?\n)[^\\$])+\2)$/u.exec(detail);
+    if (tail && tail.index > 0 && [...detail.slice(0, tail.index)].length <= 1200 &&
+        [...tail[1]].length <= 900) return detail;
+  }
+  return truncateForProviderContext(detail, 1600);
+}
+
+// A failed fetch can contain private diagnostics. Share only its outcome.
+export const KNOWLEDGE_UNAVAILABLE =
+  "<incurator_lookup_status>Automatic Knowledge lookup unavailable for this answer. " +
+  "Matching notes may still exist. Cite only supplied or independently verified sources.</incurator_lookup_status>";
+
+// Only fixed grounding guidance belongs in the prompt. Runtime diagnostics
+// (for example a private exception path) stay on the original trace.
+const GROUNDING_WARNINGS = new Set([
+  "Note reference unavailable or ambiguous. Specify its registered path and heading.",
+  "No exact indexed expression found. Other results are related evidence only.",
+  "No complete indexed passage matches the requested reference.",
+  "Matching notation occurs in multiple sources. Keep their definitions separate.",
+  "no synthesis or community reports; falling back to search",
+  "no retrieval: not a knowledge question",
+]);
+
 export function formatCuratorContextPack(pack: CuratorContextPack, query: string): string {
+  const {status, text} = prepareCuratorContextPack(pack, query);
+  return [status, text].filter(Boolean).join("\n");
+}
+
+export function prepareCuratorContextPack(pack: CuratorContextPack, query: string) {
+  const warnings = pack.warnings ?? [];
+  const status = warnings.some(w => w.startsWith("search unavailable:")) ? KNOWLEDGE_UNAVAILABLE
+    : warnings.some(w => w.startsWith("vector_failed:"))
+      ? "<incurator_lookup_status>Vector search failed. Other supplied evidence may still be used.</incurator_lookup_status>"
+      : "";
+
   const snapshotId = typeof pack.snapshot?.snapshot_id === "string" ? pack.snapshot.snapshot_id : "";
   const budgetUsed = typeof pack.budget?.used_tokens === "number" ? pack.budget.used_tokens : undefined;
   const budgetLimit = typeof pack.budget?.limit_tokens === "number" ? pack.budget.limit_tokens : undefined;
@@ -260,8 +305,11 @@ export function formatCuratorContextPack(pack: CuratorContextPack, query: string
   }
 
   const items = pack.items ?? [];
-  const visible = items.slice(0, 12);
-  for (const item of visible) {
+  const total = items.length;
+  // Capture item boundaries here. Markdown inside an excerpt can itself
+  // contain headings or tags and cannot safely be parsed back into items.
+  const boundaries = [lines.length];
+  for (const item of items.slice(0, 12)) {
     const label = [item.kind, item.record_id].filter(Boolean).join(" ");
     const summary = item.summary || item.title || item.claim || label;
     const detail = item.detail || "";
@@ -289,17 +337,24 @@ export function formatCuratorContextPack(pack: CuratorContextPack, query: string
         `handles: expansion=${item.expansion_handle || "none"} verification=${item.verification_handle || "none"}`
       );
     }
-    if (detail) lines.push(truncateForProviderContext(detail, 1600));
+    if (detail) lines.push(formatEvidenceDetail(item, detail));
+    boundaries.push(lines.length);
   }
-  if (items.length > visible.length) {
-    lines.push(`omitted_pack_items: ${items.length - visible.length}`);
-  }
-  if (pack.next?.length) {
-    lines.push(`omitted_expansion_handles: ${pack.next.length}`);
-  }
-  if (pack.warnings?.length) {
-    lines.push(`warnings: ${pack.warnings.join("; ")}`);
-  }
-  lines.push("</incurator_evidence_pack>");
-  return lines.join("\n");
+  const footer: string[] = [];
+  if (pack.next?.length) footer.push(`omitted_expansion_handles: ${pack.next.length}`);
+  const guidance = warnings.filter(w => GROUNDING_WARNINGS.has(w));
+  if (guidance.length) footer.push(`warnings: ${guidance.join("; ")}`);
+  footer.push("</incurator_evidence_pack>");
+
+  const fit = (room: number): string => {
+    if (status && !total && !guidance.length) return "";
+    for (let count = boundaries.length - 1; count >= 0; count--) {
+      const excerpt = lines.slice(0, boundaries[count]);
+      if (total > count) excerpt.push(`omitted_pack_items: ${total - count}`);
+      const text = excerpt.concat(footer).join("\n");
+      if (text.length <= room) return text;
+    }
+    return "";
+  };
+  return {status, text: fit(Infinity), fit};
 }

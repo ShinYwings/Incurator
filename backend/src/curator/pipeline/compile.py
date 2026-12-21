@@ -20,12 +20,14 @@ import logging
 import hashlib
 from dataclasses import dataclass, field
 from collections.abc import Callable
+from functools import lru_cache
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 from .. import config as cfg
 from .. import constants as consts
-from .. import db, parsers
+from .. import db, durable_io, parsers
 from ..retrieval import materializer
 from . import (
     authored_topology,
@@ -120,10 +122,15 @@ class CompileResult:
 
 def _section_dicts(paths: cfg.WikiPaths, relpath: str):
     """Re-parse a source into structural sections (full text)."""
-    from ..ingest_raw import _extract_structural_sections, _resolve_reference_source
+    from ..ingest_raw import _resolve_reference_source
 
-    file_path = paths.root / relpath
-    parsed = parsers.parse(_resolve_reference_source(paths, file_path))
+    return _parse_sections(_resolve_reference_source(paths, paths.root / relpath))
+
+
+def _parse_sections(target: Path) -> tuple[str, list[dict]]:
+    from ..ingest_raw import _extract_structural_sections
+
+    parsed = parsers.parse(target)
     return parsed.title, _extract_structural_sections(parsed)
 
 
@@ -223,13 +230,116 @@ def _paths_from_state_db(db_path: Path) -> cfg.WikiPaths:
     return cfg.paths_from_config(root)
 
 
-def _reparse_hash_index(paths: cfg.WikiPaths, relpath: str) -> dict[str, str]:
-    """Map ``content_hash -> exact full span text`` by re-parsing one source."""
-    _title, sections = _section_dicts(paths, relpath)
+def _span_text_index(target: Path) -> dict[str, str]:
+    _title, sections = _parse_sections(target)
     return {
         record.content_hash: record.text
         for record in source_spans.spans_from_sections(sections)
     }
+
+
+def _pdf_digest(target: Path) -> bytes:
+    # Cache hits must respect the parser's regular-file and cloud access checks.
+    from .. import file_access
+
+    if file_access.probe(target) is not file_access.Reachability.OK:
+        raise SpanTextUnavailable(f"PDF unavailable: {target.name}")
+    digest = hashlib.sha256()
+    with target.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.digest()
+
+
+def _pdf_cache_identity(target: Path, digest: bytes) -> str:
+    # An unreadable or malformed distribution must disable reuse, not parsing.
+    versions = []
+    try:
+        from packaging.version import Version
+
+        for package in ("pymupdf", "pymupdf4llm"):
+            version = metadata.version(package)
+            if not isinstance(version, str):
+                return ""
+            Version(version)  # Validate but retain the exact version in the key.
+            versions.append(version)
+    except (ImportError, OSError, KeyError, ValueError):
+        return ""
+    # Bump the segmentation revision if the parser or span boundaries change.
+    key = json.dumps(["pdf-spans-v1", *versions, str(target), digest.hex()])
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _read_pdf_map(cache: Path, identity: str) -> dict[str, str] | None:
+    # Bind the complete map (including omissions) to the current PDF revision.
+    # A partially copied map must never make a genuine citation look missing.
+    try:
+        checksum, body = cache.read_text(encoding="utf-8").split("\n", 1)
+        if checksum != hashlib.sha256((identity + body).encode()).hexdigest():
+            return None
+        index = json.loads(body)
+        if isinstance(index, dict) and all(
+            isinstance(text, str) and source_spans._hash(text) == key for key, text in index.items()
+        ):
+            return index
+    except (OSError, ValueError, RecursionError):
+        return None
+    return None
+
+
+@lru_cache(maxsize=8)
+def _pdf_span_index(
+    _source: Path, target: Path, digest: bytes, cache: Path | None, identity: str,
+) -> dict[str, str]:
+    # Each L2 publish hydrates the whole corpus. Keep only private span indexes,
+    # isolated by registered path, and never cache a PDF that changed mid-parse.
+    # Each Obsidian question starts a new CLI. Reuse exactly one disposable
+    # per-source copy in the machine PDF cache, never in the synced vault.
+    if cache:
+        cached = _read_pdf_map(cache, identity)
+        if cached is not None:
+            return cached
+    index = _span_text_index(target)
+    if _pdf_digest(target) != digest:
+        raise SpanTextUnavailable("PDF changed during hydration")
+    if cache:
+        body = json.dumps(index, ensure_ascii=False, separators=(",", ":"))
+        checksum = hashlib.sha256((identity + body).encode()).hexdigest()
+        try:
+            durable_io.atomic_write_text(cache, checksum + "\n" + body, mode=0o600)
+        except OSError:
+            logger.warning("PDF hydration cache unavailable", exc_info=True)
+    return index
+
+
+def _reparse_hash_index(paths: cfg.WikiPaths, relpath: str) -> dict[str, str]:
+    """Map content hashes to full text at the current reference target."""
+    from ..ingest_raw import _resolve_reference_source
+
+    source = paths.root / relpath
+    target = _resolve_reference_source(paths, source)
+    if target.suffix.lower() != ".pdf":
+        return _span_text_index(target)
+    resolved = target.resolve(strict=True)
+    if resolved.suffix.lower() != ".pdf":
+        # Preserve extension-based dispatch for a link to an extensionless file.
+        return _span_text_index(target)
+    cache = None
+    if paths.config_file.is_file():
+        name = hashlib.sha256(str(source).encode()).hexdigest()
+        cache = paths.pdf_pages / "spans" / f"{name}.json"
+    digest = _pdf_digest(resolved)
+    identity = _pdf_cache_identity(resolved, digest)
+    index = (
+        _pdf_span_index(source, resolved, digest, cache, identity)
+        if identity else _span_text_index(resolved)
+    )
+    if _resolve_reference_source(paths, source).resolve(strict=True) != resolved:
+        raise SpanTextUnavailable("PDF reference changed during hydration")
+    # Reading a large map can race an in-place edit even on a cache hit.
+    if _pdf_digest(resolved) != digest:
+        raise SpanTextUnavailable("PDF changed during hydration")
+    return index
 
 
 def hydrate_span_text(db_path: Path, span_id: str) -> str:

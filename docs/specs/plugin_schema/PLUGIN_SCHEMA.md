@@ -1,5 +1,9 @@
 # Incurator Plugin Schema & API Contract (v0.85.0)
 
+For Knowledge Markdown citations, check an exact heading against Obsidian metadata for the same file. Fall back to the file when the heading cannot be verified. Keep block and PDF targets. Never mutate the backend trace. Use the exact path and heading spelling verified by Obsidian, including the NFC path when the raw spelling failed.
+
+**Knowledge projection.** Preserve valid persona, applied filters and declared distinctions from context fetch. Missing or malformed filters do not imply an unrestricted lens. Preserve a complete bounded original equation appended to its cited L1 passage, including supplementary Unicode characters. An ellipsis line inside that equation belongs to the source text. Retain the ordinary detail cap elsewhere, the twelve-item limit and the serialized request budget.
+
 **Natural questions (v0.85.0).** Automatic local Wiki evidence may
 include cited source equations for a natural-language question. Keep
 source identifiers and candidate qualifications when assembling context.
@@ -449,6 +453,17 @@ wait alongside reference preparation and retains the result for follow-ups;
 this does not reduce the enabled retrieval quality or cap provider generation.
 With Knowledge off, check the setting before reusing cached or pending popup
 evidence. Keep document references, selected material, pins and follow-ups.
+If an eligible automatic lookup fails or the popup still lacks a response
+after its wait and document preparation, send a fixed `<incurator_lookup_status>`
+notice in place of that evidence. Keep backend errors and failed items out
+of the prompt. A successful empty result, a policy skip and disabled
+Knowledge must not produce a failure notice.
+This also applies to search failures reported in an otherwise successful
+pack. Surface a fixed search or vector failure notice separately from any
+usable evidence. Never forward exception details. Quick Query fits rendered
+items at their actual boundaries, retains the closing tag and reports the
+omission count when a partial pack fits. Omit the entire pack with a gap
+notice if the remaining space cannot hold its framing.
 Sidebar conversation messages are sent once, without a second recent-message
 summary. Exclude empty assistant placeholders and generated thinking blocks
 from replay and continuation requests without editing persisted messages.

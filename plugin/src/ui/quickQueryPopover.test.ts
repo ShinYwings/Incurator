@@ -9,6 +9,7 @@ import {
   computeFloatingPosition,
   stripThinkingForDisplay,
 } from "./quickQueryPopover";
+import { buildQuickQueryMessages as buildTurn } from "../context/quickQueryContext";
 import { POPOVER_PROFILE } from "../context/promptRegistry";
 import {
   isEphemeralToolPolicy,
@@ -109,7 +110,7 @@ describe("quick query: message building", () => {
       fileContent: "# Method\nDETAIL_" + folder + "\nFocus [[#Method]]"});
     let active = note("First");
     const streamChat = vi.fn(async () => "");
-    const fetchContext = vi.fn(async () => ({ok: false}));
+    const fetchContext = vi.fn(async () => { throw new Error("PRIVATE Backend error"); });
     const popup = Object.assign(Object.create(QuickQueryPopover.prototype), {
       capturedSelection: "Focus [[#Method]]", turns: [], popoverEl: null,
       startThinkingTimer: vi.fn(), stopThinkingTimer: vi.fn(),
@@ -126,7 +127,8 @@ describe("quick query: message building", () => {
     await ask("이게 뭐야?");
     expect(fetchContext).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({workspacePath: "/vault/01_Workspaces/First"}));
     expect(JSON.stringify(streamChat.mock.calls[0])).toContain("DETAIL_First");
-    expect(JSON.stringify(streamChat.mock.calls[0])).not.toContain("DETAIL_Second");
+    expect(JSON.stringify(streamChat.mock.calls[0])).toContain("<incurator_lookup_status>");
+    expect(JSON.stringify(streamChat.mock.calls[0])).not.toMatch(/DETAIL_Second|PRIVATE Backend error/);
     active = {...note("First"), fileContent: "# Method\nFRESH_DETAIL\nFocus [[#Method]]"};
     await ask("그럼 근거는?");
     expect(JSON.stringify(streamChat.mock.calls[1])).toContain("FRESH_DETAIL");
@@ -508,6 +510,46 @@ describe("quick query: persistent popover lifecycle (v0.15.0)", () => {
 });
 
 describe("popup Knowledge switch", () => {
+  async function lookup(warnings: string[] = []) {
+    const popup = Object.create(QuickQueryPopover.prototype);
+    const passage = "### inside the passage\n".padEnd(1200, "x");
+    const display = "$$" + "a".repeat(896) + "$$";
+    const fetchContext = vi.fn(async () => ({ok: true, warnings, items: [
+      {summary: "Text", detail: passage}, {summary: "Display", detail: display},
+    ]}));
+    popup.plugin = {settings: {}, incuratorClient: {available: true, fetchContext}};
+    popup.capturedSelection = "highlight";
+    popup.vaultWorkspacePath = () => "/vault";
+    const args = {selectedText: "highlight", question: "Related notes?"};
+    const vaultEvidenceBlock = await popup.vaultEvidenceFor(args.question);
+    const turn = (refs: string) => String(buildTurn({...args, vaultEvidenceBlock, resolvedReferencesBlock: refs})[1].content);
+    return {args, turn, passage, display};
+  }
+
+  it("fits whole evidence items with 1,900 characters left over and reuses the full pack later", async () => {
+    const {args, turn, passage, display} = await lookup();
+    // The fitter charges four blocks before the pack, excluding their join separators.
+    const base = String(buildTurn({...args, resolvedReferencesBlock: "R"})[1].content).length - 1 - 3 * 2;
+    const user = turn("R".repeat(36000 - base - 1900));
+    expect(user).toContain(passage);
+    expect(user).not.toContain("$$");
+    expect(user).not.toContain("### Display");
+    expect(user).toContain("omitted_pack_items: 1\n</incurator_evidence_pack>");
+    expect(user).toContain("vault evidence truncated");
+    expect(turn("")).toContain(display);
+  });
+
+  it.each(["search unavailable", "vector_failed"])("pins a safe %s notice without leaking warnings", async failure => {
+    const caution = "No exact indexed expression found. Other results are related evidence only.";
+    const {turn, passage} = await lookup([failure + ": PRIVATE_FAILURE_PATH", caution]);
+    const user = turn("");
+    expect(user).not.toContain("PRIVATE");
+    expect(user).toContain(caution);
+    expect(user).toContain(passage);
+    expect(user).toContain(failure === "vector_failed" ? "Vector search" : "Automatic Knowledge lookup");
+    expect(turn("R".repeat(40000))).toContain("<incurator_lookup_status>");
+  });
+
   it("does not fetch or reuse automatic evidence for edits of the captured selection", async () => {
     const popup = Object.create(QuickQueryPopover.prototype);
     const fetchContext = vi.fn(async () => ({ok: false}));

@@ -8,6 +8,11 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **v0.85.1 — verified, scoped graph retry and Knowledge grounding.**
+  PR #219. Review and Unicode follow-ups archived in a534ceac, a4604546
+  and ac734b1f. Final release checks pending.
+  그럼 지식그래프 생성 실패했던 26개 다시 돌려보고 Knowledge 켜서 gpt-6-astra로 아까 질문 12개 다시 테스트해줘. 여전히 수식 못 찾거나 답변 틀리는 경우는 원인 찾아서 개선해줘
+
 - **v0.85.0 — DONE, natural questions and long-document graph construction.**
   PR #218 merged at e2e2c2de. Plan and checks in fa74395c.
   2026-12-21. 그럼 노트 이름이나 수식을 직접 명시하지 않고 자연어로만 질문했을 때도 관련 노트랑 수식을 잘 찾아서 답변하는지 실제 내 노트로 테스트해보고 개선해줘
