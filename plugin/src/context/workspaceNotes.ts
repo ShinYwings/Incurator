@@ -160,13 +160,18 @@ export async function searchWorkspaceNotes(
       // possibly unrelated prefix. NFKD offsets cannot index the source.
       const text = service.getPage(workspaceRelpath, hit.pageNum)?.text;
       let anchor = hit.snippet;
-      if (text && anchor.endsWith("...")) {
+      let lineStart: number | undefined;
+      if (text && anchor.endsWith("...") && !text.includes(anchor)) {
         const prefix = anchor.slice(0, -3);
         anchor = "";
         const fold = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
         const literal = new Set(terms.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu));
         const wanted = new Set([...literal].map(fold));
-        for (const [line] of text.matchAll(/[^\n]+/g)) {
+        // Count even blank lines. A repeated term in an earlier heading
+        // cannot stand in for the line that matched the ranked preview.
+        let lineNumber = 0;
+        for (const [line] of text.matchAll(/[^\n]*\n|[^\n]+$/g)) {
+          lineNumber++;
           if (!line.trimStart().startsWith(prefix)) continue;
           for (const [word] of line.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
             // The window already ranks literal words and skips stop words.
@@ -174,6 +179,7 @@ export async function searchWorkspaceNotes(
             const lower = word.toLowerCase();
             if (!literal.has(lower) && wanted.has(fold(lower))) {
               anchor = word;
+              lineStart = lineNumber;
               break;
             }
           }
@@ -184,7 +190,7 @@ export async function searchWorkspaceNotes(
         path: paths[hit.pageNum] ?? "",
         score: hit.score,
         snippet: text ? selectNoteWindow(text, {
-          budget: SNIPPET_LIMIT, question, selection: anchor,
+          budget: SNIPPET_LIMIT, question, selection: anchor, lineStart,
         }) : hit.snippet,
       };
     })

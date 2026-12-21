@@ -175,6 +175,14 @@ describe("searchWorkspaceNotes", () => {
     expect(vault.read).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["...", " words".repeat(120), " words".repeat(1400) + "..."])(
+    "keeps the winning line when an earlier heading repeats a normalized term %#", async suffix => {
+      const text = "## Plücker\n\n" + "draft ".repeat(1200) + "\r\nPlücker Schön KNOWN_ANSWER" + suffix;
+      const hits = await searchWorkspaceNotes(vaultWith({ [WS + "/line.md"]: text }), WS, "Plucker Schon");
+      expect(buildWorkspaceNotesBlock(hits)).toContain("Plücker Schön KNOWN_ANSWER");
+      expect(hits[0].snippet.length).toBeLessThanOrEqual(1200);
+    });
+
   it("never returns agent scaffolding, even when it matches best", async () => {
     const hits = await searchWorkspaceNotes(vaultWith(files), WS, "agent bookkeeping");
     expect(hits.every((h) => !h.path.includes(".agents/"))).toBe(true);
