@@ -813,6 +813,12 @@ synthesis. If the latest turn is centered on selected Markdown, a line-range
 edit, a PDF page reference, or a selected PDF/image crop, sidechat treats that
 selected context as primary.
 
+On a reading turn, long Markdown files share the remaining sidebar input
+allowance. The plugin finds passages in the captured text using the question
+and selection, including when automatic Knowledge is off. This requires no
+vault indexing. Omissions are marked in the provider copy. Stored dialogue,
+editable ranges and explicit heading resolution retain their original sources.
+
 Every Obsidian sidechat provider shares one grounded vault-link contract. When
 the prompt already contains the exact vault-relative path of an existing target
 from included open/pinned context, a usable ContextService locator, or a

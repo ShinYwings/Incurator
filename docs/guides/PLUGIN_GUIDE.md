@@ -191,6 +191,18 @@ in, not the part it happens to start with: a book's outline is windowed on your
 current page, and a long note is windowed on your selection and your question.
 Where material is left out, the prompt says so.
 
+**Asking about a long Markdown note in the sidebar.** Ask directly, even
+with Knowledge off. The agent searches the current editor text, including
+unsaved changes, for words in your question. Open notes, pinned files and
+attachments share space after the conversation and instructions. If you
+select more than fits, the agent looks within the selection. It marks gaps
+for the model and leaves your notes and saved conversation intact.
+
+For a precise answer, include a distinctive term, select a passage or name
+`[[#Section]]`. An excerpt cannot establish that something is absent from
+the whole file. If the conversation alone exceeds the model window, start
+a new chat to ask about the same note. Your earlier chat remains available.
+
 
 - **Mouse or keyboard selection**: Both a mouse drag and a keyboard selection
   (Shift+Arrow / Shift+Home/End, or Ctrl/Cmd+A) surface the button; collapsing
@@ -917,9 +929,9 @@ and global CLI preferences in place.
 > web, switch to a CLI provider for that question.
 
 The Settings page shows the selected model's context window on the **Model**
-row instead of as a separate setting. This is the provider/CLI token capacity;
-individual attached documents are still clipped by a conservative character
-guard, not an exact tokenizer-aware allocation of the whole model window.
+row. This is the provider's token capacity. The sidebar estimates remaining
+space for Markdown questions conservatively using UTF-8 text size. Other
+document limits use character counts. Actual token use varies by provider.
 
 **Vision extraction models (v0.22.0):** PDF math extraction uses dedicated
 **vision** models, configured in the **Incurator Dashboard → LLM Provider** card,
