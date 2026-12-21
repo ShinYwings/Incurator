@@ -470,7 +470,11 @@ An incomplete live body cannot stand in for a different pinned revision.
 Limit the length of Markdown outlines on both reading surfaces and
 share outline space across included tabs. If a current Markdown line
 reference outlives the editor highlight, use its path, original line and
-literal text to locate the surrounding passage without changing its range. Explicit
+literal text to locate the surrounding passage without changing its range.
+Since v0.82.13, a failed original-line lookup can center reading evidence
+on a unique exact match starting on the previous or next line of that
+buffer. Count overlapping matches. Require a nonblank reference fitting
+both the window and 2,048 UTF-16 units. No edit can use this fallback. Explicit
 same-note links still resolve against the complete captured editor text.
 Reserve the current nonblank focus ahead of historical file evidence.
 Prefer a matching ATX heading to a table-of-contents mention. Share
