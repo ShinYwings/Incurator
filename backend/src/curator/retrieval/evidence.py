@@ -12,6 +12,7 @@ import json
 import re
 import uuid
 from collections import Counter
+from dataclasses import replace
 from itertools import zip_longest
 from pathlib import Path
 
@@ -21,7 +22,9 @@ from .. import curate_yml, db
 from ..pipeline import memory_paths as mp
 from ..pipeline.claim_support import _formula_tokens
 from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
+from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
+from .natural import _ANNOTATION, natural_equations
 from .notation import _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
@@ -221,7 +224,7 @@ def _search_hits(
     paths: cfg.WikiPaths, query: str, limit: int, warnings: list[str], *,
     literal_question: str | None = None,
     policy: curate_yml.CurationPolicy | None = None,
-    anchors: dict[str, str] | None = None,
+    records: dict[str, SearchHit] | None = None,
 ) -> tuple[list[EvidenceItem], dict]:
     """DB-native hybrid search hits."""
     from .lexical import parse_query
@@ -255,8 +258,8 @@ def _search_hits(
         # Their expansion and verification handles must address separate rows.
         use_record = record_type == "source_span" or path_counts[hit.full_path] > 1
         item_id = hit.docid if use_record and hit.docid else hit.full_path
-        if anchors is not None and hit.anchor:
-            anchors[item_id] = hit.anchor
+        if records is not None:
+            records[item_id] = hit
         items.append(
             EvidenceItem(
                 id=item_id, kind="search_hit", title=hit.title or hit.full_path,
@@ -276,7 +279,6 @@ def _search_hits(
 
 # Definitions must name a symbol. A mention alone, or a case-insensitive
 # textual match between a matrix and a different variable, is insufficient.
-_ANNOTATION = re.compile(r"\\(?:text[a-z]*|mbox|operatorname|label|tag)\*?\s*\{(?:[^{}]|\{[^{}]*\})*\}")
 _DEFINITION = re.compile(
     r"(?<!\$)\$\s*(\\[A-Za-z]+|[A-Za-z])\s*\$(?!\$)\s*"
     r"(?:(?:denotes|means|represents|stands for|is (?:a|an|the|defined as))\b"
@@ -618,9 +620,9 @@ def build_evidence(
     # Language derivation can lose an equation. Carry the original reference
     # alongside the English query through the same scoped retrieval.
     ent_items, span_ids = _entity_evidence(db_path, q)
-    anchors: dict[str, str] = {}
+    records: dict[str, SearchHit] = {}
     hits, pack.retrieval_trace = _search_hits(
-        paths, q, limit, warnings, literal_question=request.question, policy=policy, anchors=anchors,
+        paths, q, limit, warnings, literal_question=request.question, policy=policy, records=records,
     )
     pack.items = ent_items + _span_items(db_path, span_ids) + hits
     # Search already removed restricted candidates. Count them once before
@@ -630,11 +632,13 @@ def build_evidence(
     _apply_policy_scope(db_path, pack, policy)
     graph_spans = {it.id: it for it in pack.items if it.kind == "source_span"}
     scoped = [_prefer_passage(it, graph_spans) for it in pack.items if it.kind == "search_hit"]
+    anchors = {key: hit.anchor for key, hit in records.items() if hit.anchor}
     direct = [it for it in scoped if it.id in anchors]
     formulas = [it for it in direct if anchors[it.id] == "formula"]
     # A natural-language question may retrieve a standalone equation by
     # meaning. Incidental inline notation in a prose hit is not this signal.
-    if not direct and scoped and re.fullmatch(r"\$\$.*\$\$", scoped[0].text.strip(), re.DOTALL):
+    if (not direct and scoped and records[scoped[0].id].record_type == "source_span"
+            and re.fullmatch(r"\$\$.*\$\$", scoped[0].text.strip(), re.DOTALL)):
         formulas = [scoped[0]]
     if len(formulas) == 1:
         definition = _definition(db_path, formulas[0])
@@ -642,6 +646,36 @@ def build_evidence(
             if not direct:
                 direct.append(formulas[0])
             direct.append(graph_spans.get(definition.id, definition))
+
+    # Preserve the strongest original hit. Give its source evidence room
+    # before bulk graph expansion, under the same budget and parent trace.
+    if not direct and not formulas and scoped:
+        kind, equations = natural_equations(
+            db_path, request, [records[it.id] for it in scoped if it.evidence_status == "ok"], policy,
+        )
+        if equations and all(
+            eq.id not in graph_spans or (graph_spans[eq.id].evidence_status == "ok"
+                                         and eq.text in graph_spans[eq.id].text)
+            for eq in equations
+        ):
+            # Promote the existing passage when the same L1 id is already
+            # present. A bare formula can erase the explanation it came from.
+            existing = {**graph_spans, **{it.id: it for it in scoped}}
+            promoted = {scoped[0].id: scoped[0]}
+            for eq in equations:
+                item = existing.get(eq.id, eq)
+                body = item.text
+                if len(body) > 1200:
+                    from .lexical import parse_query
+
+                    body = _matched_passage(body, parse_query(q), 1200)
+                # A distant equation may be outside that query window.
+                # Keep both excerpts under one citation and one budget.
+                if eq.text not in body:
+                    body += "\n…\n" + eq.text
+                promoted[eq.id] = replace(item, title=eq.title, text=body)
+            direct = list(promoted.values())
+            pack.retrieval_trace["natural_equations"] = {kind: len({eq.id for eq in equations})}
 
     # A graph span and the same indexed L1 hit need one slot. Preserve
     # independent claims even if they cite that span. Alternate the rest so

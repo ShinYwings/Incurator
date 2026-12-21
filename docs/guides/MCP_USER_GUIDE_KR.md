@@ -105,6 +105,11 @@ L1 구절이 우선됩니다. 번역을 거쳐도 명시한 원문 참조를 유
 유니코드 정규화 방식만 다른 경로에는 같은 출처 패턴을 적용합니다.
 원래 언어로 재시도해도 해당 작업 공간에는 최종 검색 기록 하나만 남습니다.
 
+파일명이나 수식을 쓰지 않고 “추정한 중심에 가까운 점의 가중치는 어떻게
+갱신해?”처럼 질문할 수 있습니다. 로컬 답변은 검증된 주장에 연결된 원문
+수식을 인용하거나 관련 절의 식을 후보로 제시할 수 있습니다. 각 식의 출처를
+따로 확인하세요. 후보만으로 유도 과정의 타당성이 검증되지는 않습니다.
+
 - **역할**: DB-native hybrid search로 저장소 전체를 검색합니다: FTS5 lexical
   retrieval, chunk-level vector, typed query expansion, RRF, configured reranking.
   Tier-2 LLM/HyDE expansion은 기본적으로 recovery-only이며 raw lexical/vector

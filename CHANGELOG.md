@@ -2,6 +2,24 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.85.0] - 2026-12-21
+
+### Added
+
+- For local questions in plain language, follow verified claims to
+  original equations and show relevant same-section candidates separately.
+- Recover unreadable graph extraction batches with one scoped subdivision.
+  Reuse validated sub-batches when resuming an interrupted document.
+
+### Fixed
+
+- Keep stale supports from proven discarded work visible in lint without
+  blocking publication of unrelated documents. Keep active checks strict.
+- Resolve graph endpoints in the batch that declared them. Bind relation
+  evidence to stable claim IDs after reconciliation.
+- Batch span registration and claim validation on long Markdown and PDF
+  inputs. Read report dependencies together during compiler audits.
+
 ## [0.84.0] - 2026-12-21
 
 ### Added

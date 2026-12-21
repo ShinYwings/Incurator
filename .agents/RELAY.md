@@ -349,3 +349,20 @@ The actual Knowledge setting remains off. Unsent draft and line chip
 restored, Obsidian model gpt-6-astra unchanged. Global Codex config
 unchanged. Existing output.md and independent lifetime worktree preserved.
 Use the next available minor for that work when ready.
+
+### Update (2026-12-21, Codex natural questions and long-document graphs)
+
+Branch feature/natural-questions-long-graph from a1907dd6. Active v0.85.0
+brief in natural_graph_arena/00_problem.md. Use an isolated DB copy. No
+production data change or reindex. Preserve independent lifetime branch.
+
+Arena and plan 15_natural_graph.md approved. Private baseline collected.
+Review the complete source lifecycle, including discarded and reused IDs.
+
+PR #218 on feature/natural-questions-long-graph. Code-review command failed
+expired OAuth. Three independent reviewers supplied counterexamples. Plan
+15 P4 follow-ups active. Private tests and source work remain isolated.
+
+Work on feature/natural-questions-long-graph verified. All review cases
+closed, acceptance archived in fa74395c. Next verify PR #218 remote checks,
+merge and install, preserving the active Knowledge setting and draft.

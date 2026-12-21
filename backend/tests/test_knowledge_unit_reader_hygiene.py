@@ -34,14 +34,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "sync-revision watermark: collects ids/timestamps to compute a successor "
         "revision. Including a partial can only move the watermark forward, which "
         "is what a new row should do.",
-    ("pipeline/claim_support.py", "select distinct cs.knowledge_unit_id as uid from claim_supports"):
-        "the dangling-support scan. A partial's supports point at rows that exist "
-        "(its own units and live spans), so it produces no dangling finding; "
-        "conditional discard deletes supports before units.",
-    ("pipeline/claim_support.py", "select id, statement, source_span_ids, semantic_hash, support"):
-        "reconcile_source: safe by ORDERING, not by the query. compile.py stamps "
-        "generation_id onto every returned unit before reconcile runs, and an "
-        "adopted partial is in candidate_unit_ids, which reconcile skips.",
     ("pipeline/compile.py", "select atom_node_id from knowledge_units where source_id = ? and"):
         "requires atom_node_id IS NOT NULL AND != ''. _persist_units never sets "
         "atom_node_id, so a partial is excluded by that clause.",
@@ -49,10 +41,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "_persist_source_projection_state: ids NOT in the authoritative set are "
         "used only to delete their artifact_dependencies rows. A partial has none, "
         "so the delete matches nothing.",
-    ("pipeline/compile.py", "select id from knowledge_units where source_id = ? and retired_at is null order"):
-        "recompile_source: re-validates the source's active units inside the "
-        "publish transaction. A partial would have its support_status refreshed, "
-        "which is harmless; the publish gate excludes it by generation_id.",
 }
 
 _ID_SCOPED = re.compile(r"\b(?:ku\.)?id (?:=|in) [(?]")

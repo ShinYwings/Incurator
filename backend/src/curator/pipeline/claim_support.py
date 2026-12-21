@@ -68,8 +68,8 @@ _FORMULA_TOKEN_RE = re.compile(r"\\[a-zA-Z]+|\\.|[^\s\\]")
 class AuditReport:
     """Read-only compiler-audit result (SCHEMA §20.5, SYSTEM_BEHAVIOR §26.5).
 
-    The release-blocking findings (``release_blocking``) gate the staged
-    generation publish (§26.3) and make ``wiki lint`` exit non-zero (§26.5).
+    Strict release findings make ``wiki lint`` exit non-zero (§26.5).
+    The staged gate (§26.3) separately checks the served and incoming state.
     ``unsupported_claims`` (active ``unchecked``/``uncertain`` units) is reported
     for visibility but is not release-blocking — those units are excluded from
     serving, not wrong. ``broad_fallback_plan_c`` is RECORDED and assigned to
@@ -83,6 +83,7 @@ class AuditReport:
     dangling_supports: list[str] = field(default_factory=list)
     formula_inconsistencies: list[str] = field(default_factory=list)
     staged_leftovers: list[str] = field(default_factory=list)
+    discarded_dangling: list[str] = field(default_factory=list)
     duplicate_candidates: list[list[str]] = field(default_factory=list)
     broad_fallback_plan_c: list[dict] = field(default_factory=list)
 
@@ -104,18 +105,21 @@ class AuditReport:
     def publish_blocking(self) -> list[str]:
         """Findings that block a staged generation publish (§26.3).
 
-        Same structural boundary as ``release_blocking``: a generation publishes
-        its sound VERIFIED served set even when failed/stale claims exist,
-        because those are excluded from serving (``list_serving_units``). Only
-        structural breaks of the served set block the publish.
+        Discarded, inactive claims cannot serve or become stable candidates.
+        Keep missing-span findings on those claims in lint. Independent
+        structural failures on the same id must still block publication.
         """
-        return self.release_blocking
+        return sorted(
+            (set(self.dangling_supports) - set(self.discarded_dangling))
+            | set(self.formula_inconsistencies)
+            | set(self.staged_leftovers)
+        )
 
     @property
     def ok(self) -> bool:
         """Strict integrity: every active source-supported unit is verified and
         consistent (no unchecked/uncertain/failed/stale/dangling). Used by tests
-        and reporting; the publish gate keys on ``release_blocking`` instead."""
+        and reporting; the publish gate keys on ``publish_blocking`` instead."""
         return not (
             self.unsupported_claims
             or self.dangling_supports
@@ -453,13 +457,21 @@ def _broad_fallback_findings(db_path: Path) -> list[dict]:
                 upstream.update(rep.get("source_span_ids") or [])
         if len(cited) > 1 and cited == upstream:
             findings.append({"id": node["id"], "type": "synthesis_node", "owner": "plan_c"})
+    # A report may share entities with many other reports. Read only the
+    # relevant span lists once per snapshot instead of reopening the full
+    # database (including schema checks) for each report membership.
+    from ..db._entities import _loads_list
+
+    ids = {eid for rep in reports.values() for eid in rep.get("entity_ids") or []}
+    with db.connect(db_path) as c:
+        entity_spans = {
+            eid: _loads_list(raw)
+            for eid, raw in c.execute("SELECT id, source_span_ids FROM graph_entities")
+            if eid in ids
+        } if ids else {}
     for rep in reports.values():
         cited = set(rep.get("source_span_ids") or [])
-        upstream = set()
-        for eid in rep.get("entity_ids") or []:
-            ent = db.get_graph_entity(db_path, eid)
-            if ent:
-                upstream.update(ent.get("source_span_ids") or [])
+        upstream = {sid for eid in rep.get("entity_ids") or [] for sid in entity_spans.get(eid, [])}
         if len(cited) > 1 and upstream and cited == upstream:
             findings.append({"id": rep["id"], "type": "community_report", "owner": "plan_c"})
     return findings
@@ -497,17 +509,23 @@ def run_compiler_audit(
             "WHERE retired_at IS NULL AND truth_status = 'source_supported' "
             "AND generation_id IS NOT NULL"
         ).fetchall()
-        dangling = [
-            r["uid"] for r in conn.execute(
-                """
-                SELECT DISTINCT cs.knowledge_unit_id AS uid
-                FROM claim_supports cs
-                LEFT JOIN source_spans ss ON ss.id = cs.source_span_id
-                LEFT JOIN knowledge_units ku ON ku.id = cs.knowledge_unit_id
-                WHERE ss.id IS NULL OR ku.id IS NULL OR ku.retired_at IS NOT NULL
-                """
-            ).fetchall()
-        ]
+        # A failed historic extraction must not take every unrelated source
+        # offline. Exempt only proven inactive discarded owners, never a
+        # missing owner, mismatched source, staged claim or retired-row leak.
+        dangling = conn.execute(
+            """
+            SELECT DISTINCT cs.knowledge_unit_id AS uid,
+                   (ss.id IS NULL AND ku.retired_at IS NULL AND src.id IS NOT NULL
+                    AND ku.support_status IN ('stale','unchecked','uncertain','failed')
+                    AND g.status = 'discarded') AS historical
+            FROM claim_supports cs
+            LEFT JOIN source_spans ss ON ss.id = cs.source_span_id
+            LEFT JOIN knowledge_units ku ON ku.id = cs.knowledge_unit_id
+            LEFT JOIN compiler_generations g ON g.id = ku.generation_id AND g.source_id = ku.source_id
+            LEFT JOIN sources src ON src.id = g.source_id
+            WHERE ss.id IS NULL OR ku.id IS NULL OR ku.retired_at IS NOT NULL
+            """
+        ).fetchall()
         multi_auth = [
             f"source:{r['source_id']}" for r in conn.execute(
                 "SELECT source_id, COUNT(*) AS c FROM compiler_generations "
@@ -544,7 +562,8 @@ def run_compiler_audit(
         unsupported_claims=unsupported,
         failed_claims=failed,
         stale_claims=stale,
-        dangling_supports=sorted(set(dangling)),
+        dangling_supports=sorted(r["uid"] for r in dangling),
+        discarded_dangling=sorted(r["uid"] for r in dangling if r["historical"]),
         formula_inconsistencies=formula_inconsistencies,
         staged_leftovers=sorted(multi_auth),
         duplicate_candidates=duplicate_candidates,
@@ -618,6 +637,7 @@ def reconcile_source(
     current_span_ids: list[str] | None = None,
     candidate_unit_ids: list[str] | None = None,
     generation_id: str | None = None,
+    stable_ids: dict[str, str] | None = None,
     conn: sqlite3.Connection | None = None,
 ) -> list[str]:
     """Reconcile active units after source edit/delete/split.
@@ -640,6 +660,9 @@ def reconcile_source(
     staged generation being published (None for standalone reconciliation, where
     unchanged-basis units are simply left untouched).
     """
+    # Only a previously published unit can supply a stable id or survive
+    # an omission. Exclude abandoned checkpoints and discarded attempts.
+    # Standalone reconciliation still inspects the entire source.
     with db._maybe_conn(db_path, conn) as c:
         existing = {
             str(r[0]) for r in c.execute(
@@ -650,8 +673,10 @@ def reconcile_source(
         units = [
             dict(row) for row in c.execute(
                 "SELECT id, statement, source_span_ids, semantic_hash, support_status "
-                "FROM knowledge_units WHERE source_id = ? AND retired_at IS NULL",
-                (source_id,),
+                "FROM knowledge_units WHERE source_id = ? AND retired_at IS NULL "
+                "AND (? IS NULL OR generation_id = ? OR generation_id IN ("
+                "SELECT id FROM compiler_generations WHERE source_id = ? AND status = 'authoritative'))",
+                (source_id, generation_id, generation_id, source_id),
             ).fetchall()
         ]
 
@@ -691,6 +716,8 @@ def reconcile_source(
         )
         if match:
             _reuse_verified_candidate(db_path, unit_id, match, conn=conn)
+            if stable_ids is not None:
+                stable_ids[match] = unit_id
             retired.append(match)
             candidates.pop(match)
             continue

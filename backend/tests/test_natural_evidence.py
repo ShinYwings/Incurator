@@ -1,0 +1,223 @@
+"""A plain-language local search can bring its actual source equation to the answer."""
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from curator import config as cfg
+from curator import curate_yml, db
+from curator.context_service import ContextService
+from curator.pipeline.source_spans import _hash
+from curator.retrieval import evidence
+from curator.retrieval.models import QueryRequest
+from curator.retrieval.orchestrator import _context_evidence_block
+
+
+@pytest.fixture
+def paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> cfg.WikiPaths:
+    monkeypatch.setattr(cfg, "get_vault_cache_dir", lambda _: tmp_path / "cache")
+    monkeypatch.setattr(cfg, "load_config", lambda _: {"search": {"query_expansion": False}})
+    paths = cfg.WikiPaths(tmp_path)
+    db.init_db(paths.state_db)
+    with db.connect(paths.state_db) as conn:
+        conn.executemany(
+            "INSERT INTO sources (relpath,content_hash,file_type,bytes,added_at) VALUES (?, 'h', 'md', 1, 'now')",
+            [("A.md",), ("B.md",)],
+        )
+    return paths
+
+
+def span(paths, body, *, source=1, section="s", page=1, kind="equation"):
+    sid = db.upsert_source_span(
+        paths.state_db, source_id=source, relpath="A.md" if source == 1 else "B.md",
+        content_hash=_hash(body), text_preview=body[:200], span_type=kind,
+        section_title="Model", toc_id=section, page_number=page,
+    )
+    db.upsert_search_document(
+        paths.state_db, record_type="source_span", source_id=source, record_id=sid,
+        title="Model", body=body, content_hash="h", dependency_hash="d",
+        provenance={"source_span_ids": [sid]},
+    )
+    return sid
+
+
+def claim(paths, *, equation="$$d = x - y$$", role="primary", extra=None, display_only=False, kind="equation"):
+    sid = span(paths, equation, kind=kind)
+    refs = [sid, *([extra] if extra else [])]
+    name = "Signed displacement"
+    statement = "$$d=x-y$$" if display_only else "Signed displacement along a line equals $d=x-y$."
+    gen = db.create_compiler_generation(paths.state_db, source_id=1, prompt_contract_version="1")
+    uid = db.upsert_knowledge_unit(
+        paths.state_db, unit_type="equation", canonical_name=name, statement=statement,
+        source_id=1, source_span_ids=refs,
+    )
+    with db.connect(paths.state_db) as conn:
+        conn.execute(
+            "UPDATE knowledge_units SET generation_id=?,support_status='verified',"
+            "formula_status='preserved_in_text' WHERE id=?", (gen, uid),
+        )
+    db.upsert_claim_support(
+        paths.state_db, knowledge_unit_id=uid, source_span_id=sid, support_role=role,
+        support_status="verified", evidence_hash=_hash(equation),
+    )
+    db.publish_compiler_generation(paths.state_db, gen)
+    db.upsert_search_document(
+        paths.state_db, record_type="knowledge_unit", record_id=uid, source_id=1, title=name,
+        body=statement, content_hash="h", dependency_hash="d", projection_path="02_Atoms/ATM.md",
+        provenance={"source_span_ids": refs, "support_status": "verified", "formula_status": "preserved_in_text"},
+    )
+    return sid
+
+
+QUERY = QueryRequest(question="방향이 있는 변위는 어떻게 구해?", english_query="signed displacement", mode="local")
+
+
+@pytest.mark.parametrize(("role", "display_only"), [("primary", False), ("formula", False), ("primary", True)])
+def test_verified_unit_and_exact_source_reach_the_same_budgeted_answer(paths, role, display_only):
+    sid = claim(paths, role=role, display_only=display_only)
+    pack = ContextService(paths, None, config={}).context_fetch(QUERY, limit_tokens=1600)
+    assert [i["record_id"] for i in pack["items"]] == ["02_Atoms/ATM.md", sid]
+    assert pack["items"][0]["support_state"] == "verified"
+    assert pack["items"][1]["locator"]["relpath"] == "A.md"
+    assert "$$d = x - y$$" in _context_evidence_block(pack["items"])
+    trace, = db.list_query_traces(paths.state_db)
+    assert trace["retrieval_trace"]["natural_equations"]["supported"] == 1
+
+
+@pytest.mark.parametrize(
+    "fault", ["contextual", "sign", "hash", "path", "discarded", "replaced", "retired", "literal"],
+)
+def test_no_support_inferred_from_a_pointer_alone(paths, fault):
+    sid = claim(paths, equation="$$d=x+y$$" if fault == "sign" else "$$d=x-y$$",
+                role="contextual" if fault == "contextual" else "primary")
+    changes = {
+        "hash": "UPDATE claim_supports SET evidence_hash='stale'",
+        "path": "UPDATE source_spans SET relpath='Other/A.md'",
+        "discarded": "UPDATE compiler_generations SET status='discarded'",
+        "replaced": "UPDATE knowledge_units SET statement='other'",
+        "retired": "UPDATE knowledge_units SET retired_at='now'",
+    }
+    if fault in changes:
+        with db.connect(paths.state_db) as conn:
+            conn.execute(changes[fault])
+    request = replace(QUERY, question="[[Missing]]") if fault == "literal" else QUERY
+    pack = evidence.build_evidence(paths, request, "local")
+    assert sid not in [it.id for it in pack.items]
+
+
+def test_mixed_scope_unit_cannot_introduce_a_second_source(paths):
+    claim(paths, extra=span(paths, "$$b=z$$", source=2))
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("B.md",))
+    assert not evidence.build_evidence(paths, QUERY, "local", policy=policy).items
+
+
+@pytest.mark.parametrize("graph", [False, True])
+def test_equation_supplement_preserves_original_answering_passage(paths, monkeypatch, graph):
+    body = "Signed displacement $d=x-y$. Negative values indicate a leftward movement."
+    sid = claim(paths, equation=body, kind="paragraph")
+    if graph:
+        monkeypatch.setattr(evidence, "_entity_evidence", lambda *_: ([], [sid]))
+        monkeypatch.setattr(evidence, "_hydrate_full_texts", lambda *_: {sid: body})
+    pack = evidence.build_evidence(paths, QUERY, "local", limit=1 if graph else 2)
+    assert [it.id for it in pack.items] == ["02_Atoms/ATM.md", sid]
+    assert pack.items[1].text == body
+    assert pack.items[1].kind == ("source_span" if graph else "search_hit")
+
+
+@pytest.mark.parametrize("source_first", [False, True])
+def test_recovered_equation_outside_ranked_window_keeps_both_excerpts(paths, monkeypatch, source_first):
+    from curator import search
+
+    passage = "Signed displacement. Negative values indicate a leftward movement."
+    body = passage + " filler" * 800 + " $d=x-y$"
+    sid = claim(paths, equation=body, kind="paragraph")
+    ranked = search.query(paths, QUERY.working_query, mode="hybrid", persist=False, hydrate=True)
+    ranked.hits.sort(key=lambda h: (h.docid == sid) != source_first)
+    monkeypatch.setattr(search, "query", lambda *_args, **_kwargs: ranked)
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    item, = [it for it in pack.items if it.id == sid]
+    assert passage in item.text and "$d=x-y$" in item.text
+    assert len(item.text) < 1300
+    assert pack.retrieval_trace["natural_equations"]["supported"] == 1
+
+
+@pytest.mark.parametrize("supported", [True, False])
+@pytest.mark.parametrize("display", ["$$d = x - y$$", "$$d =\n x - y$$"])
+def test_legacy_duplicate_display_inside_code_is_not_supplemental_evidence(paths, supported, display):
+    # Old indexes contain both the fence and a separate equation with the same locator.
+    # A longer code block can retain newlines the short display preview collapsed.
+    span(paths, "```md\n" + "example " * 30 + "\n" + display + "\n```", kind="code")
+    if supported:
+        sid = claim(paths)
+    else:
+        span(paths, "Signed displacement along a line.", kind="paragraph")
+        sid = span(paths, "$$d = x - y$$")
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    assert sid not in [it.id for it in pack.items]
+
+
+def test_skip_an_overview_without_equations_for_a_strong_independent_paragraph(paths):
+    overview = span(paths, "Gaussian radius", kind="heading_section", section="intro")
+    span(paths, "Gaussian radius decay depends on width.", kind="paragraph")
+    target = span(paths, "$$r=x^2$$")
+    span(paths, "```md\n$$r=x^2$$\n```", section="other", kind="code")
+    pack = evidence.build_evidence(paths, QueryRequest(question="Gaussian radius"), "local")
+    assert pack.items[0].id == overview
+    assert target in [it.id for it in pack.items]
+
+
+def test_korean_prose_leads_a_small_cited_section_group(paths):
+    prose = span(paths, "잔차의 크기와 거리의 제곱에 따라 가중치를 줄인다.", kind="paragraph")
+    targets = {span(paths, "$$r=x-y$$"), span(paths, "$$w=1/r^2$$")}
+    span(paths, "$$x=0$$", source=2)
+    span(paths, "$$q=0$$", section="other")
+    span(paths, "$$y=0$$", page=2)
+    request = QueryRequest(question="잔차 크기 거리 가중치 어떻게 줄여?", mode="local")
+    pack = ContextService(paths, None, config={}).context_fetch(request, limit_tokens=1600)
+    assert pack["items"][0]["record_id"] == prose
+    assert {it["record_id"] for it in pack["items"][1:]} == targets
+    assert all("candidate" in it["summary"].lower() for it in pack["items"][1:])
+    assert set(pack["source_span_ids"]) == {prose, *targets}
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_unique_prose_symbol_disambiguates_a_large_section(paths, ambiguous):
+    prose = span(paths, "Gaussian radius depends on the local scale $r_i$.", kind="paragraph")
+    target = span(paths, "$$r_{i}=A+B$$")
+    for i in range(6):
+        span(paths, f"$$z_{i}=x-y$$")
+    if ambiguous:
+        span(paths, "$$r_i=C+D$$")
+    pack = evidence.build_evidence(paths, QueryRequest(question="What determines the Gaussian radius?"), "local")
+    assert [it.id for it in pack.items] == ([prose] if ambiguous else [prose, target])
+
+
+@pytest.mark.parametrize(("symbol", "expression"), [
+    ("r_i", r"z_i=x^2\label{r_i}"),
+    ("color_i", r"\text{color_i}=x^2"),
+    (r"\text{color_i}", r"\text{color_i}=x^2"),
+])
+def test_tex_annotations_are_not_symbol_selectors(paths, symbol, expression):
+    prose = span(paths, "Gaussian radius decay $" + symbol + "$.", kind="paragraph")
+    for equation in ("y=0", "z=0", "w=0", expression):
+        span(paths, "$$" + equation + "$$")
+    pack = evidence.build_evidence(paths, QueryRequest(question="Gaussian radius"), "local")
+    assert [it.id for it in pack.items] == [prose]
+
+
+@pytest.mark.parametrize("fault", ["weak", "oversized", "stale", "too many", "code", "explicit"])
+def test_section_association_requires_relevant_unambiguous_complete_evidence(paths, fault):
+    span(paths, "Gaussian radius decay", kind="code" if fault == "code" else "paragraph")
+    eq = span(paths, "$$x=" + ("y" * 1000 if fault == "oversized" else "z") + "$$")
+    if fault == "stale":
+        with db.connect(paths.state_db) as conn:
+            conn.execute("UPDATE search_documents SET body='$$z=q$$' WHERE record_id=?", (eq,))
+    if fault == "too many":
+        for i in range(10):
+            span(paths, f"$$u={i}$$")
+    q = "radius" if fault == "weak" else "Gaussian radius"
+    if fault == "explicit":
+        q = "[[A#Model]] Gaussian radius"
+    pack = evidence.build_evidence(paths, QueryRequest(question=q), "local")
+    assert all("candidate" not in it.title.lower() for it in pack.items)

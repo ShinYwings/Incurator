@@ -1,4 +1,12 @@
-# Incurator - Schema & Operating Conventions (v0.84.0)
+# Incurator - Schema & Operating Conventions (v0.85.0)
+
+**v0.85.0 publication clarification.** The global integrity audit continues
+to report every dangling support. A missing span owned solely by a
+discarded generation's inactive claim is a historical defect. Publication
+may exclude that finding only with proven generation and source identity.
+Unresolved owners, retired rows, active and staged defects still block.
+Stable relation supporters must be the reconciled identities of the
+asserting batch. A carried claim cannot be added by mere span overlap.
 
 Audience: Incurator backend, Obsidian plugin, MCP clients, and coding agents.
 

@@ -9,25 +9,29 @@ kept as specialized spans with their exact text/delimiters.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .. import db
+from ..db._entities import _new_id
 
 __all__ = [
     "SpanRecord",
     "backfill_span_loss",
     "classify_span_loss",
     "describe_span_loss",
+    "markdown_regions",
     "spans_from_sections",
     "store_source_spans",
 ]
 
-_CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
-_EQUATION_BLOCK = re.compile(r"\$\$.*?\$\$", re.DOTALL)
+_FENCE_START = re.compile(r"^ {0,3}(?:`{3}|~~~)", re.MULTILINE)
+_INLINE_OR_DISPLAY = re.compile(r"(?<!\\)(?P<ticks>`+).*?(?:(?P=ticks)|$)|\$\$", re.MULTILINE)
 _PREVIEW_CHARS = 200
 
 # SCHEMA §20.4a states this verdict shares `formula_recovery.LOSS_VERDICTS`'s
@@ -111,8 +115,6 @@ def backfill_span_loss(db_path: Path) -> int:
     already carries a `loss` key is left exactly as it is, so a re-run is free
     and never overwrites a record from ingest.
     """
-    import json
-
     written = 0
     with db.connect(db_path) as conn:
         rows = conn.execute(
@@ -171,19 +173,46 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
+def markdown_regions(text: str) -> Iterator[tuple[int, int, bool]]:
+    """Yield disjoint (start, end, fenced) ranges for heading and span extraction."""
+    from .authored_topology import _fenced_region_end
+
+    # Use the same fence rules as authored links, including longer closing
+    # delimiters and an unfinished example extending to the end of the text.
+    cursor = 0
+    for marker in _FENCE_START.finditer(text):
+        if marker.start() < cursor:
+            continue
+        end = _fenced_region_end(text, marker.start())
+        if end is not None:
+            yield cursor, marker.start(), False
+            yield marker.start(), end, True
+            cursor = end
+    yield cursor, len(text), False
+
+
 def _block_spans(
     text: str, *, page: int | None, title: str | None, toc_id: str | None
 ) -> list[SpanRecord]:
     """Pull fenced code and ``$$`` blocks out as spans, splitting the remaining
     prose into paragraph spans, preserving document order."""
     spans: list[SpanRecord] = []
-    # Record (start, end, type) for every special block.
+    # Pair display delimiters only within one prose interval. Inline code
+    # remains in its paragraph, but cannot open or close an equation.
     blocks: list[tuple[int, int, str]] = []
-    for m in _CODE_BLOCK.finditer(text):
-        blocks.append((m.start(), m.end(), "code"))
-    for m in _EQUATION_BLOCK.finditer(text):
-        blocks.append((m.start(), m.end(), "equation"))
-    blocks.sort()
+    for start, end, fenced in markdown_regions(text):
+        if fenced:
+            blocks.append((start, end, "code"))
+            continue
+        opening = None
+        for marker in _INLINE_OR_DISPLAY.finditer(text, start, end):
+            if marker["ticks"]:
+                opening = None
+            elif opening is None:
+                opening = marker.start()
+            else:
+                blocks.append((opening, marker.end(), "equation"))
+                opening = None
 
     cursor = 0
 
@@ -249,19 +278,33 @@ def store_source_spans(
 
     Re-storing identical (source_id, content_hash) spans is idempotent, so a
     re-parse that produces the same text reuses the same ids."""
-    ids: list[str] = []
-    for span in spans:
-        span_id = db.upsert_source_span(
-            db_path,
-            source_id=source_id,
-            relpath=relpath,
-            span_type=span.span_type,
-            content_hash=span.content_hash,
-            page_number=span.page_number,
-            section_title=span.section_title,
-            toc_id=span.toc_id,
-            text_preview=span.text_preview,
-            metadata=span.metadata,
+    if not spans:
+        return []
+    # Register in document order so the first occurrence keeps its page,
+    # heading and loss record. Only the existing span identity may conflict.
+    # One transaction avoids a schema check and commit per paragraph.
+    with db.connect(db_path) as conn:
+        conn.executemany(
+            """
+            INSERT INTO source_spans (
+                id, source_id, relpath, span_type, page_number, section_title,
+                toc_id, content_hash, text_preview, metadata, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source_id, content_hash) DO NOTHING
+            """,
+            (
+                (
+                    _new_id("SPAN"), source_id, relpath, span.span_type,
+                    span.page_number, span.section_title, span.toc_id, span.content_hash,
+                    span.text_preview, json.dumps(span.metadata) if span.metadata else None,
+                    db._now_iso(),
+                )
+                for span in spans
+            ),
         )
-        ids.append(span_id)
-    return ids
+        # One source-local lookup covers new, repeated and previously stored
+        # spans without an IN parameter for each span of a long document.
+        ids = dict(conn.execute(
+            "SELECT content_hash, id FROM source_spans WHERE source_id = ?", (source_id,),
+        ))
+        return [ids[span.content_hash] for span in spans]
