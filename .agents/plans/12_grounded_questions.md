@@ -108,3 +108,8 @@ match even when the snippet has an artificial trailing ellipsis.
 First reproduce each miss in a focused test. Verify on a switched session,
 two differently focused windows and a long accented line. Rerun both suites,
 full type checks, the synthetic probes and remote validation before merge.
+
+Do not assign a temporary history slice to the public chat while waiting
+for a continuation. Supply it to assembly and attachment projection directly.
+Keep an explicit simultaneous-action command (“수정하면서 … 유지해줘”)
+on the edit path as a counterexample to the conditional gate.
