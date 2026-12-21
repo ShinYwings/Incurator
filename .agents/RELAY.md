@@ -209,3 +209,8 @@ Arena completed with independent retrieval, budget and safety proposals,
 cross-critiques and defenses. Active master plan 10_long_markdown.md. Reproduced
 overlong requests and lost evidence via real Send and CLI serialization with
 mocked host/inference. Next steps are docs, red tests and implementation.
+
+Long Markdown hotfix implemented through TDD. All eleven synthetic Send
+cases now preserve the target and conversation. A read-only live Codex
+probe returned the unique synthetic tail answer. Preparing PR review
+and full QA before the release commit.
