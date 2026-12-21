@@ -218,3 +218,12 @@ and full QA before the release commit.
 PR #213 local checks passed. Archive a99c02a1. Independent review fixes
 verified after expired Claude OAuth. Next: final remote CI, merge and deploy
 while preserving the existing unsent composer and original user data.
+
+### Update (2026-12-21, Codex reference verification)
+
+PR #213 merged at cc2effc9 after all six checks passed. v0.82.12 runtime
+and plugin installed. Active bundle verified. Composer and line chip restored
+exactly. Local two-note input decreased from 413986 to 51128 serialized
+characters. A pre-existing one-line mismatch hid nearby evidence. Tracking
+the reading-only follow-up on fix/markdown-reference-neighbors. No user
+content sent to a provider. The unrelated lifetime worktree is untouched.
