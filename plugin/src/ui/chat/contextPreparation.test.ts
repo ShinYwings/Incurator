@@ -315,6 +315,23 @@ describe("assembled Knowledge-off chat", () => {
     expect(stale).not.toContain("LATE_DETAIL");
   });
 
+  it("keeps a shifted heading's neighbors only in its own background without moving the chip", async () => {
+    const {view, ctx} = turn("이게 뭐야?");
+    const quote = "Synthetic heading A";
+    const prefix = ("a".repeat(2000) + "\n").repeat(51) + "NEARBY\n\n### " + quote + "\n";
+    const live = [{...tabs[0], content: prefix + "OTHER_SECTION"},
+      {...tabs[1], filePath: "Other/Writing.md", content: prefix + "CORRECT_SECTION"}];
+    const ref = {type: "line-range", filePath: live[1].filePath, label: "Writing:L53",
+      lineStart: 53, lineEnd: 53, content: quote};
+    view.messages[2].contextRefs = [{...ref}];
+    const messages = await view.buildLLMMessages({...ctx, openTabs: live, fileContent: live[0].content});
+    const prompt = JSON.stringify(messages.at(-1));
+    expect(prompt).toContain("NEARBY\\n\\n### " + quote + "\\nCORRECT_SECTION");
+    expect(prompt).not.toContain("OTHER_SECTION");
+    expect(prompt.split("</primary_focus_selection>")).toHaveLength(2);
+    expect(view.messages[2].contextRefs).toEqual([ref]);
+  });
+
   it("reserves a current live note and enabled pin before older evidence even under pressure", async () => {
     const {view, ctx} = turn("방사휘도에 대한 결론은?");
     view.plugin.settings.maxContextLength = 32000;
