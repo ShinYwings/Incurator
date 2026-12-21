@@ -29,6 +29,51 @@ describe("whole notes and over-window conversations", () => {
     expect(messages.at(-1)).toEqual(user(question));
   });
 
+  it("restores only generated reply pointers when earlier replies move out of replay", async () => {
+    const answer = "ORIGINAL " + "a".repeat(6000);
+    const pointer = "[Identical to assistant reply #1 above.]";
+    const duplicate = assistant(pointer);
+    const originalReplies = new WeakMap([[duplicate, answer]]);
+    const messages = [system, user("first"), assistant(answer), user("other"), assistant("unrelated"),
+      user("repeat"), duplicate, user(question)];
+    const read = vi.fn(async (_messages: LLMMessage[]) => "facts");
+    const options = {...defaults, originalReplies, read};
+    expect(await prepareFullContext(messages, {...options, budget: 9000})).toBe(messages);
+    expect(read).not.toHaveBeenCalled();
+    const final = await prepareFullContext(messages, options);
+    const replay = [...read.mock.calls.map(([batch]) => text(batch)), text(final)].join("\n");
+    expect(replay.match(/ORIGINAL/g)).toHaveLength(2);
+    expect(replay).not.toContain(pointer);
+    expect(duplicate).toEqual(assistant(pointer));
+    expect(Buffer.byteLength(text(final)) + 24 * final.length).toBeLessThanOrEqual(budget);
+  });
+
+  it("keeps original user-turn numbers across attachment references without interpreting authored text", async () => {
+    const literal = "[Identical to assistant reply #1 above.]";
+    const attachment = {type: "text" as const, text: "TARGET"};
+    const messages: LLMMessage[] = [
+      system, user("[See user turn 2, attachment 1] " + "a".repeat(8000)), assistant("earlier"),
+      {role: "user", content: [attachment, {type: "text", text: "second"}]}, assistant(literal), user(question),
+    ];
+    const read = vi.fn(async (_messages: LLMMessage[]) => "facts");
+    const final = await prepareFullContext(messages, {...defaults, read});
+    const history = read.mock.calls.map(([batch]) => text(batch)).join("\n");
+    expect(history).toContain("user turn 1");
+    expect(history).toContain("[See user turn 2, attachment 1]");
+    expect(JSON.stringify(final)).toMatch(/user turn 2.*TARGET.*user turn 3/);
+    expect(text(final)).toContain(literal);
+    expect(messages[3].content).toHaveLength(2);
+
+    // Continue can overflow again after the original turn 1 has moved
+    // into findings. The remaining attachment is still on user turn 2.
+    read.mockClear();
+    const continued = await prepareFullContext([...final, assistant("a".repeat(6000)), user("continue")],
+      {...defaults, read, continuation: true});
+    expect(text(read.mock.calls[0][0])).toContain("user turn 2");
+    expect(text(read.mock.calls[0][0])).not.toContain("user turn 1");
+    expect(text(continued).match(/user turn 3/g)).toHaveLength(1);
+  });
+
   it("reads every UTF-8 range, keeps corrections and reduces only bounded groups", async () => {
     const body = "FIRST\r\n" + "가🪐".repeat(4500) + "\n\nMIDDLE\n" + "x".repeat(10000) + "LAST";
     const messages = [system, user("early decision"), assistant("old " + "a".repeat(12000)),

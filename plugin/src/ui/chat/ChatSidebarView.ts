@@ -60,7 +60,7 @@ import {
   resolveWikilinks,
 } from "../../context/wikilinkResolver";
 import { truncateSystemPrompt } from "../../utils/promptTruncation";
-import { wholeMarkdown } from "../../context/wholeMarkdown";
+import { asksWholeMarkdown, wholeMarkdown } from "../../context/wholeMarkdown";
 import { inputBudget, prepareFullContext } from "../../context/fullContext";
 import { contextReader } from "../../context/contextReader";
 import { selectNoteWindow } from "../../context/noteWindow";
@@ -167,6 +167,12 @@ export class ChatSidebarView extends ItemView {
   private activeContextIncludedKeys: Set<string> = new Set();
   private isGenerating = false;
   private request?: { controller: AbortController; provider: LLMProvider; model: string; question: string };
+  private originalReplies?: WeakMap<LLMMessage, string>;
+  // Only an unfinished reply owns this bounded provider input. Session
+  // clones deliberately cannot inherit a different turn's temporary evidence.
+  private wholeContinuations?: WeakMap<ChatMessage, {
+    messages: LLMMessage[]; documents: {label: string; text: string}[]; expectedPdf: string | null;
+  }>;
   private thinkingTimer: ReturnType<typeof setInterval> | null = null;
   private thinkingStartTime = 0;
   private splitDropOverlay: HTMLElement | null = null;
@@ -1092,6 +1098,14 @@ export class ChatSidebarView extends ItemView {
 
   private async sendTurn(content: string, signal: AbortSignal): Promise<void> {
     const session = this.messages;
+    // Bundle verification can cross a tab switch. Capture inclusion,
+    // editor revisions and the original attachments before yielding.
+    const automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false;
+    const active = this.plugin.refreshActiveContext();
+    const capturedActiveCtx = this.capturePromptContext(active);
+    const atSend = new Set(this.pendingContextRefs);
+    const pending = includedContextRefs(this.pendingContextRefs);
+    const fullRefs = pending.map(ref => ({ ...ref }));
     try {
       await this.plugin.assertActivePluginBundle();
     } catch (error) {
@@ -1104,12 +1118,12 @@ export class ChatSidebarView extends ItemView {
     // A plain inventory needs no model, trace, attachment or copy of a draft.
     // Keep both turns together so a later question can refer to this list.
     const listLanguage = openListLanguage(content);
-    const pins = listLanguage && includedContextRefs(this.pendingContextRefs);
+    const pins = listLanguage && fullRefs;
     if (listLanguage && pins?.every((ref) => ref.isPinned && this.coversWholeTab(ref))) {
       // A whole pin replaces the automatic chip, even in a hidden tab group.
       // Only enumerate live, ready sources. Never expand the model's tab set.
       const pinned = new Set(pins.map((ref) => this.getAutoContextKey(ref)));
-      const tabs = (this.plugin.refreshActiveContext().openTabs ?? []).filter((tab) =>
+      const tabs = (active.openTabs ?? []).filter((tab) =>
         this.shouldIncludeOpenTabContext(tab) ||
         (this.isOpenTabReady(tab) && pinned.has(this.getOpenTabKey(tab)))
       );
@@ -1132,21 +1146,10 @@ export class ChatSidebarView extends ItemView {
     }
 
     this.resetQueryTrace();
-    // Capture before materialization awaits: the composer can change for the next turn.
-    const automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false;
-    const capturedActiveCtx = this.capturePromptContext(this.plugin.refreshActiveContext());
-    // v0.28.0: snapshot the refs to send THIS turn before non-pinned ones are
-    // cleared below, but DON'T materialize (crop VLM / image work) yet — that is
-    // deferred to AFTER the thinking indicator renders so Send never freezes
-    // (fixes the v0.27.9 residual block). Chips render now from the raw refs.
-    // Save only a bounded snapshot, even if preparation later fails. Leave
-    // the composer's full pin intact for a different question next turn.
-    const pending = includedContextRefs(this.pendingContextRefs);
-    const pinQuestion = this.pinQuestion(content, capturedActiveCtx.openTabs, pending);
+    const pinQuestion = this.pinQuestion(content, capturedActiveCtx.openTabs, fullRefs);
     // Keep originals local to this Send. Only bounded snapshots enter the
     // session. A refreshed pin below supersedes this copy for whole reads.
-    const fullRefs = pending.map(ref => ({ ...ref }));
-    const pendingForSend = pending.map((ref) => {
+    const pendingForSend = fullRefs.map((ref) => {
       if (ref.type !== "file" || !/\.md$/i.test(ref.filePath ?? ref.label)) return ref;
       const budget = ref.isPinned ? this.contextLimit() : 50000;
       return { ...ref, content: selectNoteWindow(ref.content, { question: ref.isPinned ? pinQuestion : content, budget }) };
@@ -1164,7 +1167,7 @@ export class ChatSidebarView extends ItemView {
       contextRefs: contextRefs.length > 0 ? contextRefs : undefined,
     };
     this.messages.push(userMsg);
-    this.pendingContextRefs = this.pendingContextRefs.filter((ref) => ref.isPinned);
+    this.pendingContextRefs = this.pendingContextRefs.filter((ref) => ref.isPinned || !atSend.has(ref));
     // Do NOT reset activeContextExcludedKey or pinned includeInPrompt here — user's
     // eye-off state should persist across sends (bug fix: preserve eye-off after send).
     this.renderContextChips();
@@ -1213,7 +1216,7 @@ export class ChatSidebarView extends ItemView {
       // content before building the LLM payload.
       this.setPrepareStatus("Preparing context...");
       const pinBodies = new Map<string, string>();
-      const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs, pinBodies);
+      const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs, pinBodies, pending);
       if (this.messages !== session) return;
       const finalRefs = [
         ...this.buildAutoContextRefs(capturedActiveCtx),
@@ -1294,6 +1297,7 @@ export class ChatSidebarView extends ItemView {
     let analyzed = false;
     const result = await prepareFullContext(messages, {
       budget: inputBudget(this.contextLimit(), provider), question, documents, continuation,
+      originalReplies: this.originalReplies,
       read: contextReader(this.plugin, controller.signal, status => {
         analyzed = true;
         if (!controller.signal.aborted) this.setPrepareStatus(status);
@@ -1329,13 +1333,17 @@ export class ChatSidebarView extends ItemView {
     if (truncated) {
       // Reuse completed findings. A direct note must remain separable
       // from the literal question if the next round would overflow.
-      truncated = await this.runContinuationRounds(
-        first.analyzed ? first.messages : llmMessages,
-        assistantMsg,
-        assistantMsg.continuationsDone ?? 0,
+      const base = {
+        messages: first.analyzed ? first.messages : llmMessages,
+        documents: first.analyzed ? [] : documents,
         expectedPdf,
-        first.analyzed ? [] : documents
+      };
+      truncated = await this.runContinuationRounds(
+        base.messages, assistantMsg, assistantMsg.continuationsDone ?? 0, expectedPdf, base.documents
       );
+      if (truncated && documents.length && this.messages === session) {
+        (this.wholeContinuations ??= new WeakMap()).set(assistantMsg, base);
+      }
     }
     if (this.messages !== session) return;
     // Still truncated after the cap → leave the flag set so the render path can
@@ -1408,19 +1416,29 @@ export class ChatSidebarView extends ItemView {
       // Scope the request to the truncated reply. Never publish a partial
       // history to a session switch or save while waiting for evidence.
       const refs = includedContextRefs(user?.contextRefs);
-      const captured = this.capturePromptContext(this.plugin.refreshActiveContext());
-      captured.openTabs = captured.openTabs.filter(tab =>
-        !tab.pdfPage || refs.some(ref => pdfRefMatchesTarget(ref, this.pdfTarget(tab))));
-      const expectedPdf = this.localPdfDocumentId(captured.openTabs, refs);
-      const built = await this.buildLLMMessages(captured, undefined, history);
-      if (this.messages !== session) return;
-      // buildLLMMessages includes the truncated assistant as the final turn;
-      // drop it so runContinuationRounds re-adds it as the continuation base.
-      const last = built[built.length - 1];
-      const llmMessages =
-        last && last.role === "assistant" ? built.slice(0, -1) : built;
-      const truncated = await this.runContinuationRounds(llmMessages, assistantMsg, 0, expectedPdf);
-      assistantMsg.truncated = truncated;
+      const prior = this.wholeContinuations?.get(assistantMsg);
+      if (prior) {
+        assistantMsg.truncated = await this.runContinuationRounds(
+          prior.messages, assistantMsg, 0, prior.expectedPdf, prior.documents
+        );
+        if (!assistantMsg.truncated) this.wholeContinuations?.delete(assistantMsg);
+      } else {
+        // Reloaded sessions contain attachment excerpts, never proof that
+        // the complete original document is still available for analysis.
+        if (user && asksWholeMarkdown(user.content) && !this.isMarkdownEditRequest(user.content) &&
+            refs.some(ref => ref.type === "file" && /\.md$/i.test(ref.filePath ?? ref.label))) {
+          throw new Error("Reopen or attach the original Markdown and ask again. The full analysis expired.");
+        }
+        const captured = this.capturePromptContext(this.plugin.refreshActiveContext());
+        captured.openTabs = captured.openTabs.filter(tab =>
+          !tab.pdfPage || refs.some(ref => pdfRefMatchesTarget(ref, this.pdfTarget(tab))));
+        const expectedPdf = this.localPdfDocumentId(captured.openTabs, refs);
+        const built = await this.buildLLMMessages(captured, undefined, history);
+        if (this.messages !== session) return;
+        // The loop appends the partial answer itself.
+        const llmMessages = built.at(-1)?.role === "assistant" ? built.slice(0, -1) : built;
+        assistantMsg.truncated = await this.runContinuationRounds(llmMessages, assistantMsg, 0, expectedPdf);
+      }
       completed = true;
     } catch (err) {
       if (!request.controller.signal.aborted) assistantMsg.content += `\n\n❌ Continue failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -1751,8 +1769,11 @@ export class ChatSidebarView extends ItemView {
       if (typeof text !== "string" || text.length < 1024
           || /[`$]|~~~|<<<|ai-agent-edit|^ {4}/m.test(text)) continue;
       const first = firstReply.get(text);
-      if (first) message.content = `[Identical to assistant reply #${first} above.]`;
-      else firstReply.set(text, replyNumber);
+      if (first) {
+        // A compacted transcript may no longer contain the pointer target.
+        (this.originalReplies ??= new WeakMap()).set(message, text);
+        message.content = `[Identical to assistant reply #${first} above.]`;
+      } else firstReply.set(text, replyNumber);
     }
     // A short continuation can revisit the previous user's topic only in
     // the same unambiguous live source. Old pins and attachments keep the
@@ -2613,9 +2634,9 @@ export class ChatSidebarView extends ItemView {
     );
   }
 
-  private async materializeContextRefs(refs: ContextRef[], tabs: OpenTabContext[] = [], pinBodies?: Map<string, string>): Promise<ContextRef[]> {
+  private async materializeContextRefs(refs: ContextRef[], tabs: OpenTabContext[] = [], pinBodies?: Map<string, string>, originals = refs): Promise<ContextRef[]> {
     return Promise.all(
-      includedContextRefs(refs).map(async (ref) => {
+      includedContextRefs(refs).map(async (ref, index) => {
         // A visible pin belongs to the captured revision, even if the
         // reader changes tabs or edits the source while the spinner renders.
         let out = ref.isPinned ? await this.refreshPinnedContextRef(ref, tabs, pinBodies) : { ...ref };
@@ -2638,6 +2659,11 @@ export class ChatSidebarView extends ItemView {
           }
           // Vision path keeps out.imageBase64 + out.content (regionText) as-is.
           // Clear the pending flag so a pinned crop won't re-run on resend.
+          // Send materializes snapshots. Consume the live flag only if
+          // that original crop has not since been replaced.
+          if (originals !== refs && originals[index].pendingCropBase64 === out.pendingCropBase64) {
+            originals[index].pendingCropBase64 = undefined;
+          }
           ref.pendingCropBase64 = undefined;
           delete out.pendingCropBase64;
         }

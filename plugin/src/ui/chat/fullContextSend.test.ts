@@ -128,6 +128,60 @@ describe("complete reading on Send", () => {
     expect(view.messages.at(-1).content.endsWith("Final answer")).toBe(true);
   });
 
+  it("reads only the original document if focus moves while verifying the bundle",async()=>{
+    const {view,packets}=sidebar();
+    const switched = {...note,filePath:"Other.md",content:"PRIVATE_99"};
+    view.plugin.assertActivePluginBundle=async()=>{
+      view.plugin.refreshActiveContext=()=>({openTabs:[switched]});
+    };
+    await view.handleSend();
+    expect(packets.at(-1)?.text).toContain("LAST_30");
+    expect(packets.some(p=>p.text.includes("PRIVATE_99"))).toBe(false);
+  });
+
+  it("consumes only the original attachments and clears an already processed pinned crop",async()=>{
+    const {view,packets}=sidebar("Explain this excerpt",[]);
+    const crop={type:"pdf-page",label:"Example (Crop)",content:"caption",isPinned:true,pendingCropBase64:"crop"};
+    const next={type:"file",label:"Next.md",content:"PRIVATE_99"};
+    view.pendingContextRefs=[crop];
+    view.mainChatModelSupportsVision=()=>true;
+    view.plugin.assertActivePluginBundle=async()=>{ view.pendingContextRefs.push(next); };
+    await view.handleSend();
+    expect(packets).toHaveLength(1);
+    expect(packets[0].text).not.toContain("PRIVATE_99");
+    expect(crop.pendingCropBase64).toBeUndefined();
+    expect(view.pendingContextRefs).toEqual([crop,next]);
+  });
+
+  it("resumes a cut-off whole answer with the same evidence, or asks for it after reopening",async()=>{
+    const {view,packets,streamChat}=sidebar();
+    const respond = streamChat.getMockImplementation()!;
+    let answer=0;
+    streamChat.mockImplementation(async (messages,cb,opts)=>{
+      if (opts.toolPolicy==="none" || answer>=4) return respond(messages,cb,opts);
+      const text="part " + ++answer;
+      cb({text,done:true,truncated:true});
+      return text;
+    });
+    await view.handleSend();
+    const partial=view.messages.at(-1);
+    expect(partial.truncated).toBe(true);
+    const saved=view.cloneMessages(view.messages);
+    const switched={...note,filePath:"Other.md",content:"PRIVATE_99"};
+    view.plugin.refreshActiveContext=()=>({openTabs:[switched]});
+    packets.length=0;
+    await view.continueTruncatedMessage(partial);
+    expect(packets).toHaveLength(1);
+    expect(packets[0].text).toContain("LAST_30");
+    expect(packets[0].text).not.toContain("PRIVATE_99");
+    view.messages=saved;
+    packets.length=0;
+    await view.continueTruncatedMessage(saved.at(-1));
+    expect(packets).toHaveLength(0);
+    expect(saved.at(-1).content).toContain("original");
+    expect(JSON.stringify(saved)).not.toContain("Observation");
+  });
+
   it("claims a Send before setup, and never starts a second prompt during the wait",async()=>{
     const {view,packets}=sidebar("Explain the result",[]);
     await Promise.all([view.handleSend(),view.handleSend()]);

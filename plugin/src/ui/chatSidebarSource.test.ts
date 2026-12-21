@@ -494,7 +494,7 @@ describe("chat sidebar context chip source contract", () => {
     // must be gone; the refs to send are snapshotted, then materialized later.
     expect(source).not.toContain("...(await this.materializeContextRefs(this.pendingContextRefs)),");
     expect(source).toContain("const pending = includedContextRefs(this.pendingContextRefs);");
-    expect(source).toContain("const pendingForSend = pending.map(");
+    expect(source).toContain("const pendingForSend = fullRefs.map(");
 
     const hs = source.indexOf("private async handleSend(");
     expect(hs).toBeGreaterThanOrEqual(0);
@@ -571,7 +571,7 @@ describe("chat sidebar context chip source contract", () => {
     const tryIdx = source.indexOf("try {\n      // Deferred crop materialization");
     expect(tryIdx).toBeGreaterThan(-1);
     const materializeIdx = source.indexOf(
-      "const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs, pinBodies);",
+      "const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs, pinBodies, pending);",
       tryIdx
     );
     const buildIdx = source.indexOf(

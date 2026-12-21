@@ -6,7 +6,19 @@ interface Options {
   budget: number;
   documents: Source[];
   continuation?: boolean;
+  originalReplies?: WeakMap<LLMMessage, string>;
   read: (messages: LLMMessage[], progress: string) => Promise<string>;
+}
+
+// Numbering belongs to these request copies only. A second reduction for
+// Continue must retain original attachment destinations after earlier turns
+// have disappeared from the final replay. Symbols stay off the wire.
+const turn = Symbol("original user turn");
+type Replay = LLMMessage & {[turn]?: number};
+function labelTurn(message: LLMMessage, number: number): Replay {
+  const text = `[user turn ${number}]\n`;
+  return {...message, [turn]: number, content: typeof message.content === "string"
+    ? text + message.content : [{type: "text", text}, ...message.content]};
 }
 
 // Reserve a quarter for the reply, tools and provider framing. Claude
@@ -110,7 +122,7 @@ export async function prepareFullContext(messages: LLMMessage[], options: Option
   // Insert evidence inside the original user turn before its exact question.
   // A continuation retains its trailing assistant and synthetic user roles.
   const index = messages.length - (continuation ? 3 : 1);
-  const current = messages[index];
+  let current = messages[index];
   if (current?.role !== "user" || !Number.isFinite(budget)) throw tooLarge();
   const prepend = (text: string): LLMMessage => ({
     ...current,
@@ -123,29 +135,49 @@ export async function prepareFullContext(messages: LLMMessage[], options: Option
     if (size(direct) <= budget) return direct;
   }
 
+  // Numbered assistant references are valid only in an intact replay.
+  // Restore known generated copies by identity, never by parsing user text.
+  let userTurn = 0;
+  const replay = messages.map((message: Replay, i): Replay => {
+    if (i > index) return message;
+    if (message.role === "user") {
+      userTurn++;
+      // A standalone image has no attachment text or destination label.
+      if (Array.isArray(message.content) && message.content.every(part => part.type === "image")) return message;
+      return message[turn] ? message : labelTurn(message, userTurn);
+    }
+    const original = message.role === "assistant" ? options.originalReplies?.get(message) : undefined;
+    return original === undefined ? message : {...message, content: original};
+  });
+  current = replay[index];
+  total = size(replay);
+
   // Move only the necessary oldest exchanges to the ordered reading pass.
   // Retain images in their original role and never reinterpret a tool record.
   const sources: Source[] = [];
   const kept: LLMMessage[] = [];
   const reserve = Math.min(16000, Math.floor(budget / 4));
-  for (const [i, message] of messages.slice(0, index).entries()) {
+  for (const [i, message] of replay.slice(0, index).entries()) {
     if (message.role === "user" && total <= budget - reserve) {
-      kept.push(...messages.slice(i, index));
+      kept.push(...replay.slice(i, index));
       break;
     }
     if (message.role === "system" || message.role === "tool" || message.tool_calls) {
       kept.push(message);
       continue;
     }
-    const parts = message.content;
+    // The range header carries the number, so split the user's original
+    // bytes without adding our own prefix to their offset coordinates.
+    const number = message[turn];
+    const parts = number ? messages[i].content : message.content;
     const text = typeof parts === "string" ? parts :
       parts.map(part => part.type === "text" ? part.text : "").join("\n");
-    if (text) sources.push({label: `Message ${i + 1} ${message.role}`, text});
+    if (text) sources.push({label: number ? `user turn ${number}` : `Message ${i + 1} ${message.role}`, text});
     total -= cost(message);
     if (typeof parts !== "string") {
       const images = parts.filter(part => part.type === "image");
       if (images.length) {
-        const retained = {...message, content: images};
+        const retained = number ? labelTurn({...message, content: images}, number) : {...message, content: images};
         kept.push(retained);
         total += cost(retained);
       }
