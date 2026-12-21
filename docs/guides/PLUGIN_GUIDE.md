@@ -216,6 +216,10 @@ read the Markdown note that owns the selection. Ordinary passage questions
 still use local excerpts. A whole-note reading request can send the entire
 included text, including unsaved changes, to your configured model even
 with Knowledge off. This does not enable automatic vault search.
+The source is fixed when you send. If a whole-note answer is cut off,
+Continue can reuse its original evidence in that live chat. After a reload
+or chat switch, reopen or attach the original note and ask again if the
+temporary evidence is no longer available.
 
 **Continuing a long chat.** Keep asking in the same chat. When the input
 fits, the sidebar replays it as usual. When the conversation or requested

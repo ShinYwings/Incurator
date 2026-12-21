@@ -67,3 +67,12 @@ synthetic model calls. Stop a failing analysis before claiming completion.
 - P3. Implement exact source selection, bounded reading and provider ownership.
 - P4. Sidebar and popup integration, cancellation, continuation, review and CI.
 - P5. Testbed Send smoke, synthetic provider checks, release and installed probe.
+
+## PR #216 scope review
+The independent reviewers reproduced the three input ownership failures
+listed in full_context_arena/04_review.md. Capture tabs, included file refs
+and Knowledge before the first wait. Use a live per-reply continuation
+base for incomplete whole reads and refuse an unavailable original after
+reload. Distinguish an explicit scope exclusion, a how-to question and
+a plural request before reading. Bind a named path on both boundaries.
+Reproduce each case first and rerun the full gates.
