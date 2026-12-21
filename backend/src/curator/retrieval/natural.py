@@ -23,16 +23,28 @@ _SPANS = """
     LEFT JOIN search_documents d ON d.record_type='source_span'
         AND d.record_id=s.id AND d.source_id=s.source_id
 """
+# Older indexes emitted the contents of a fenced display twice. A second
+# record in the same section and page is not independent math evidence.
 _FIELDS = """s.id, s.section_title, s.relpath, s.content_hash, s.text_preview,
-             src.relpath AS current_path, d.body"""
+             src.relpath AS current_path, d.body,
+             EXISTS (
+                 SELECT 1 FROM source_spans code
+                 LEFT JOIN search_documents doc ON doc.record_type='source_span'
+                   AND doc.record_id=code.id AND doc.source_id=s.source_id
+                 WHERE code.source_id=s.source_id AND code.span_type='code'
+                   AND code.toc_id IS s.toc_id AND code.section_title IS s.section_title
+                   AND code.page_number IS s.page_number
+                   AND instr(collapsed(coalesce(doc.body, code.text_preview)), collapsed(d.body))>0
+             ) AS in_code"""
 _MAX_CHARS = 900
+_ANNOTATION = re.compile(r"\\(?:text[a-z]*|mbox|operatorname|label|tag)\*?\s*\{(?:[^{}]|\{[^{}]*\})*\}")
 
 
 def _usable(row: sqlite3.Row, policy: CurationPolicy | None) -> bool:
     path = normalize_relpath(row["current_path"])
     return bool(path and normalize_relpath(row["relpath"]) == path
                 and (policy is None or policy.allows_source(path))
-                and row["body"] and _current(dict(row)))
+                and row["body"] and not row["in_code"] and _current(dict(row)))
 
 
 def _item(row: sqlite3.Row, text: str, label: str) -> EvidenceItem:
@@ -42,10 +54,11 @@ def _item(row: sqlite3.Row, text: str, label: str) -> EvidenceItem:
     )
 
 
-def _expressions(text: str) -> dict[tuple[str, ...], str]:
-    # A label is metadata. Preserve the original delimiters and label for
-    # display while comparing the operands and operators in their exact order.
-    return {_tokens(_TAG.sub("", m["math"])): m[0] for m in _REGIONS.finditer(text) if m["math"]}
+def _expressions(text: str, *, symbols: bool = False) -> dict[tuple[str, ...], str]:
+    # Exclude annotations on both sides of a symbol lookup. For exact claim
+    # matching retain textual operands, and always display the original TeX.
+    ignored = _ANNOTATION if symbols else _TAG
+    return {_tokens(ignored.sub("", m["math"])): m[0] for m in _REGIONS.finditer(text) if m["math"]}
 
 
 def _supported(
@@ -102,7 +115,7 @@ def _terms(text: str) -> set[str]:
 
 def _section(
     conn: sqlite3.Connection, hit: SearchHit, policy: CurationPolicy | None,
-) -> list[EvidenceItem]:
+) -> list[EvidenceItem] | None:
     # Select a small complete group from one source, section and page.
     # Do not guess adjacency from insertion order or let a stale row make
     # a multi-equation group appear unique.
@@ -116,7 +129,11 @@ def _section(
               AND src.file_type='md' AND s.span_type='equation'
             ORDER BY s.id LIMIT 17""", (hit.docid,),
     ).fetchall()
-    if not rows or len(rows) > 16:
+    # A prose-only overview may precede a separately matched paragraph.
+    # An ambiguous or stale equation group, however, ends expansion.
+    if not rows:
+        return None
+    if len(rows) > 16:
         return []
     anchor = rows[0]
     if (normalize_relpath(anchor["anchor_path"]) != normalize_relpath(anchor["current_path"])
@@ -129,10 +146,10 @@ def _section(
     # A large section needs a selector from the *prose*, e.g. r_i.
     # Require a unique ordered match. A single letter is too broad.
     if len(rows) > 3:
-        symbols = [t for t in _expressions(hit.full_content) if len(t) >= 3 and "_" in t]
+        symbols = [t for t in _expressions(hit.full_content, symbols=True) if len(t) >= 3 and "_" in t]
         rows = [row for row in rows if any(
             _is_formula_subsequence(symbol, expr)
-            for expr in _expressions(row["body"]) for symbol in symbols
+            for expr in _expressions(row["body"], symbols=True) for symbol in symbols
         )]
         if len(rows) != 1:
             return []
@@ -149,6 +166,9 @@ def natural_equations(
     if not hits or _LINK.search(raw) or has_notation(raw):
         return "", []
     with db.connect(path) as conn:
+        # A short indexed preview collapses whitespace. A longer containing
+        # fence may retain the original line breaks and indentation.
+        conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
         supported = _supported(conn, hits[:8], policy)
         if supported:
             return "supported", supported
@@ -156,5 +176,6 @@ def natural_equations(
         for hit in hits[:3]:
             if (hit.record_type == "source_span" and hit.source_span_ids == [hit.docid]
                     and len(terms & _terms(hit.full_content)) >= 2):
-                return "section", _section(conn, hit, policy)
+                if (group := _section(conn, hit, policy)) is not None:
+                    return "section", group
     return "", []

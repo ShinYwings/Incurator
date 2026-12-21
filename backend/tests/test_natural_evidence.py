@@ -42,8 +42,8 @@ def span(paths, body, *, source=1, section="s", page=1, kind="equation"):
     return sid
 
 
-def claim(paths, *, equation="$$d = x - y$$", role="primary", extra=None, display_only=False):
-    sid = span(paths, equation)
+def claim(paths, *, equation="$$d = x - y$$", role="primary", extra=None, display_only=False, kind="equation"):
+    sid = span(paths, equation, kind=kind)
     refs = [sid, *([extra] if extra else [])]
     name = "Signed displacement"
     statement = "$$d=x-y$$" if display_only else "Signed displacement along a line equals $d=x-y$."
@@ -112,6 +112,61 @@ def test_mixed_scope_unit_cannot_introduce_a_second_source(paths):
     assert not evidence.build_evidence(paths, QUERY, "local", policy=policy).items
 
 
+@pytest.mark.parametrize("graph", [False, True])
+def test_equation_supplement_preserves_original_answering_passage(paths, monkeypatch, graph):
+    body = "Signed displacement $d=x-y$. Negative values indicate a leftward movement."
+    sid = claim(paths, equation=body, kind="paragraph")
+    if graph:
+        monkeypatch.setattr(evidence, "_entity_evidence", lambda *_: ([], [sid]))
+        monkeypatch.setattr(evidence, "_hydrate_full_texts", lambda *_: {sid: body})
+    pack = evidence.build_evidence(paths, QUERY, "local", limit=1 if graph else 2)
+    assert [it.id for it in pack.items] == ["02_Atoms/ATM.md", sid]
+    assert pack.items[1].text == body
+    assert pack.items[1].kind == ("source_span" if graph else "search_hit")
+
+
+@pytest.mark.parametrize("source_first", [False, True])
+def test_recovered_equation_outside_ranked_window_keeps_both_excerpts(paths, monkeypatch, source_first):
+    from curator import search
+
+    passage = "Signed displacement. Negative values indicate a leftward movement."
+    body = passage + " filler" * 800 + " $d=x-y$"
+    sid = claim(paths, equation=body, kind="paragraph")
+    ranked = search.query(paths, QUERY.working_query, mode="hybrid", persist=False, hydrate=True)
+    ranked.hits.sort(key=lambda h: (h.docid == sid) != source_first)
+    monkeypatch.setattr(search, "query", lambda *_args, **_kwargs: ranked)
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    item, = [it for it in pack.items if it.id == sid]
+    assert passage in item.text and "$d=x-y$" in item.text
+    assert len(item.text) < 1300
+    assert pack.retrieval_trace["natural_equations"]["supported"] == 1
+
+
+@pytest.mark.parametrize("supported", [True, False])
+@pytest.mark.parametrize("display", ["$$d = x - y$$", "$$d =\n x - y$$"])
+def test_legacy_duplicate_display_inside_code_is_not_supplemental_evidence(paths, supported, display):
+    # Old indexes contain both the fence and a separate equation with the same locator.
+    # A longer code block can retain newlines the short display preview collapsed.
+    span(paths, "```md\n" + "example " * 30 + "\n" + display + "\n```", kind="code")
+    if supported:
+        sid = claim(paths)
+    else:
+        span(paths, "Signed displacement along a line.", kind="paragraph")
+        sid = span(paths, "$$d = x - y$$")
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    assert sid not in [it.id for it in pack.items]
+
+
+def test_skip_an_overview_without_equations_for_a_strong_independent_paragraph(paths):
+    overview = span(paths, "Gaussian radius", kind="heading_section", section="intro")
+    span(paths, "Gaussian radius decay depends on width.", kind="paragraph")
+    target = span(paths, "$$r=x^2$$")
+    span(paths, "```md\n$$r=x^2$$\n```", section="other", kind="code")
+    pack = evidence.build_evidence(paths, QueryRequest(question="Gaussian radius"), "local")
+    assert pack.items[0].id == overview
+    assert target in [it.id for it in pack.items]
+
+
 def test_korean_prose_leads_a_small_cited_section_group(paths):
     prose = span(paths, "잔차의 크기와 거리의 제곱에 따라 가중치를 줄인다.", kind="paragraph")
     targets = {span(paths, "$$r=x-y$$"), span(paths, "$$w=1/r^2$$")}
@@ -136,6 +191,19 @@ def test_unique_prose_symbol_disambiguates_a_large_section(paths, ambiguous):
         span(paths, "$$r_i=C+D$$")
     pack = evidence.build_evidence(paths, QueryRequest(question="What determines the Gaussian radius?"), "local")
     assert [it.id for it in pack.items] == ([prose] if ambiguous else [prose, target])
+
+
+@pytest.mark.parametrize(("symbol", "expression"), [
+    ("r_i", r"z_i=x^2\label{r_i}"),
+    ("color_i", r"\text{color_i}=x^2"),
+    (r"\text{color_i}", r"\text{color_i}=x^2"),
+])
+def test_tex_annotations_are_not_symbol_selectors(paths, symbol, expression):
+    prose = span(paths, "Gaussian radius decay $" + symbol + "$.", kind="paragraph")
+    for equation in ("y=0", "z=0", "w=0", expression):
+        span(paths, "$$" + equation + "$$")
+    pack = evidence.build_evidence(paths, QueryRequest(question="Gaussian radius"), "local")
+    assert [it.id for it in pack.items] == [prose]
 
 
 @pytest.mark.parametrize("fault", ["weak", "oversized", "stale", "too many", "code", "explicit"])

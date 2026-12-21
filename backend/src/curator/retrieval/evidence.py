@@ -12,6 +12,7 @@ import json
 import re
 import uuid
 from collections import Counter
+from dataclasses import replace
 from itertools import zip_longest
 from pathlib import Path
 
@@ -21,9 +22,9 @@ from .. import curate_yml, db
 from ..pipeline import memory_paths as mp
 from ..pipeline.claim_support import _formula_tokens
 from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
-from ..search import SearchHit
+from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
-from .natural import natural_equations
+from .natural import _ANNOTATION, natural_equations
 from .notation import _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
@@ -278,7 +279,6 @@ def _search_hits(
 
 # Definitions must name a symbol. A mention alone, or a case-insensitive
 # textual match between a matrix and a different variable, is insufficient.
-_ANNOTATION = re.compile(r"\\(?:text[a-z]*|mbox|operatorname|label|tag)\*?\s*\{(?:[^{}]|\{[^{}]*\})*\}")
 _DEFINITION = re.compile(
     r"(?<!\$)\$\s*(\\[A-Za-z]+|[A-Za-z])\s*\$(?!\$)\s*"
     r"(?:(?:denotes|means|represents|stands for|is (?:a|an|the|defined as))\b"
@@ -658,9 +658,24 @@ def build_evidence(
                                          and eq.text in graph_spans[eq.id].text)
             for eq in equations
         ):
-            additions = {eq.id: eq for eq in equations if eq.id != scoped[0].id}
-            direct = [scoped[0], *additions.values()]
-            pack.retrieval_trace["natural_equations"] = {kind: len(additions)}
+            # Promote the existing passage when the same L1 id is already
+            # present. A bare formula can erase the explanation it came from.
+            existing = {**graph_spans, **{it.id: it for it in scoped}}
+            promoted = {scoped[0].id: scoped[0]}
+            for eq in equations:
+                item = existing.get(eq.id, eq)
+                body = item.text
+                if len(body) > 1200:
+                    from .lexical import parse_query
+
+                    body = _matched_passage(body, parse_query(q), 1200)
+                # A distant equation may be outside that query window.
+                # Keep both excerpts under one citation and one budget.
+                if eq.text not in body:
+                    body += "\n…\n" + eq.text
+                promoted[eq.id] = replace(item, title=eq.title, text=body)
+            direct = list(promoted.values())
+            pack.retrieval_trace["natural_equations"] = {kind: len({eq.id for eq in equations})}
 
     # A graph span and the same indexed L1 hit need one slot. Preserve
     # independent claims even if they cite that span. Alternate the rest so
