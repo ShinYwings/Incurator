@@ -2,6 +2,14 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.82.13] - 2026-12-21
+
+### Fixed
+
+- Keep nearby Markdown evidence when an attached short quote moves one line
+  and remains unique in that note. Preserve the original reference and edit
+  location even when another open document contains the same quote.
+
 ## [0.82.12] - 2026-12-21
 
 ### Fixed
