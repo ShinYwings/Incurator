@@ -76,10 +76,16 @@ describe("popover evidence preparation", () => {
     references.resolve({ block: "explicit reference" });
     await pending;
     expect(streamChat).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(buildQuickQueryMessages).mock.lastCall?.[0].vaultEvidenceBlock)
+      .toContain("<incurator_lookup_status>");
     // Reuse the same still-pending background lookup after the first turn.
-    evidence.resolve({ ok: false });
+    evidence.resolve({ ok: false, error: "PRIVATE" });
     await Promise.resolve();
-    await popover.vaultEvidenceFor("What else?");
+    const failed = await popover.vaultEvidenceFor("What else?");
+    expect(failed).toContain("<incurator_lookup_status>");
+    expect(failed).not.toContain("PRIVATE");
+    popover.plugin.settings.sidechatKnowledgeEnabled = false;
+    expect(await popover.vaultEvidenceFor("What else?")).toBeUndefined();
     expect(fetchContext).toHaveBeenCalledTimes(1);
   });
 });

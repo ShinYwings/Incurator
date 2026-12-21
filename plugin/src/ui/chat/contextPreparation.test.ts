@@ -225,6 +225,33 @@ describe("sidechat preparation scheduling", () => {
     expect(fetchContext).not.toHaveBeenCalled();
     expect(view.workspaceNotesFor).not.toHaveBeenCalled();
     expect(text).toContain("explicit reference");
+    expect(text).not.toContain("incurator_lookup_status");
+  });
+
+  it("marks only failed automatic lookups without forwarding backend diagnostics", async () => {
+    const {view, fetchContext} = harness();
+    const settings = view.plugin.settings;
+    const backend = vi.fn(async () => ({ok: false, error: "SECRET", warnings: ["PRIVATE"],
+      items: [{summary: "STALE"}]}));
+    view.getIncuratorClient = () => new IncuratorClient(settings, "0.85.1", backend);
+    const prepare = (question = "이 수식을 설명해줘") => view.buildIncuratorProviderContext({}, question);
+    const text = await prepare();
+    expect(text).toContain("<incurator_lookup_status>");
+    expect(text).toContain("workspace notes");
+    expect(text).not.toMatch(/SECRET|PRIVATE|STALE|incurator_evidence_pack/);
+    expect(view.lastQueryTrace).toBeFalsy();
+    expect(await prepare("again")).not.toContain("incurator_lookup_status");
+    expect(backend).toHaveBeenCalledOnce();
+
+    view.getIncuratorClient = () => ({available: true, fetchContext});
+    fetchContext.mockResolvedValue({ok: true, items: [], coverage: {sufficiency: "not_applicable"}} as any);
+    const empty = await prepare();
+    expect(empty).toContain("<incurator_evidence_pack");
+    expect(empty).not.toContain("incurator_lookup_status");
+    view.getIncuratorClient = () => ({available: false});
+    expect(await prepare()).toContain("incurator_lookup_status");
+    settings.incuratorEnabled = false;
+    expect(await prepare()).toBe("");
   });
 
   it("starts evidence before a slow PDF read finishes and consults project notes once", async () => {
@@ -272,7 +299,10 @@ describe("sidechat preparation scheduling", () => {
     // Let both rejections settle before unblocking the independent document read.
     await new Promise((resolve) => setTimeout(resolve, 0));
     pdf.resolve({ pages: [], outline: [] });
-    await expect(pending).resolves.toContain("explicit reference");
+    const text = await pending;
+    expect(text).toContain("explicit reference");
+    expect(text).toContain("<incurator_lookup_status>");
+    expect(text).not.toMatch(/retrieval offline|note offline/);
   });
 });
 

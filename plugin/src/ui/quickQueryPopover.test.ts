@@ -109,7 +109,7 @@ describe("quick query: message building", () => {
       fileContent: "# Method\nDETAIL_" + folder + "\nFocus [[#Method]]"});
     let active = note("First");
     const streamChat = vi.fn(async () => "");
-    const fetchContext = vi.fn(async () => ({ok: false}));
+    const fetchContext = vi.fn(async () => { throw new Error("PRIVATE Backend error"); });
     const popup = Object.assign(Object.create(QuickQueryPopover.prototype), {
       capturedSelection: "Focus [[#Method]]", turns: [], popoverEl: null,
       startThinkingTimer: vi.fn(), stopThinkingTimer: vi.fn(),
@@ -126,7 +126,8 @@ describe("quick query: message building", () => {
     await ask("이게 뭐야?");
     expect(fetchContext).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({workspacePath: "/vault/01_Workspaces/First"}));
     expect(JSON.stringify(streamChat.mock.calls[0])).toContain("DETAIL_First");
-    expect(JSON.stringify(streamChat.mock.calls[0])).not.toContain("DETAIL_Second");
+    expect(JSON.stringify(streamChat.mock.calls[0])).toContain("<incurator_lookup_status>");
+    expect(JSON.stringify(streamChat.mock.calls[0])).not.toMatch(/DETAIL_Second|PRIVATE Backend error/);
     active = {...note("First"), fileContent: "# Method\nFRESH_DETAIL\nFocus [[#Method]]"};
     await ask("그럼 근거는?");
     expect(JSON.stringify(streamChat.mock.calls[1])).toContain("FRESH_DETAIL");

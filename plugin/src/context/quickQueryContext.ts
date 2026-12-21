@@ -5,6 +5,7 @@ import {
   truncateForProviderContext,
 } from "./providerContextFormat";
 import { contextPriorityInstruction } from "./chatContextPriority";
+import { KNOWLEDGE_UNAVAILABLE } from "./providerContextPolicy";
 import { resolveSelectionReferences } from "./pdfReferenceContext";
 import { buildResolvedReferencesBlock, quotedPagePrefixes } from "./crossReferenceResolver";
 import { selectNoteWindow } from "./noteWindow";
@@ -284,10 +285,11 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
   const selection = buildPrimarySelectionBlock(args.selectedText);
   const question = `Question: ${args.question}`;
   const anchor = buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: true, pointers, reality });
+  const lookupUnavailable = args.vaultEvidenceBlock === KNOWLEDGE_UNAVAILABLE;
   // References are the first optional block. Never point to them if the
   // pinned material could make the fitter drop or clip their text.
   const afterReferences = DEFAULT_TURN_BUDGET - selection.length - question.length - anchor.length
-    - resolvedReferencesBlock.length;
+    - resolvedReferencesBlock.length - (lookupUnavailable ? KNOWLEDGE_UNAVAILABLE.length : 0);
   const background = buildActiveBackgroundContext(args.activeContext, {
     selectedText: args.selectedText,
     question: markdownFollowupQuestion(
@@ -328,7 +330,7 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
         label: "the open document",
       },
       { text: pinnedBlock, priority: 3, label: "pinned sources" },
-      { text: args.vaultEvidenceBlock ?? "", priority: 4, label: "vault evidence" },
+      { text: args.vaultEvidenceBlock ?? "", priority: 4, pinned: lookupUnavailable, label: "vault evidence" },
       {
         text: followups,
         priority: 1,
