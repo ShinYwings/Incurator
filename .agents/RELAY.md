@@ -227,3 +227,7 @@ exactly. Local two-note input decreased from 413986 to 51128 serialized
 characters. A pre-existing one-line mismatch hid nearby evidence. Tracking
 the reading-only follow-up on fix/markdown-reference-neighbors. No user
 content sent to a provider. The unrelated lifetime worktree is untouched.
+
+Plan 11_markdown_neighbors.md approved after independent cross-review.
+The user asked for a multi-agent system audit and improvements to context
+and answers after the Markdown work. Queued immediately after this check.
