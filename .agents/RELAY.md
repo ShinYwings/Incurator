@@ -214,3 +214,7 @@ Long Markdown hotfix implemented through TDD. All eleven synthetic Send
 cases now preserve the target and conversation. A read-only live Codex
 probe returned the unique synthetic tail answer. Preparing PR review
 and full QA before the release commit.
+
+PR #213 local checks passed. Archive a99c02a1. Independent review fixes
+verified after expired Claude OAuth. Next: final remote CI, merge and deploy
+while preserving the existing unsent composer and original user data.
