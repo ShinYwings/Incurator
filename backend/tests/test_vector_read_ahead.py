@@ -1,0 +1,95 @@
+"""A sequential cache hint must never supply rankings or hold SQLite locks."""
+import os
+import subprocess
+from pathlib import Path
+from threading import Event
+
+import pytest
+
+from curator import db
+from curator.retrieval import model_startup, vector
+
+
+@pytest.mark.parametrize("case", ["small", "large", "other", "relative", "directory", "link", "volume"])
+def test_exclude_unsuitable_database(tmp_path, monkeypatch, case):
+    path = tmp_path.resolve() / "state.sqlite"
+    if case == "directory":
+        path.mkdir()
+    else:
+        if case == "other":
+            path = path.with_name("different.sqlite")
+        with path.open("wb") as file:
+            file.truncate({"small": (64 << 20) - 1, "large": (512 << 20) + 1}.get(case, 64 << 20))
+        if case == "link":
+            target = path.rename(path.with_name("target"))
+            path.symlink_to(target)
+        if case == "relative":
+            monkeypatch.chdir(tmp_path)
+            path = Path(path.name)
+    info = path.stat()
+    if case == "volume":
+        fields = list(info)
+        fields[2] += 1
+        info = os.stat_result(fields)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("ineligible read"))
+    vector._read_ahead(path, info)
+
+
+@pytest.mark.parametrize("case", ["success", "failed", "timeout", "missing"])
+def test_hint_never_replaces_authoritative_read(tmp_path, monkeypatch, case):
+    path = tmp_path.resolve() / "state.sqlite"
+    db.init_db(path)
+    # Use the measured size for the guard without expanding a live SQLite file.
+    fields = list(path.stat())
+    fields[6] = 512 << 20
+    info = os.stat_result(fields)
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        assert argv == ["/usr/bin/head", "-c", str(info.st_size), str(path)]
+        assert all(kw[key] == subprocess.DEVNULL for key in ("stdin", "stdout", "stderr"))
+        assert kw["timeout"] == 1 and not kw.get("shell") and not kw["env"]
+        if case == "timeout":
+            raise subprocess.TimeoutExpired(argv, 1)
+        if case == "missing":
+            raise FileNotFoundError(argv[0])
+        return subprocess.CompletedProcess(argv, 1 if case == "failed" else 0)
+
+    original = vector._read_ahead
+    encoded = Event()
+
+    def rows(*args):
+        calls.append("SQL")
+        encoded.set()
+        return []
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(vector, "_read_ahead", lambda p, _: original(p, info))
+    monkeypatch.setattr(vector, "_read_rows", rows)
+    assert vector._read_during_encode(path, "local", "model", encoded, True) == []
+    assert len(calls) == 2 and calls[1] == "SQL"
+    assert vector._read_during_encode(path, "local", "model", encoded, True) == []
+    assert calls[2:] == ["SQL"]
+
+
+def test_expansion_cannot_repeat_first_hint(tmp_path, monkeypatch):
+    path = tmp_path / "state.sqlite"
+    db.init_db(path)
+    requests = iter([True, False])
+    worker = Event()
+    hints = []
+
+    def read(*args):
+        worker.set()
+        return []
+
+    monkeypatch.setattr(model_startup, "claim_read_ahead", lambda: next(requests))
+    monkeypatch.setattr(vector, "_read_ahead", lambda p, _: hints.append(p))
+    monkeypatch.setattr(vector, "_read_rows", read)
+    for _ in range(2):
+        worker.clear()
+        with vector._overlap_read(path, "local", "model") as pending:
+            assert worker.wait(3)
+        assert pending.result() == []
+    assert hints == [path]

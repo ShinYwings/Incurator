@@ -4835,3 +4835,16 @@ This rejects stale previews; it is not an atomic lifecycle lease against a
 background process writing after the final observation. No production vault,
 retention setting, tombstone policy or prompt/session lifetime contract changes
 as part of this cache-preservation correction.
+
+### Knowledge answer and retrieval timing
+
+For direct sidebar questions with automatic Knowledge, lead with the
+answer and keep necessary reasoning and evidence links. The user's
+requested depth and the needs of the question take precedence. The
+application imposes no new output limit and keeps the selected effort.
+
+On eligible Apple Silicon plugin fetches, the initial parallel vector
+read may use the bounded read-ahead described in the search engine spec.
+The optional system utility receives a local state file path and byte
+count. Its streams point at the null device. No user prompt is passed.
+SQLite remains the sole authority for membership, order and freshness.

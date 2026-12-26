@@ -140,3 +140,24 @@ def test_unavailable_worker_preserves_classification_and_setup(setup, monkeypatc
         result = plugin_api.fetch_context(paths, query_text="기하학")
     assert result["ok"], result
     assert calls == ["verdict"] + (["guard", "encoder", "ranker", "search"] if admitted else [])
+
+
+def test_only_validated_pair_permits_one_initial_read(setup, monkeypatch):
+    from curator.retrieval import model_startup
+
+    _, config, _, ready = setup
+    monkeypatch.setattr(model_startup, "_apple_silicon", lambda: True)
+    assert not model_startup.claim_read_ahead()
+    with model_startup.plugin_command():
+        model_startup.begin(config)
+        assert ready.wait(2)
+        # A ready worker is not admission. A veto never consumes the pair.
+        assert not model_startup.claim_read_ahead()
+        assert model_startup.take(config) is not None
+        assert model_startup.claim_read_ahead()
+        assert not model_startup.claim_read_ahead()
+    with model_startup.plugin_command():
+        model_startup.begin(config)
+        config["search"]["rerank"] = False
+        assert model_startup.take(config) is None
+        assert not model_startup.claim_read_ahead()
