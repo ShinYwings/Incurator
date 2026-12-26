@@ -234,7 +234,17 @@ def _paths_from_state_db(db_path: Path) -> cfg.WikiPaths:
 
 
 def _span_text_index(target: Path) -> dict[str, str]:
-    _title, sections = _parse_sections(target)
+    from ..ingest_raw import _extract_structural_sections, _infer_sections_from_layout
+
+    # Recover old inferred text only by its exact registered hash. Never
+    # ingest the legacy projection or use it as a new page locator. Both
+    # maps must describe the same single parse of the current source.
+    parsed = parsers.parse(target)
+    sections = _extract_structural_sections(parsed)
+    if parsed.file_type == "pdf" and not parsed.metadata.get("pdf_toc"):
+        pages = parsed.metadata.get("pdf_pages")
+        if isinstance(pages, list):
+            sections.extend(_infer_sections_from_layout(pages, legacy=True))
     return {
         record.content_hash: record.text
         for record in source_spans.spans_from_sections(sections)
@@ -269,7 +279,7 @@ def _pdf_cache_identity(target: Path, digest: bytes) -> str:
     except (ImportError, OSError, KeyError, ValueError):
         return ""
     # Bump the segmentation revision if the parser or span boundaries change.
-    key = json.dumps(["pdf-spans-v1", *versions, str(target), digest.hex()])
+    key = json.dumps(["pdf-spans-v2", *versions, str(target), digest.hex()])
     return hashlib.sha256(key.encode()).hexdigest()
 
 
