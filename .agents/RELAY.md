@@ -591,3 +591,8 @@ Plan 22 approved. Bounded vector read and direct answer style, then sequential l
 PR #225 in review. The review command required login. Independent reviewers
 verified two edge cases in Plan 22. First serial run in progress on the
 archived backend with installed 0.85.6. Model temporarily gpt-6-astra.
+
+PR #225 on fix/knowledge-answer-time. Plan 22 at 870c8a0e. All four review
+cases verified fixed. Installed v0.85.7. Local checks passed. Complete the
+new run, restore gpt-6.3-astra, confirm fixed-input ranking and remote checks
+before merge and cleanup. Keep user-specific results outside the repository.

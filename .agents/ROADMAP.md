@@ -8,9 +8,9 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **ACTIVE — v0.85.7 Knowledge answer and retrieval time.** Plan 22 approved on fix/knowledge-answer-time. All 12 fresh Korean questions must pass with gpt-6-astra. Restore gpt-6.3-astra.
-  PR #225 follow-up 6f68db30 and 1d6b94c6 covers unclassified retrieval and cross-device tests.
-  Review 3e945b18 covers first-probe ownership and encoding completion.
+- **v0.85.7 — PR #225 in verification.** Plan 22 at 870c8a0e. Local checks
+  passed. All four review cases fixed through bcc2b793. Require full
+  sequential answer review, identical-input ranking and CI before merge.
 
 - **v0.85.6 — DONE, PR #224 merged 35f13e38.** Plan 21 archived at d0134bef.
   Fixed issues recorded in 8226c40a and d8218ca6. All six checks passed.
