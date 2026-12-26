@@ -44,6 +44,7 @@ import { renderCuratorQueryTrace } from "../incuratorQueryTrace";
 import {
   escapeAttribute,
   formatCuratorContextPack,
+  INITIAL_EVIDENCE_ITEMS,
   formatIncuratorHits,
   formatOutline,
   formatPdfWindow,
@@ -143,6 +144,7 @@ function leafContainerEl(leaf: WorkspaceLeaf): HTMLElement {
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
 const CUSTOM_MODEL_VALUE = "__custom__";
 const RULES_CONTEXT_LIMIT = 12000;
+const INTERRUPTED_ANSWER = "Stopped before the answer was ready.";
 
 
 export class ChatSidebarView extends ItemView {
@@ -151,6 +153,7 @@ export class ChatSidebarView extends ItemView {
 
   private plugin: ObsidianAIAgent;
   private messages: ChatMessage[] = [];
+  private transcriptOwner?: string;
   private messagesContainer!: HTMLElement;
   private inputEl!: HTMLTextAreaElement;
   private inputRevision = 0;
@@ -193,6 +196,9 @@ export class ChatSidebarView extends ItemView {
   private fileHashByPath = new Map<string, string>();
   private prepareStatusText = "";
   private lastQueryTrace: CuratorQueryResult | null = null;
+  // Historical membership only. Refetch/Expand may mutate the current UI
+  // pack, so capture IDs at prompt assembly and never keep evidence text.
+  private priorEvidence?: WeakMap<ChatMessage, {workspace: string; ids: Set<string>}>;
   // Refetch must repeat the lookup that produced this exact result. Keep
   // the transient selection out of both the displayed question and history.
   private lastLookup?: { result: CuratorQueryResult; query: string; workspacePath: string };
@@ -1278,7 +1284,10 @@ export class ChatSidebarView extends ItemView {
       assistantMsg.isStreaming = false;
       const errMsg = err instanceof Error ? err.message : String(err);
       if (signal.aborted) {
-        assistantMsg.content ||= "Stopped before the answer was ready.";
+        // Keep text already delivered, but do not turn an interrupted
+        // response into a completed antecedent on the next retrieval.
+        assistantMsg.content = this.stripThinkingBlocks(assistantMsg.content).trim()
+          ? `${assistantMsg.content}\n\n${INTERRUPTED_ANSWER}` : INTERRUPTED_ANSWER;
       } else if (errMsg.includes("CLI authentication required")) {
         // Overwrite to remove confusing CLI stdout links/prompts that streamed before rejection
         assistantMsg.content = `\n\n❌ **Authentication Required**\n\n${errMsg}`;
@@ -2107,9 +2116,9 @@ export class ChatSidebarView extends ItemView {
       const end = history?.at(-1)?.role === "assistant" ? -2 : -1;
       const answer = history?.at(end - 1);
       const previous = history?.at(end - 2);
-      const answered = answer?.role === "assistant" && !answer.isStreaming &&
-        this.stripThinkingBlocks(answer.content).trim() && !answer.content.includes("❌") &&
-        answer.content !== "Stopped before the answer was ready.";
+      const answered = answer?.role === "assistant" && !answer.isStreaming && !answer.truncated &&
+        this.stripThinkingBlocks(answer.content).trim() && !answer.content.endsWith(INTERRUPTED_ANSWER) &&
+        !/^❌ (?:Error:|Continue failed:|\*\*Authentication Required\*\*)/m.test(answer.content);
       const refs = previous?.contextRefs ?? [];
       const tab = includedTabs[0];
       const sameNote = tab?.viewType === "markdown" && tab.filePath &&
@@ -2118,6 +2127,17 @@ export class ChatSidebarView extends ItemView {
       if (answered && previous?.role === "user" && (sameNote || (!tab && !refs.length && !activeCtx.filePath)) &&
           !isReferentialFollowup(previous.content) && !this.isMarkdownEditRequest(previous.content)) {
         subject = previous.content;
+        // A changed top-k is not a retraction. Only pass citations that
+        // appeared in the prior lookup and in its visible answer.
+        const pack = this.priorEvidence?.get(answer);
+        const cited = this.stripThinkingBlocks(answer.content)
+          .match(/(?<![\w-])(?:SYN|REP|SPAN|KNU|ENT|REL)-[0-9a-f]+(?![\w-])/g) ?? [];
+        const known = pack?.workspace === wsPath ? [...new Set(cited.filter(id => pack.ids.has(id)))] : [];
+        sections.push([
+          "A fresh search can omit earlier evidence. Absence alone cannot disprove an earlier citation.",
+          ...(known.length ? ["previously_supplied_ids: " + known.join(", "),
+            "These were in the preceding pack. Distinguish historical citations from current verification."] : []),
+        ].join("\n"));
       }
     }
     const searchQuery = automaticKnowledge && subject?.trim()
@@ -2364,6 +2384,11 @@ export class ChatSidebarView extends ItemView {
           // Historical Continue still needs evidence in its prompt. Only the
           // terminal turn of this session may own interactive search actions.
           if (session !== this.messages || owner !== session?.at(-1)) return sections.join("\n\n");
+          if (owner?.role === "assistant") {
+            const ids = (contextPack.items ?? []).slice(0, INITIAL_EVIDENCE_ITEMS)
+              .map(item => item.record_id.replace(/^(?:community_report|synthesis_node|knowledge_unit|graph_entity|graph_relation)\//, ""));
+            (this.priorEvidence ??= new WeakMap()).set(owner, {workspace: wsPath, ids: new Set(ids)});
+          }
           this.lastQueryTrace = {
             ok: true,
             question: query,
@@ -5160,6 +5185,7 @@ export class ChatSidebarView extends ItemView {
       this.sendBtn.setAttribute("aria-label", "Send message");
     }
     this.plugin.sessionData.activeChatSessionId = session.id;
+    this.transcriptOwner = session.id;
     this.messages = this.cloneMessages(session.messages);
   }
 
@@ -5242,10 +5268,30 @@ export class ChatSidebarView extends ItemView {
     await this.plugin.saveSettings();
   }
 
+  // A synced tombstone can change the active ID without activating a
+  // different view. Rebind without writing the prior transcript to the
+  // surviving chat. Activation invalidates outstanding work, not the draft.
+  private showSyncedSession(): void {
+    const data = this.plugin.sessionData;
+    const current = data.chatSessions.find(s => s.id === data.activeChatSessionId) ?? data.chatSessions[0];
+    const next = current ?? this.createSession();
+    if (!current) data.chatSessions = [next];
+    this.activateChatSession(next);
+    this.renderMessages();
+    this.renderContextChips();
+    this.syncSessionControls();
+    new Notice("Conversation changed during sync. Review the active chat before sending again.");
+  }
+
   private async persistCurrentSession(starting = false): Promise<void> {
+    const transcript = this.messages;
     const activeId = this.plugin.sessionData.activeChatSessionId;
     const sessions = this.plugin.sessionData.chatSessions ?? [];
     const session = sessions.find((item) => item.id === activeId);
+    if (this.transcriptOwner && (this.transcriptOwner !== activeId || !session)) {
+      this.showSyncedSession();
+      return;
+    }
     if (!activeId || !session) {
       if (starting) throw new Error("Active conversation is unavailable.");
       return;
@@ -5270,6 +5316,18 @@ export class ChatSidebarView extends ItemView {
       // A newer operation can take ownership while the writer is busy.
       if (previous && session.messages === snapshot) Object.assign(session, previous);
       throw err;
+    }
+    // A successful write can still have selected a remote winner. Never
+    // acknowledge a missing Send or undo an intentional switch while saving.
+    if (this.messages !== transcript) return;
+    const data = this.plugin.sessionData;
+    const committed = data.chatSessions.find(s => s.id === activeId);
+    if (data.activeChatSessionId !== activeId || !committed ||
+        committed.messages.length !== snapshot.length ||
+        snapshot.some((msg, i) => msg.id !== committed.messages[i].id ||
+          msg.content !== committed.messages[i].content || msg.role !== committed.messages[i].role)) {
+      this.showSyncedSession();
+      return;
     }
     this.syncSessionControls();
   }

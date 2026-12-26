@@ -204,9 +204,21 @@ export class IncuratorClient {
     return this.settings.incuratorEnabled !== false && !!this.backendJson;
   }
 
+  // The sidebar client can outlive a change of launcher. A build check
+  // cannot attest a new command, even if its predecessor replies later.
+  private checkedLauncher?: string;
+
+  private launcherIdentity(): string {
+    const {incuratorBackendCommand, incuratorBackendArgs, incuratorRepoPath} = this.settings;
+    return JSON.stringify([incuratorBackendCommand, incuratorBackendArgs, incuratorRepoPath]);
+  }
+
   async checkBackendVersion(): Promise<void> {
     if (!this.available) return;
+    const launcherKey = this.launcherIdentity();
+    this.checkedLauncher = undefined;
     const result = await this.callBackendJson(["plugin", "version"]);
+    if (launcherKey !== this.launcherIdentity()) return;
     if (result && typeof result === "object") {
       const record = result as Record<string, unknown>;
       // Build identity comes from the packaged build manifest on BOTH sides and
@@ -239,6 +251,7 @@ export class IncuratorClient {
       }
 
       this.backendVersion = buildVersion;
+      this.checkedLauncher = launcherKey;
       const expectedBackendVersion = readString(localBuildManifest, "backend_version");
       if (!expectedBackendVersion) {
         // Our own bundle failed to state what it expects, so there is nothing
@@ -683,7 +696,7 @@ export class IncuratorClient {
       ...(opts.limitTokens ? ["--limit-tokens", String(opts.limitTokens)] : []),
       // Older launchers reject unknown options. Retain their original
       // fetch and project locally until a matching version is confirmed.
-      ...(this.backendVersion === this.pluginVersion && this.backendVersion !== "unknown"
+      ...(this.backendVersion === this.pluginVersion && this.checkedLauncher === this.launcherIdentity()
         ? ["--max-items", String(INITIAL_EVIDENCE_ITEMS)] : []),
     ], undefined, opts.signal);
     return this.normalizeContextPack(result, empty);

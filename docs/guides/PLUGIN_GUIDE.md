@@ -2373,3 +2373,20 @@ its essential assumptions and the applicable source.
 Large chat histories retain the same merge and corruption checks. Session
 loading validates each JSON object once and the writer checks the fresh
 on-disk value again inside the atomic update.
+
+Changing the backend command, arguments or repository invalidates the
+item-limit capability until the launcher version is confirmed again.
+The sidebar can still fetch with the original token-only budget.
+
+If a sync deletes or replaces a conversation while Send is saving the
+question, the sidebar keeps the draft and shows the surviving conversation.
+It does not submit the question to the model or move the old transcript into
+another chat. Later saves check the same owner before updating the display.
+A partial answer stopped by the reader remains visible with an interruption
+notice. Knowledge skips interrupted, failed or truncated answers when
+choosing a topic for a follow-up.
+
+A fresh search can return different reports. When you ask for evidence
+in the same conversation, the sidebar distinguishes IDs cited from the
+preceding pack from new results. It retains only the relevant IDs in memory.
+Missing from the new selection alone cannot invalidate a previous citation.

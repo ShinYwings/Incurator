@@ -1175,13 +1175,35 @@ describe("Knowledge Markdown anchors", () => {
 });
 
 it("requests a bounded initial pack only from a matching backend", async () => {
-  const backend = vi.fn(async (_args: string[]) => ({ok: true}));
-  const client = new IncuratorClient(settings(), "0.86.0", backend);
+  const config = settings();
+  let build = "0.85.7";
+  const backend = vi.fn(async (_args: string[]) => ({ok: true, build: {backend_version: build}}));
+  const client = new IncuratorClient(config, "0.86.0", backend);
   for (const version of ["unknown", "0.85.7", "0.86.0"]) {
-    client.backendVersion = version;
+    build = version;
+    if (build !== "unknown") await client.checkBackendVersion();
     await client.fetchContext("terms");
     const args = backend.mock.calls.at(-1)![0];
     if (version === "0.86.0") expect(args.slice(-2)).toEqual(["--max-items", "12"]);
     else expect(args).not.toContain("--max-items");
   }
+});
+
+it("does not rely on stale backend capabilities across a launcher change", async () => {
+  const config = settings();
+  const backend = vi.fn(async (_args: string[]) => ({ok: true, build: {backend_version: "0.86.0"}}));
+  const client = new IncuratorClient(config, "0.86.0", backend);
+  await client.checkBackendVersion();
+  config.incuratorBackendCommand = "different-wiki";
+  await client.fetchContext("Q");
+  expect(backend.mock.calls.at(-1)![0]).not.toContain("--max-items");
+  const pending = client.checkBackendVersion();
+  config.incuratorBackendArgs.push("different-argument");
+  await pending;
+  await client.fetchContext("Q");
+  expect(backend.mock.calls.at(-1)![0]).not.toContain("--max-items");
+  await client.checkBackendVersion();
+  config.incuratorRepoPath = "/other";
+  await client.fetchContext("Q");
+  expect(backend.mock.calls.at(-1)![0]).not.toContain("--max-items");
 });

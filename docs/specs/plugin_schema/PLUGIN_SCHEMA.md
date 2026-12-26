@@ -3738,3 +3738,21 @@ For a short referential follow-up, search may use the immediately previous
 user question under unchanged, unambiguous Markdown or document-free scope.
 Never borrow an attachment, assistant text or another conversation. Session
 loading can reuse parsed JSON while retaining the commit-time revalidation.
+
+An asynchronous backend version result is valid only for the checked
+command, argument list and repository. A changed launcher uses token-only
+admission until a matching build is confirmed again. A failed lookup never
+triggers a second paid request to discover compatibility.
+
+A Send owns the activated session ID and its in-memory transcript. After
+the initial write, confirm the merged session still contains the submitted
+turn before clearing the input or calling the provider. If a sync tombstone
+or a newer transcript won, show the selected surviving chat without writing
+the prior transcript there. An explicit chat switch takes precedence over
+a pending save. Follow-up search requires a complete prior answer. Mark
+interrupted partial output in the displayed text without adding stored fields.
+
+Historical citation hints for an eligible follow-up intersect the preceding
+answer's visible typed references with its original sidebar pack, in the
+same workspace and live message identity. Never reuse claim text, infer
+current validity, or treat an absent fresh result as a retraction.

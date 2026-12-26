@@ -22,6 +22,7 @@ import { IncuratorClient } from "../../agent/incuratorClient";
 import { LLMClient } from "../../agent/llmClient";
 import { inputBudget } from "../../context/fullContext";
 import { DEFAULT_SETTINGS } from "../../types";
+import { mergeSessionData } from "../../utils/sessionData";
 import { composePdfContextText } from "../../context/pdfCapture";
 
 function deferred<T>() {
@@ -1098,6 +1099,80 @@ describe("durable, interruptible sidebar Send", () => {
     expect(view.pendingContextRefs).toEqual([next]);
   });
 
+  it.each(["first", "final", "replacement", "last deleted"])("keeps a synced winner separate during %s save", async stage => {
+    const {view, save, question} = sender();
+    const other = {id: stage === "replacement" ? "A" : "B", title: "synced",
+      messages: [{role: "user" as const, id: "remote", timestamp: 2, content: "other transcript"}],
+      createdAt: 2, updatedAt: Number.MAX_SAFE_INTEGER};
+    const sync = () => {
+      view.plugin.sessionData = mergeSessionData(view.plugin.sessionData, {
+        chatSessions: stage === "last deleted" ? [] : [other], activeChatSessionId: other.id,
+        deletedSessionIds: stage === "replacement" ? [] : ["A"],
+      });
+    };
+    if (stage === "final") {
+      save.mockResolvedValueOnce(undefined);
+      view.streamAssistantWithContinuation.mockImplementationOnce(async (_: any, m: any) => {
+        m.content = "answer in A";
+        m.isStreaming = false;
+        view.inputEl.value = "next draft";
+      });
+    }
+    save.mockImplementationOnce(sync);
+    await view.handleSend();
+    expect(view.inputEl.value).toBe(stage === "final" ? "next draft" : question);
+    expect(view.streamAssistantWithContinuation).toHaveBeenCalledTimes(stage === "final" ? 1 : 0);
+    expect(view.messages.map((m: any) => m.content)).toEqual(stage === "last deleted" ? [] : ["other transcript"]);
+    expect(view.plugin.sessionData.activeChatSessionId).toBeTruthy();
+    await view.persistCurrentSession();
+    expect(JSON.stringify(view.plugin.sessionData)).not.toContain(question);
+    expect(notice).toHaveBeenCalledWith(expect.stringMatching(/conversation.*changed/i));
+  });
+
+  it("does not write into a synced fallback selected between saves", async () => {
+    const {view, save, question, session} = sender();
+    view.activateChatSession(session);
+    const other = {id: "B", messages: [{role: "assistant", content: "original"}]};
+    view.plugin.sessionData = {activeChatSessionId: "B", chatSessions: [other], deletedSessionIds: ["A"]};
+    await view.handleSend();
+    expect(save).not.toHaveBeenCalled();
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+    expect(view.messages.map((m: any) => m.content)).toEqual(["original"]);
+    expect(view.inputEl.value).toBe(question);
+  });
+
+  it("does not switch back after a manual activation during the first save", async () => {
+    const {view, save, question} = sender();
+    save.mockImplementationOnce(() => view.activateChatSession({id: "B", messages: [{role: "assistant", content: "B"}]}));
+    await view.handleSend();
+    expect(view.inputEl.value).toBe(question);
+    expect(view.messages.map((m: any) => m.content)).toEqual(["B"]);
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+  });
+
+  it("preserves partial output on Stop but excludes its topic from follow-up retrieval", async () => {
+    const {view, fetchContext, question} = sender();
+    view.streamAssistantWithContinuation.mockImplementationOnce(async (_: any, m: any) => {
+      m.content = "incomplete";
+      view.request.controller.abort();
+      view.request.controller.signal.throwIfAborted();
+    });
+    await view.handleSend();
+    const prior = view.messages[1];
+    expect(prior.content).toMatch(/incomplete[\s\S]*Stopped/);
+    view.messages.push({role: "user", content: "왜?"}, {role: "assistant", content: "", isStreaming: true});
+    const ask = () => view.buildIncuratorProviderContext({openTabs: []}, "왜?");
+    await ask();
+    expect(fetchContext).toHaveBeenLastCalledWith("왜?", expect.anything());
+    prior.content = "❌ A is false. B is correct.";
+    prior.truncated = true;
+    await ask();
+    expect(fetchContext).toHaveBeenLastCalledWith("왜?", expect.anything());
+    prior.truncated = false;
+    await ask();
+    expect(fetchContext).toHaveBeenLastCalledWith(question + "\n\n왜?", expect.anything());
+  });
+
   it("keeps both drafts available if a write fails during a new edit", async () => {
     const {view, save, question} = sender();
     save.mockImplementationOnce(async () => {
@@ -1214,4 +1289,29 @@ describe("durable, interruptible sidebar Send", () => {
     expect(view.lastLookup.result.trace_id).toBe("fresh");
     expect(view.streamAssistantWithContinuation).toHaveBeenCalledOnce();
   });
+});
+
+it("distinguishes a previously supplied report from a fresh selection or a fabricated ID", async () => {
+  const {view, fetchContext} = harness();
+  const previous = {role: "assistant", content: "", isStreaming: true};
+  const question = "노트 전체의 주제를 정리해줘";
+  view.messages = [{role: "user", content: question}, previous];
+  const pack = {ok: true, route: "global", items: ["REP-12345678", "SYN-abcdef12", "REP-33333333"].map(
+    record_id => ({kind: "community_report", record_id, detail: "FIRST_DETAIL"}))};
+  fetchContext.mockResolvedValueOnce(pack as any);
+  const ask = (q: string) => view.buildIncuratorProviderContext({}, q, [], true);
+  await ask(question);
+  previous.isStreaming = false;
+  previous.content = "<thinking>REP-33333333</thinking> REP-12345678, SYN-abcdef123 and REP-88888888.";
+  view.messages.push({role: "user", content: "그 근거는?"}, {role: "assistant", content: ""});
+  fetchContext.mockResolvedValue({ok: true, items: []} as any);
+  const followup = await ask("그 근거는?");
+  expect(followup).toContain("previously_supplied_ids: REP-12345678");
+  expect(followup).not.toMatch(/FIRST_DETAIL|33333333|88888888|abcdef12/);
+  expect(await ask("새 이론은?")).not.toContain("previously_supplied_ids");
+  view.contextWorkspacePath = () => "Other";
+  expect(await ask("왜?")).not.toContain("previously_supplied_ids");
+  view.contextWorkspacePath = () => "/vault/01_Workspaces/Lab";
+  view.messages[1] = {...previous};
+  expect(await ask("왜?")).not.toContain("previously_supplied_ids");
 });

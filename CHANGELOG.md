@@ -13,11 +13,14 @@ All notable changes to Incurator are documented here.
 ### Fixed
 
 - Preserve truth and formula labels, detect incomplete citations, check
-  recorded dependencies and conflicts, and report verification limits.
+  recorded dependencies and conflicts, reject changed evidence even with
+  unchanged source spans, and report verification limits.
 - Preserve multibyte characters across process output boundaries. Protect
   the next draft during saves, surface failures and cancel pending searches.
 - Reduce repeated session writes and parsing. Use the preceding question
   for short follow-ups when the document context is unchanged and clear.
+  Distinguish prior citations from current results and protect the surviving
+  conversation when sync removes the active chat during a save.
 - Reduce vector memory duplication, reject invalid vectors and resolve
   merged entity names to their surviving records.
 
