@@ -20,3 +20,5 @@ of repetitive path labels. For the provider keep fixed allowlisted text
 for missing originals and local fallback even under clipping or vector
 failure. Never include untrusted diagnostics. Verify on the installed build
 using the existing protocol without tuning to the resulting answers.
+## 24 P4b policy review
+- Research can run exploration with exploration_enabled:false and fails randomly under global-only policy. Real temporary curate.yml reasoning.allowed_modes:[explore] + exploration_enabled:false, test_natural_evidence.paths, graph_hit(...relation=True), mock DerivedQuery('signed displacement', True, 'lookup') then plugin_api.fetch_context(... knowledge_mode='research'). PYTHONHASHSEED=1 returns error source-section, seed=2 and 3 executes explore. With [global] only, 1/2 error, 3 returns global.

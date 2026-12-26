@@ -53,3 +53,12 @@ answer review, release CI, merge and verify restoration.
 ## 8. Approved P4 review follow-up
 See modes_arena/04_review.md for triaged reproduction, alternatives and
 specific acceptance gates, from USER_REPORT.md at c6fa54f1.
+
+## 9. P4b scoped route review
+Control reproduced nondeterministic route choice under restrictive profiles.
+Project independently verified the global fallback and both reviewers
+challenged rollback. Preserve legacy and scoped source calls. Restrict
+named Research before choosing fallback. Allow local, global, then enabled
+exploration with graph support. Do not invent a source section. Retain
+the policy check after admission. Test each restricted combination, no
+viable routes and rollback before coding. See 04_review.md, section P4b.
