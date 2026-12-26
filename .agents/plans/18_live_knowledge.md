@@ -116,3 +116,13 @@ are covered by their eligible relations. Exercise absent support tables,
 a mixed complete and incomplete report before rebuild and eventual
 recovery. Authentic fixtures must prove extracted edges. Keep authored
 topology independent. No schema or permission changes.
+
+### Plan 18 local audit
+- “In tiny fixture one valid formula returns normally, then sqlite3 authorizer denying json* functions yields OperationalError 'not authorized to use function: json_extract' from literal.source_matches.”
+- “Exact queries for methodology.md, 00_Project/methodology.md and decision_log.md all missed the named note in top 4.” Explicit project references rank below body mentions even in the active workspace.
+
+P4c. Preserve support for SQLite without JSON functions per the preceding
+portability review. Register a single Python predicate before ranking in
+all three formula lookups, exercise with a SQLite authorizer denying JSON
+and leave indexed provenance unchanged. Investigate workspace ordering
+separately, without writing project files or embedding workspace drafts.
