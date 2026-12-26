@@ -46,3 +46,10 @@ generic heading and ID. Reference Mode external_uri is correctly
 withheld but its document identity and PDF page also vanished. The
 answer reported no access to the paper despite receiving a passage.
 Never expose external paths or turn a stub into a PDF link.
+## 24 P4f: corpus coverage
+A twenty-page reference with verified parser text yielded only 134 indexed
+spans, none from pages 1–14. Replaying layout inference reproduced all 134
+stored hashes. With no TOC, two bibliography years looked like headings.
+Layout inference then lost the preamble and attributed a multi-page body to
+the first page. Multiple headings on one page can also emit empty entries.
+A vector rebuild cannot recover missing source text. No production rewrite.

@@ -96,3 +96,16 @@ only on a fresh, supported, single original with exact Zotero proof. It is
 a label, not a formal publication title. Preserve budgets and prompt wording.
 Test negative paths and label escaping. Report the original trial separately
 from any follow-up with restored source metadata. See 04_review.md P4e.
+
+## 13. P4f inferred layout
+Control proposed page-local segmentation, Light verified exact loss
+on a private parser replay and challenged invalidating historical hashes.
+Protect historical citations through a read-only legacy hash map for
+previously inferred PDFs and a new parser-cache identity. Preserve the
+explicit TOC and page fallback. Ignore bibliography years as numbered
+headings. Inferred sections preserve all nonblank page text in order
+including preamble, page continuations and multiple headings per page.
+Keep genuine headings as labels. No changes to stored rows or schema.
+Test old and new hydration, live parser snapshots read-only, scope and
+full gates. Only an authorized future refresh may write existing sources.
+See 04_review.md P4f.
