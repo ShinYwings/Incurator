@@ -2,6 +2,20 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.85.5] - 2026-12-26
+
+### Fixed
+
+- Pass each report's own sources to synthesis. Require valid citations for
+  every insight before publishing. A failed or skipped refresh retains
+  existing synthesis pages.
+- Read supported reports once for both global summaries and their backing
+  evidence. Exclude indexed reports after their underlying claims lose
+  support, even before a rebuild.
+- Reuse SQLite connections inside ranking phases. Release readers before
+  model scoring and reload the evidence afterwards, keeping the original
+  candidate limits and ranking formulas.
+
 ## [0.85.4] - 2026-12-26
 
 ### Fixed
