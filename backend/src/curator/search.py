@@ -399,7 +399,8 @@ def query(
 
 def _current_graph_hits(paths: cfg.WikiPaths, hits: list[EngineHit]) -> list[EngineHit]:
     """Reject obsolete report and synthesis rows even before FTS is rebuilt."""
-    from .db._entities import _graph_supports, _report_supported
+    from .db._entities import _supported_reports
+    from .db.schema import _chunked
     from .pipeline.synthesis import current_synthesis_nodes
     from .retrieval.materializer import report_document, synthesis_document
 
@@ -416,17 +417,15 @@ def _current_graph_hits(paths: cfg.WikiPaths, hits: list[EngineHit]) -> list[Eng
         # A peer can invalidate a claim without changing the report or its
         # projection. Recheck the ranked reports' distinct relations together
         # in this post-ranking snapshot, including links on older reports.
-        reports = {}
-        for report_id in {h.record_id for h in graph if h.record_type == "community_report"}:
-            report = db.get_community_report(path, report_id, conn=conn)
-            if not report or report["retired_at"] is not None:
-                continue
-            # Malformed peer IDs cannot enter the shared lookup or support sets.
-            if not all(isinstance(key, str) and key for key in report["relation_ids"] + report["source_span_ids"]):
-                continue
-            reports[report_id] = report
-        relation_ids = sorted({rid for r in reports.values() for rid in r["relation_ids"]})
-        supports, _ = _graph_supports(conn, relation_ids, serving=True)
+        ids = sorted({h.record_id for h in graph if h.record_type == "community_report"})
+        rows = [
+            row for batch in _chunked(ids)
+            for row in conn.execute(
+                "SELECT * FROM community_reports WHERE id IN (" + ",".join("?" for _ in batch) + ")",
+                batch,
+            )
+        ]
+        reports = {r["id"]: r for r in _supported_reports(conn, rows)}
         nodes = (
             {n["id"]: n for n in current_synthesis_nodes(path, conn=conn)}
             if any(h.record_type == "synthesis_node" for h in graph) else {}
@@ -435,11 +434,6 @@ def _current_graph_hits(paths: cfg.WikiPaths, hits: list[EngineHit]) -> list[Eng
             if hit.record_type == "community_report":
                 row = reports.get(hit.record_id)
                 if not row:
-                    continue
-                # Only standalone legacy reports predate the proof contract.
-                if (row["support_hash"] or row["relation_ids"]) and not _report_supported(
-                    row["relation_ids"], row["source_span_ids"], supports,
-                ):
                     continue
                 doc = report_document(row, {})
             else:

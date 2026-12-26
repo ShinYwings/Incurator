@@ -1676,3 +1676,10 @@ moves through L2 rather than sitting at 10% until the phase ends.
 If the last line reports events that could not be recorded, the command says so
 — a busy database can cost a line of history, and an incomplete history should
 not be mistaken for a quiet job.
+
+### Older reports and synchronization
+
+Search, indexing and synthesis check linked reports against their supporting
+claims even when an older device supplied no support hash. A broken ID list
+or missing proof hides that report until corrected. Standalone legacy reports
+with no relation links remain available. Raw inspection remains possible.

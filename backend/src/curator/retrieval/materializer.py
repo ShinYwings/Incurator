@@ -14,7 +14,7 @@ from typing import Any, Iterable
 from .. import constants as consts
 from .. import db
 from ..source_identity import normalize_relpath
-from ..db._entities import _CURRENT_EMBEDDING_SQL, _graph_supports, _register_chunk_check, _report_supported, _supported_relations
+from ..db._entities import _CURRENT_EMBEDDING_SQL, _graph_supports, _register_chunk_check, _supported_relations, _supported_reports
 
 __all__ = ["MaterializeResult", "materialize_search_documents"]
 
@@ -391,11 +391,9 @@ def materialize_search_documents(
             ).fetchall()
             for value in (row["source_entity_id"], row["target_entity_id"])
         }
-        reports = []
-        for row in conn.execute("SELECT * FROM community_reports WHERE retired_at IS NULL ORDER BY id"):
-            rels = _loads_list(row["relation_ids"])
-            if not rels or _report_supported(rels, _loads_list(row["source_span_ids"]), supports):
-                reports.append(dict(row))
+        reports = _supported_reports(
+            conn, conn.execute("SELECT * FROM community_reports WHERE retired_at IS NULL ORDER BY id"), supports,
+        )
         syntheses = sorted(current_synthesis_nodes(db_path, conn=conn), key=lambda row: row["id"])
 
     span_source_ids = {str(row["id"]): int(row["source_id"]) for row in spans}

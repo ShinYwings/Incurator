@@ -2045,6 +2045,42 @@ def _decode_report_row(row: sqlite3.Row) -> dict:
     return data
 
 
+def _supported_reports(
+    conn: sqlite3.Connection, rows: Iterable[sqlite3.Row],
+    supports: dict[str, list[sqlite3.Row]] | None = None,
+) -> list[dict]:
+    # Strictly decode peer IDs on serving reads. The diagnostic decoder
+    # intentionally coerces malformed arrays to [], which would make a
+    # damaged linked report indistinguishable from a standalone report.
+    reports = []
+    for row in rows:
+        report = dict(row)
+        if report["retired_at"] is not None:
+            continue
+        try:
+            for key in ("entity_ids", "relation_ids", "source_span_ids"):
+                ids = json.loads(report[key])
+                if not isinstance(ids, list) or not all(isinstance(v, str) and v.strip() for v in ids):
+                    break
+                report[key] = ids
+            else:
+                report["findings"] = _loads_list(report.pop("finding_json"))
+                reports.append(report)
+        except (TypeError, ValueError):
+            continue
+
+    # Validate linked legacy reports even when they predate the support
+    # stamp. Materialization already has the eligible assertions in hand.
+    if supports is None:
+        relation_ids = sorted({rid for r in reports for rid in r["relation_ids"]})
+        supports, _ = _graph_supports(conn, relation_ids, serving=True)
+    return [
+        r for r in reports
+        if not (r["support_hash"] or r["relation_ids"])
+        or _report_supported(r["relation_ids"], r["source_span_ids"], supports)
+    ]
+
+
 def list_community_reports(
     db_path: Path, *, level: int | None = None, include_retired: bool = False,
     conn: sqlite3.Connection | None = None,
@@ -2064,18 +2100,9 @@ def list_community_reports(
             f"SELECT * FROM community_reports {where} ORDER BY rank DESC, level",
             params,
         ).fetchall()
-        reports = [_decode_report_row(row) for row in rows]
-        # A peer may import a complete report ahead of some of its evidence.
-        # Only compiled reports have a support hash. Keep legacy standalone
-        # reports and the explicit inspection view readable.
         if include_retired:
-            return reports
-        ids = sorted({rid for r in reports if r["support_hash"] for rid in r["relation_ids"]})
-        supports, _ = _graph_supports(conn, ids, serving=True)
-        return [
-            r for r in reports
-            if not r["support_hash"] or _report_supported(r["relation_ids"], r["source_span_ids"], supports)
-        ]
+            return [_decode_report_row(row) for row in rows]
+        return _supported_reports(conn, rows)
 
 
 def get_community_report(

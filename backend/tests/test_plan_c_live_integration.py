@@ -479,3 +479,43 @@ def test_missing_claim_does_not_override_a_valid_sibling(vault):
     relation, = db.relation_neighborhood(path, report["entity_ids"], lifecycle_status="active")
     assert relation["source_span_ids"] == report["source_span_ids"] and not relation["description"]
     assert not db.graph_audit(path)
+
+
+def test_linked_legacy_proof_loss_invalidates_stamped_synthesis(vault):
+    from curator.pipeline import synthesis
+
+    path = vault.state_db
+    _seed_source(vault, "04_Resources/a.md", SOURCE_A, "hash-a", "CTX-aaaa1111")
+    compile_mod.compile_source_l2(vault, GraphFakeClient(), 1)
+    db.rebuild_graph_generation(path)
+    report, = db.list_community_reports(path)
+    linked = db.upsert_community_report(
+        path, community_key="linked", full_content="degradation", relation_ids=report["relation_ids"],
+        source_span_ids=report["source_span_ids"],
+    )
+    synthesis.generate_synthesis(vault, GraphFakeClient())
+    nodes, reports = synthesis.global_evidence_rows(path)
+    assert nodes and linked in {r["id"] for r in reports}
+    with db.connect(path) as conn:
+        conn.execute("UPDATE claim_supports SET support_status='failed'")
+    assert synthesis.global_evidence_rows(path) == ([], [])
+    assert not synthesis.current_synthesis_nodes(path)
+    assert db.get_community_report(path, linked)["full_content"]
+    with db.connect(path) as conn:
+        conn.execute("UPDATE claim_supports SET support_status='verified'")
+    assert synthesis.global_evidence_rows(path) == (nodes, reports)
+
+
+@pytest.mark.parametrize("bad", ["[{}]", "{}", "invalid", '[" "]'])
+def test_malformed_report_is_not_standalone_evidence(vault, bad):
+    from curator.pipeline import synthesis
+
+    path = vault.state_db
+    good = db.upsert_community_report(path, community_key="good", full_content="intact")
+    broken = db.upsert_community_report(path, community_key="broken", full_content="not standalone")
+    with db.connect(path) as conn:
+        conn.execute("UPDATE community_reports SET relation_ids=? WHERE id=?", (bad, broken))
+    assert [r["id"] for r in synthesis.global_evidence_rows(path)[1]] == [good]
+    assert len(db.list_community_reports(path, include_retired=True)) == 2
+    materializer.materialize_search_documents(path)
+    assert not db.fts_search(path, "standalone")

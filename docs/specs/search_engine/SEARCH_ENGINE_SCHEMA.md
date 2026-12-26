@@ -649,3 +649,10 @@ provided `EvidencePack`.  The orchestrator then serializes
 
 Pre-Plan-A `query_traces` rows retain their pre-existing `retrieval_trace_json`
 shape.  A reader MUST check `"contract_version"` before accessing Plan-A fields.
+
+### Linked report eligibility across reads
+
+Apply the same evidence check during materialization, global selection,
+synthesis generation and post-ranking reads. A support hash or any relation
+link requires eligible assertions. Malformed ID arrays never count as
+standalone reports. Raw audit reads bypass this serving filter.
