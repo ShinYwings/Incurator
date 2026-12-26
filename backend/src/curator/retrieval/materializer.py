@@ -13,7 +13,7 @@ from typing import Any, Iterable
 
 from .. import constants as consts
 from .. import db
-from ..db._entities import _CURRENT_EMBEDDING_SQL
+from ..db._entities import _CURRENT_EMBEDDING_SQL, _register_chunk_check
 
 __all__ = ["MaterializeResult", "materialize_search_documents"]
 
@@ -120,6 +120,53 @@ def _build_doc(
     }
 
 
+def report_document(row: dict, span_source_ids: dict[str, int]) -> dict:
+    span_ids = [str(v) for v in _loads_list(row.get("source_span_ids"))]
+    body = "\n\n".join(
+        part for part in (str(row.get("summary") or ""), str(row.get("full_content") or "")) if part
+    )
+    return _build_doc(
+        record_type="community_report",
+        record_id=str(row["id"]),
+        source_id=_first_source_id(span_ids, span_source_ids),
+        title=str(row.get("title") or ""),
+        body=body,
+        source_span_ids=span_ids,
+        dependency_parts={
+            "dependency_hash": row.get("dependency_hash"),
+            "entity_ids": _loads_list(row.get("entity_ids")),
+            "relation_ids": _loads_list(row.get("relation_ids")),
+        },
+        provenance={
+            "community_key": row.get("community_key"),
+            "level": row.get("level"),
+            "rank": row.get("rank"),
+        },
+    )
+
+
+def synthesis_document(row: dict, span_source_ids: dict[str, int]) -> dict:
+    span_ids = [str(v) for v in _loads_list(row.get("source_span_ids"))]
+    body = "\n\n".join(
+        part for part in (str(row.get("statement") or ""), str(row.get("full_content") or "")) if part
+    )
+    return _build_doc(
+        record_type="synthesis_node",
+        record_id=str(row["id"]),
+        source_id=_first_source_id(span_ids, span_source_ids),
+        title=str(row.get("title") or ""),
+        body=body,
+        projection_path=_projection_path("synthesis_node", row, {}),
+        source_span_ids=span_ids,
+        dependency_parts={
+            "dependency_hash": row.get("dependency_hash"),
+            "community_report_ids": _loads_list(row.get("community_report_ids")),
+            "concept_ids": _loads_list(row.get("concept_ids")),
+        },
+        provenance={"confidence": row.get("confidence")},
+    )
+
+
 def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
     now = db._now_iso()
     with db.connect(db_path) as conn:
@@ -200,6 +247,7 @@ def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
 
 def _current_embedding_count(db_path: Path) -> int:
     with db.connect(db_path) as conn:
+        _register_chunk_check(conn)
         row = conn.execute(
             f"""
             SELECT COUNT(*)
@@ -565,50 +613,8 @@ def materialize_search_documents(
             },
         ))
 
-    for row in reports:
-        span_ids = [str(v) for v in _loads_list(row.get("source_span_ids"))]
-        body = "\n\n".join(
-            part for part in (str(row.get("summary") or ""), str(row.get("full_content") or "")) if part
-        )
-        docs.append(_build_doc(
-            record_type="community_report",
-            record_id=str(row["id"]),
-            source_id=_first_source_id(span_ids, span_source_ids),
-            title=str(row.get("title") or ""),
-            body=body,
-            source_span_ids=span_ids,
-            dependency_parts={
-                "dependency_hash": row.get("dependency_hash"),
-                "entity_ids": _loads_list(row.get("entity_ids")),
-                "relation_ids": _loads_list(row.get("relation_ids")),
-            },
-            provenance={
-                "community_key": row.get("community_key"),
-                "level": row.get("level"),
-                "rank": row.get("rank"),
-            },
-        ))
-
-    for row in syntheses:
-        span_ids = [str(v) for v in _loads_list(row.get("source_span_ids"))]
-        body = "\n\n".join(
-            part for part in (str(row.get("statement") or ""), str(row.get("full_content") or "")) if part
-        )
-        docs.append(_build_doc(
-            record_type="synthesis_node",
-            record_id=str(row["id"]),
-            source_id=_first_source_id(span_ids, span_source_ids),
-            title=str(row.get("title") or ""),
-            body=body,
-            projection_path=_projection_path("synthesis_node", row, source_contexts),
-            source_span_ids=span_ids,
-            dependency_parts={
-                "dependency_hash": row.get("dependency_hash"),
-                "community_report_ids": _loads_list(row.get("community_report_ids")),
-                "concept_ids": _loads_list(row.get("concept_ids")),
-            },
-            provenance={"confidence": row.get("confidence")},
-        ))
+    docs.extend(report_document(row, span_source_ids) for row in reports)
+    docs.extend(synthesis_document(row, span_source_ids) for row in syntheses)
 
     from . import embedding
 

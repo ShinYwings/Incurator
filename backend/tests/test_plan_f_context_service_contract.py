@@ -1488,6 +1488,10 @@ def test_prior_snapshot_rejected_after_span_change(tmp_path, operation):
         result = service.context_verify(**kw, verification_handle=pack["items"][0]["verification_handle"])
     assert result["error_type"] == "snapshot_conflict"
     assert result["current_snapshot_id"] != kw["expected_snapshot_id"]
+    rebased = service.context_fetch(
+        QueryRequest(question="context budget evidence"), expected_snapshot_id=result["current_snapshot_id"],
+    )
+    assert rebased["ok"] and rebased["snapshot"]["snapshot_id"] == result["current_snapshot_id"]
     trace = db.get_query_trace(paths.state_db, pack["trace_id"])
     assert trace["retrieval_trace"]["context_service"]["actions"] == pack["actions"]
 

@@ -282,3 +282,34 @@ def test_stamped_synthesis_cannot_survive_changed_grounding(paths):
     assert evidence._synthesis_items(paths.state_db)[1] == []
     assert not db.fts_search(paths.state_db, "statement")
     assert db.get_synthesis_node(paths.state_db, syn)
+
+
+def test_rebuild_window_rejects_indexed_old_prose_and_stale_trace_ids(paths):
+    from curator.pipeline import synthesis
+    from curator.retrieval import evidence, materializer
+
+    rep = db.upsert_community_report(paths.state_db, community_key="ready", full_content="oldreporttoken")
+    digest = synthesis.corpus_dependency_hash(db.list_community_reports(paths.state_db))
+    syn = db.upsert_synthesis_node(
+        paths.state_db, title="topic", statement="oldsyntoken", community_report_ids=[rep],
+        dependency_hash=synthesis.layer_dependency_hash(digest, 1),
+    )
+    materializer.materialize_search_documents(paths.state_db)
+    query = "oldreporttoken oldsyntoken"
+    assert {h.docid for h in search.query(paths, query, mode="lex", persist=False)} == {rep, syn}
+    # Emulate a failed L3 refresh before materialization, leaving the previous
+    # full-text and vector index in place. Both layers must disappear at once.
+    db.upsert_community_report(paths.state_db, community_key="ready", full_content="", dependency_hash="new")
+    result = search.query(paths, query, mode="lex", hydrate=False)
+    assert not result.hits
+    traces = db.list_query_traces(paths.state_db)
+    assert len(traces) == 1 and traces[0]["trace_id"] == result.trace_id
+    for stale in (rep, syn):
+        assert stale not in str(traces)
+    assert not evidence.build_evidence(paths, QueryRequest(question=query), "global").items
+    assert synthesis.reemit_synthesis(paths) == 0
+
+    # Even restoring identical text cannot prove the indexed dependencies.
+    db.upsert_community_report(paths.state_db, community_key="ready", full_content="oldreporttoken")
+    assert not search.query(paths, query, mode="lex", persist_empty=False).hits
+    assert len(db.list_query_traces(paths.state_db)) == 1

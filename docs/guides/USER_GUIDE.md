@@ -632,6 +632,9 @@ When no usable graph summary is available, global search honors the original
 note or equation reference and the workspace source filters. If sources
 change while you inspect a result, refetch the evidence before expanding
 or verifying it. Concurrent feedback stays attached to the original answer.
+During a graph refresh, obsolete reports and synthesis results are excluded
+even if the search index still contains their text. A finalized answer can
+sync to a peer that received the initial search trace earlier.
 
 When compiling long PDFs and Markdown, span registration and claim checks
 share database connections in batches. A final unreadable graph response

@@ -25,7 +25,12 @@ from typing import Any
 import numpy as np
 
 from .. import db
-from ..db._entities import _CURRENT_CHUNK_SQL, _CURRENT_EMBEDDING_SQL
+from ..db._entities import (
+    _CURRENT_CHUNK_SQL,
+    _CURRENT_EMBEDDING_SQL,
+    _MATCHING_VECTOR_SQL,
+    _register_chunk_check,
+)
 from .chunking import chunk_text
 from .providers import Embedder
 
@@ -63,6 +68,7 @@ def current_embedding_coverage(
 ) -> tuple[int, int]:
     """Return ``(total_chunks, ready_current_embeddings)`` for provider/model."""
     with db.connect(db_path) as conn:
+        _register_chunk_check(conn)
         row = conn.execute(
             f"""
             SELECT COUNT(*) AS total, COUNT(e.chunk_id) AS ready
@@ -243,10 +249,12 @@ def embed_corpus(
     existing_dims: set[int] = set()
     skipped = failures = 0
     with db.connect(db_path) as conn:
+        # Check provenance only once per chunk, even for reusable vectors.
+        _register_chunk_check(conn)
         rows = conn.execute(
             f"""SELECT c.chunk_id, c.doc_id, c.text, c.input_hash, d.dependency_hash,
                        e.dim, ({_CURRENT_CHUNK_SQL}) AS current_chunk,
-                       ({_CURRENT_EMBEDDING_SQL}) AS reusable
+                       ({_MATCHING_VECTOR_SQL}) AS matching_vector
                 FROM search_chunks c JOIN search_documents d ON d.doc_id = c.doc_id
                 LEFT JOIN search_embeddings e ON e.chunk_id = c.chunk_id
                   AND e.provider = ? AND e.model = ? AND e.status = 'ready'
@@ -258,7 +266,7 @@ def embed_corpus(
                 existing_dims.add(int(row["dim"]))
             if not row["current_chunk"]:
                 failures += 1
-            elif row["reusable"]:
+            elif row["matching_vector"]:
                 skipped += 1
             else:
                 pending.append(row)
@@ -292,6 +300,7 @@ def embed_corpus(
         # A replaced or deleted chunk selects no rows and cannot overwrite a
         # newer vector. A database error rolls back the entire batch.
         with db.connect(db_path) as conn:
+            _register_chunk_check(conn)
             written = conn.executemany(
                 f"""INSERT OR REPLACE INTO search_embeddings
                         (chunk_id, provider, model, dim, vector, input_hash, dependency_hash,

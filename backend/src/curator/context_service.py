@@ -159,16 +159,17 @@ def _source_epoch(paths: cfg.WikiPaths, conn: sqlite3.Connection | None = None) 
     }
 
 
-def _epoch_digest(epoch: dict[str, Any]) -> str:
+def _digest(epoch: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(epoch, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def _snapshot(paths: cfg.WikiPaths, *, policy_hash: str, request: QueryRequest) -> dict[str, Any]:
+def _snapshot_scope(paths: cfg.WikiPaths, policy_hash: str, request: QueryRequest) -> str:
+    # Preserve the original request scope without persisting the question
+    # or raw source and workspace paths. Only the source epoch varies on rebase.
     closure: dict[str, Any] = {
         "contract_version": "1",
         "schema_version": db.SCHEMA_VERSION,
         "workspace_path": str(paths.root.resolve()),
-        "source_epoch": _source_epoch(paths),
         "policy_hash": policy_hash,
         "request": {
             "mode": request.mode,
@@ -177,10 +178,20 @@ def _snapshot(paths: cfg.WikiPaths, *, policy_hash: str, request: QueryRequest) 
         },
         "tokenizer": "conservative",
     }
-    digest = hashlib.sha256(json.dumps(closure, sort_keys=True).encode("utf-8")).hexdigest()
+    return _digest(closure)
+
+
+def _snapshot_id(scope: str, epoch: str) -> str:
+    digest = _digest({"scope": scope, "source_epoch": epoch})
+    return f"SNAP-{digest[:12]}"
+
+
+def _snapshot(paths: cfg.WikiPaths, *, policy_hash: str, request: QueryRequest) -> dict[str, Any]:
+    scope = _snapshot_scope(paths, policy_hash, request)
+    epoch = _digest(_source_epoch(paths))
     return {
-        "snapshot_id": f"SNAP-{digest[:12]}",
-        "source_epoch_hash": _epoch_digest(closure["source_epoch"]),
+        "snapshot_id": _snapshot_id(scope, epoch),
+        "source_epoch_hash": epoch,
         "db_schema_version": db.SCHEMA_VERSION,
         "policy_hash": policy_hash,
         "tokenizer": "conservative",
@@ -697,6 +708,7 @@ class ContextService:
         policy, policy_hash = curate_yml.resolve_curate_policy(
             request.workspace_path
         )
+        scope = _snapshot_scope(self.paths, policy_hash, request)
         snapshot = _snapshot(self.paths, policy_hash=policy_hash, request=request)
         if expected_snapshot_id and expected_snapshot_id != snapshot["snapshot_id"]:
             return _conflict_response(expected_snapshot_id, snapshot["snapshot_id"])
@@ -896,6 +908,7 @@ class ContextService:
             "snapshot": snapshot,
             "actions": actions,
             "budget": budget,
+            "snapshot_scope_hash": scope,
             "route_admission": route_admission,
             "derivation": derivation,
             "selected_items": selected_payloads,
@@ -1056,7 +1069,7 @@ class ContextService:
             if trace is None or context is None:
                 return {"ok": False, "error_type": "pack_not_found", "pack_id": pack_id}
             snapshot = context["snapshot"]
-            if conflict := self._snapshot_conflict(conn, snapshot, expected_snapshot_id):
+            if conflict := self._snapshot_conflict(conn, context, expected_snapshot_id):
                 return conflict
 
             omitted_candidates = list(context.get("omitted_items", []))
@@ -1178,7 +1191,7 @@ class ContextService:
             if trace is None or context is None:
                 return {"ok": False, "error_type": "pack_not_found", "pack_id": pack_id}
             snapshot = context["snapshot"]
-            if conflict := self._snapshot_conflict(conn, snapshot, expected_snapshot_id):
+            if conflict := self._snapshot_conflict(conn, context, expected_snapshot_id):
                 return conflict
 
             candidates = list(context.get("selected_items", [])) + list(
@@ -1370,19 +1383,20 @@ class ContextService:
             yield conn, trace, context
 
     def _snapshot_conflict(
-        self, conn: sqlite3.Connection, snapshot: dict, expected: str,
+        self, conn: sqlite3.Connection, context: dict, expected: str,
     ) -> dict[str, Any] | None:
+        snapshot = context["snapshot"]
         stored = str(snapshot["snapshot_id"])
+        # An echoed id alone proves nothing about changes since fetch.
+        # Read both parts of the source epoch under the same writer lock as
+        # the action. Older packs have no scope digest to rebase a changed
+        # corpus. Require a fresh lookup in that case.
+        epoch = _digest(_source_epoch(self.paths, conn))
+        if epoch != snapshot.get("source_epoch_hash"):
+            scope = context.get("snapshot_scope_hash")
+            return _conflict_response(expected, _snapshot_id(scope, epoch) if scope else "")
         if stored != expected:
             return _conflict_response(expected, stored)
-        # A matching caller token proves only that the caller has the same
-        # pack. Recheck the source epoch before serving its cached evidence.
-        # Root traces omit raw request paths. Bind the conflict token to the
-        # observed epoch and old pack scope. Only a refetch can issue a pack.
-        epoch = _epoch_digest(_source_epoch(self.paths, conn))
-        if epoch != snapshot.get("source_epoch_hash"):
-            digest = hashlib.sha256(f"{stored}:{epoch}".encode()).hexdigest()
-            return _conflict_response(expected, f"SNAP-{digest[:12]}")
         return None
 
     def _append_context_action(

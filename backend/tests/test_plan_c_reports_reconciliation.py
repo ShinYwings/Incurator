@@ -494,3 +494,25 @@ def test_reconcile_handles_more_removed_spans_than_var_limit(vault: Path) -> Non
         "the real removed span must be staled even past the chunk boundary"
     )
     assert statuses["KNU-2"] == "verified", "an unrelated span must be untouched"
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_conflicting_replica_cannot_keep_old_prose(vault, changed):
+    a, b = _seed_entity(vault, "A"), _seed_entity(vault, "B")
+    _make_active_edge(vault, a, b, tag="ab")
+    db.rebuild_graph_generation(vault)
+    report = _serving_reports(vault)[0]
+    with db.connect(vault) as conn:
+        fields = [row["name"] for row in conn.execute("PRAGMA table_info(community_reports)")]
+        conn.execute("INSERT INTO community_reports SELECT 'REP-peer', "
+                     + ",".join(fields[1:]) + " FROM community_reports")
+        conn.execute("UPDATE community_reports SET dependency_hash='obsolete', full_content='oldprose' "
+                     "WHERE id='REP-peer'")
+    if changed:
+        db.upsert_graph_entity(vault, canonical_name="A", entity_type="concept", description="edited")
+    db.rebuild_graph_generation(vault)
+    live = _serving_reports(vault)
+    assert len(live) == 1 and not live[0]["full_content"]
+    assert len(db.list_community_reports(vault, include_retired=True)) == 2
+    if not changed:
+        assert live[0]["id"] == report["id"]

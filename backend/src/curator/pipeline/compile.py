@@ -1386,7 +1386,7 @@ def compile_global_l3(
     # `l4_status='done'` in the same round it was marked `l3_status='error'`.
     synthesis_report_ids = {
         report_id
-        for node in db.list_synthesis_nodes(paths.state_db)
+        for node in synthesis.current_synthesis_nodes(paths.state_db)
         for report_id in (node.get("community_report_ids") or [])
     }
     synthesis_span_ids = {
@@ -1472,7 +1472,7 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
     }
     synthesis_span_ids = {
         span_id
-        for node in db.list_synthesis_nodes(paths.state_db)
+        for node in synthesis.current_synthesis_nodes(paths.state_db)
         for report_id in (node.get("community_report_ids") or [])
         for report in live_reports
         if report.get("id") == report_id
@@ -1499,10 +1499,6 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
             report_source_ids = _source_ids_for_span_ids(conn, report_span_ids)
         if synthesis_span_ids:
             synthesis_source_ids = _source_ids_for_span_ids(conn, synthesis_span_ids)
-        has_synthesis = (
-            conn.execute("SELECT 1 FROM synthesis_nodes LIMIT 1").fetchone()
-            is not None
-        )
         completed_rows = conn.execute(
             "SELECT id, l2_status, l3_status, l4_status, layer_error FROM sources "
             "WHERE l2_status IN ('done', 'skipped')"
@@ -1536,7 +1532,7 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
         else:
             desired_l4 = (
                 "done"
-                if desired_l2 == "done" and has_synthesis and source_id in synthesis_source_ids
+                if desired_l2 == "done" and source_id in synthesis_source_ids
                 else "skipped"
             )
         if row["l4_status"] != desired_l4:
@@ -1589,7 +1585,7 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
         report_concept_ids[report["id"]] = concept_id
         n_concepts += 1
 
-    synthesis_nodes = db.list_synthesis_nodes(paths.state_db)
+    synthesis_nodes = synthesis.current_synthesis_nodes(paths.state_db)
     with db.connect(paths.state_db) as conn:
         for node in synthesis_nodes:
             concept_ids = sorted(

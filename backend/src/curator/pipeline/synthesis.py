@@ -293,7 +293,7 @@ def reemit_synthesis(paths: cfg.WikiPaths) -> int:
         stale.unlink()
 
     count = 0
-    for node in db.list_synthesis_nodes(paths.state_db):
+    for node in current_synthesis_nodes(paths.state_db):
         page = projection.emit_synthesis_markdown(node)
         (out_dir / f"{node['id']}.md").write_text(page, encoding="utf-8")
         count += 1

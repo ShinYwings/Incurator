@@ -552,3 +552,14 @@ def test_source_section_route(vault) -> None:
     assert res.route == "source-section"
     assert span in res.source_span_ids
     assert len(db.list_query_traces(paths.state_db)) == 1
+
+
+def test_finalized_trace_has_a_newer_peer_revision(vault):
+    paths, _ = vault
+    prior = "2039-01-01T00:00:00.000000Z"
+    tid = db.insert_query_trace(paths.state_db, route="local", question_hash="test", created_at=prior)
+    result = QueryResultV031(question="q", route="local", trace_id=tid, prompt_trace_ids=["PTR-A"])
+    QueryOrchestrator(paths, DynamicFakeClient())._update_context_trace_after_synthesis(result, latency_ms=1)
+    updated = db.get_query_trace(paths.state_db, tid)
+    assert updated["created_at"] > prior
+    assert updated["prompt_trace_ids"] == ["PTR-A"]

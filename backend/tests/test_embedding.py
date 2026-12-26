@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -134,7 +135,35 @@ def test_current_embedding_coverage_rejects_stale_input_hash(db_path: Path):
     assert ready == 0
 
 
-@pytest.mark.parametrize("change", ["input", "dependency", "provenance", "invalid", "null"])
+def test_index_and_vector_lifecycle_without_sqlite_json1(db_path: Path, monkeypatch):
+    # Exercise the actual connections, including the preserved-vector count
+    # on a purely lexical rebuild, on hosts that cannot call SQL JSON functions.
+    connect = sqlite3.connect
+
+    def authorize(action, arg1, arg2, database, trigger):
+        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower().startswith("json"):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def without_json(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        conn.set_authorizer(authorize)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", without_json)
+    db.upsert_community_report(db_path, community_key="example", title="Topic", full_content="example")
+    assert materializer.materialize_search_documents(db_path).embeddings == 0
+    assert db.fts_search(db_path, "example")
+    model = _FakeEmbedder()
+    assert embedding.embed_corpus(db_path, model).embedded == 1
+    assert materializer.materialize_search_documents(db_path).embeddings == 1
+    assert embedding.embed_corpus(db_path, model).skipped == 1
+    assert db.has_search_embeddings(db_path, model.provider, model.model)
+    assert embedding.current_embedding_coverage(db_path, model.provider, model.model) == (1, 1)
+    assert vector.vector_search(db_path, [1, 0, 0, 0], provider=model.provider, model=model.model)
+
+
+@pytest.mark.parametrize("change", ["input", "dependency", "provenance", "invalid", "null", "array", "number"])
 def test_only_current_vectors_serve_and_count(db_path: Path, change: str):
     _doc(db_path, "ATM-1", "t", "alpha beta gamma delta.")
     embedding.materialize_chunks(db_path)
@@ -147,6 +176,7 @@ def test_only_current_vectors_serve_and_count(db_path: Path, change: str):
             conn.execute("UPDATE search_documents SET dependency_hash = 'new'")
         else:
             value = {"invalid": "{", "null": '{"dependency_hash":null}',
+                     "array": "[]", "number": '{"dependency_hash":123}',
                      "provenance": '{"dependency_hash":"old"}'}[change]
             conn.execute("UPDATE search_chunks SET provenance_json = ?", (value,))
 
@@ -217,8 +247,6 @@ def test_batch_publish_rechecks_chunks_after_inference(db_path: Path, change: st
 
 
 def test_provider_batch_rolls_back_on_database_error(db_path: Path):
-    import sqlite3
-
     _doc(db_path, "ATM-1", "t", "first.")
     _doc(db_path, "ATM-2", "t", "second.")
     embedding.materialize_chunks(db_path)

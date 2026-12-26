@@ -1961,7 +1961,8 @@ def upsert_community_report(
 
     with _maybe_conn(db_path, conn) as conn:
         existing = conn.execute(
-            "SELECT * FROM community_reports WHERE community_key = ?",
+            "SELECT * FROM community_reports WHERE community_key = ? "
+            "ORDER BY retired_at IS NOT NULL, id LIMIT 1",
             (community_key,),
         ).fetchone()
         report_id = str(existing["id"]) if existing else _new_id("REP")
@@ -2172,7 +2173,7 @@ def rebuild_graph_generation(
         ).fetchall():
             entity_content[str(e["id"])] = e
 
-        current_keys: list[str] = []
+        current_keys: dict[str, str] = {}
         for idx, members_set in enumerate(components):
             members = sorted(members_set)
             rel_rows = comp_rels.get(idx, [])  # pre-ordered by id from the bulk query
@@ -2253,17 +2254,21 @@ def rebuild_graph_generation(
             # re-emitting it would only churn updated_at and rewrite its dependency
             # rows (write amplification + spurious downstream sync). The rebuild is a
             # true no-op for it (§27.8 — unchanged rebuild has no amplification).
+            # Peers can contribute different REP ids under the same key.
+            # Prefer a current live copy, then the same stable owner as the
+            # upsert. Check all siblings in the retirement sweep below.
+            current_keys[community_key] = dependency_hash
             existing = conn.execute(
                 "SELECT dependency_hash, retired_at, updated_at FROM community_reports "
-                "WHERE community_key = ?",
-                (community_key,),
+                "WHERE community_key = ? ORDER BY retired_at IS NOT NULL, "
+                "dependency_hash = ? DESC, id LIMIT 1",
+                (community_key, dependency_hash),
             ).fetchone()
             if (
                 existing is not None
                 and existing["retired_at"] is None
                 and str(existing["dependency_hash"]) == dependency_hash
             ):
-                current_keys.append(community_key)
                 continue
 
             report_id = upsert_community_report(
@@ -2288,7 +2293,6 @@ def rebuild_graph_generation(
                     "finding_json='[]', rank=0, prompt_run_id=NULL, updated_at=? WHERE id=?",
                     (strict_successor_timestamp(existing["updated_at"]), report_id),
                 )
-            current_keys.append(community_key)
 
             # (6) precise dependencies (idempotent: PK is artifact+dep+type).
             for rid in topology_rel_ids:
@@ -2306,15 +2310,15 @@ def rebuild_graph_generation(
                     conn=conn,
                 )
 
-        # (5) retire stale communities absent from the rebuilt set, before synthesis.
-        keyset = set(current_keys)
+        # (5) Retire absent communities and obsolete replicas before synthesis.
+        # Matching replicas need no rewrite or historical identity merge.
         retirement_revisions: list[object] = [now]
         rows_to_retire: list[sqlite3.Row] = []
         for row in conn.execute(
-            "SELECT id, community_key, updated_at FROM community_reports "
+            "SELECT id, community_key, updated_at, dependency_hash FROM community_reports "
             "WHERE retired_at IS NULL"
         ).fetchall():
-            if str(row["community_key"]) not in keyset:
+            if current_keys.get(str(row["community_key"])) != row["dependency_hash"]:
                 rows_to_retire.append(row)
                 retirement_revisions.append(row["updated_at"])
         retired_at = strict_successor_timestamp(*retirement_revisions)
@@ -3268,27 +3272,38 @@ def get_search_embeddings(db_path: Path, provider: str, model: str) -> list[dict
 # Documents and their chunks can be refreshed in separate transactions. A
 # materialized chunk records the dependency it was built from. A chunk with
 # no such field inherits its document's dependency, but an invalid record
-# cannot prove freshness. CASE keeps malformed JSON away from json_extract.
-_CURRENT_CHUNK_SQL = """
-    CASE WHEN json_valid(c.provenance_json) THEN
-        json_type(c.provenance_json) = 'object' AND (
-            json_type(c.provenance_json, '$.dependency_hash') IS NULL OR
-            (json_type(c.provenance_json, '$.dependency_hash') = 'text' AND
-             json_extract(c.provenance_json, '$.dependency_hash') = d.dependency_hash)
-        )
-    ELSE 0 END
-"""
+# cannot prove freshness. Validate locally even when SQLite lacks JSON1.
+def _chunk_matches_document(raw: object, dependency: object) -> bool:
+    if not isinstance(raw, str) or not isinstance(dependency, str):
+        return False
+    try:
+        provenance = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(provenance, dict):
+        return False
+    recorded = provenance.get("dependency_hash", dependency)
+    return isinstance(recorded, str) and recorded == dependency
+
+
+def _register_chunk_check(conn: sqlite3.Connection) -> None:
+    conn.create_function("chunk_matches_document", 2, _chunk_matches_document, deterministic=True)
+
+
 # Reuse this predicate for serving, readiness, coverage and reindexing.
 # A stable chunk id proves neither a full input hash nor current grounding.
-_CURRENT_EMBEDDING_SQL = f"""
+_CURRENT_CHUNK_SQL = "chunk_matches_document(c.provenance_json, d.dependency_hash)"
+_MATCHING_VECTOR_SQL = """
     e.status = 'ready' AND e.input_hash = c.input_hash
-    AND e.dependency_hash = d.dependency_hash AND ({_CURRENT_CHUNK_SQL})
+    AND e.dependency_hash = d.dependency_hash
 """
+_CURRENT_EMBEDDING_SQL = f"{_MATCHING_VECTOR_SQL} AND {_CURRENT_CHUNK_SQL}"
 
 
 def has_search_embeddings(db_path: Path, provider: str, model: str) -> bool:
     """Cheap probe: True if any current embedding exists for this provider/model."""
     with connect(db_path) as conn:
+        _register_chunk_check(conn)
         row = conn.execute(
             f"""SELECT 1 FROM search_embeddings e
                 JOIN search_chunks c ON c.chunk_id = e.chunk_id

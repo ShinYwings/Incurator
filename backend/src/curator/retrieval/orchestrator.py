@@ -246,7 +246,8 @@ class QueryOrchestrator:
                 retrieval_trace=retrieval_trace,
                 warnings=result.warnings,
                 latency_ms=latency_ms,
-                created_at=trace["created_at"],
+                # Peer merge uses this field as the final answer revision.
+                created_at=db.strict_successor_timestamp(trace["created_at"]),
                 conn=conn,
             )
 

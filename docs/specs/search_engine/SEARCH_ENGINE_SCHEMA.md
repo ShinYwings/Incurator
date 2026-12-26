@@ -10,6 +10,9 @@ allocation to the existing 512-token evaluation batch. Preserve the instruction,
 input truncation, pooling and vector space. Evaluate each rank pair independently
 and reject an absent logit. A global search fallback uses the same original
 question, workspace scope and exclusion accounting as local search.
+Recheck indexed report and synthesis content, dependency identity and cited
+spans against the current graph before returning hits or recording them in
+diagnostics, including while a rebuild has yet to refresh the search index.
 
 **Natural language mathematical evidence (v0.85.0).** For local
 questions with no explicit source anchor, use existing support edges to
@@ -262,8 +265,11 @@ Rules:
 - A vector can serve only when its status is `ready`, its `input_hash` matches
   the current chunk and its `dependency_hash` matches the current document.
   A dependency recorded in chunk provenance must agree with the document.
-  A chunk without that field uses its document's dependency. Malformed
-  provenance is ineligible until the chunk is rebuilt.
+  The chunk provenance must be a JSON object. If the dependency field is
+  absent, use the document's dependency. If present, it must be a string.
+  Malformed provenance is ineligible until the chunk is rebuilt. A local
+  predicate checks this on each search connection, so lexical indexing and
+  vector search both work on SQLite builds without JSON1.
 - Search, readiness, coverage, preserved-vector counts and reuse during
   reindex apply the same checks. With no eligible vectors, hybrid search
   degrades to lexical retrieval and records the unavailable vector stage.
