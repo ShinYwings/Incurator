@@ -154,3 +154,13 @@ ingest, new syntax, fuzzy matching, task database or cross-project search.
 Test a cold and warm build, explicit names and nested paths, Unicode,
 stronger body mentions, ambiguity and exclusion. Check all project-index
 paths on device without transmitting any file. This is a ranking correction.
+
+### Plan 18 final review regressions
+- Fixture line.md = 'draft '.repeat(2500)+'\n## Plücker\nPROOF', query `line.md Plucker`, HEAD snippet contains PROOF, initial draft omits it.
+- With only local methodology.md body 'Protocol.', queries `01_Workspaces/Other Project/2026 (old) methodology.md` and `foreign/user's methodology.md` promote unrelated local methodology.md.
+- “natural._supported returned [('Source equation — Old title','$$x = alpha + beta$$')] because natural.py:_FIELDS/_item read s.section_title directly.” A file-only definition was also associated by obsolete section.
+
+P4e. Preserve the original body scorer's snippet on named matches, compare
+the entire path across punctuation, retain lists of distinct names.
+Suppress projected headings on claim labels. Reject section inference when
+either side is file-only. Exercise both directions and a verified control.
