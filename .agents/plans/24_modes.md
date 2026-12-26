@@ -62,3 +62,13 @@ named Research before choosing fallback. Allow local, global, then enabled
 exploration with graph support. Do not invent a source section. Retain
 the policy check after admission. Test each restricted combination, no
 viable routes and rollback before coding. See 04_review.md, section P4b.
+
+## 10. P4c negative controls
+Reproductions from Control and Project, cross-checked by Light. Recheck
+readability before supplementing or admitting a primary and in the final
+item window. Preserve the loss remedy. Test raw and rendered gaps. Retry
+a mismatched proof on a subsequent request without replaying requests or
+discarding abort or launcher guards. On a disabled backend disclose a
+requested unavailable lookup without breaking Off, supplied context,
+editing or skipping intentional bypasses. Tests for mismatch, disabled
+and recovery precede both fixes. See 04_review.md, section P4c.

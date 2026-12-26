@@ -12,7 +12,8 @@ phase, order is free; across phases it is not.
   from Off. Make everyday lookup light, ground project hypotheses in
   current notes and papers and test the incremental value versus Off.
   P4 review covers bare Korean suffixes, dated evidence and report
-  admission under tight budgets, safe gap guidance and deterministic Research policy fallback.
+  admission under tight budgets, safe gap guidance deterministic Research fallback,
+  unreadable sources and disabled or changed backend recovery.
 
 - **v0.86.0 — DONE, PR #226 merged 44d82435. All six checks passed.**
   Plan 23 archived at 6db482a2. Verified P4a–g, all 96 fixed-input
