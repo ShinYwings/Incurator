@@ -202,47 +202,53 @@ class QueryOrchestrator:
         *,
         latency_ms: int,
     ) -> None:
-        trace = db.get_query_trace(self.paths.state_db, result.trace_id)
-        if trace is None:
-            return
-        retrieval_trace = dict(trace.get("retrieval_trace") or {})
-        context = dict(retrieval_trace.get("context_service", {}))
-        actions = list(context.get("actions", []))
-        action_type = "explore" if result.route == "explore" else "synthesis"
-        for prompt_trace_id in result.prompt_trace_ids:
-            order = len(actions) + 1
-            synthesis_failed = result.error is not None
-            actions.append({
-                "action_id": f"CTXA-{uuid.uuid4().hex[:8]}",
-                "trace_id": result.trace_id,
-                "order": order,
-                "action_type": action_type,
-                "child_id": prompt_trace_id,
-                "payload": {
-                    "synthesis_status": "failed" if synthesis_failed else "ok",
-                    "cited_source_span_ids": [] if synthesis_failed else result.source_span_ids,
-                },
-            })
-        context["actions"] = actions
-        retrieval_trace["context_service"] = context
-        db.insert_query_trace(
-            self.paths.state_db,
-            trace_id=result.trace_id,
-            workspace_id=trace["workspace_id"],
-            question_hash=trace["question_hash"],
-            route=result.route,
-            route_reason=trace["route_reason"],
-            evidence=trace["evidence"],
-            source_span_ids=result.source_span_ids,
-            community_report_ids=result.community_report_ids,
-            synthesis_node_ids=result.synthesis_node_ids,
-            memory_path_ids=result.memory_path_ids,
-            prompt_trace_ids=result.prompt_trace_ids,
-            insight_candidate_ids=result.insight_candidate_ids,
-            retrieval_trace=retrieval_trace,
-            warnings=result.warnings,
-            latency_ms=latency_ms,
-        )
+        # Inference ran without a lock. Append to the latest root so an
+        # intervening verification, expansion or feedback event survives.
+        with db.connect(self.paths.state_db) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            trace = db.get_query_trace(self.paths.state_db, result.trace_id, conn=conn)
+            if trace is None:
+                return
+            retrieval_trace = dict(trace.get("retrieval_trace") or {})
+            context = dict(retrieval_trace.get("context_service", {}))
+            actions = list(context.get("actions", []))
+            action_type = "explore" if result.route == "explore" else "synthesis"
+            for prompt_trace_id in result.prompt_trace_ids:
+                order = len(actions) + 1
+                synthesis_failed = result.error is not None
+                actions.append({
+                    "action_id": f"CTXA-{uuid.uuid4().hex[:8]}",
+                    "trace_id": result.trace_id,
+                    "order": order,
+                    "action_type": action_type,
+                    "child_id": prompt_trace_id,
+                    "payload": {
+                        "synthesis_status": "failed" if synthesis_failed else "ok",
+                        "cited_source_span_ids": [] if synthesis_failed else result.source_span_ids,
+                    },
+                })
+            context["actions"] = actions
+            retrieval_trace["context_service"] = context
+            db.insert_query_trace(
+                self.paths.state_db,
+                trace_id=result.trace_id,
+                workspace_id=trace["workspace_id"],
+                question_hash=trace["question_hash"],
+                route=result.route,
+                route_reason=trace["route_reason"],
+                evidence=trace["evidence"],
+                source_span_ids=result.source_span_ids,
+                community_report_ids=result.community_report_ids,
+                synthesis_node_ids=result.synthesis_node_ids,
+                memory_path_ids=result.memory_path_ids,
+                prompt_trace_ids=result.prompt_trace_ids,
+                insight_candidate_ids=result.insight_candidate_ids,
+                retrieval_trace=retrieval_trace,
+                warnings=result.warnings,
+                latency_ms=latency_ms,
+                created_at=trace["created_at"],
+                conn=conn,
+            )
 
     # -- explore route ---------------------------------------------------------
     def _run_explore_from_context(

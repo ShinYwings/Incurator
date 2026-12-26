@@ -7,7 +7,8 @@ import json
 import os
 import sqlite3
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -135,8 +136,12 @@ def _hash_epoch_rows(conn, sql: str) -> tuple[int, str]:
     return count, hasher.hexdigest()
 
 
-def _source_epoch(paths: cfg.WikiPaths) -> dict[str, Any]:
-    with db.connect(paths.state_db) as conn:
+def _source_epoch(paths: cfg.WikiPaths, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    # Both halves describe the same committed corpus. A child action already
+    # owns the write transaction for its snapshot check and handle admission.
+    with db._maybe_conn(paths.state_db, conn) as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
         source_count, source_hash = _hash_epoch_rows(
             conn,
             "SELECT id, content_hash FROM sources ORDER BY id",
@@ -154,8 +159,12 @@ def _source_epoch(paths: cfg.WikiPaths) -> dict[str, Any]:
     }
 
 
+def _epoch_digest(epoch: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(epoch, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def _snapshot(paths: cfg.WikiPaths, *, policy_hash: str, request: QueryRequest) -> dict[str, Any]:
-    closure = {
+    closure: dict[str, Any] = {
         "contract_version": "1",
         "schema_version": db.SCHEMA_VERSION,
         "workspace_path": str(paths.root.resolve()),
@@ -171,9 +180,7 @@ def _snapshot(paths: cfg.WikiPaths, *, policy_hash: str, request: QueryRequest) 
     digest = hashlib.sha256(json.dumps(closure, sort_keys=True).encode("utf-8")).hexdigest()
     return {
         "snapshot_id": f"SNAP-{digest[:12]}",
-        "source_epoch_hash": hashlib.sha256(
-            json.dumps(closure["source_epoch"], sort_keys=True).encode("utf-8")
-        ).hexdigest(),
+        "source_epoch_hash": _epoch_digest(closure["source_epoch"]),
         "db_schema_version": db.SCHEMA_VERSION,
         "policy_hash": policy_hash,
         "tokenizer": "conservative",
@@ -1045,120 +1052,120 @@ class ContextService:
         expected_snapshot_id: str,
         limit_tokens: int = _DEFAULT_BUDGET_LIMIT,
     ) -> dict[str, Any]:
-        trace, context = self._find_context_pack_by_pack_id(pack_id)
-        if trace is None or context is None:
-            return {"ok": False, "error_type": "pack_not_found", "pack_id": pack_id}
-        snapshot = context["snapshot"]
-        current_snapshot_id = str(snapshot["snapshot_id"])
-        if expected_snapshot_id != current_snapshot_id:
-            return _conflict_response(expected_snapshot_id, current_snapshot_id)
+        with self._pack_writer(pack_id) as (conn, trace, context):
+            if trace is None or context is None:
+                return {"ok": False, "error_type": "pack_not_found", "pack_id": pack_id}
+            snapshot = context["snapshot"]
+            if conflict := self._snapshot_conflict(conn, snapshot, expected_snapshot_id):
+                return conflict
 
-        omitted_candidates = list(context.get("omitted_items", []))
-        selected_candidates = list(context.get("selected_items", []))
-        wanted = set(handles)
-        matched = [
-            item for item in omitted_candidates if item.get("expansion_handle") in wanted
-        ]
-        already_selected = [
-            handle
-            for handle in handles
-            if any(
-                item.get("expansion_handle") == handle for item in selected_candidates
+            omitted_candidates = list(context.get("omitted_items", []))
+            selected_candidates = list(context.get("selected_items", []))
+            wanted = set(handles)
+            matched = [
+                item for item in omitted_candidates if item.get("expansion_handle") in wanted
+            ]
+            already_selected = [
+                handle
+                for handle in handles
+                if any(
+                    item.get("expansion_handle") == handle for item in selected_candidates
+                )
+            ]
+            already_used = sum(_payload_token_cost(item) for item in selected_candidates)
+            selected, omitted, budget = _budget_payloads(
+                matched, limit_tokens=limit_tokens, already_used=already_used
             )
-        ]
-        already_used = sum(_payload_token_cost(item) for item in selected_candidates)
-        selected, omitted, budget = _budget_payloads(
-            matched, limit_tokens=limit_tokens, already_used=already_used
-        )
-        if not selected and not omitted:
-            warning = (
-                "expansion handles already selected"
-                if already_selected
-                else "no expansion handles matched"
+            if not selected and not omitted:
+                warning = (
+                    "expansion handles already selected"
+                    if already_selected
+                    else "no expansion handles matched"
+                )
+                return {
+                    "ok": True,
+                    "contract_version": "1",
+                    "operation": "context_expand",
+                    "root_pack_id": pack_id,
+                    "pack_id": _new_prefixed_id(
+                        "PACK",
+                        f"{pack_id}:expand-empty:{','.join(handles)}",
+                    ),
+                    "trace_id": trace["trace_id"],
+                    "snapshot": snapshot,
+                    "budget": budget,
+                    "items": [],
+                    "source_span_ids": [],
+                    "warnings": [warning],
+                    "next": [],
+                    "expansion_refused": [],
+                }
+            expanded_pack_id = _new_prefixed_id(
+                "PACK",
+                f"{pack_id}:expand:{','.join(handles)}:{len(context.get('actions', []))}",
             )
+            selected_handles = {str(item.get("expansion_handle")) for item in selected}
+            expansion_refused = [
+                {
+                    "handle": item["expansion_handle"],
+                    "reason": "budget_exhausted",
+                    "item_id": item["record_id"],
+                    "snapshot_id": expected_snapshot_id,
+                    "retry": "increase_limit_tokens_or_refetch",
+                }
+                for item in omitted
+            ]
+            if selected:
+                selected_record_ids = {
+                    str(item.get("record_id")) for item in selected_candidates
+                }
+                updated_selected = [
+                    *selected_candidates,
+                    *[
+                        item
+                        for item in selected
+                        if str(item.get("record_id")) not in selected_record_ids
+                    ],
+                ]
+                updated_omitted = [
+                    item
+                    for item in omitted_candidates
+                    if str(item.get("expansion_handle")) not in selected_handles
+                ]
+                self._append_context_action(
+                    trace,
+                    context,
+                    conn=conn,
+                    action_type="expansion",
+                    child_id=expanded_pack_id,
+                    payload={
+                        "handles": handles,
+                        "selected_item_ids": [item["record_id"] for item in selected],
+                        "omitted_item_ids": [item["record_id"] for item in omitted],
+                        "budget": budget,
+                        "expansion_refused": expansion_refused,
+                    },
+                    context_updates={
+                        "selected_items": updated_selected,
+                        "omitted_items": updated_omitted,
+                    },
+                )
+            refs = _selected_refs_from_payloads(selected)
             return {
                 "ok": True,
                 "contract_version": "1",
                 "operation": "context_expand",
                 "root_pack_id": pack_id,
-                "pack_id": _new_prefixed_id(
-                    "PACK",
-                    f"{pack_id}:expand-empty:{','.join(handles)}",
-                ),
+                "pack_id": expanded_pack_id,
                 "trace_id": trace["trace_id"],
                 "snapshot": snapshot,
                 "budget": budget,
-                "items": [],
-                "source_span_ids": [],
-                "warnings": [warning],
+                "items": selected,
+                "source_span_ids": refs["source_span_ids"],
+                "warnings": [] if matched else ["no expansion handles matched"],
                 "next": [],
-                "expansion_refused": [],
+                "expansion_refused": expansion_refused,
             }
-        expanded_pack_id = _new_prefixed_id(
-            "PACK",
-            f"{pack_id}:expand:{','.join(handles)}:{len(context.get('actions', []))}",
-        )
-        selected_handles = {str(item.get("expansion_handle")) for item in selected}
-        expansion_refused = [
-            {
-                "handle": item["expansion_handle"],
-                "reason": "budget_exhausted",
-                "item_id": item["record_id"],
-                "snapshot_id": current_snapshot_id,
-                "retry": "increase_limit_tokens_or_refetch",
-            }
-            for item in omitted
-        ]
-        if selected:
-            selected_record_ids = {
-                str(item.get("record_id")) for item in selected_candidates
-            }
-            updated_selected = [
-                *selected_candidates,
-                *[
-                    item
-                    for item in selected
-                    if str(item.get("record_id")) not in selected_record_ids
-                ],
-            ]
-            updated_omitted = [
-                item
-                for item in omitted_candidates
-                if str(item.get("expansion_handle")) not in selected_handles
-            ]
-            self._append_context_action(
-                trace,
-                context,
-                action_type="expansion",
-                child_id=expanded_pack_id,
-                payload={
-                    "handles": handles,
-                    "selected_item_ids": [item["record_id"] for item in selected],
-                    "omitted_item_ids": [item["record_id"] for item in omitted],
-                    "budget": budget,
-                    "expansion_refused": expansion_refused,
-                },
-                context_updates={
-                    "selected_items": updated_selected,
-                    "omitted_items": updated_omitted,
-                },
-            )
-        refs = _selected_refs_from_payloads(selected)
-        return {
-            "ok": True,
-            "contract_version": "1",
-            "operation": "context_expand",
-            "root_pack_id": pack_id,
-            "pack_id": expanded_pack_id,
-            "trace_id": trace["trace_id"],
-            "snapshot": snapshot,
-            "budget": budget,
-            "items": selected,
-            "source_span_ids": refs["source_span_ids"],
-            "warnings": [] if matched else ["no expansion handles matched"],
-            "next": [],
-            "expansion_refused": expansion_refused,
-        }
 
     def context_verify(
         self,
@@ -1167,53 +1174,53 @@ class ContextService:
         verification_handle: str,
         expected_snapshot_id: str,
     ) -> dict[str, Any]:
-        trace, context = self._find_context_pack_by_pack_id(pack_id)
-        if trace is None or context is None:
-            return {"ok": False, "error_type": "pack_not_found", "pack_id": pack_id}
-        snapshot = context["snapshot"]
-        current_snapshot_id = str(snapshot["snapshot_id"])
-        if expected_snapshot_id != current_snapshot_id:
-            return _conflict_response(expected_snapshot_id, current_snapshot_id)
+        with self._pack_writer(pack_id) as (conn, trace, context):
+            if trace is None or context is None:
+                return {"ok": False, "error_type": "pack_not_found", "pack_id": pack_id}
+            snapshot = context["snapshot"]
+            if conflict := self._snapshot_conflict(conn, snapshot, expected_snapshot_id):
+                return conflict
 
-        candidates = list(context.get("selected_items", [])) + list(
-            context.get("omitted_items", [])
-        )
-        item = next(
-            (
-                candidate
-                for candidate in candidates
-                if candidate.get("verification_handle") == verification_handle
-            ),
-            None,
-        )
-        if item is None:
+            candidates = list(context.get("selected_items", [])) + list(
+                context.get("omitted_items", [])
+            )
+            item = next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if candidate.get("verification_handle") == verification_handle
+                ),
+                None,
+            )
+            if item is None:
+                return {
+                    "ok": False,
+                    "error_type": "verification_handle_not_found",
+                    "pack_id": pack_id,
+                    "verification_handle": verification_handle,
+                }
+
+            self._append_context_action(
+                trace,
+                context,
+                conn=conn,
+                action_type="verification",
+                child_id=verification_handle,
+                payload={"record_id": item["record_id"]},
+            )
             return {
-                "ok": False,
-                "error_type": "verification_handle_not_found",
+                "ok": True,
+                "contract_version": "1",
+                "operation": "context_verify",
                 "pack_id": pack_id,
-                "verification_handle": verification_handle,
+                "trace_id": trace["trace_id"],
+                "snapshot": snapshot,
+                "item": item,
+                "source_span_ids": item.get("source_span_ids", []),
+                "locator": item.get("locator"),
+                "dependencies": [],
+                "contradictions": [],
             }
-
-        self._append_context_action(
-            trace,
-            context,
-            action_type="verification",
-            child_id=verification_handle,
-            payload={"record_id": item["record_id"]},
-        )
-        return {
-            "ok": True,
-            "contract_version": "1",
-            "operation": "context_verify",
-            "pack_id": pack_id,
-            "trace_id": trace["trace_id"],
-            "snapshot": snapshot,
-            "item": item,
-            "source_span_ids": item.get("source_span_ids", []),
-            "locator": item.get("locator"),
-            "dependencies": [],
-            "contradictions": [],
-        }
 
     def context_feedback(
         self,
@@ -1244,133 +1251,146 @@ class ContextService:
                 "feedback_type": feedback_type,
                 "allowed": sorted(_FEEDBACK_TYPES),
             }
-        trace, context = self._find_context_pack(trace_id, pack_id)
-        if trace is None or context is None:
-            return {
-                "ok": False,
-                "error_type": "pack_not_found",
-                "trace_id": trace_id,
+        with self._pack_writer(pack_id, trace_id=trace_id) as (conn, trace, context):
+            if trace is None or context is None:
+                return {
+                    "ok": False,
+                    "error_type": "pack_not_found",
+                    "trace_id": trace_id,
+                    "pack_id": pack_id,
+                }
+
+            snapshot = context["snapshot"]
+            snapshot_id = str(snapshot["snapshot_id"])
+            order = len(context.get("actions", [])) + 1
+            feedback_id = _new_prefixed_id(
+                "FBK",
+                f"{trace['trace_id']}:{pack_id}:{feedback_type}:{order}:{statement}",
+            )
+            normalized_target = {
+                "item_id": (target or {}).get("item_id"),
+                "record_id": (target or {}).get("record_id"),
+                "claim_id": (target or {}).get("claim_id"),
+            }
+            resulting_lineage: dict[str, Any] = {
+                "insight_candidate_id": None,
+                "promotion_relpath": None,
+                "correction_node_ids": [],
+            }
+            event = {
+                "feedback_id": feedback_id,
+                "feedback_type": feedback_type,
+                "trace_id": trace["trace_id"],
                 "pack_id": pack_id,
+                "snapshot_id": snapshot_id,
+                "client": client,
+                "purpose": purpose,
+                "target": normalized_target,
+                "reviewed_source_span_ids": list(reviewed_source_span_ids or []),
+                "statement": statement,
+                "review_status": review_status,
+                # Quarantined: resolved only when a reviewed policy explicitly applies
+                # the feedback (classification, insight candidate, promotion, or
+                # correction). Recording feedback alone changes nothing downstream.
+                "classification": None,
+                "review_actor": None,
+                "review_time": None,
+                "resulting_lineage": resulting_lineage,
+            }
+            # Lifecycle integration (quarantined): a `new_insight` event records a
+            # provisional `pending` insight candidate for later human review. This
+            # never edits source truth, generated records, or ranking — it only
+            # enqueues a candidate, exactly like `curator_propose_correction`.
+            # `correction` patching and `02_Wiki/` promotion stay behind their
+            # existing explicit human-approval tools.
+            if feedback_type == "new_insight":
+                from . import insight_lifecycle
+                from .backprop_classifier import BackpropClassification
+
+                record_id = normalized_target.get("record_id")
+                affected_nodes = [str(record_id)] if record_id else []
+                classification = BackpropClassification(
+                    classification="derived_insight",
+                    affected_nodes=affected_nodes,
+                    recommended_action="create_insight_candidate",
+                    reason="context_feedback new_insight",
+                    trace_id=feedback_id,
+                    ok=True,
+                )
+                candidate_id = insight_lifecycle.create_insight_from_classification(
+                    self.paths.state_db,
+                    classification,
+                    statement=statement,
+                    source_event_id=feedback_id,
+                    conn=conn,
+                    evidence=list(reviewed_source_span_ids or []),
+                )
+                event["resulting_lineage"]["insight_candidate_id"] = candidate_id
+            self._append_context_action(
+                trace,
+                context,
+                conn=conn,
+                action_type="feedback",
+                child_id=feedback_id,
+                payload=event,
+            )
+            return {
+                "ok": True,
+                "contract_version": "1",
+                "operation": "context_feedback",
+                "feedback_id": feedback_id,
+                "feedback_type": feedback_type,
+                "trace_id": trace["trace_id"],
+                "pack_id": pack_id,
+                "snapshot": snapshot,
+                "target": normalized_target,
+                "reviewed_source_span_ids": list(reviewed_source_span_ids or []),
+                "review_status": review_status,
+                "resulting_lineage": event["resulting_lineage"],
+                "ranking_or_truth_mutated": False,
             }
 
-        snapshot = context["snapshot"]
-        snapshot_id = str(snapshot["snapshot_id"])
-        order = len(context.get("actions", [])) + 1
-        feedback_id = _new_prefixed_id(
-            "FBK",
-            f"{trace['trace_id']}:{pack_id}:{feedback_type}:{order}:{statement}",
-        )
-        normalized_target = {
-            "item_id": (target or {}).get("item_id"),
-            "record_id": (target or {}).get("record_id"),
-            "claim_id": (target or {}).get("claim_id"),
-        }
-        resulting_lineage: dict[str, Any] = {
-            "insight_candidate_id": None,
-            "promotion_relpath": None,
-            "correction_node_ids": [],
-        }
-        event = {
-            "feedback_id": feedback_id,
-            "feedback_type": feedback_type,
-            "trace_id": trace["trace_id"],
-            "pack_id": pack_id,
-            "snapshot_id": snapshot_id,
-            "client": client,
-            "purpose": purpose,
-            "target": normalized_target,
-            "reviewed_source_span_ids": list(reviewed_source_span_ids or []),
-            "statement": statement,
-            "review_status": review_status,
-            # Quarantined: resolved only when a reviewed policy explicitly applies
-            # the feedback (classification, insight candidate, promotion, or
-            # correction). Recording feedback alone changes nothing downstream.
-            "classification": None,
-            "review_actor": None,
-            "review_time": None,
-            "resulting_lineage": resulting_lineage,
-        }
-        # Lifecycle integration (quarantined): a `new_insight` event records a
-        # provisional `pending` insight candidate for later human review. This
-        # never edits source truth, generated records, or ranking — it only
-        # enqueues a candidate, exactly like `curator_propose_correction`.
-        # `correction` patching and `02_Wiki/` promotion stay behind their
-        # existing explicit human-approval tools.
-        if feedback_type == "new_insight":
-            from . import insight_lifecycle
-            from .backprop_classifier import BackpropClassification
-
-            record_id = normalized_target.get("record_id")
-            affected_nodes = [str(record_id)] if record_id else []
-            classification = BackpropClassification(
-                classification="derived_insight",
-                affected_nodes=affected_nodes,
-                recommended_action="create_insight_candidate",
-                reason="context_feedback new_insight",
-                trace_id=feedback_id,
-                ok=True,
+    @contextmanager
+    def _pack_writer(
+        self, pack_id: str, *, trace_id: str | None = None,
+    ) -> Iterator[tuple[sqlite3.Connection, dict | None, dict | None]]:
+        # Each CLI process has its own Python state. Acquire SQLite's writer
+        # before reading the cumulative budget, remaining handles or event
+        # order. The context manager commits only on a successful return.
+        path = self.paths.state_db
+        with db.connect(path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            trace = (
+                db.get_query_trace(path, trace_id, conn=conn) if trace_id is not None
+                else db.get_query_trace_by_context_pack(path, pack_id, conn=conn)
             )
-            candidate_id = insight_lifecycle.create_insight_from_classification(
-                self.paths.state_db,
-                classification,
-                statement=statement,
-                source_event_id=feedback_id,
-                evidence=list(reviewed_source_span_ids or []),
-            )
-            event["resulting_lineage"]["insight_candidate_id"] = candidate_id
-        self._append_context_action(
-            trace,
-            context,
-            action_type="feedback",
-            child_id=feedback_id,
-            payload=event,
-        )
-        return {
-            "ok": True,
-            "contract_version": "1",
-            "operation": "context_feedback",
-            "feedback_id": feedback_id,
-            "feedback_type": feedback_type,
-            "trace_id": trace["trace_id"],
-            "pack_id": pack_id,
-            "snapshot": snapshot,
-            "target": normalized_target,
-            "reviewed_source_span_ids": list(reviewed_source_span_ids or []),
-            "review_status": review_status,
-            "resulting_lineage": event["resulting_lineage"],
-            "ranking_or_truth_mutated": False,
-        }
+            context = ((trace or {}).get("retrieval_trace") or {}).get("context_service")
+            if not isinstance(context, dict) or context.get("pack_id") != pack_id:
+                context = None
+            yield conn, trace, context
 
-    def _find_context_pack(
-        self,
-        trace_id: str,
-        pack_id: str,
-    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        trace = db.get_query_trace(self.paths.state_db, trace_id)
-        if not trace:
-            return None, None
-        context = (trace.get("retrieval_trace") or {}).get("context_service")
-        if isinstance(context, dict) and context.get("pack_id") == pack_id:
-            return trace, context
-        return trace, None
-
-    def _find_context_pack_by_pack_id(
-        self,
-        pack_id: str,
-    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        trace = db.get_query_trace_by_context_pack(self.paths.state_db, pack_id)
-        if not trace:
-            return None, None
-        context = (trace.get("retrieval_trace") or {}).get("context_service")
-        if isinstance(context, dict) and context.get("pack_id") == pack_id:
-            return trace, context
-        return trace, None
+    def _snapshot_conflict(
+        self, conn: sqlite3.Connection, snapshot: dict, expected: str,
+    ) -> dict[str, Any] | None:
+        stored = str(snapshot["snapshot_id"])
+        if stored != expected:
+            return _conflict_response(expected, stored)
+        # A matching caller token proves only that the caller has the same
+        # pack. Recheck the source epoch before serving its cached evidence.
+        # Root traces omit raw request paths. Bind the conflict token to the
+        # observed epoch and old pack scope. Only a refetch can issue a pack.
+        epoch = _epoch_digest(_source_epoch(self.paths, conn))
+        if epoch != snapshot.get("source_epoch_hash"):
+            digest = hashlib.sha256(f"{stored}:{epoch}".encode()).hexdigest()
+            return _conflict_response(expected, f"SNAP-{digest[:12]}")
+        return None
 
     def _append_context_action(
         self,
         trace: dict[str, Any],
         context: dict[str, Any],
         *,
+        conn: sqlite3.Connection,
         action_type: str,
         child_id: str,
         payload: dict[str, Any],
@@ -1396,22 +1416,9 @@ class ContextService:
             updated_context.update(context_updates)
         updated_context["actions"] = actions
         retrieval_trace["context_service"] = updated_context
-        db.insert_query_trace(
-            self.paths.state_db,
-            trace_id=trace["trace_id"],
-            workspace_id=trace["workspace_id"],
-            question_hash=trace["question_hash"],
-            route=trace["route"],
-            route_reason=trace["route_reason"],
-            evidence=trace["evidence"],
-            source_span_ids=trace["source_span_ids"],
-            community_report_ids=trace["community_report_ids"],
-            synthesis_node_ids=trace["synthesis_node_ids"],
-            memory_path_ids=trace["memory_path_ids"],
-            prompt_trace_ids=trace["prompt_trace_ids"],
-            insight_candidate_ids=trace["insight_candidate_ids"],
-            retrieval_trace=retrieval_trace,
-            warnings=trace["warnings"],
-            latency_ms=trace["latency_ms"],
-            created_at=trace.get("created_at"),
+        # Only the action ledger and selection change. Preserve all other
+        # root fields, including any citations already written by synthesis.
+        conn.execute(
+            "UPDATE query_traces SET retrieval_trace_json=? WHERE trace_id=?",
+            (json.dumps(retrieval_trace), trace["trace_id"]),
         )
