@@ -368,6 +368,8 @@ The popup follows the selection even if focus changes before you click Ask AI.
   example, `design.md AX42` searches inside that file for AX42 even if
   several unrelated lines mention the filename. Only returned pages need
   line-by-line preview generation.
+  A matching question term takes precedence over a selected hint. If
+  neither matches, the excerpt keeps the original filename terms.
 
   Three things about how it is scoped:
 

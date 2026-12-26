@@ -32,6 +32,12 @@ describe("PdfDocumentIndexService", () => {
     }
   });
 
+  it("reserves the slot of a named note even if it has no body score", () => {
+    svc.upsertDocument(DOC, [page(1, "topic"), page(2, "protocol")]);
+    const hits = svc.search(DOC, "topic", { topK: 1, priority: { pages: [2], snippetQueries: ["topic"] } });
+    expect(hits).toEqual([]);
+  });
+
   it("returns empty hits for unknown document", () => {
     expect(svc.search("nope", "anything")).toEqual([]);
   });

@@ -16,8 +16,12 @@ export interface PdfSearchOptions {
   topK?: number;
   excludePages?: number[];
   /** Workspace notes already resolved by name. Preserve their BM25 scores. */
-  priority?: { pages: number[]; snippetQuery: string };
+  priority?: { pages: number[]; snippetQueries: string[] };
 }
+
+// Keep the winning subject available for recovery of a clipped line.
+// PDF searches never attach workspace-only terms to their results.
+type IndexedHit = PdfRagHit & { snippetQuery?: string };
 
 interface IndexedPage extends PdfIndexPage {
   tokens: string[];
@@ -148,7 +152,7 @@ export class PdfDocumentIndexService {
     documentId: string,
     query: string,
     options: PdfSearchOptions = {}
-  ): PdfRagHit[] {
+  ): IndexedHit[] {
     const index = this.indexes.get(documentId);
     if (!index) return [];
 
@@ -158,7 +162,7 @@ export class PdfDocumentIndexService {
     const exclude = new Set(options.excludePages || []);
     const topK = Math.max(1, options.topK ?? 5);
     const queryTerms = Array.from(new Set(queryTokens));
-    const hits: PdfRagHit[] = [];
+    const hits: IndexedHit[] = [];
 
     for (const page of index.pages.values()) {
       if (exclude.has(page.pageNum) || page.length === 0) continue;
@@ -189,14 +193,24 @@ export class PdfDocumentIndexService {
     // returned pages. Positive named hits must survive the cutoff even
     // when other pages mention their filenames more frequently.
     const named = new Set(options.priority?.pages);
+    // A named note with no positive body match still occupies one
+    // workspace slot. Its file-only preview is supplied by the caller.
+    const vacant = named.size - (named.size ? hits.filter(h => named.has(h.pageNum)).length : 0);
     const chosen = hits.sort((a, b) =>
       Number(named.has(b.pageNum)) - Number(named.has(a.pageNum)) || b.score - a.score
-    ).slice(0, topK);
-    const topic = options.priority ? [...new Set(tokenize(options.priority.snippetQuery))] : [];
+    ).slice(0, Math.max(0, topK - vacant));
+    const topics = options.priority?.snippetQueries.map(text => ({
+      text, terms: [...new Set(tokenize(text))],
+    }));
     for (const hit of chosen) {
       const page = index.pages.get(hit.pageNum)!;
-      const focus = named.has(hit.pageNum) && topic.some(term => page.termFrequency.has(term));
-      hit.snippet = makeSnippet(page.text, focus ? topic : queryTerms);
+      // An attached selection can contain many matches. Prefer a real
+      // match for the reader's question before considering that hint.
+      const focus = named.has(hit.pageNum)
+        ? topics?.find(group => group.terms.some(term => page.termFrequency.has(term)))
+        : undefined;
+      if (focus) hit.snippetQuery = focus.text;
+      hit.snippet = makeSnippet(page.text, focus?.terms ?? queryTerms);
     }
     return chosen;
   }

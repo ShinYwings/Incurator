@@ -194,6 +194,32 @@ describe("searchWorkspaceNotes", () => {
     expect(hits[0].snippet).toContain("Plücker FOUND");
   });
 
+  it.each(["Plucker.md?", '"Plucker.md"', "Plucker.md 설명해줘", "Plucker.md에서?"])(
+    "retains a clipped filename hit when the remaining terms do not match %s", async ask => {
+      const text = "front matter\n" + "draft ".repeat(800) + "\nPlücker FOUND " + "tail ".repeat(130);
+      const hits = await searchWorkspaceNotes(vaultWith({ [WS + "/Plucker.md"]: text }), WS, ask);
+      expect(hits[0].snippet).toContain("Plücker FOUND");
+    }
+  );
+
+  it.each([["Plucker", "Plücker"], ["회전행렬", "회전행렬".normalize("NFD")]])(
+    "prioritizes the actual subject %s over a multiword selection", async (term, spelling) => {
+      const text = "camera rotation\n" + "draft ".repeat(500) + "\nmanual handbook " + spelling + " FOUND";
+      const ask = "manual_handbook.md " + term;
+      const vault = vaultWith({ [WS + "/manual_handbook.md"]: text });
+      const hits = await searchWorkspaceNotes(vault, WS, buildRetrievalQuery("camera rotation", ask), 4, ask);
+      expect(hits[0].snippet).toContain("FOUND");
+    }
+  );
+
+  it("keeps the final question before a long introduction in named-note windows", async () => {
+    const text = "related concepts\n" + "draft ".repeat(500) + "\nAX42 FOUND";
+    const ask = "manual.md related concepts " + "one two three four five six seven eight nine ten " +
+      "alpha beta gamma delta epsilon zeta.\n\nAX42는 어디에?";
+    const hits = await searchWorkspaceNotes(vaultWith({ [WS + "/manual.md"]: text }), WS, ask);
+    expect(hits[0].snippet).toContain("AX42 FOUND");
+  });
+
   it("recognizes adjacent names in a comma-separated list", async () => {
     const other = WS + "/other.md";
     const vault = vaultWith({ [named]: "Protocol.", [other]: "Draft." });

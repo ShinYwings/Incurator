@@ -176,6 +176,13 @@ function namedPages(
   return { pages: [...pages], topic: (topic + original.slice(cursor)).trim() };
 }
 
+// The note window considers a bounded set of words. Keep the final
+// question before any lengthy introduction or selected text.
+function finalParagraphFirst(query: string): string {
+  const split = query.lastIndexOf("\n\n");
+  return split < 0 ? query : query.slice(split + 2) + "\n" + query.slice(0, split);
+}
+
 function bodyTerms(query: string): string {
   // Preserve the original word as well as the detached Korean stem.
   return query.normalize("NFC").replace(/[\p{L}\p{N}]+/gu, word => {
@@ -218,16 +225,15 @@ export async function searchWorkspaceNotes(
   const input = query.trim();
   const suffix = originalQuestion.trim();
   const hint = input.endsWith(suffix) ? input.slice(0, input.length - suffix.length).trim() : "";
-  const topic = [resolved.topic, hint].filter(Boolean).join("\n");
+  const subject = finalParagraphFirst(resolved.topic);
+  const topics = [subject, hint].filter(Boolean);
   const terms = bodyTerms(query);
-  const topicTerms = named.length && topic ? bodyTerms(topic) : terms;
-  const split = query.lastIndexOf("\n\n");
-  const question = split < 0 ? query : query.slice(split + 2) + "\n" + query.slice(0, split);
+  const question = finalParagraphFirst(query);
   const body = service.search(workspaceRelpath, terms, {
-    topK, priority: named.length ? { pages: named, snippetQuery: topicTerms } : undefined,
+    topK, priority: named.length ? { pages: named, snippetQueries: topics.map(bodyTerms) } : undefined,
   });
   const hits = named.map(pageNum =>
-    body.find(hit => hit.pageNum === pageNum) ?? { pageNum, score: 0, snippet: "" }
+    body.find(hit => hit.pageNum === pageNum) ?? { pageNum, score: 0, snippet: "", snippetQuery: undefined }
   );
   hits.push(...body.filter(hit => !named.includes(hit.pageNum)).slice(0, topK - named.length));
   return hits
@@ -236,14 +242,14 @@ export async function searchWorkspaceNotes(
       // spelling match on the original line instead of anchoring on a
       // possibly unrelated prefix. NFKD offsets cannot index the source.
       const text = service.getPage(workspaceRelpath, hit.pageNum)?.text;
-      const focused = named.includes(hit.pageNum) && !!topic;
+      const focusTerms = hit.snippetQuery ?? terms;
       let anchor = hit.snippet;
       let lineStart: number | undefined;
       if (text && anchor.endsWith("...") && !text.includes(anchor)) {
         const prefix = anchor.slice(0, -3);
         anchor = "";
         const fold = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
-        const literal = new Set((focused ? topicTerms : terms).toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu));
+        const literal = new Set(focusTerms.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu));
         const wanted = new Set([...literal].map(fold));
         // Count even blank lines. A repeated term in an earlier heading
         // cannot stand in for the line that matched the ranked preview.
@@ -268,7 +274,8 @@ export async function searchWorkspaceNotes(
         path: paths[hit.pageNum] ?? "",
         score: hit.score,
         snippet: text ? selectNoteWindow(text, {
-          budget: SNIPPET_LIMIT, question: focused ? topic : question, selection: anchor, lineStart,
+          budget: SNIPPET_LIMIT, question: hit.snippetQuery ? topics.join("\n") : question,
+          selection: anchor, lineStart,
         }) : hit.snippet,
       };
     })
