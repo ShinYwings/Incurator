@@ -3299,6 +3299,9 @@ mechanisms MUST NOT be conflated.
   match within the top 16 candidates scoring at least half the strongest
   remaining BM25 score. Fill open slots by relevance. Reorder before line
   previews. File modification time serves only cache invalidation.
+  Korean questions in these two modes retain exact and particle-stripped
+  terms for preview line matching. Return the original lines. This leaves
+  indexed text, Search rankings and PDF previews unchanged.
   Retrieved project notes stay out of backend search queries.
 
 - **The block says whose words these are.** `<workspace_notes>` carries a note

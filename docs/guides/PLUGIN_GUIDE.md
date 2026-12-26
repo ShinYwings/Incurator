@@ -377,6 +377,8 @@ The popup follows the selection even if focus changes before you click Ask AI.
   `2026-05-12` or `5월 12일`. Without a requested date, these modes
   make room for a recent experiment and an undated reference when both
   rank well for the topic. The four-excerpt limit still applies.
+  For Korean questions these two modes also match words with attached
+  particles when choosing a line to quote. The original text is preserved.
 
   Three things about how it is scoped:
 
