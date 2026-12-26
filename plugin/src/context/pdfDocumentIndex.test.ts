@@ -38,6 +38,20 @@ describe("PdfDocumentIndexService", () => {
     expect(hits).toEqual([]);
   });
 
+  it("shortlists unnamed workspace hits before computing excerpts", () => {
+    svc.upsertDocument(DOC, Array.from({ length: 10 }, (_, i) => page(i, "topic\nbody")));
+    const split = vi.spyOn(String.prototype, "split");
+    try {
+      const hits = svc.search(DOC, "topic", { topK: 2, priority: {
+        pages: [1], snippetQueries: ["topic"], rankOthers: ranked => ranked.reverse(),
+      } });
+      expect(hits.map(h => h.pageNum)).toEqual([1, 9]);
+      expect(split.mock.calls.filter(([sep]) => String(sep) === String(/\n+/))).toHaveLength(2);
+    } finally {
+      split.mockRestore();
+    }
+  });
+
   it("returns empty hits for unknown document", () => {
     expect(svc.search("nope", "anything")).toEqual([]);
   });

@@ -16,7 +16,12 @@ export interface PdfSearchOptions {
   topK?: number;
   excludePages?: number[];
   /** Workspace notes already resolved by name. Preserve their BM25 scores. */
-  priority?: { pages: number[]; snippetQueries: string[] };
+  priority?: {
+    pages: number[];
+    snippetQueries: string[];
+    rankOthers?: (ranked: IndexedHit[]) => IndexedHit[];
+    lineTerms?: (line: string) => string;
+  };
 }
 
 // Keep the winning subject available for recovery of a clipped line.
@@ -196,9 +201,17 @@ export class PdfDocumentIndexService {
     // A named note with no positive body match still occupies one
     // workspace slot. Its file-only preview is supplied by the caller.
     const vacant = named.size - (named.size ? hits.filter(h => named.has(h.pageNum)).length : 0);
-    const chosen = hits.sort((a, b) =>
+    hits.sort((a, b) =>
       Number(named.has(b.pageNum)) - Number(named.has(a.pageNum)) || b.score - a.score
-    ).slice(0, Math.max(0, topK - vacant));
+    );
+    // Reserve explicitly named slots first. A workspace can diversify the
+    // other hits before the costly line scan, without changing PDF scoring.
+    const namedHits = named.size - vacant;
+    const rankOthers = options.priority?.rankOthers;
+    const ranked = rankOthers && topK > named.size
+      ? hits.slice(0, namedHits).concat(rankOthers(hits.slice(namedHits)))
+      : hits;
+    const chosen = ranked.slice(0, Math.max(0, topK - vacant));
     const topics = options.priority?.snippetQueries.map(text => ({
       text, terms: [...new Set(tokenize(text))],
     }));
@@ -210,7 +223,7 @@ export class PdfDocumentIndexService {
         ? topics?.find(group => group.terms.some(term => page.termFrequency.has(term)))
         : undefined;
       if (focus) hit.snippetQuery = focus.text;
-      hit.snippet = makeSnippet(page.text, focus?.terms ?? queryTerms);
+      hit.snippet = makeSnippet(page.text, focus?.terms ?? queryTerms, options.priority?.lineTerms);
     }
     return chosen;
   }
@@ -256,7 +269,7 @@ function tokenize(text: string): string[] {
     ?.filter((token) => !STOP_WORDS.has(token)) || [];
 }
 
-function makeSnippet(text: string, queryTerms: string[]): string {
+function makeSnippet(text: string, queryTerms: string[], lineTerms?: (line: string) => string): string {
   const lines = text
     .split(/\n+/)
     .map((line) => line.trim())
@@ -266,7 +279,9 @@ function makeSnippet(text: string, queryTerms: string[]): string {
   let bestLine = lines[0];
   let bestScore = -1;
   for (const line of lines) {
-    const lineTokens = new Set(tokenize(line));
+    // Workspace ranking can expose both particle-bound and bare terms.
+    // Return the original line so its location and source text stay exact.
+    const lineTokens = new Set(tokenize(lineTerms ? lineTerms(line) : line));
     const score = queryTerms.reduce((sum, term) => sum + (lineTokens.has(term) ? 1 : 0), 0);
     if (score > bestScore) {
       bestScore = score;
