@@ -11,6 +11,7 @@ phase, order is free; across phases it is not.
 - **v0.87.1 — ACTIVE, fix/paper-coverage.** Audit linked paper
   originals, restore searchable passages and physical locators without
   changing prior citations, reduce retrieval latency and verify in-app.
+  - Plan 25 review pass addresses same-page titles and matched cross-page blocks.
 
 - **v0.87.0 — DONE, PR #227 merged 19d38ad7.** Six remote checks
   passed. Plan 24 archived on PR #227 at 95f00767. Installed and

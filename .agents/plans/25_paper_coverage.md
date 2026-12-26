@@ -26,3 +26,19 @@ A page-faithful reference extraction finds missed paragraphs, misplaced section 
 3. Rehearse canonical reference registration, repair, materialization, integrity and incremental vectors. Apply verified operations to the live vault.
 4. Install matching assets, compare fixed isolated requests, verify source claims, timing and restoration.
 5. Review, run gates, publish the patch and retire the plan.
+
+
+## Review return from USER_REPORT.md
+
+- PR #228 review, Plan 25. A one-page no-outline PDF with Methods, First paragraph, Results, Final result assigns the last paragraph to Methods. With a preamble all headings become Page 1. Test blank-delimited headings and a paragraph spanning multiple boundaries.
+- PR #228 review, Plan 25. A matched multi-page code fence containing a display can incorrectly promote the display and swallow the prose after the closing fence. Preserve physical page fragments, code classification and post-fence prose. Never extend an unmatched opener across the book.
+
+### Corrective pass
+
+1. Preserve physical text and evidence identity while protecting ambiguous headings and code.
+2. No rewriting pre-existing evidence or inferred delimiters. Keep historical reads and ranking inputs.
+3. Require same-page, duplicate bookmarks, cross-page code and unclosed fence tests. Confirm native coverage, traces and full local gates.
+4. Index reviewer proposed a unique page-and-hash map. Retrieval reviewer identified the duplicate bookmark and continuation-page counterexample. Require matching section proof, suppress ambiguous jump targets while retaining stable scoring inputs. Match cross-page blocks only in compatible page ranges.
+5. Stop propagation at an unmatched boundary. Exclude speculative transcriptions.
+6. Reproducers above plus direct, indirect and rejected locator fixtures.
+7. Amend specs, reproduce in tests, implement, check and repeat review.
