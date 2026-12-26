@@ -4,6 +4,10 @@ The v0.87 Knowledge selector applies to automatic lookups. Off remains
 independent of explicitly supplied material. Search runs local source
 and section retrieval without English derivation, model startup, vectors
 or semantic PDF suggestions. Research retains deeper translated retrieval.
+When a Research intent is disallowed, prefer permitted local, then global,
+then exploration with graph relations and exploration enabled. An unscoped
+message cannot use a synthetic source section. Reject unavailable choices
+and disallowed rollback targets before retrieving evidence.
 Discovery requests scoped exploration. Both deeper modes prioritize primary
 evidence alongside relevant project observations. Report missing conditions,
 conflicting sources and gaps. A Discovery hypothesis requires evidence and

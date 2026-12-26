@@ -1597,3 +1597,31 @@ def test_preview_budget_preserves_order_and_expandable_evidence(tmp_path: Path) 
         expected_snapshot_id=preview["snapshot"]["snapshot_id"],
     )
     assert more["items"] == [full["items"][2]]
+
+
+@pytest.mark.parametrize(("modes", "enabled", "linked", "rollback", "expected"), [
+    (["global"], True, False, False, "global"),
+    (["explore"], True, True, False, "explore"),
+    (["explore"], False, True, False, None),
+    (["explore"], True, False, False, None),
+    (["global", "explore"], False, True, False, "global"),
+    (["source-section"], True, True, False, None),
+    (["global"], True, True, True, None),
+])
+def test_research_policy_fallback(tmp_path, monkeypatch, modes, enabled, linked, rollback, expected):
+    from dataclasses import replace
+
+    from curator import context_service as cs
+    from curator import curate_yml
+    from curator.retrieval import router
+    from curator.retrieval.models import GraphStatus
+
+    paths, _ = _seed_context_vault(tmp_path)
+    policy, digest = curate_yml.resolve_curate_policy(None)
+    policy = replace(policy, allowed_routes=frozenset(modes), exploration_enabled=enabled)
+    monkeypatch.setattr(curate_yml, "resolve_curate_policy", lambda _: (policy, digest))
+    monkeypatch.setattr(router, "graph_status", lambda _: GraphStatus(has_relations=linked))
+    service = cs.ContextService(paths, disabled_routes={"global"} if rollback else set())
+    response = service.context_fetch(QueryRequest(question="residual", intent="lookup", knowledge_mode="research"))
+    assert response["ok"] is (expected is not None)
+    assert response.get("route") == expected
