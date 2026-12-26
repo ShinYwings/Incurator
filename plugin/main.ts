@@ -1023,6 +1023,7 @@ export default class ObsidianAIAgent extends Plugin {
   async runBackendCommand(
     cmdArgs: string[],
     stdinData?: string,
+    signal?: AbortSignal,
   ): Promise<{ ok: boolean; output?: string; error?: string }> {
     const cwd = this.vaultRoot || (this.app.vault.adapter as any).getBasePath?.() || "";
     if (!cwd) return { ok: false, error: "Not a local vault" };
@@ -1035,6 +1036,10 @@ export default class ObsidianAIAgent extends Plugin {
     }
     const prefixArgs = this.settings.incuratorBackendArgs || [];
     try {
+      // Resolution is asynchronous. A canceled turn must not launch a
+      // late backend, and only a cancellable read owns a process group.
+      signal?.throwIfAborted();
+      const detached = !!signal && process.platform !== "win32";
       // Keep secrets out of argv. The default spawn stdio is already piped for
       // ordinary commands; make it explicit when a caller provides private
       // stdin so the value can be written and closed before collection starts.
@@ -1042,11 +1047,11 @@ export default class ObsidianAIAgent extends Plugin {
         command,
         [...prefixArgs, ...cmdArgs],
         stdinData === undefined
-          ? { cwd, env: process.env }
-          : { cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"] },
+          ? { cwd, env: process.env, detached }
+          : { cwd, env: process.env, detached, stdio: ["pipe", "pipe", "pipe"] },
       );
       if (stdinData !== undefined) cp.stdin?.end(stdinData);
-      return await collectBackendProcess(cp, backendCommandPolicy(cmdArgs));
+      return await collectBackendProcess(cp, backendCommandPolicy(cmdArgs), signal, detached);
     } catch (error) {
       return {
         ok: false,
@@ -1055,8 +1060,9 @@ export default class ObsidianAIAgent extends Plugin {
     }
   }
 
-  async runBackendJsonCommand(cmdArgs: string[], stdinData?: string): Promise<any> {
-    const result = await this.runBackendCommand(cmdArgs, stdinData);
+  async runBackendJsonCommand(cmdArgs: string[], stdinData?: string, signal?: AbortSignal): Promise<any> {
+    const result = await this.runBackendCommand(cmdArgs, stdinData, signal);
+    signal?.throwIfAborted();
     const text = (result.output || "").trim();
     if (!text) {
       throw new Error(result.error || "Backend command returned no JSON");
@@ -1693,8 +1699,8 @@ export default class ObsidianAIAgent extends Plugin {
     }
   }
 
-  // Sending ONE chat message calls persistCurrentSession() six times (user
-  // message, assistant placeholder, materialized refs, and the finally blocks).
+  // Historical baseline before the sidebar stopped saving the placeholder
+  // and duplicate automatic refs. A Send used to trigger six session writes.
   // Each call deep-cloned the entire session structure through
   // JSON.parse(JSON.stringify(...)) and then did a full read + parse + merge +
   // stringify + write of sessions.json. On a 14.5 MB file that is roughly a

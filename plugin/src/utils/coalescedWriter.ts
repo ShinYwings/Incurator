@@ -1,8 +1,8 @@
 /**
  * Collapse a burst of "save everything" calls into one write.
  *
- * `sessions.json` is rewritten in full on every save, and sending one chat
- * message triggers SIX `persistCurrentSession()` calls (user message, assistant
+ * `sessions.json` is rewritten in full on every save. Sending one chat
+ * message used to trigger six `persistCurrentSession()` calls (user message,
  * placeholder, materialized context refs, and the finally blocks). Each one deep
  * cloned the whole structure via `JSON.parse(JSON.stringify(...))` and then did a
  * read + parse + merge + stringify + write of the file.

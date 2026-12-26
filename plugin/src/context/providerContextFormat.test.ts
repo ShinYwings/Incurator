@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  prepareCuratorContextPack,
   escapeAttribute,
   truncateForProviderContext,
   formatPdfWindow,
@@ -304,4 +305,15 @@ describe("providerContextFormat", () => {
     expect(out).toContain("omitted_pack_items: 2");
     expect(out).toContain("omitted_expansion_handles: 1");
   });
+});
+
+it("marks the model's own shortened evidence as partial even after a sufficient fetch", () => {
+  const pack = {ok: true, coverage: {sufficiency: "sufficient"},
+    items: Array.from({length: 13}, (_, i) => ({kind: "span", record_id: String(i), detail: "m".repeat(120)}))};
+  const prepared = prepareCuratorContextPack(pack, "why?");
+  expect(prepared.text).toContain("prompt_coverage: partial (12/13)");
+  const small = prepared.fit(540);
+  const visible = small.match(/^id: span/gm)?.length;
+  expect(visible).toBeGreaterThan(0);
+  expect(small).toContain(`prompt_coverage: partial (${visible}/13)`);
 });

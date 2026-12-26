@@ -21,11 +21,12 @@ import type {
   PluginSettings,
   PromoteAnswerResult,
 } from "../types";
+import { INITIAL_EVIDENCE_ITEMS } from "../context/providerContextFormat";
 import localBuildManifest from "../generated/buildManifest.json";
 import { joinVaultPath, resolveProfileAssetSpec } from "../zotero/assetLocalization";
 import { sanitizePathSegment } from "../zotero/templateRenderer";
 
-type BackendJsonRunner = (cmdArgs: string[], stdinData?: string) => Promise<unknown>;
+type BackendJsonRunner = (cmdArgs: string[], stdinData?: string, signal?: AbortSignal) => Promise<unknown>;
 
 export interface DbAutosyncResult {
   ok: boolean;
@@ -262,7 +263,8 @@ export class IncuratorClient {
       sourcePath?: string;
       fileHash?: string;
       zoteroAttachmentKey?: string;
-    }
+    },
+    signal?: AbortSignal,
   ): Promise<IncuratorSourceStatus> {
     const sourcePath = typeof input === "string" ? input : input?.sourcePath;
     const fileHash = typeof input === "string" ? undefined : input?.fileHash;
@@ -285,7 +287,7 @@ export class IncuratorClient {
     // `get_source_row` already matches on it; the plugin simply never sent it,
     // so an added Zotero PDF kept rendering "Add source" and stayed clickable.
     if (zoteroKey) args.push("--path", `zotero:${zoteroKey}`);
-    const result = await this.callBackendJson(args);
+    const result = await this.callBackendJson(args, undefined, signal);
     if (!result || typeof result !== "object") return { state: "unknown", sourcePath };
     const record = result as Record<string, unknown>;
     if (record.registered === false) {
@@ -531,6 +533,7 @@ export class IncuratorClient {
   }
 
   async getPdfContext(args: {
+    signal?: AbortSignal;
     filePath?: string;
     sourceId?: number;
     relpath?: string;
@@ -569,7 +572,7 @@ export class IncuratorClient {
     if (args.fileHash) cmd.push("--file-hash", args.fileHash);
     if (args.zoteroAttachmentKey) cmd.push("--zotero-attachment-key", args.zoteroAttachmentKey);
     if (args.zoteroCustomPaths) cmd.push("--zotero-custom-paths", args.zoteroCustomPaths);
-    const result = await this.callBackendJson(cmd);
+    const result = await this.callBackendJson(cmd, undefined, args.signal);
     if (!result || typeof result !== "object") return null;
     const r = result as Record<string, unknown>;
     if (r["ok"] === false) return null;
@@ -597,6 +600,7 @@ export class IncuratorClient {
   }
 
   async getPdfRagHits(args: {
+    signal?: AbortSignal;
     query: string;
     sourcePath?: string;
     documentId?: string;
@@ -608,7 +612,7 @@ export class IncuratorClient {
       "--query", args.query,
       ...(args.sourcePath ? ["--source-path", args.sourcePath] : []),
       "--limit", String(args.topK),
-    ]);
+    ], undefined, args.signal);
     return this.normalizeRagHits(result);
   }
 
@@ -660,6 +664,7 @@ export class IncuratorClient {
   async fetchContext(
     query: string,
     opts: {
+      signal?: AbortSignal;
       workspacePath?: string;
       limitTokens?: number;
     } = {}
@@ -676,7 +681,11 @@ export class IncuratorClient {
       "--query", query,
       ...(opts.workspacePath ? ["--workspace-path", opts.workspacePath] : []),
       ...(opts.limitTokens ? ["--limit-tokens", String(opts.limitTokens)] : []),
-    ]);
+      // Older launchers reject unknown options. Retain their original
+      // fetch and project locally until a matching version is confirmed.
+      ...(this.backendVersion === this.pluginVersion && this.backendVersion !== "unknown"
+        ? ["--max-items", String(INITIAL_EVIDENCE_ITEMS)] : []),
+    ], undefined, opts.signal);
     return this.normalizeContextPack(result, empty);
   }
 
@@ -1025,11 +1034,15 @@ export class IncuratorClient {
     return { platform, roots: parsed };
   }
 
-  private async callBackendJson(cmdArgs: string[], stdinData?: string): Promise<unknown | null> {
+  private async callBackendJson(cmdArgs: string[], stdinData?: string, signal?: AbortSignal): Promise<unknown | null> {
     if (!this.backendJson) return null;
     try {
-      return await this.backendJson(cmdArgs, stdinData);
+      signal?.throwIfAborted();
+      const result = await this.backendJson(cmdArgs, stdinData, signal);
+      signal?.throwIfAborted();
+      return result;
     } catch (err) {
+      if (signal?.aborted) throw err;
       logger.warn("Backend JSON command failed:", err);
       return null;
     }
@@ -1134,6 +1147,12 @@ export class IncuratorClient {
           ? (r.coverage as Record<string, unknown>)
           : undefined,
       actions: Array.isArray(r.actions) ? (r.actions as Array<Record<string, unknown>>) : undefined,
+      // Missing or malformed arrays are unknown. Never normalize them to
+      // empty lists that a consumer might read as a clean check.
+      dependencies: Array.isArray(r.dependencies) && r.dependencies.every(id => typeof id === "string")
+        ? r.dependencies : undefined,
+      contradictions: Array.isArray(r.contradictions) && r.contradictions.every(id => typeof id === "string")
+        ? r.contradictions : undefined,
       // Verify returns one record. Apply the same Obsidian locator check as
       // fetch so a refresh cannot restore an unverified heading.
       item: r.item && typeof r.item === "object" && !Array.isArray(r.item)

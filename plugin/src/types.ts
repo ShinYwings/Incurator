@@ -633,6 +633,8 @@ export interface CuratorContextPack {
   actions?: Array<Record<string, unknown>>;
   items?: CuratorContextItem[];
   item?: CuratorContextItem;
+  dependencies?: string[];
+  contradictions?: string[];
   evidence?: CuratorContextEvidence[];
   source_span_ids?: string[];
   community_report_ids?: string[];

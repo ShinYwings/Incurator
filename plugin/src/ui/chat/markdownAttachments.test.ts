@@ -15,7 +15,7 @@ import { DEFAULT_SETTINGS } from "../../types";
 
 const draft = "# Introduction\n" + "draft ".repeat(11000) + "\n## AuroraIndex\nUNSAVED_RESULT";
 
-// Observe the body at every save, including the two before materialization.
+// Observe the body at every save, including the one before materialization.
 // No provider or real vault writes are needed to exercise the Send boundary.
 function composer(extension = "MD") {
   const file = Object.assign(new TFile(), {

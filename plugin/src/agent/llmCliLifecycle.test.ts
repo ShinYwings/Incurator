@@ -485,3 +485,17 @@ describe("CLI request ownership", () => {
     expect(existsSync(log)).toBe(false);
   });
 });
+
+it("decodes Korean MCP server names across byte boundaries during connection tests", async () => {
+  const client = cliClient();
+  const child = new FakeCliProcess();
+  Object.assign(child.stdin, {write: vi.fn()});
+  processMocks.spawn.mockReturnValue(child);
+  (client as any).settings.mcpServers = [{name: "test", command: "mock", args: []}];
+  const pending = client.testMcpConnection("test");
+  const serverInfo = {name: "한글 도구", version: "1"};
+  for (const byte of Buffer.from(JSON.stringify({jsonrpc: "2.0", id: 1, result: {serverInfo}}) + "\n")) {
+    child.stdout.emit("data", Buffer.from([byte]));
+  }
+  await expect(pending).resolves.toEqual(serverInfo);
+});

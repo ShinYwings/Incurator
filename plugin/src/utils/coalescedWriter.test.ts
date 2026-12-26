@@ -15,7 +15,7 @@ describe("createCoalescedWriter", () => {
       },
     );
 
-    // One chat message triggers six persistCurrentSession() calls.
+    // Exercise the historical six-save burst.
     state = 1;
     const all = [w.save(), w.save(), w.save(), w.save(), w.save(), w.save()];
     await Promise.all(all);

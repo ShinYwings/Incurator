@@ -1527,6 +1527,11 @@ operations allow up to 60 minutes and 64 MiB. Reaching a bound stops the process
 and reports a visible failure; long operations keep their larger policy instead
 of being truncated by the normal-command limits.
 
+The plugin decodes each output stream continuously. A Korean character,
+equation symbol or emoji split across two reads stays intact in a result
+or diagnostic. Both streams count toward the same byte limit. MCP connection
+checks and server responses also preserve characters split across reads.
+
 ### Dashboard tabs (v0.3.3)
 
 - **Overview → System** card shows the DB-native search engine plus the live
@@ -1672,6 +1677,17 @@ array rather than crashing.
 > "Cross-Device Knowledge Sync" and the Sync Ignore Guide.
 
 ### Session history (`sessions.json`)
+
+**Sending and stopping a question.** While a question is being saved,
+you can start another draft. Send clears only the original text and consumes
+only the original unpinned attachments after the save succeeds. A failed
+initial save leaves the draft and attachments available for retry and
+prevents a model request. If a later save fails, the sidebar reports the
+error and keeps the conversation in view.
+
+During Knowledge lookup, **Stop** cancels the current search. You can send
+the next question without waiting for the search timeout. A late result
+cannot replace the next answer's sources or start a model request.
 
 Plugin data is split across these files.
 
@@ -2331,3 +2347,29 @@ keep their configured tools. On Apple Silicon with the bundled Qwen3 search
 models and a supported external CLI, the one-shot Knowledge command can load
 the local weights while it waits. A negative classification returns no
 evidence. No source lookup runs ahead of the decision.
+
+### Knowledge follow-ups, coverage and Verify
+
+For a short follow-up such as “Why?”, the sidebar can search again with the
+immediately preceding question in the same conversation. This applies when
+both turns have no document or the same single Markdown note. A new selection
+takes priority. Changing notes, adding attachments or asking a new question
+prevents topic carryover. The transcript keeps the literal question.
+
+On matching builds, the sidebar requests up to twelve initial items with
+`wiki plugin context fetch --max-items 12`. The flag is optional. Omit it to
+use the token budget alone. Retrieval and reranking still evaluate the full
+candidate set. Additional items remain available via Expand within the
+cumulative token budget. Coverage is partial when items were omitted.
+A shorter provider window can omit further items. The prompt reports that
+separately. On older backends, the plugin applies its display limit locally.
+
+Verify distinguishes recorded dependencies and conflicts from a legacy
+reply without a check. A working link or a supported quotation cannot settle
+a mathematical disagreement. Compare primary equations and disclose competing
+interpretations. For a direct question the answer prioritizes the result,
+its essential assumptions and the applicable source.
+
+Large chat histories retain the same merge and corruption checks. Session
+loading validates each JSON object once and the writer checks the fresh
+on-disk value again inside the atomic update.

@@ -16,7 +16,9 @@ const KNOWLEDGE_ROLE =
 const DIRECT_QUESTION_GUIDANCE =
   "\nFor a direct question, show the key equation once when relevant. Explain why the result holds, " +
   "state essential assumptions and cite exact supporting links when available. Usually 2–4 sentences suffice. " +
-  "Follow the requested depth and format. Give full detail as needed for proofs, conflicting evidence and complex cases.";
+  "Follow the requested depth and format. Give full detail as needed for proofs, conflicting evidence and complex cases. " +
+  "Support labels check citations, not consistency. If sources conflict, compare primary equations with derived claims, " +
+  "cite the discrepancy and flag unresolved uncertainty.";
 
 // Reading questions need the write boundary, but only edit-likely turns need
 // the full example. Keep a syntax hint for requests the heuristic misses.

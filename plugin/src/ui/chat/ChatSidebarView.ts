@@ -153,6 +153,8 @@ export class ChatSidebarView extends ItemView {
   private messages: ChatMessage[] = [];
   private messagesContainer!: HTMLElement;
   private inputEl!: HTMLTextAreaElement;
+  private inputRevision = 0;
+  private failedStart?: { id: string; draft: string; revision: number };
   private sendBtn!: HTMLButtonElement;
   private contextChipsContainer!: HTMLElement;
   private modelSelectEl!: HTMLSelectElement;
@@ -408,6 +410,7 @@ export class ChatSidebarView extends ItemView {
     });
 
     this.inputEl.addEventListener("input", () => {
+      this.inputRevision++;
       this.inputEl.style.height = "auto";
       this.inputEl.style.height =
         Math.min(this.inputEl.scrollHeight, 150) + "px";
@@ -1104,6 +1107,8 @@ export class ChatSidebarView extends ItemView {
 
   private async sendTurn(content: string, signal: AbortSignal): Promise<void> {
     const session = this.messages;
+    const draft = this.inputEl.value;
+    const revision = this.inputRevision;
     // Bundle verification can cross a tab switch. Capture inclusion,
     // editor revisions and the original attachments before yielding.
     const automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false;
@@ -1121,6 +1126,40 @@ export class ChatSidebarView extends ItemView {
 
     if (this.messages !== session || signal.aborted) return;
 
+    // The first write owns only this Send's additions. Until it succeeds
+    // leave the original input and chips in place, including edits made
+    // during bundle verification. A retry of the same draft keeps its ID.
+    const retry = this.failedStart;
+    const id = retry?.draft === draft && retry.revision === revision ? retry.id : this.generateId();
+    const userMsg: ChatMessage = { id, role: "user", content, timestamp: Date.now() };
+    const unchanged = () => this.inputRevision === revision && this.inputEl.value === draft;
+    const saveStart = async (localAnswer?: ChatMessage): Promise<boolean> => {
+      const start = session.length;
+      this.messages.push(userMsg);
+      if (localAnswer) this.messages.push(localAnswer);
+      try {
+        await this.persistCurrentSession(true);
+      } catch (error) {
+        if (session[start] === userMsg) session.splice(start, localAnswer ? 2 : 1);
+        if (this.messages !== session || signal.aborted) return false;
+        this.failedStart = { id, draft, revision };
+        const reason = error instanceof Error ? error.message : String(error);
+        // Never overwrite a newer draft with the failed one. Leave a
+        // persistent, copyable original when the composer has moved on.
+        const recovery = unchanged() ? "" : `\n\n${draft}`;
+        new Notice(`Could not save question: ${reason}${recovery}`, recovery ? 0 : 5000);
+        return false;
+      }
+      if (this.messages !== session || signal.aborted) return false;
+      this.failedStart = undefined;
+      this.resetQueryTrace();
+      if (unchanged()) {
+        this.inputEl.value = "";
+        this.inputEl.style.height = "auto";
+      }
+      return true;
+    };
+
     // A plain inventory needs no model, trace, attachment or copy of a draft.
     // Keep both turns together so a later question can refer to this list.
     const listLanguage = openListLanguage(content);
@@ -1133,15 +1172,9 @@ export class ChatSidebarView extends ItemView {
         this.shouldIncludeOpenTabContext(tab) ||
         (this.isOpenTabReady(tab) && pinned.has(this.getOpenTabKey(tab)))
       );
-      this.resetQueryTrace();
-      this.messages.push(
-        { id: this.generateId(), role: "user", content, timestamp: Date.now() },
-        { id: this.generateId(), role: "assistant", content: formatOpenList(tabs, listLanguage), timestamp: Date.now() }
-      );
-      this.inputEl.value = "";
-      this.inputEl.style.height = "auto";
-      this.renderMessages();
-      await this.persistCurrentSession();
+      if (await saveStart({
+        id: this.generateId(), role: "assistant", content: formatOpenList(tabs, listLanguage), timestamp: Date.now(),
+      })) this.renderMessages();
       return;
     }
 
@@ -1151,7 +1184,6 @@ export class ChatSidebarView extends ItemView {
       return;
     }
 
-    this.resetQueryTrace();
     const pinQuestion = this.pinQuestion(content, capturedActiveCtx.openTabs, fullRefs);
     // Keep originals local to this Send. Only bounded snapshots enter the
     // session. A refreshed pin below supersedes this copy for whole reads.
@@ -1160,28 +1192,15 @@ export class ChatSidebarView extends ItemView {
       const budget = ref.isPinned ? this.contextLimit() : 50000;
       return { ...ref, content: selectNoteWindow(ref.content, { question: ref.isPinned ? pinQuestion : content, budget }) };
     });
-    const contextRefs = [
-      ...this.buildAutoContextRefs(capturedActiveCtx),
-      ...pendingForSend,
-    ].filter(shouldIncludeContext);
+    const autoRefs = this.buildAutoContextRefs(capturedActiveCtx).filter(shouldIncludeContext);
+    const contextRefs = [...autoRefs, ...pendingForSend];
     const expectedPdf = this.localPdfDocumentId(capturedActiveCtx.openTabs, contextRefs);
-    const userMsg: ChatMessage = {
-      id: this.generateId(),
-      role: "user",
-      content,
-      timestamp: Date.now(),
-      contextRefs: contextRefs.length > 0 ? contextRefs : undefined,
-    };
-    this.messages.push(userMsg);
+    if (contextRefs.length) userMsg.contextRefs = contextRefs;
+    if (!await saveStart() || this.messages !== session || signal.aborted) return;
     this.pendingContextRefs = this.pendingContextRefs.filter((ref) => ref.isPinned || !atSend.has(ref));
     // Do NOT reset activeContextExcludedKey or pinned includeInPrompt here — user's
     // eye-off state should persist across sends (bug fix: preserve eye-off after send).
     this.renderContextChips();
-    await this.persistCurrentSession();
-    if (this.messages !== session) return;
-
-    this.inputEl.value = "";
-    this.inputEl.style.height = "auto";
 
     const assistantMsg: ChatMessage = {
       id: this.generateId(),
@@ -1196,8 +1215,6 @@ export class ChatSidebarView extends ItemView {
     // starts fresh even if a prior send errored out with a stale status.
     this.prepareStatusText = "";
     this.renderMessages();
-    await this.persistCurrentSession();
-    if (this.messages !== session) return;
 
     // No prose git router here, deliberately. A substring matcher used as an
     // intent classifier hijacked ordinary questions: `isHistoryRequest`
@@ -1224,12 +1241,12 @@ export class ChatSidebarView extends ItemView {
       const pinBodies = new Map<string, string>();
       const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs, pinBodies, pending);
       if (this.messages !== session) return;
-      const finalRefs = [
-        ...this.buildAutoContextRefs(capturedActiveCtx),
-        ...materialized,
-      ].filter(shouldIncludeContext);
-      userMsg.contextRefs = finalRefs.length > 0 ? finalRefs : undefined;
-      await this.persistCurrentSession();
+      // Automatic tab snapshots were already committed. Only explicit
+      // attachments can acquire new content from a refresh or transcription.
+      if (pendingForSend.length) {
+        userMsg.contextRefs = [...autoRefs, ...materialized];
+        await this.persistCurrentSession();
+      }
       if (this.messages !== session) return;
       signal.throwIfAborted();
       for (const ref of fullRefs) {
@@ -1253,6 +1270,7 @@ export class ChatSidebarView extends ItemView {
       }
       const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole);
       if (this.messages !== session) return;
+      signal.throwIfAborted();
       await this.streamAssistantWithContinuation(llmMessages, assistantMsg, expectedPdf, documents);
       completed = true;
     } catch (err: unknown) {
@@ -1283,7 +1301,13 @@ export class ChatSidebarView extends ItemView {
     // edit diff, and a switch during diff review cannot save another chat.
     this.renderMessages(false);
     if (completed) await this.maybeAutoOpenDiff(assistantMsg);
-    if (this.messages === session) await this.persistCurrentSession();
+    if (this.messages === session) {
+      try {
+        await this.persistCurrentSession();
+      } catch (err) {
+        new Notice(`Could not save conversation: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   }
 
   // Check ownership on both sides of any paid read. A provider change
@@ -1563,14 +1587,18 @@ export class ChatSidebarView extends ItemView {
     const visibleBodies: ContextRef[] = [];
     const markdown: MarkdownPassage[] = [];
     const activeContextParts = this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies, markdown, latestRefs, whole);
-    const incuratorContext = await this.buildIncuratorProviderContext(
+    const signal = this.request?.controller.signal;
+    signal?.throwIfAborted();
+    const pendingContext = this.buildIncuratorProviderContext(
       activeCtx,
       lastUserMessage?.content || "",
       lastUserMessage?.contextRefs,
       automaticKnowledge,
       visibleBodies,
-      history.at(-1)
+      history.at(-1),
+      history
     );
+    const incuratorContext = signal ? await this.waitForLookup(pendingContext, signal) : await pendingContext;
     if (incuratorContext) {
       systemText += `\n\n<obsidian_incurator_context>\n${incuratorContext}\n</obsidian_incurator_context>`;
     }
@@ -2004,6 +2032,7 @@ export class ChatSidebarView extends ItemView {
   // Bind PDF.js to the captured document, even in an inactive split. The
   // shared reader verifies the viewer again on both sides of the page await.
   private pdfReferenceReader(pdf: PdfPageContext, filePath?: string, sourceId?: number) {
+    const signal = this.request?.controller.signal;
     const client = this.plugin.settings.incuratorEnabled === false ? undefined : this.getIncuratorClient();
     const documentId = pdf.documentId;
     const view = documentId && this.app.workspace.getLeavesOfType(EXTERNAL_PDF_VIEW_TYPE)
@@ -2011,26 +2040,43 @@ export class ChatSidebarView extends ItemView {
       .find(candidate => candidate.getDocumentId?.() === documentId);
     return createPdfDocumentReader(
       { viewType: "pdf", pdfPage: { ...pdf, filePath } },
-      client?.available ? args => client.getPdfContext({ ...args, sourceId }) : undefined,
+      client?.available ? args => client.getPdfContext({ ...args, sourceId, signal }) : undefined,
       view && documentId ? {
         documentId, getDocumentId: () => view.getDocumentId(), fetchPage: page => view.fetchPage(page),
       } : undefined,
     )!;
   }
 
-  /**
-   * Build document evidence independently of automatic knowledge retrieval.
-   */
+  // Stop releases the sidebar without waiting for subprocess teardown or
+  // an uninterruptible vault read. The producer also checks this signal
+  // before publishing any result, even if the next turn has already begun.
+  private async waitForLookup(work: Promise<string>, signal: AbortSignal): Promise<string> {
+    let onAbort: () => void;
+    const stopped = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason);
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      return await Promise.race([work, stopped]);
+    } finally {
+      signal.removeEventListener("abort", onAbort!);
+    }
+  }
+
+  /** Build document evidence independently of automatic knowledge retrieval. */
   private async buildIncuratorProviderContext(
     activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
     query: string,
     userContextRefs: ContextRef[] | undefined = undefined,
     automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false,
     visibleBodies: ContextRef[] = [],
-    owner = this.messages?.at(-1)
+    owner = this.messages?.at(-1),
+    history = this.messages
   ): Promise<string> {
     if (this.plugin.settings.incuratorEnabled === false) return "";
 
+    const signal = this.request?.controller.signal;
     const session = this.messages;
     const sections: string[] = [];
     const client = this.getIncuratorClient();
@@ -2050,8 +2096,32 @@ export class ChatSidebarView extends ItemView {
     // Current textual focus supplies the subject of "what does this mean?".
     // Never derive a search from a hidden chip, a whole file or an image.
     const selected = this.selectionSubject(includedTabs, userContextRefs);
-    const searchQuery = automaticKnowledge && selected?.trim()
-      ? buildRetrievalQuery(selected, query) : query;
+    // A bare follow-up has no searchable topic. Read only the preceding
+    // question in this exact Send/Continue history. Never search assistant
+    // prose, another tab, a prior attachment or an excluded document.
+    let subject = selected;
+    if (automaticKnowledge && !subject && isReferentialFollowup(query) &&
+        includedTabs.length <= 1 && !userContextRefs?.some(ref => ref.sourceViewType !== "auto")) {
+      // An interrupted or failed exchange supplies no settled antecedent.
+      // A Send has a trailing assistant placeholder, a history slice may not.
+      const end = history?.at(-1)?.role === "assistant" ? -2 : -1;
+      const answer = history?.at(end - 1);
+      const previous = history?.at(end - 2);
+      const answered = answer?.role === "assistant" && !answer.isStreaming &&
+        this.stripThinkingBlocks(answer.content).trim() && !answer.content.includes("❌") &&
+        answer.content !== "Stopped before the answer was ready.";
+      const refs = previous?.contextRefs ?? [];
+      const tab = includedTabs[0];
+      const sameNote = tab?.viewType === "markdown" && tab.filePath &&
+        refs.length === 1 && refs[0].sourceViewType === "auto" &&
+        shouldIncludeContext(refs[0]) && refs[0].filePath === tab.filePath;
+      if (answered && previous?.role === "user" && (sameNote || (!tab && !refs.length && !activeCtx.filePath)) &&
+          !isReferentialFollowup(previous.content) && !this.isMarkdownEditRequest(previous.content)) {
+        subject = previous.content;
+      }
+    }
+    const searchQuery = automaticKnowledge && subject?.trim()
+      ? buildRetrievalQuery(subject, query) : query;
     const notesPending = automaticKnowledge
       ? this.workspaceNotesFor(searchQuery, workspaceRelpath, query).catch((error) => {
           logger.warn("Workspace note consultation failed:", error);
@@ -2065,15 +2135,17 @@ export class ChatSidebarView extends ItemView {
     const lookupRequested = automaticKnowledge && shouldRunCuratorDomainQuery({ query, userContextRefs });
     const evidencePending = lookupRequested && client.available
       ? this.timedContextCall("curator_context_fetch", wsPath || "default", () => client.fetchContext(searchQuery, {
+          signal,
           workspacePath: wsPath,
           limitTokens: packLimit,
         })).catch((error) => {
-          logger.warn("Vault evidence fetch failed:", error);
+          if (!signal?.aborted) logger.warn("Vault evidence fetch failed:", error);
           return null;
         })
       : Promise.resolve(null);
 
     for (const tab of pdfTabs.slice(0, 3)) {
+      signal?.throwIfAborted();
       const pdf = tab.pdfPage;
       if (!pdf) continue;
       const hasLocalViewerContext =
@@ -2103,7 +2175,8 @@ export class ChatSidebarView extends ItemView {
       };
       let sourceStatus = this.incuratorStatusByPath.get(this.refStatusKey(statusRef));
       if (useBackendPdfContext && client.available && (sourcePath || pdf.fileHash || pdf.zoteroAttachmentKey)) {
-        sourceStatus = await this.ensureIncuratorStatusForRef(statusRef);
+        sourceStatus = await this.ensureIncuratorStatusForRef(statusRef, signal);
+        signal?.throwIfAborted();
       }
       if (sourceStatus) {
         sections.push(
@@ -2125,6 +2198,7 @@ export class ChatSidebarView extends ItemView {
       if (useBackendPdfContext && client.available && (sourcePath || pdf.fileHash || pdf.zoteroAttachmentKey)) {
         const startedAt = performance.now();
         backendCtx = await client.getPdfContext({
+          signal,
           filePath: sourcePath,
           sourceId: sourceStatus?.sourceId,
           fileHash: pdf.fileHash,
@@ -2134,6 +2208,7 @@ export class ChatSidebarView extends ItemView {
           radius: this.plugin.settings.pdfWindowRadius,
           maxPages: this.plugin.settings.pdfRagTopK || 8,
         });
+        signal?.throwIfAborted();
         this.logContextTiming("backend_pdf_context", startedAt, docLabel);
       }
 
@@ -2167,6 +2242,7 @@ export class ChatSidebarView extends ItemView {
           async (label) => {
             if (!client.available || !sourcePath) return [];
             const hits = await client.getPdfRagHits({
+              signal,
               query: label,
               sourcePath,
               topK: 4,
@@ -2181,6 +2257,7 @@ export class ChatSidebarView extends ItemView {
           query
         );
       }
+      signal?.throwIfAborted();
       if (resolvedReferencesBlock) sections.push(resolvedReferencesBlock);
 
       if (windowPages.length > 0) {
@@ -2230,6 +2307,7 @@ export class ChatSidebarView extends ItemView {
                   "backend_pdf_rag",
                   docLabel,
                   () => client.getPdfRagHits({
+                    signal,
                     query,
                     sourcePath,
                     documentId: pdf.documentId,
@@ -2263,6 +2341,7 @@ export class ChatSidebarView extends ItemView {
     }
 
     const workspaceNotesBlock = await notesPending;
+    signal?.throwIfAborted();
     if (workspaceNotesBlock) sections.push(workspaceNotesBlock);
 
     if (query.trim()) {
@@ -2279,6 +2358,7 @@ export class ChatSidebarView extends ItemView {
       if (lookupRequested) {
         if (client.available && session === this.messages) this.setPrepareStatus("Fetching Incurator evidence pack...");
         const contextPack = await evidencePending;
+        signal?.throwIfAborted();
         if (contextPack?.ok) {
           sections.push(formatCuratorContextPack(contextPack, query));
           // Historical Continue still needs evidence in its prompt. Only the
@@ -2922,7 +3002,7 @@ export class ChatSidebarView extends ItemView {
     }
   }
 
-  private async ensureIncuratorStatusForRef(ref: ContextRef): Promise<IncuratorSourceStatus> {
+  private async ensureIncuratorStatusForRef(ref: ContextRef, signal?: AbortSignal): Promise<IncuratorSourceStatus> {
     const sourcePath = this.getPdfRefSourcePath(ref);
     const fileHash = await this.getPdfRefFileHash(ref);
     // The Zotero attachment key is the durable identity of a Reference-Mode
@@ -2933,7 +3013,8 @@ export class ChatSidebarView extends ItemView {
       sourcePath,
       fileHash,
       zoteroAttachmentKey: ref.zoteroAttachmentKey,
-    });
+    }, signal);
+    signal?.throwIfAborted();
     this.incuratorStatusByPath.set(this.refStatusKey(ref), status);
     ref.backendStatus = status;
     return status;
@@ -3587,7 +3668,18 @@ export class ChatSidebarView extends ItemView {
           new Notice("Verification did not return the requested evidence.");
           return;
         }
-        new Notice("Context evidence verified.");
+        // Old backends returned two hard-coded empty arrays. Only a
+        // scoped check can report counts, never a proof of consistency.
+        const scope = "checked recorded links only; semantic consistency not evaluated";
+        if (!verified.warnings?.includes(scope) || !verified.dependencies || !verified.contradictions) {
+          new Notice("Evidence refreshed. Recorded link checks unavailable.");
+        } else {
+          const incomplete = verified.item?.truth_state === "orphaned_support" ||
+            verified.item?.freshness_state === "stale" || verified.warnings.length > 1;
+          new Notice(`Recorded links · ${verified.dependencies.length} dependencies · ` +
+            `${verified.contradictions.length} conflicts${incomplete ? " · incomplete scope or support" : ""}. ` +
+            "Semantic consistency not evaluated.");
+        }
       } else {
         this.markContextSnapshotConflict(verified);
         new Notice(this.contextActionError(verified, "Context verification failed."));
@@ -5059,6 +5151,7 @@ export class ChatSidebarView extends ItemView {
   private activateChatSession(session: ChatSession): void {
     this.request?.controller.abort();
     this.request = undefined;
+    this.failedStart = undefined;
     this.resetQueryTrace();
     if (this.isGenerating) {
       this.stopThinkingTimer();
@@ -5149,15 +5242,20 @@ export class ChatSidebarView extends ItemView {
     await this.plugin.saveSettings();
   }
 
-  private async persistCurrentSession(): Promise<void> {
+  private async persistCurrentSession(starting = false): Promise<void> {
     const activeId = this.plugin.sessionData.activeChatSessionId;
-    if (!activeId) return;
-
     const sessions = this.plugin.sessionData.chatSessions ?? [];
     const session = sessions.find((item) => item.id === activeId);
-    if (!session) return;
+    if (!activeId || !session) {
+      if (starting) throw new Error("Active conversation is unavailable.");
+      return;
+    }
 
-    session.messages = this.cloneMessages(this.messages);
+    const previous = starting ? {...session} : undefined;
+    // Thinking indicators belong to this view only. A concurrent save
+    // or session switch must not turn one into a durable empty answer.
+    const snapshot = this.cloneMessages(this.messages.filter(m => !(m.isStreaming && !m.content)));
+    session.messages = snapshot;
     session.updatedAt = Date.now();
     session.title = this.getSessionTitle(session);
     // See the note in newSession: the 30-session cap was a no-op that a merge
@@ -5166,7 +5264,13 @@ export class ChatSidebarView extends ItemView {
       session,
       ...sessions.filter((item) => item.id !== activeId),
     ];
-    await this.plugin.saveSessionData();
+    try {
+      await this.plugin.saveSessionData();
+    } catch (err) {
+      // A newer operation can take ownership while the writer is busy.
+      if (previous && session.messages === snapshot) Object.assign(session, previous);
+      throw err;
+    }
     this.syncSessionControls();
   }
 

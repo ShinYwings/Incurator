@@ -229,6 +229,10 @@ const GROUNDING_WARNINGS = new Set([
   "no retrieval: not a knowledge question",
 ]);
 
+// Share the initial ceiling with the CLI request. Older builds can return
+// more items and a smaller provider window can still fit fewer.
+export const INITIAL_EVIDENCE_ITEMS = 12;
+
 export function formatCuratorContextPack(pack: CuratorContextPack, query: string): string {
   const {status, text} = prepareCuratorContextPack(pack, query);
   return [status, text].filter(Boolean).join("\n");
@@ -309,7 +313,7 @@ export function prepareCuratorContextPack(pack: CuratorContextPack, query: strin
   // Capture item boundaries here. Markdown inside an excerpt can itself
   // contain headings or tags and cannot safely be parsed back into items.
   const boundaries = [lines.length];
-  for (const item of items.slice(0, 12)) {
+  for (const item of items.slice(0, INITIAL_EVIDENCE_ITEMS)) {
     const label = [item.kind, item.record_id].filter(Boolean).join(" ");
     const summary = item.summary || item.title || item.claim || label;
     const detail = item.detail || "";
@@ -350,7 +354,9 @@ export function prepareCuratorContextPack(pack: CuratorContextPack, query: strin
     if (status && !total && !guidance.length) return "";
     for (let count = boundaries.length - 1; count >= 0; count--) {
       const excerpt = lines.slice(0, boundaries[count]);
-      if (total > count) excerpt.push(`omitted_pack_items: ${total - count}`);
+      if (total > count) {
+        excerpt.push(`prompt_coverage: partial (${count}/${total})`, `omitted_pack_items: ${total - count}`);
+      }
       const text = excerpt.concat(footer).join("\n");
       if (text.length <= room) return text;
     }

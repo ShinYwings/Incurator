@@ -54,8 +54,14 @@ export function backendCommandPolicy(cmdArgs: string[]): BackendProcessPolicy {
 export function collectBackendProcess(
   child: ChildProcess,
   policy: BackendProcessPolicy,
+  signal?: AbortSignal,
+  ownsProcessGroup = false,
 ): Promise<BackendCommandResult> {
   return new Promise((resolve) => {
+    // Pipes can deliver part of a code point. Never share decoder state
+    // between the JSON stream and diagnostics, even when reads interleave.
+    const out = new TextDecoder();
+    const err = new TextDecoder();
     let stdout = "";
     let stderr = "";
     let outputBytes = 0;
@@ -67,11 +73,13 @@ export function collectBackendProcess(
     const deadline = setTimeout(() => {
       terminate(`Backend command timed out after ${Math.round(policy.timeoutMs / 1000)} seconds`);
     }, policy.timeoutMs);
+    const cancel = () => terminate("Backend command canceled");
 
     const finish = (result: BackendCommandResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
+      signal?.removeEventListener("abort", cancel);
       if (forceKillTimer) clearTimeout(forceKillTimer);
       if (forcedCompletionTimer) clearTimeout(forcedCompletionTimer);
       resolve(result);
@@ -83,13 +91,27 @@ export function collectBackendProcess(
       error: terminationError,
     });
 
+    // A lookup can be waiting for a translation CLI. Target descendants
+    // only when we explicitly spawned this child as a new POSIX group.
+    function kill(kind: NodeJS.Signals): void {
+      if (ownsProcessGroup && child.pid && child.pid > 1) {
+        try {
+          process.kill(-child.pid, kind);
+          return;
+        } catch {
+          // The group may already be gone while its pipes are closing.
+        }
+      }
+      child.kill(kind);
+    }
+
     function terminate(error: string): void {
       if (settled || terminationError) return;
       terminationError = error;
-      child.kill("SIGTERM");
+      kill("SIGTERM");
       if (settled) return;
       forceKillTimer = setTimeout(() => {
-        child.kill("SIGKILL");
+        kill("SIGKILL");
         if (settled) return;
         forcedCompletionTimer = setTimeout(
           () => finish(failedResult()),
@@ -103,9 +125,9 @@ export function collectBackendProcess(
       const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
       const remaining = policy.maxOutputBytes - outputBytes;
       if (remaining > 0) {
-        const accepted = buffer.subarray(0, remaining).toString("utf-8");
-        if (stream === "stdout") stdout += accepted;
-        else stderr += accepted;
+        const accepted = buffer.subarray(0, remaining);
+        if (stream === "stdout") stdout += out.decode(accepted, { stream: true });
+        else stderr += err.decode(accepted, { stream: true });
         outputBytes += Math.min(buffer.byteLength, remaining);
       }
       if (buffer.byteLength > remaining) {
@@ -125,6 +147,8 @@ export function collectBackendProcess(
       );
     });
     child.on("close", (code) => {
+      stdout += out.decode();
+      stderr += err.decode();
       if (terminationError) {
         finish(failedResult());
       } else if (code === 0) {
@@ -137,5 +161,7 @@ export function collectBackendProcess(
         });
       }
     });
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
   });
 }

@@ -1173,3 +1173,15 @@ describe("Knowledge Markdown anchors", () => {
     expect(note.relpath).toBe("B/한글.md".normalize("NFD"));
   });
 });
+
+it("requests a bounded initial pack only from a matching backend", async () => {
+  const backend = vi.fn(async (_args: string[]) => ({ok: true}));
+  const client = new IncuratorClient(settings(), "0.86.0", backend);
+  for (const version of ["unknown", "0.85.7", "0.86.0"]) {
+    client.backendVersion = version;
+    await client.fetchContext("terms");
+    const args = backend.mock.calls.at(-1)![0];
+    if (version === "0.86.0") expect(args.slice(-2)).toEqual(["--max-items", "12"]);
+    else expect(args).not.toContain("--max-items");
+  }
+});
