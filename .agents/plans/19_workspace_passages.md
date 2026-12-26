@@ -1,0 +1,40 @@
+# v0.85.4 Master Implementation Plan
+December 26, 2026. Branch fix/workspace-passages. Approved after Arena.
+
+## 1. Objective
+Recover the same named-note subject with and without a path. Reduce warm
+lookup cost by generating excerpts only for returned pages.
+
+## 2. Explicit Non-Goals
+Preserve BM25 scores, original selection hints, editor targeting, global
+Knowledge, scope, public interfaces, and source documents. No checkbox
+classification or new routing based on a particular note or language.
+
+## 3. Strict Quality Conditions & Release Gates
+Reproduce path term interference and unused preview work independently
+before implementation. Verify 27 paired questions, path and basename
+fixtures, ambiguity, long lines, Unicode, PDF order and bounded previews.
+Run review before CI, both local suites, types, build and live verification.
+
+## 4. Locked Design Decisions
+Mask only successfully resolved file references on their original NFC
+coordinates. Keep selected hints and path-only behavior. For positive
+pages selected by name, use content terms for the excerpt anchor and
+window. Keep body-only matches on the original terms. Sort with internal
+priority for named positives, then slice before line tokenization. Retain
+zero-score named notes in the outer mapping. No candidate score changes.
+
+## 5. Scope Exclusions & Stop Conditions
+Stop on project leakage, a changed link or edit contract, or evidence loss.
+Keep gpt-6.3-astra and the pending graph refresh unchanged.
+
+## 6. Evidence Ledger
+See workspace_passage_arena, originating report at c3f096e3. Current
+project probe retained the intended note in first place in all 27 cases.
+Adding its path reduced exact subject presence from 27 to 22. The three
+unqualified task queries remain a separate exploratory quality gap.
+
+## 7. Execution Phases
+Document, reproduce, repair, validate both ranking and cost, install,
+verify restored settings, review, run CI and merge. Preserve all private
+fixtures in the ignored audit directory.

@@ -9,7 +9,7 @@ phase, order is free; across phases it is not.
 ## To-Do (Queuing)
 
 - **ACTIVE — v0.85.4, workspace excerpt accuracy and consultation cost.**
-  Retain the explicit subject when a question names the correct note.
+  Plan 19_workspace_passages.md approved. Retain the explicit subject when a question names the correct note.
   Check whether discarded page previews add avoidable latency.
 
 - **v0.85.2 — DONE, Knowledge reliability and search.**
