@@ -652,24 +652,9 @@ vault data, index or backup changes. Preserve the independent lifetime
 worktree and output.md.
 
 ### Update (2026-12-27, Knowledge modes)
-On feature/knowledge-modes from c4c801ac. Planning Search, Research
-and Discovery with an actual Knowledge-off comparison. Preserve source
-files, history, independent worktree and output.md. Verify restored
-settings after trials. Private fixtures under .cache/modes only.
-Plan 24 approved after three proposals, three cross-critiques and revisions. v0.87.0, implementation active.
-The installed v0.87.0 selector defaults to Search with the existing enabled
-flag. Commits 354f0cdd, 10d95905 and 7b23a7a0 cover dated evidence, both
-plugin entry points and backend dispatch. Fresh chats under test. Restore
-the original settings and tab after measurement. Do not reload while active.
-
-### Update (2026-12-27, PR 227)
-Installed v0.87.0 from 66040522. Provider and sidebar verified. Active
-CAGL comparison under temporary gpt-6-astra. No reload or concurrent
-Obsidian CLI while .cache/modes/run.py is active. The runner restores
-the model, chat, tab and configuration on exit. Reconfirm before closing.
-No user note writes or index rebuild. Independent PR review covered five
-lenses after unauthenticated code-review invocation. P4a-c cases corrected.
-Original 15 comparisons finished and model, tab and session verified
-restored. The separately registered six checks on the amended build are
-running under .cache/modes/retest. PR review P4d–f closed in 749cf679.
-Legacy PDF data remains unchanged. No project-specific text in fixtures.
+Plan 24, PR 227, feature/knowledge-modes. Installed v0.87.0 with Search
+default. First paired series complete and previous settings verified.
+Final checks on the separately installed attribution and column fixes
+are running. Let the runner restore model, chat and tab. No reload or
+concurrent Obsidian CLI until it finishes. Preserve original vault, index,
+output.md and the independent lifetime worktree.
