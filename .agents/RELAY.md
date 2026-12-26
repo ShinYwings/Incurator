@@ -527,3 +527,12 @@ L4 awaits provider capacity. No graph provider substitution authorized.
 Check current eligibility and runtime before resumption. Private evaluation
 in .cache/live-dec26. No edits to primary notes. Local gates passed.
 Plan 18 and alternate reviews archived in d1f2511c. Check remote CI.
+
+### Update (2026-12-26, deployment and graph continuation)
+
+PR #221 merged at 5117b4d7 with all six checks green. Branch pruned.
+Installed assets matched, model restoration confirmed. Current vectors
+28,977/28,977 and all 133 rechecked Knowledge items matched. Do not
+rerun graph begin. Resume idempotently on the approved provider after
+quota reset, estimated 2026-12-31 12:45 KST. No background retry scheduled.
+Retain the previous lifetime state above and the separate worktree.

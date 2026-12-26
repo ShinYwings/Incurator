@@ -15,7 +15,7 @@ phase, order is free; across phases it is not.
   context actions, cross-device finalization and sidebar verification.
   Keep schema 14. Retain the full hybrid candidate budget and ranking policy.
 
-- **v0.85.3 — local checks passed, PR #221 in CI.**
+- **v0.85.3 — DONE, PR #221 merged 5117b4d7.**
   User authorized resumption on 2026-12-26. Install in Obsidian, resume
   full vector reindex and L3/L4, replay 12 Korean questions with Knowledge,
   investigate accuracy and latency defects. Research note and agent retrieval
