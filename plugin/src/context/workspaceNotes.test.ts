@@ -113,6 +113,105 @@ describe("workspaceSignature", () => {
 });
 
 describe("searchWorkspaceNotes", () => {
+  const named = WS + "/00_Project/methodology.md";
+  const mentions = Object.fromEntries(
+    Array.from({ length: 6 }, (_, i) => [WS + "/mention" + i + ".md", "See methodology.md for details."])
+  );
+
+  it.each(["methodology.md", "00_Project/methodology.md", named, "methodology.md에서 논의한 결과는?"])(
+    "puts the reader's exact reference ahead of stronger mentions: %s", async query => {
+      const vault = vaultWith({ [named]: "Our actual protocol.", ...mentions });
+      const hits = await searchWorkspaceNotes(vault, WS, query);
+      expect(hits).toHaveLength(4);
+      expect(hits[0]).toMatchObject({ path: named, snippet: "Our actual protocol." });
+      expect(new Set(hits.map(hit => hit.path)).size).toBe(4);
+      expect(await searchWorkspaceNotes(vault, WS, query, 1)).toEqual(hits.slice(0, 1));
+      expect(vault.read).toHaveBeenCalledTimes(7);
+    });
+
+  it("keeps name order, original Unicode spelling, and the relevant body window", async () => {
+    const korean = (WS + "/실험 기록/최종 결정.md").normalize("NFD");
+    const vault = vaultWith({
+      [named]: "Protocol.",
+      [korean]: "draft ".repeat(1800) + "\n## 잔차함수\n고유한 결론",
+    });
+    const hits = await searchWorkspaceNotes(
+      vault, WS, "실험 기록/최종 결정.md와 methodology.md, methodology.md에서 잔차함수는?"
+    );
+    expect(hits.map(h => h.path)).toEqual([korean, named]);
+    expect(hits[0].snippet).toContain("고유한 결론");
+    expect(hits[0].snippet.length).toBeLessThanOrEqual(1200);
+    expect(buildWorkspaceNotesBlock(hits)).not.toContain("최종 결정.md");
+  });
+
+  it("does not guess an ambiguous basename even when only one duplicate is readable", async () => {
+    const duplicate = WS + "/other/methodology.md";
+    const vault = vaultWith({ [named]: "Protocol.", [duplicate]: "" });
+    expect(await searchWorkspaceNotes(vault, WS, "methodology.md")).toEqual([]);
+    expect((await searchWorkspaceNotes(vault, WS, "00_Project/methodology.md"))[0].path).toBe(named);
+    expect(await searchWorkspaceNotes(vault, WS, "other/methodology.md")).toEqual([]);
+    expect((await searchWorkspaceNotes(vaultWith({ [named]: "Protocol." }), WS, "methodology.md"))[0].path)
+      .toBe(named);
+  });
+
+  it.each([
+    "foreign/methodology.md", "foreign/extra methodology.md", "foreign/old 00_Project/methodology.md",
+    "01_Workspaces/Other Project/2026 (old) methodology.md", "foreign/user's methodology.md",
+    'foreign/"methodology.md"', '"foreign/old methodology.md"',
+    "not-methodology.md", "methodology.md.bak", "methodology.md/sub", "methodology.md5",
+    "[[methodology.md]]", "![[methodology.md|methodology.md]]", "[methodology.md](target)",
+    "![image](methodology.md)", "https://example.com/?file=methodology.md", "AGENTS.md",
+  ])("does not assign a filename slot for %s", async query => {
+    const vault = vaultWith({ [named]: "Protocol.", [WS + "/AGENTS.md"]: "Rules." });
+    expect(await searchWorkspaceNotes(vault, WS, query)).toEqual([]);
+  });
+
+  it("preserves matched lines even in named notes with a normalized body hit", async () => {
+    const vault = vaultWith({ [named]: "draft ".repeat(2500) + "\n## Plücker\nPROOF", ...mentions });
+    const hits = await searchWorkspaceNotes(vault, WS, "methodology.md Plucker", 1);
+    expect(hits[0].path).toBe(named);
+    expect(hits[0].snippet).toContain("PROOF");
+  });
+
+  it("recognizes adjacent names in a comma-separated list", async () => {
+    const other = WS + "/other.md";
+    const vault = vaultWith({ [named]: "Protocol.", [other]: "Draft." });
+    const hits = await searchWorkspaceNotes(vault, WS, "methodology.md,other.md");
+    expect(hits.map(hit => hit.path)).toEqual([named, other]);
+  });
+
+  it.each(['Compare A/B in "final.md"?', "What is 1/2? See final.md"])(
+    "keeps a separate exact filename after a slash in prose: %s", async query => {
+      const path = WS + "/final.md";
+      const hits = await searchWorkspaceNotes(vaultWith({ [path]: "Protocol." }), WS, query);
+      expect(hits.map(hit => hit.path)).toEqual([path]);
+    }
+  );
+
+  it.each(["plan.md final.md", 'See "plan.md final.md" please'])(
+    "gives the whole filename priority over its parts: %s", async query => {
+      const path = WS + "/plan.md final.md";
+      const vault = vaultWith({ [path]: "Protocol.", [WS + "/plan.md"]: "Older.", [WS + "/final.md"]: "Draft." });
+      expect((await searchWorkspaceNotes(vault, WS, query)).map(hit => hit.path)).toEqual([path]);
+    }
+  );
+
+  it("keeps filenames from a selected passage out of the reader's named references", async () => {
+    const vault = vaultWith({ [named]: "Protocol.", [WS + "/result.md"]: "Stored finding." });
+    const question = "result.md\n\n설명해줘";
+    const hits = await searchWorkspaceNotes(
+      vault, WS, buildRetrievalQuery("methodology.md", question), 4, question,
+    );
+    expect(hits.map(h => h.path)).toEqual([WS + "/result.md"]);
+  });
+
+  it("keeps the original BM25 order after a named note with an overlapping body hit", async () => {
+    const vault = vaultWith({ [named]: "Details.", ...mentions });
+    const order = await searchWorkspaceNotes(vault, WS, "details", 7);
+    const hits = await searchWorkspaceNotes(vault, WS, "methodology.md details", 4);
+    expect(hits.map(h => h.path)).toEqual([named, ...order.filter(h => h.path !== named).slice(0, 3).map(h => h.path)]);
+  });
+
   const files = {
     [`${WS}/Research Notes/degeneracy.md`]:
       "Degenerate configurations appear when the baseline collapses. " +

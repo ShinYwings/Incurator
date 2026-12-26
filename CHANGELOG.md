@@ -6,6 +6,12 @@ All notable changes to Incurator are documented here.
 
 ### Fixed
 
+- Rank unambiguous Markdown filenames and paths from the question ahead
+  of body-only mentions within the active workspace. Keep matched snippets.
+- Carry verified note locations through citations and exclude fenced samples
+  from mathematical matches after parser boundary changes.
+- Withhold graph assertions awaiting sync without publishing permanent
+  invalidations back to peers. Recheck report citations before use.
 - Remove contradicted assertions from active graph generation. Preserve
   independent valid support without attributing obsolete descriptions to it.
 - Apply source restrictions before limiting global and explore results.

@@ -3239,6 +3239,21 @@ mechanisms MUST NOT be conflated.
   measured 331x the bulk path elsewhere (26,881 ms against 81 ms), which is
   precisely why §4.7 rejected the design that had it.
 
+- **Explicit Markdown references take priority.** In the original question,
+  resolve whole `.md` filenames, project-relative paths and vault-relative
+  paths within the active workspace. Use NFC for comparison and retain the
+  original spelling for display. Determine ambiguity from the full eligible
+  listing, including unreadable or empty notes. Promote only readable,
+  nonempty pages, once each in mention order. A selection can inform content
+  ranking but cannot name a priority note. Skip URLs, Markdown links,
+  wikilinks and embeds when assigning this priority. Never shorten a foreign
+  path to its filename. A separately quoted name is independent of an
+  earlier slash in prose. Prefer a complete filename over overlapping
+  references to its parts. Preserve BM25 passage anchors for named notes
+  with a body match. Fill remaining slots in body BM25 order, keeping the
+  four-note default and 1,200-character excerpt limit. No filename enters
+  the indexed body.
+
 - **The block says whose words these are.** `<workspace_notes>` carries a note
   stating the content is the reader's own working notes and must be attributed
   to them rather than presented as established fact. That distinction changes
