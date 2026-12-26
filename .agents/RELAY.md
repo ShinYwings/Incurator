@@ -658,3 +658,7 @@ scroll settings and config verified restored. Knowledge enabled on Search.
 Review CLI required login. Existing waiver and independent review applied.
 No vault refresh. New PDF parsing does not backfill historical gaps.
 No active release task. Preserve output.md and the separate lifetime tree.
+
+### Update (2026-12-27, Codex)
+
+- Branch `fix/paper-coverage`, v0.87.1. Investigating PDF coverage, physical page projection and retrieval cost. Plan 25 in preparation. Preserve unrelated work. Keep all local data and live QA private.
