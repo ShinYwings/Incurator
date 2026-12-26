@@ -573,3 +573,6 @@ On fix/knowledge-latency from f6929cdc. Plan 21 Arena in progress. Measure
 translation and model setup on the installed path, preserve exact evidence,
 rerun twelve fresh Knowledge questions with gpt-6-astra, then restore
 gpt-6.3-astra. Preserve global config, output.md and lifetime-dev.
+
+PR #224 open for v0.85.6. Review skill required login. Independent
+reviewers confirmed thread scheduling failure 8226c40a. Plan 21 updated.

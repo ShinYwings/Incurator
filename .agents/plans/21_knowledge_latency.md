@@ -37,3 +37,20 @@ Measure launch and native components. Document rules, add failing tests,
 implement and measure parity. Review, run CI, deploy, verify the installed
 Obsidian plugin with fresh terms and user-selected answer model, restore
 the original model and record limitations.
+
+## Review addendum — PR #224, inbox 8226c40a
+
+1. Goal. A rejected scheduling attempt must leave the entire normal fetch path available.
+2. Non-goals. No change to provider, SQL, capacity refusals, or concurrency limits.
+3. Verification. Simulate a RuntimeError from thread creation in an eligible command.
+   Require one classifier call and the ordinary factories only on admission.
+4. Design. Three independent repros agree. The retrieval reviewer proposed a
+   submit-only guard. The graph reviewer checked a real command veto against
+   ordinary API behavior. The interface reviewer checked the parallel read
+   guard as a counterexample to catching all worker errors. Reject a retry
+   of the entire command as it could duplicate inference. Preserve the
+   existing handling of failures inside the future.
+5. Stop on provider replay or changed gate behavior.
+6. Evidence. USER_REPORT.md at 8226c40a contains the exact reproducer.
+7. Specify, test red for both dispositions, fix the single submission,
+   run all checks and re-review the diff before release.
