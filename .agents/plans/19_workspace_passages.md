@@ -48,3 +48,11 @@ proxy for content. Use one per-page decision from actual indexed term
 frequencies for both the line scorer and the window. Prioritize a matching
 subject, then a matching selection, then the complete original terms.
 Keep the secondary hint available to the window. Re-run all paired cases.
+
+### Plan 19 page boundary and multiline review
+- “blank.md = Protocol. plus 6 pages containing topic, query blank.md topic, topK=1 returns only blank but still tokenizes one discarded topic page.”
+- “manual.md has related concepts such as coordinate transformations geometry texture linear models inverse imaging projection matrix color points sampling and gradients.” After a blank line, “AX42는 어디에?” gets dropped by the 16-term cutoff.
+
+Preserve the established final paragraph rotation in both questions.
+Subtract absent named scores from available preview slots before slicing.
+Both fixtures fail on the first implementation. No separate scoring rule.
