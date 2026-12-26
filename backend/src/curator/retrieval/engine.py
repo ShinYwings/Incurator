@@ -60,6 +60,9 @@ class EngineHit:
     source_span_ids: list[str] = field(default_factory=list)
     contributions: list[dict] = field(default_factory=list)
     support_status: str = ""
+    # Internal post-rerank position, including holes left by a concurrent
+    # refresh. Neither this field nor a reserve page goes into a trace.
+    ranked_position: int = 0
 
 
 @dataclass
@@ -382,7 +385,7 @@ class HybridEngine:
             ranked = [(h, h.score) for h in fused][:limit]
 
         hits: list[EngineHit] = []
-        for fused_hit, final in ranked:
+        for position, (fused_hit, final) in enumerate(ranked, 1):
             # Claim support demotes, it no longer excludes. Until v0.47.0 an
             # unvalidated unit was absent from the index entirely, so a missing
             # validator silently hid 61% of a real vault's knowledge. Serving it
@@ -409,6 +412,7 @@ class HybridEngine:
                     source_span_ids=data["source_span_ids"],
                     contributions=fused_hit.contributions,
                     support_status=data["support_status"],
+                    ranked_position=position,
                 )
             )
 

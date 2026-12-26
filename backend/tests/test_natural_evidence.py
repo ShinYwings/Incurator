@@ -573,7 +573,7 @@ def test_cross_language_graph_nomination_requires_one_current_display(paths, mon
     assert (sid in [item.id for item in pack.items]) == (not fault)
 
 
-@pytest.mark.parametrize("fault", ["", "different", "mixed", "replaced", "inline", "stale", "code", "lex", "broken", "primary"])
+@pytest.mark.parametrize("fault", ["", "different", "mixed", "replaced", "inline", "stale", "code", "lex", "broken", "primary", "blank", "null", "dict"])
 def test_second_page_only_supplies_proven_same_note_formulas(paths, monkeypatch, fault):
     from curator import search
 
@@ -598,8 +598,10 @@ def test_second_page_only_supplies_proven_same_note_formulas(paths, monkeypatch,
     # The tail also shares a path with a visible hit. It must not rename
     # that hit, take a primary slot or escape into trace diagnostics.
     filler = [search.SearchHit("page" + str(i), docid="id" + str(i), full_content="Other.") for i in range(7)]
-    if fault == "primary":
-        body2 = "$$a=b+c$$"
+    if fault in {"null", "dict"}:
+        ku.source_span_ids = None if fault == "null" else [{}]
+    if fault in {"primary", "blank"}:
+        body2 = "$$a=b+c$$" if fault == "primary" else "$$a=b\n\n+c$$"
         primary = span(paths, body2)
         filler[-1] = search.SearchHit("L1", docid=primary, record_type="source_span",
                                       full_content=body2, source_span_ids=[primary])
@@ -663,18 +665,43 @@ def test_hidden_page_cannot_fill_a_filtered_primary_slot(paths, monkeypatch, rea
     assert pack.omitted_counts.get("policy_excluded", 0) == int(reason == "policy")
 
 
-def test_native_fallback_keeps_the_primary_display_ahead_of_secondary_sections(paths, monkeypatch):
+@pytest.mark.parametrize("with_claim", [False, True])
+@pytest.mark.parametrize("display", ["$$b=e+f$$", "$$b=" + "e+" * 800 + "f$$"], ids=["short", "clipped"])
+def test_native_fallback_keeps_the_primary_display_ahead_of_secondary_sections(paths, monkeypatch, with_claim, display):
     from curator import search
 
     first = span(paths, "First paragraph.", kind="paragraph")
-    primary = span(paths, "$$b=e+f$$")
+    primary = span(paths, display)
     other = span(paths, "공간 직선과 평면의 관계", source=2, kind="paragraph")
     secondary = span(paths, "$$a=b+c$$", source=2)
     req = replace(NATIVE, english_query=NATIVE.question, english_query_status="fallback")
     hits = [
         search.SearchHit("L1", docid=sid, record_type="source_span", full_content=body, source_span_ids=[sid])
-        for sid, body in [(first, "First paragraph."), (primary, "$$b=e+f$$")]
+        for sid, body in [(first, "First paragraph."), (primary, display)]
     ]
+    prefix = [first]
+    if with_claim:
+        prefix.append(claim(paths))
+        ranked = search.query(paths, QUERY.working_query, mode="hybrid", persist=False, hydrate=True)
+        hits.append(next(h for h in ranked if h.record_type == "knowledge_unit"))
     monkeypatch.setattr(search, "query", lambda *a, **kw: search.SearchResults(hits=hits))
     pack = evidence.build_evidence(paths, req, "local")
-    assert [it.id for it in pack.items] == [first, primary, other, secondary]
+    expected = prefix + [primary, other, secondary]
+    assert [it.id for it in pack.items[:len(expected)]] == expected
+
+
+def test_missing_ranked_document_cannot_shift_a_later_hit_onto_the_first_page(paths, monkeypatch):
+    from curator.retrieval import fusion, providers
+
+    # The leading document vanishes between fusion and hydration. Even
+    # when ranking falls back to RRF its empty slot belongs to page one.
+    monkeypatch.setattr(providers, "build_embedder", lambda *a, **kw: None)
+    monkeypatch.setattr(providers, "build_reranker", lambda *a, **kw: None)
+    tail = span(paths, "ordinary second-page note", kind="paragraph")
+    with db.connect(paths.state_db) as conn:
+        doc = conn.execute("SELECT doc_id FROM search_documents WHERE record_id=?", (tail,)).fetchone()[0]
+    monkeypatch.setattr(fusion, "rrf_fuse", lambda *a, **kw: [
+        fusion.FusedHit("removed-by-reindex", 0.8, 1), fusion.FusedHit(doc, 0.6, 2),
+    ])
+    pack = evidence.build_evidence(paths, _fallback_request(), "local", limit=1)
+    assert not pack.items

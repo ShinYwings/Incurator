@@ -26,7 +26,7 @@ from ..pipeline.claim_support import _formula_tokens
 from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
 from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
-from .natural import _ANNOTATION, native_sections, natural_equations, plain_korean_fallback
+from .natural import _ANNOTATION, native_sections, natural_equations, plain_korean_fallback, ranked_display
 from .notation import _register_code_guard, _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
@@ -835,10 +835,12 @@ def build_evidence(
         keep = 1
         if reserve is not None:
             for index, item in enumerate(scoped, 1):
-                if (records[item.id].record_type == "source_span"
-                        and re.fullmatch(r"\$\$.*\$\$", item.text.strip(), re.DOTALL)):
+                if ranked_display(records[item.id]):
                     keep = index
-        primary = direct or scoped[:keep]
+        # A verified formula or definition may already be promoted.
+        # Keep that richer copy once, then the rest of the ranked prefix.
+        promoted_ids = {it.id for it in direct}
+        primary = direct + [it for it in scoped[:keep] if it.id not in promoted_ids]
         extra = native_sections(db_path, request, policy, moved, primary, graph_spans)
         if extra:
             from .lexical import parse_query

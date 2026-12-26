@@ -464,7 +464,11 @@ only a current verified equation from its own source, never an inline
 claim or a secondary page of ordinary hits. Preserve path collision handling,
 candidate budget and the provider warning. Punctuation alone must not decide
 whether Korean section recovery runs on fallback. Partition the two pages
-before policy and staleness filtering. Restrict both, count primary-page
+using rank after reranking and before hydration. A missing projection must
+leave its position vacant. Evaluate displays from the original text before
+clipping, including multiline displays. Retain previously promoted source
+copies once, followed by the unseen prefix through the last primary display.
+Reject malformed reserve references before scope checks. Restrict both, count primary-page
 omissions only, and skip unreadable claim citations. Do not promote a
 fallback display ahead of a standalone formula anywhere on the primary page.
 

@@ -278,6 +278,12 @@ def _reserve_equation(
     return _supported(conn, candidates, policy, moved, displays_only=True)[:1]
 
 
+def ranked_display(hit: SearchHit) -> bool:
+    # An excerpt may have been clipped for presentation. Inspect the
+    # original L1 record, allowing blank lines inside the math block.
+    return hit.record_type == "source_span" and bool(re.fullmatch(r"\$\$.*\$\$", hit.full_content.strip(), re.DOTALL))
+
+
 def natural_equations(
     path: Path, request: QueryRequest, hits: list[SearchHit], policy: CurationPolicy | None,
     moved: dict[str, EvidenceItem], reserve: list[SearchHit] | None = None,
@@ -318,10 +324,7 @@ def natural_equations(
                 return "graph", cited
         if section:
             return "section", section
-        if plain_korean_fallback(request) and not any(
-            h.record_type == "source_span" and h.full_content.strip().startswith("$$")
-            and _REGIONS.fullmatch(h.full_content.strip()) for h in hits
-        ):
+        if plain_korean_fallback(request) and not any(map(ranked_display, hits)):
             # Cross-script retrieval can rank an English entity highly
             # without any lexical overlap. The entity can only nominate
             # a single directly cited display. Never break conflicting ties.

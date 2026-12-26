@@ -305,9 +305,15 @@ def query(
     if extra:
         # Partition *before* filtering. Denied or retired primary hits
         # must never admit a lower-ranked ordinary candidate in their place.
+        boundary = sum((h.ranked_position or i) <= limit for i, h in enumerate(native, 1))
         if not result.fallback_mode:
-            tail = [h for h in native[limit:] if h.record_type == "knowledge_unit"]
-        native = native[:limit]
+            # A damaged provenance payload must not enter the scope lookup.
+            tail = [
+                h for h in native[boundary:] if h.record_type == "knowledge_unit"
+                and isinstance(h.source_span_ids, list) and 0 < len(h.source_span_ids) <= 16
+                and all(isinstance(sid, str) and sid for sid in h.source_span_ids)
+            ]
+        native = native[:boundary]
         if "fused" in result.retrieval_trace:
             result.retrieval_trace["fused"] = result.retrieval_trace["fused"][:limit]
     # A parent can reuse this trace even on a non-persisting read. Remove

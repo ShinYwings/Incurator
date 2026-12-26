@@ -654,6 +654,8 @@ directly cited by a leading graph result. When the first result is a
 Markdown paragraph, it can also retrieve a verified equation from that
 note among the next already ranked candidates. These are source candidates.
 Check their assumptions before applying them. The translation warning remains.
+A directly ranked display keeps priority even if the preview is shortened.
+A note removed during search leaves its original position unavailable.
 
 When no usable graph summary is available, global search honors the original
 note or equation reference and the workspace source filters. If sources

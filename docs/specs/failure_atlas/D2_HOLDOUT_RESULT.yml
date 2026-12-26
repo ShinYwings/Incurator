@@ -644,10 +644,20 @@ evaluated_code:
       None of these functions participates in seeding, lexical ranking
       or the evaluation of document provenance. The frozen input,
       measurements and run count remain unchanged.
+  ranked_position_v0853_rearm:
+    date: '2026-12-26'
+    prior_engine_sha256: be67486467928869bb6355cb111c8046084e8c602cc0e9226869003ceceb1198
+    reason: >-
+      Enumerate the existing post-rerank order and carry the ordinal
+      on each in-memory EngineHit before skipping absent projections.
+      Only the Korean evidence reserve reads it. The consumed harness
+      calls HybridEngine directly without reranking and reads record_id
+      and source_span_ids. No hit selection, score, order or harness output
+      changed. Preserve the existing measurements without rerunning D2.
   file_sha256:
     backend/scripts/failure_atlas_holdout.py: c6afe0307dd3f68fa9902387bb0dc269db6ff9d6b73ad2f3ac1cc6ecc883297a
     backend/src/curator/retrieval/evaluation.py: 0cc9e655142c725dd4bbbabfd2b44d6bf0355265bb2510fbb78cbd47d7d43c17
-    backend/src/curator/retrieval/engine.py: be67486467928869bb6355cb111c8046084e8c602cc0e9226869003ceceb1198
+    backend/src/curator/retrieval/engine.py: e1ec772b892d5060d8ae46e62f5a99ded8e2bb71a8b65f34734247c1c00daa23
     backend/src/curator/retrieval/lexical.py: eb1633f384be1a1d5484fc112f4e92bb800b9726cad5d64acddacd0a2cb7f62f
     backend/src/curator/retrieval/fusion.py: bbaf138a2903019733722915c8b2ff1e21e53157e4cb53360f7fb5de0a219ad2
     backend/src/curator/retrieval/embedding.py: 52028ae37247ca580d599cd46d97010de682d9749cf01c4aeacacb63d81b4a2f
