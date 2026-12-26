@@ -472,6 +472,15 @@ Reject malformed reserve references before scope checks. Restrict both, count pr
 omissions only, and skip unreadable claim citations. Do not promote a
 fallback display ahead of a standalone formula anywhere on the primary page.
 
+**Read boundaries.** Batch the candidate reads for each ranking phase on
+one SQLite connection. Close the reader before native scoring and hydrate
+from a fresh read afterwards. Preserve retrieval budgets, tie order and
+per-pair scores. Revalidate the active support for compiled reports and
+their linked projections before serving indexed text. For global evidence,
+use a single snapshot of all supported reports for both L4 freshness and
+L3 selection. Apply result limits and source filters after checking the
+corpus hash.
+
 **Rank pooling.** One formatted pair occupies one sequence, with the
 existing token limit and all input tokens marked for embedding output.
 The native rank buffer has classifier width. Copy its first scalar before

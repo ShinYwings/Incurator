@@ -136,6 +136,12 @@ To refine the knowledge graph (L2 Atoms → L3 Concepts → shared L4 Synthesis)
 ```bash
 wiki build
 ```
+
+Each L3 report carries its own source IDs into synthesis. Every new L4 insight
+must explicitly cite at least one eligible span. An empty or invalid reply
+leaves the previous layer and its pages intact. Search hides a stamped layer
+when its inputs have changed. A build with no ready reports clears that layer.
+
 - **L4 Synthesis**: corpus-wide, cross-cutting insights distilled from the community reports — shared and workspace-independent.
 
 > [!TIP]
@@ -656,6 +662,12 @@ note among the next already ranked candidates. These are source candidates.
 Check their assumptions before applying them. The translation warning remains.
 A directly ranked display keeps priority even if the preview is shortened.
 A note removed during search leaves its original position unavailable.
+
+Hybrid search shares database reads within each ranking phase and checks
+the evidence again after scoring. This keeps the full candidate budget.
+A compiled report that lost its supporting claims cannot serve as evidence
+just because its text is still indexed. Global search checks L4 against
+the same complete set of supported reports used to select L3 results.
 
 When no usable graph summary is available, global search honors the original
 note or equation reference and the workspace source filters. If sources
