@@ -1,0 +1,51 @@
+# v0.87.0 Master Implementation Plan
+2026-12-27 · APPROVED following the three proposals, cross-reviews and revisions in modes_arena
+
+## 1. Objective
+Make quick lookup inexpensive and make source comparison and experimental
+hypotheses separately selectable. Measure speed, attribution and new value
+against real Off with identical questions, provider and source access.
+
+## 2. Explicit non-goals
+No ingestion of private studios, rewriting sources, precomputed answers,
+auto-promotion, new model, recurring process, reindex or DB schema change.
+No universal novelty or automatic experimental validation claim.
+
+## 3. Gates
+Prove no model startup in Search, including errors. Retain the full deep path.
+Respect scope before item admission. Preserve legacy Off, per-send capture,
+version checks and popup isolation. Test dated projects and genuine primary
+text, missing sources, conflicting evidence and hypothesis instructions.
+Compare matched trials for utility with independently checked citations,
+falsifiability, prior-note overlap and an explicit no-discovery verdict.
+
+## 4. Locked design
+Knowledge is a four-way select. Keep sidechatKnowledgeEnabled as the master
+gate and an optional enabled choice, default Search. CLI context fetch adds
+optional --knowledge-mode search|research|discovery. Legacy calls are unchanged.
+Search uses local source FTS and section recovery without semantic model
+calls. Research preserves translated hybrid and wide synthesis. Discovery
+requests scoped exploration and ranked primary support. Obey policy, disclose
+limits and retain direct reads. Deep modes reserve dated relevant studio
+evidence without forwarding retrieved private prose to term derivation.
+The provider compares actual conditions and labels hypotheses, counterevidence,
+matched controls and rejection criteria. Never store an inferred truth.
+
+## 5. Exclusions and stops
+No irreversible work. Stop live trials on user interference or changed
+settings. Preserve the original tab, chat, selected provider and vault.
+
+## 6. Evidence ledger
+Schema 14, v0.86.0. Only untracked output.md at start. Leave both this
+and the separate lifetime worktree intact. Earlier retrieval comparison
+showed limits of native-only search. Dated project experiments can rank
+outside four leading notes. Existing direct source support can be absent
+in global packs. Preserve old app settings and private versioned assets
+for rollback. No private test content in Git or CI.
+
+## 7. Execution
+P0 inventory and fixed comparison questions. P1 document scoped behavior,
+English then Korean. P2 rehearse existing settings and anonymous CLI calls.
+P3 test-first backend and client. P4 workspace and answer integration,
+review, full gates, installed Obsidian and scoped testbed. P5 independent
+answer review, release CI, merge and verify restoration.

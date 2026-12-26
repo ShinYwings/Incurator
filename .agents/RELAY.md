@@ -650,3 +650,10 @@ source because only graph descriptions and source IDs reached the model.
 No new implementation or retention decision requested. No settings,
 vault data, index or backup changes. Preserve the independent lifetime
 worktree and output.md.
+
+### Update (2026-12-27, Knowledge modes)
+On feature/knowledge-modes from c4c801ac. Planning Search, Research
+and Discovery with an actual Knowledge-off comparison. Preserve source
+files, history, independent worktree and output.md. Verify restored
+settings after trials. Private fixtures under .cache/modes only.
+Plan 24 approved after three proposals, three cross-critiques and revisions. v0.87.0, implementation active.

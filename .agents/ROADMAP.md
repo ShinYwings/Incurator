@@ -8,6 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **ACTIVE — v0.87.0, plan 24.** Separate Search, Research, Discovery
+  from Off. Make everyday lookup light, ground project hypotheses in
+  current notes and papers and test the incremental value versus Off.
+
 - **v0.86.0 — DONE, PR #226 merged 44d82435. All six checks passed.**
   Plan 23 archived at 6db482a2. Verified P4a–g, all 96 fixed-input
   records, the 12 original questions and six extended cases. Restored
