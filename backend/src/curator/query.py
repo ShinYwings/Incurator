@@ -213,17 +213,18 @@ def derive_search_query(
     if not message:
         return DerivedQuery("", False, "", "empty message", status="unset")
 
-    from . import prompting
+    from . import llm, prompting
     from .prompting.families.query import SearchQueryInput, SearchQueryOutputV2
 
     contract = prompting.REGISTRY.get("curator.query_search_terms")
     try:
-        result = prompting.run_prompt(
-            db_path,
-            client,
-            contract,
-            SearchQueryInput(message=message[:4000]),
-        )
+        with llm.codex_query_launch(enabled=contract.version == "v2"):
+            result = prompting.run_prompt(
+                db_path,
+                client,
+                contract,
+                SearchQueryInput(message=message[:4000]),
+            )
         if result.parsed is None or not result.ok:
             raise ValueError(
                 "; ".join(result.validation.errors) or "no parsed output"
