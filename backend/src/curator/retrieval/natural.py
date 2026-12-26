@@ -144,7 +144,10 @@ def _graph(
     owner = dict(row)
     if hit.record_type == "graph_relation":
         # Match the materializer's supported proposition and fallback title.
-        owner = _supported_relations(conn, [owner])[0]
+        projected = _supported_relations(conn, [owner])
+        if not projected:
+            return []
+        owner = projected[0]
         owner["description"] = owner["description"] or owner["title"]
     if (owner["title"].strip() != hit.title or owner["description"].strip() != hit.full_content
             or _loads_list(owner["source_span_ids"]) != refs):

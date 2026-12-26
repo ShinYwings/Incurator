@@ -87,6 +87,14 @@ def _seed_authoritative_records(db_path: Path) -> dict[str, str]:
         confidence=0.82,
         lifecycle_status="active",
     )
+    db.upsert_claim_support(
+        db_path, knowledge_unit_id=unit_id, source_span_id=span_id, support_role="primary",
+        support_status="verified", evidence_hash="span-hash",
+    )
+    db.upsert_graph_relation_support(
+        db_path, relation_id=rel_id, knowledge_unit_id=unit_id, source_span_ids=[span_id],
+        source_lineage_hash="h-04_Resources/resnet.md",
+    )
     report_id = db.upsert_community_report(
         db_path,
         community_key="resnet-community",

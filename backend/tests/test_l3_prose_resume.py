@@ -32,6 +32,8 @@ import pytest
 from curator import db
 from curator.pipeline import community_reports
 
+from .graph_support import support_existing
+
 
 class _CountingClient:
     """Answers the community-report contract and counts provider round trips."""
@@ -203,7 +205,9 @@ def test_relation_confidence_change_rejects_an_in_flight_answer(tmp_path):
     b = db.upsert_graph_entity(path, canonical_name="B", entity_type="concept")
     rid = db.upsert_graph_relation(
         path, source_entity_id=a, target_entity_id=b, relation_type="links", confidence=0.9,
+        source_span_ids=report["source_span_ids"],
     )
+    support_existing(path, rid, report["source_span_ids"])
     with db.connect(path) as conn:
         conn.execute("UPDATE graph_relations SET lifecycle_status='active'")
     db.upsert_community_report(
@@ -217,8 +221,10 @@ def test_relation_confidence_change_rejects_an_in_flight_answer(tmp_path):
                 conn.execute("UPDATE graph_relations SET confidence=0.1")
             return super().chat(*args, **kwargs)
 
+    client = Concurrent()
     with pytest.raises(RuntimeError, match="changed"):
-        community_reports.generate_report_prose(path, Concurrent(), current)
+        community_reports.generate_report_prose(path, client, current)
+    assert client.calls == 1
     assert db.get_community_report(path, report["id"]) == current
 
 

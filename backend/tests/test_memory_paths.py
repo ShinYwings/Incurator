@@ -10,6 +10,8 @@ import pytest
 from curator import db
 from curator.pipeline import memory_paths as mp
 
+from .graph_support import add_support
+
 
 @pytest.fixture()
 def graph_db():
@@ -21,14 +23,17 @@ def graph_db():
         b = db.upsert_graph_entity(path, canonical_name="Euler discretization", entity_type="concept",
                                    source_span_ids=["SPAN-2"])
         c = db.upsert_graph_entity(path, canonical_name="Neural ODE", entity_type="method")
-        db.upsert_graph_relation(path, source_entity_id=a, target_entity_id=c,
+        first = db.upsert_graph_relation(path, source_entity_id=a, target_entity_id=c,
                                  relation_type="reinterpreted_as", confidence=0.8,
                                  source_span_ids=["SPAN-1"], assertion_source="system_infers",
                                  lifecycle_status="active")
-        db.upsert_graph_relation(path, source_entity_id=c, target_entity_id=b,
+        second = db.upsert_graph_relation(path, source_entity_id=c, target_entity_id=b,
                                  relation_type="discretizes", confidence=0.7,
                                  source_span_ids=["SPAN-2"], assertion_source="system_infers",
                                  lifecycle_status="active")
+        with db.connect(path) as conn:
+            add_support(conn, first, "KNU-a", "a", "s1", span="SPAN-1")
+            add_support(conn, second, "KNU-b", "b", "s2", span="SPAN-2")
         yield path, {"a": a, "b": b, "c": c}
 
 

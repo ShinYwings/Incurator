@@ -19,7 +19,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from .. import db, prompting
-from ..db._entities import _supported_relations
+from ..db._entities import _graph_supports, _report_supported, _supported_relations
 from ..db.schema import _chunked
 
 __all__ = [
@@ -145,7 +145,10 @@ def _entities_block(entities: list[dict]) -> str:
     )
 
 
-def _graph_rows(conn: sqlite3.Connection, table: str, ids: list[str]) -> list[dict]:
+def _graph_rows(
+    conn: sqlite3.Connection, table: str, ids: list[str],
+    supports: dict[str, list[sqlite3.Row]] | None = None,
+) -> list[dict]:
     # Fetch large components within SQLite's variable limit. Preserve the
     # compiler's deterministic id order in the rendered prompt.
     rows = {}
@@ -154,7 +157,7 @@ def _graph_rows(conn: sqlite3.Connection, table: str, ids: list[str]) -> list[di
         for row in conn.execute(f"SELECT * FROM {table} WHERE id IN ({placeholders})", chunk):
             rows[row["id"]] = dict(row)
     ordered = [rows[key] for key in ids if key in rows]
-    return _supported_relations(conn, ordered) if table == "graph_relations" else ordered
+    return _supported_relations(conn, ordered, supports) if table == "graph_relations" else ordered
 
 
 def _relations_block(rels: list[dict]) -> str:
@@ -271,9 +274,11 @@ def generate_report_prose(
         if current != report or report.get("retired_at") is not None:
             raise RuntimeError("Community report changed before publication")
         entities = _graph_rows(conn, "graph_entities", entity_ids)
-        relations = _graph_rows(conn, "graph_relations", relation_ids)
+        supports, _ = _graph_supports(conn, relation_ids)
+        relations = _graph_rows(conn, "graph_relations", relation_ids, supports)
         if (
             len(entities) != len(entity_ids) or len(relations) != len(relation_ids)
+            or (relation_ids and not _report_supported(relation_ids, span_ids, supports))
             or any(e["resolution_state"] != "canonical" for e in entities)
             or any(r["lifecycle_status"] != "active" or r["edge_class"] != "extracted"
                    for r in relations)

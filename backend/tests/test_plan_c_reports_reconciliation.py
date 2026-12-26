@@ -33,8 +33,6 @@ P6 API hooks these tests pin (documented in RELAY for the implementer):
 
 from __future__ import annotations
 
-import json
-import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -42,6 +40,8 @@ import pytest
 
 from curator import config as cfg
 from curator import db
+
+from .graph_support import add_support as _add_support
 
 
 @pytest.fixture()
@@ -64,28 +64,6 @@ def _relate(state_db: Path, src: str, tgt: str, rtype: str = "rel") -> str:
         target_entity_id=tgt,
         relation_type=rtype,
         confidence=0.9,
-    )
-
-
-def _add_support(
-    conn: sqlite3.Connection,
-    relation_id: str,
-    knu: str,
-    lineage: str,
-    support_hash: str,
-    *,
-    span: str,
-    status: str = "verified",
-) -> None:
-    conn.execute(
-        "INSERT INTO graph_relation_supports "
-        "(relation_id, knowledge_unit_id, source_span_ids, assertion_source, "
-        " confidence, support_status, support_hash, source_lineage_hash, "
-        " created_at, updated_at) "
-        'VALUES (?, ?, ?, "source_states", 0.9, ?, ?, ?, "t", "t")',
-        # Serialize spans exactly as production does (json.dumps), so quote/backslash
-        # escaping matches the real stored representation.
-        (relation_id, knu, json.dumps([span]), status, support_hash, lineage),
     )
 
 

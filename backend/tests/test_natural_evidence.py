@@ -13,6 +13,8 @@ from curator.retrieval import evidence
 from curator.retrieval.models import QueryRequest
 from curator.retrieval.orchestrator import _context_evidence_block
 
+from .graph_support import support_existing
+
 
 @pytest.fixture
 def paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> cfg.WikiPaths:
@@ -73,7 +75,7 @@ def claim(paths, *, equation="$$d = x - y$$", role="primary", extra=None, displa
 QUERY = QueryRequest(question="방향이 있는 변위는 어떻게 구해?", english_query="signed displacement", mode="local")
 
 
-def graph_hit(paths, refs, *, relation=False, description="Signed displacement along an axis."):
+def graph_hit(paths, refs, *, relation=False, supported=True, description="Signed displacement along an axis."):
     # Neither graph endpoint is a query seed. Only the ranked description
     # connects this English question to the original mathematical evidence.
     name = "Offset"
@@ -87,6 +89,8 @@ def graph_hit(paths, refs, *, relation=False, description="Signed displacement a
             paths.state_db, source_entity_id=owner, target_entity_id=other, relation_type="defines",
             description=description, source_span_ids=refs, lifecycle_status="active",
         )
+        if supported:
+            support_existing(paths.state_db, owner, refs)
         name = "Offset defines Distance"
     db.upsert_search_document(
         paths.state_db, record_type="graph_relation" if relation else "graph_entity", record_id=owner,
@@ -114,7 +118,7 @@ def test_relation_promotes_only_the_current_proposition_evidence(paths):
 
     good = claim(paths)
     bad = span(paths, "$$z=x+y$$")
-    graph_hit(paths, [bad], relation=True)
+    graph_hit(paths, [bad], relation=True, supported=False)
     with db.connect(paths.state_db) as conn:
         rid = conn.execute("SELECT id FROM graph_relations").fetchone()[0]
         uid = conn.execute("SELECT id FROM knowledge_units").fetchone()[0]
