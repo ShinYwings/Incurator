@@ -616,3 +616,7 @@ independent worktree and output.md intact. Planning in progress.
 Plan 23 accepted after three independent proposals and cross-critiques. Real Send baseline started.
 Plan 23 revision. Two reviewers checked initial item admission and version compatibility. Additive CLI option requires v0.86.0.
 PR #226 opened on fix/knowledge-integrity. Review command requires login. Using the recorded independent review procedure. Local validation and live acceptance underway.
+PR #226 review fixes P4a–f implemented. Six checks green on e618bb0b.
+All twelve live original questions retained the intended source/formula
+and core answer. Finish extended live checks, verify settings restoration,
+complete rank parity, full local tests and final release checks before merge.
