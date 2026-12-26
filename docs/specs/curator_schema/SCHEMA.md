@@ -2733,6 +2733,11 @@ Rules:
   rendered inputs again after inference. It can update only that report id.
   A late response cannot recreate a missing report, revive a retired one or
   overwrite a concurrent result under the same community key.
+- When peer replicas share a key, the deterministic rebuild and upsert select
+  the same row. Prefer live rows, then a matching dependency, then the lowest
+  id. Reopening a retired report advances its revision past both the observed
+  update and retirement times. Only the selected row's own grounding can
+  justify retaining its prose.
 - For this identity contract, `support_hash` covers the complete active topology
   dependency closure: eligible verified extracted supports plus the stable ids
   of active authored relations that shaped membership. Authored relation ids

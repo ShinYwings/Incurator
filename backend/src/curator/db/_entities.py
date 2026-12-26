@@ -1918,6 +1918,19 @@ def connected_components(
 # --- community_reports -----------------------------------------------
 
 
+def _report_owner(
+    conn: sqlite3.Connection, community_key: str, dependency_hash: str | None,
+) -> sqlite3.Row | None:
+    # A replica can have a different REP id for the same community. Inspect
+    # and update the same owner, including when every replica was retired.
+    # A missing requested hash leaves all rows tied on the second key.
+    return conn.execute(
+        "SELECT * FROM community_reports WHERE community_key = ? "
+        "ORDER BY retired_at IS NOT NULL, dependency_hash = ? DESC, id LIMIT 1",
+        (community_key, dependency_hash),
+    ).fetchone()
+
+
 def upsert_community_report(
     db_path: Path,
     *,
@@ -1960,11 +1973,11 @@ def upsert_community_report(
         return default
 
     with _maybe_conn(db_path, conn) as conn:
-        existing = conn.execute(
-            "SELECT * FROM community_reports WHERE community_key = ? "
-            "ORDER BY retired_at IS NOT NULL, id LIMIT 1",
-            (community_key,),
-        ).fetchone()
+        existing = _report_owner(conn, community_key, dependency_hash)
+        # A peer may have retired this row ahead of our wall clock. A
+        # revival has to outrank that revision even when prose is reused.
+        if existing:
+            now = strict_successor_timestamp(existing["updated_at"], existing["retired_at"])
         report_id = str(existing["id"]) if existing else _new_id("REP")
         created_at = str(existing["created_at"]) if existing else now
         retired_at = None if clear_retired else (
@@ -2258,12 +2271,7 @@ def rebuild_graph_generation(
             # Prefer a current live copy, then the same stable owner as the
             # upsert. Check all siblings in the retirement sweep below.
             current_keys[community_key] = dependency_hash
-            existing = conn.execute(
-                "SELECT dependency_hash, retired_at, updated_at FROM community_reports "
-                "WHERE community_key = ? ORDER BY retired_at IS NOT NULL, "
-                "dependency_hash = ? DESC, id LIMIT 1",
-                (community_key, dependency_hash),
-            ).fetchone()
+            existing = _report_owner(conn, community_key, dependency_hash)
             if (
                 existing is not None
                 and existing["retired_at"] is None
@@ -2290,8 +2298,8 @@ def rebuild_graph_generation(
             if existing is not None and existing["dependency_hash"] != dependency_hash:
                 conn.execute(
                     "UPDATE community_reports SET title='', summary='', full_content='', "
-                    "finding_json='[]', rank=0, prompt_run_id=NULL, updated_at=? WHERE id=?",
-                    (strict_successor_timestamp(existing["updated_at"]), report_id),
+                    "finding_json='[]', rank=0, prompt_run_id=NULL WHERE id=?",
+                    (report_id,),
                 )
 
             # (6) precise dependencies (idempotent: PK is artifact+dep+type).
