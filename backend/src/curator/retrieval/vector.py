@@ -84,8 +84,13 @@ def _read_during_encode(
     # file identity as well. Exhaust the cursor BEFORE waiting: no transaction
     # or WAL snapshot spans the remaining CPU inference.
     original = path.stat()
-    if read_ahead and not encoded.is_set():
-        _read_ahead(path, original)
+    if read_ahead:
+        if not encoded.is_set():
+            _read_ahead(path, original)
+        # The hint can outlast the encoder. Let the caller read once for
+        # a valid vector, or avoid scanning at all if encoding failed.
+        if encoded.is_set():
+            return None
     try:
         with db.connect(path) as conn:
             before = conn.execute("PRAGMA data_version").fetchone()[0]
@@ -104,18 +109,14 @@ def _read_during_encode(
 
 @contextmanager
 def _overlap_read(
-    path: Path, provider: str, model: str,
+    path: Path, provider: str, model: str, read_ahead: bool,
 ) -> Iterator[Future[list[sqlite3.Row] | None] | None]:
-    from . import model_startup
-
     # Only index reads move to the worker. The caller keeps ownership of its
     # native model and must release the worker even on a failed embedding.
     encoded = Event()
     with ThreadPoolExecutor(max_workers=1) as pool:
         try:
-            pending = pool.submit(
-                _read_during_encode, path, provider, model, encoded, model_startup.claim_read_ahead()
-            )
+            pending = pool.submit(_read_during_encode, path, provider, model, encoded, read_ahead)
         except RuntimeError:  # Thread startup unavailable: retain synchronous retrieval.
             pending = None
         try:

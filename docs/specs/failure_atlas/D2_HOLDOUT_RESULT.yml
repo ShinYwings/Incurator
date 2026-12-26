@@ -707,10 +707,18 @@ evaluated_code:
       embedding provider and never enters either branch. Its ranking,
       citation, input and measurement paths are unchanged. Re-arm only
       the engine fingerprint without rerunning the consumed holdout.
+  first_vector_read_v0857_rearm:
+    date: '2026-12-26'
+    prior_engine_sha256: 167b16c82d2023b7659c2deaa351c38275e5256874b7b25fb3c89e1fd24bfec0
+    reason: >-
+      Reserve optional OS read-ahead for the first vector probe even if
+      a database grows during expansion. The frozen lexical path never
+      enters this method. Selection, ranking, evidence and the consumed
+      holdout are unchanged. Re-arm only the engine file fingerprint.
   file_sha256:
     backend/scripts/failure_atlas_holdout.py: c6afe0307dd3f68fa9902387bb0dc269db6ff9d6b73ad2f3ac1cc6ecc883297a
     backend/src/curator/retrieval/evaluation.py: 0cc9e655142c725dd4bbbabfd2b44d6bf0355265bb2510fbb78cbd47d7d43c17
-    backend/src/curator/retrieval/engine.py: 167b16c82d2023b7659c2deaa351c38275e5256874b7b25fb3c89e1fd24bfec0
+    backend/src/curator/retrieval/engine.py: 152ea38f10f094a6116f0bebf5bbf010c2a0f0ceacc6a30f69387e1e8a876939
     backend/src/curator/retrieval/lexical.py: eb1633f384be1a1d5484fc112f4e92bb800b9726cad5d64acddacd0a2cb7f62f
     backend/src/curator/retrieval/fusion.py: bbaf138a2903019733722915c8b2ff1e21e53157e4cb53360f7fb5de0a219ad2
     backend/src/curator/retrieval/embedding.py: 52028ae37247ca580d599cd46d97010de682d9749cf01c4aeacacb63d81b4a2f

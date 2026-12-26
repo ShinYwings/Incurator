@@ -718,3 +718,8 @@ success, launch error, timeout and nonzero exit.
 An unavailable classifier leaves the Knowledge verdict unknown. Its
 scraped terms can still trigger normal retrieval with the prepared pair.
 Neither a true nor a false guess authorizes additional file read-ahead.
+
+A serial initial probe consumes the same permission even if a later
+probe would qualify. If encoding finishes before the optional read-ahead
+worker can start SQL, leave the lookup to the caller. A valid vector
+requires one authoritative read. A failed encoding requires none.
