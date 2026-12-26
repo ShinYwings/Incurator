@@ -282,6 +282,8 @@ def _search_hits(
                 text=text, score=hit.score, source_span_ids=hit.source_span_ids,
                 support_status=getattr(hit, "support_status", "") or "",
                 formula_status=hit.formula_status,
+                truth_status=hit.truth_status,
+                artifact_id=hit.docid,
                 community_report_id=(
                     hit.docid if record_type == "community_report" else ""
                 ),

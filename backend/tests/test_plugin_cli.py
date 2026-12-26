@@ -557,6 +557,8 @@ def test_plugin_context_fetch_returns_evidence_pack_without_answer(tmp_path: Pat
                 str(vault),
                 "--limit-tokens",
                 "512",
+                "--max-items",
+                "1",
             ],
         )
 

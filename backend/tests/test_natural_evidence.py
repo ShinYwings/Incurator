@@ -616,7 +616,7 @@ def test_second_page_only_supplies_proven_same_note_formulas(paths, monkeypatch,
             EngineHit(
                 f"DOC-{h.record_type}-{h.docid}", h.record_type, h.docid, full_path=h.full_path,
                 title=h.title, full_content=h.full_content, source_span_ids=h.source_span_ids,
-                support_status=h.support_status,
+                support_status=h.support_status, formula_status=h.formula_status, truth_status=h.truth_status,
             ) for h in [first_hit, *filler, ku]
         ]
         return EngineResult(

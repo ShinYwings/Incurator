@@ -15,6 +15,7 @@ def fetch_context(
     query_text: str,
     workspace_path: str = "",
     limit_tokens: int = 8000,
+    max_items: int | None = None,
 ) -> dict[str, Any]:
     """Return a ContextService evidence pack.
 
@@ -117,6 +118,7 @@ def fetch_context(
                     mode="auto",
                 ),
                 limit_tokens=max(1, int(limit_tokens)),
+                max_items=max_items,
             )
     except Exception as exc:
         return {

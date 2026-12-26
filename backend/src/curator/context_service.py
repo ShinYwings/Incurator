@@ -15,6 +15,7 @@ from typing import Any
 
 from . import config as cfg
 from . import curate_yml, db, asset_identity
+from .db.schema import _chunked
 from .retrieval import evidence as evidence_mod
 from .retrieval import router
 from .source_identity import normalize_relpath
@@ -217,6 +218,7 @@ def _apply_budget(
     items: list[EvidenceItem],
     *,
     limit_tokens: int,
+    max_items: int | None = None,
 ) -> tuple[list[EvidenceItem], list[EvidenceItem], dict[str, int | str]]:
     limit = max(0, limit_tokens)
     reserved = min(_DEFAULT_RESERVED_TOKENS, max(0, limit // 4))
@@ -226,7 +228,9 @@ def _apply_budget(
     used = 0
     for item in items:
         cost = _estimate_tokens(item.text)
-        if used + cost <= available:
+        # Only constrain admission after ranking. The original omitted order
+        # and full payloads belong to this snapshot for later expansion.
+        if used + cost <= available and (max_items is None or len(selected) < max_items):
             selected.append(item)
             used += cost
         else:
@@ -313,23 +317,6 @@ def _selected_refs_from_payloads(items: list[dict[str, Any]]) -> dict[str, list[
     }
 
 
-def _source_meta_by_ids(db_path: Path, source_ids: list[int]) -> dict[int, dict[str, Any]]:
-    if not source_ids:
-        return {}
-    with db.connect(db_path) as conn:
-        placeholders = ",".join("?" for _ in source_ids)
-        rows = conn.execute(
-            f"""
-            SELECT id, relpath, file_type, external_ref, import_origin_ref,
-                   logical_source_id, is_reference
-              FROM sources
-             WHERE id IN ({placeholders})
-            """,
-            tuple(source_ids),
-        ).fetchall()
-    return {int(row["id"]): dict(row) for row in rows}
-
-
 def _locator_from_span(span: dict[str, Any], source: dict[str, Any] | None) -> StructuredLocator:
     # Single identity authority (SYSTEM_BEHAVIOR §29.6): is_reference and the
     # authoritative external open target (abs_path) come from one place.
@@ -379,11 +366,27 @@ def _locator_from_span(span: dict[str, Any], source: dict[str, Any] | None) -> S
 
 def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, StructuredLocator]:
     span_ids = sorted({span_id for item in items for span_id in item.source_span_ids})
-    spans = db.get_source_spans_by_ids(db_path, span_ids)
-    sources = _source_meta_by_ids(
-        db_path,
-        sorted({int(span["source_id"]) for span in spans if span.get("source_id") is not None}),
-    )
+    if not span_ids:
+        return {}
+    # A span with a deleted parent cannot authorize a locator. Resolve
+    # citations and source metadata together in one bounded read snapshot.
+    spans = []
+    sources = {}
+    with db.connect(db_path) as conn:
+        conn.execute("BEGIN")
+        for chunk in _chunked(span_ids):
+            marks = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                "SELECT s.id,s.relpath,s.span_type,s.section_title,s.page_number,s.toc_id,s.source_id,"
+                "src.relpath AS current_path,src.file_type,src.external_ref,src.import_origin_ref,"
+                "src.logical_source_id,src.is_reference FROM source_spans s "
+                f"JOIN sources src ON src.id=s.source_id WHERE s.id IN ({marks})", chunk,
+            )
+            for row in rows:
+                span = dict(row)
+                spans.append(span)
+                if row["source_id"] not in sources:
+                    sources[row["source_id"]] = {**span, "id": row["source_id"], "relpath": row["current_path"]}
     # An indirect citation has no item locator of its own. Reverify only
     # the Markdown spans whose persisted path or section can be obsolete.
     locations: dict[str, dict] = {}
@@ -425,11 +428,16 @@ def _item_locator(
     item: EvidenceItem,
     locators_by_span: dict[str, StructuredLocator],
 ) -> StructuredLocator | None:
-    if item.locator is not None:
+    # A direct locator can carry a proven moved path. Keep it only when
+    # a cited span still belongs to that registered source.
+    if item.locator and any(
+        locators_by_span[sid].source_id == item.locator.source_id
+        for sid in item.source_span_ids if sid in locators_by_span
+    ):
         return item.locator
     for span_id in item.source_span_ids:
         locator = locators_by_span.get(span_id)
-        if locator is not None:
+        if locator is not None and locator.source_id is not None:
             return locator
     if item.source_span_ids:
         return StructuredLocator(
@@ -451,19 +459,19 @@ def _item_payload(
     locators_by_span: dict[str, StructuredLocator],
 ) -> dict[str, Any]:
     locator = _locator_payload(_item_locator(item, locators_by_span))
-    orphaned_support = bool(
-        item.source_span_ids
-        and (
-            locator is None
-            or locator.get("locator_status") == "unavailable"
-            or locator.get("source_id") is None
-        )
-    )
-    truth_state = (
-        "orphaned_support"
-        if orphaned_support
-        else "source_supported" if item.source_span_ids else "derived"
-    )
+    # A representative link serves navigation only. Every declared span
+    # must resolve before we can present a complete set of evidence.
+    orphaned_support = any(
+        (ref := locators_by_span.get(sid)) is None or ref.source_id is None
+        or ref.locator_status in {"unavailable", "stale"}
+        for sid in item.source_span_ids
+    ) or (item.truth_status == "source_supported" and not item.source_span_ids)
+    if orphaned_support:
+        truth_state = "orphaned_support"
+    elif item.community_report_id or item.synthesis_node_id:
+        truth_state = "derived"
+    else:
+        truth_state = item.truth_status or ("source_supported" if item.source_span_ids else "derived")
     freshness_state = "stale" if orphaned_support else item.evidence_status
     return {
         "item_id": item.id,
@@ -500,6 +508,115 @@ def _item_payload(
         "token_cost": _estimate_tokens(item.text),
         "expansion_handle": _expansion_handle(item.id),
         "verification_handle": _verification_handle(item.id),
+    }
+
+
+def _recorded_links(
+    path: Path, conn: sqlite3.Connection, context: dict, item: dict, candidates: list[dict],
+) -> dict[str, list[str]] | None:
+    """Check explicit links under the same writer as the matching snapshot."""
+    warnings = ["checked recorded links only; semantic consistency not evaluated"]
+
+    def ids(raw: str | None) -> set[str]:
+        # Older atoms allow NULL. Malformed lists must never look like a
+        # successful negative check or contribute arbitrary nested values.
+        if raw is None:
+            return set()
+        try:
+            values = json.loads(raw)
+            if isinstance(values, list) and all(isinstance(v, str) and v.strip().encode() for v in values):
+                return set(values)
+        except (ValueError, RecursionError):
+            pass
+        warnings.append("recorded link list unreadable")
+        return set()
+
+    artifacts = context.get("artifact_ids", {})
+    key = item["record_id"]
+    artifact = artifacts.get(key, key)
+    # A raw source span is its own evidence, never its own dependency.
+    dependencies = set(item.get("source_span_ids", [])) - {artifact}
+    dependencies.update(row[0] for row in conn.execute(
+        "SELECT depends_on_id FROM artifact_dependencies WHERE artifact_id=?", (artifact,),
+    ))
+    # Generation changes can invalidate one item even if the source epoch
+    # is unchanged. Reuse the same serving gates for L3 and the stamped L4
+    # layer. Never resolve an old entity through a replacement's edges.
+    spans = item.get("source_span_ids", [])
+    if item.get("synthesis_node_id"):
+        from .pipeline.synthesis import current_synthesis_nodes
+
+        node = next((n for n in current_synthesis_nodes(path, conn=conn) if n["id"] == artifact), None)
+        if not node or node["source_span_ids"] != spans:
+            return None
+        dependencies.update(node["community_report_ids"])
+    elif item.get("community_report_id"):
+        from .db._entities import _supported_reports
+
+        reports = _supported_reports(conn, conn.execute("SELECT * FROM community_reports WHERE id=?", (artifact,)))
+        if not reports or reports[0]["source_span_ids"] != spans:
+            return None
+        dependencies.update(reports[0]["entity_ids"])
+        dependencies.update(reports[0]["relation_ids"])
+    elif item["kind"] == "entity" or artifact.startswith("ENT-"):
+        entity = conn.execute(
+            "SELECT source_span_ids, knowledge_unit_ids FROM graph_entities "
+            "WHERE id=? AND resolution_state='canonical'", (artifact,),
+        ).fetchone()
+        if not entity or ids(entity["source_span_ids"]) != set(spans):
+            return None
+        dependencies.update(ids(entity["knowledge_unit_ids"]))
+    elif artifact.startswith("REL-"):
+        from .db._entities import _graph_supports, _supported_relations
+
+        supports, _ = _graph_supports(conn, [artifact], serving=True)
+        rows = conn.execute(
+            "SELECT * FROM graph_relations WHERE id=? AND lifecycle_status='active'", (artifact,),
+        )
+        relations = _supported_relations(conn, [dict(row) for row in rows], supports)
+        if not relations or ids(relations[0]["source_span_ids"]) != set(spans):
+            return None
+        dependencies.update(row["knowledge_unit_id"] for row in supports.get(artifact, []))
+
+    # Only explicit conflicts are reportable. Sharing a span with another
+    # claim cannot prove the two claims agree, or that they conflict.
+    conflicts = {row[0] for row in conn.execute(
+        "SELECT id FROM graph_relations WHERE relation_type='contradicts' "
+        "AND lifecycle_status='active' AND (id=? OR source_entity_id=? OR target_entity_id=? "
+        "OR id IN (SELECT relation_id FROM graph_relation_supports "
+        "WHERE knowledge_unit_id=? AND support_status='verified'))", (artifact,) * 4,
+    )}
+    if artifact.startswith("KNU-"):
+        unit = conn.execute(
+            "SELECT k.truth_status,k.support_status,k.formula_status,k.statement,k.source_span_ids,a.contradicts "
+            "FROM knowledge_units k JOIN compiler_generations g ON g.id=k.generation_id AND g.source_id=k.source_id "
+            "LEFT JOIN atoms a ON a.id=k.atom_node_id "
+            "WHERE k.id=? AND k.retired_at IS NULL AND g.status='authoritative'", (artifact,),
+        ).fetchone()
+        if (not unit or item["detail"] not in unit["statement"]
+                or ids(unit["source_span_ids"]) != set(spans)
+                or item["support_state"] != unit["support_status"]
+                or item.get("formula_state", unit["formula_status"]) != unit["formula_status"]
+                or item["truth_state"] not in {unit["truth_status"], "orphaned_support"}):
+            return None
+        conflicts.update(ids(unit["contradicts"]))
+        if unit["truth_status"] == "contradiction":
+            conflicts.add(artifact)
+    if "artifact_ids" not in context and item["kind"] == "search_hit":
+        warnings.append("legacy search identity unavailable; refetch for complete links")
+
+    # A scoped synthesis can depend on out-of-scope reports. Never reveal
+    # their IDs through verification. Older traces have only a policy hash.
+    if context.get("source_restricted", bool(context["snapshot"].get("policy_hash"))):
+        allowed = {sid for row in candidates for sid in row.get("source_span_ids", [])}
+        allowed.update(artifacts.get(row["record_id"], row["record_id"]) for row in candidates)
+        dependencies.intersection_update(allowed)
+        conflicts.intersection_update(allowed)
+        warnings.append("links restricted to admitted pack records")
+    return {
+        "dependencies": sorted(dependencies),
+        "contradictions": sorted(conflicts),
+        "warnings": warnings,
     }
 
 
@@ -718,6 +835,7 @@ class ContextService:
         *,
         expected_snapshot_id: str | None = None,
         limit_tokens: int = _DEFAULT_BUDGET_LIMIT,
+        max_items: int | None = None,
     ) -> dict[str, Any]:
         started = time.monotonic()
         policy, policy_hash = curate_yml.resolve_curate_policy(
@@ -864,6 +982,7 @@ class ContextService:
         selected_items, budget_omitted_items, budget = _apply_budget(
             pack.items,
             limit_tokens=limit_tokens,
+            max_items=max_items,
         )
         selected_refs = _selected_refs(selected_items)
         omitted_counts = {
@@ -924,6 +1043,10 @@ class ContextService:
             "actions": actions,
             "budget": budget,
             "snapshot_scope_hash": scope,
+            # Paths are presentation IDs. Keep the exact typed IDs for
+            # later verification without guessing from filenames or spans.
+            "artifact_ids": {it.id: it.artifact_id for it in pack.items if it.artifact_id and it.artifact_id != it.id},
+            "source_restricted": bool(policy.source_include or policy.source_exclude),
             "route_admission": route_admission,
             "derivation": derivation,
             "selected_items": selected_payloads,
@@ -1228,6 +1351,11 @@ class ContextService:
                     "verification_handle": verification_handle,
                 }
 
+            links = _recorded_links(self.paths.state_db, conn, context, item, candidates)
+            if links is None:
+                # A new graph generation has no rebased source-only ID.
+                # Refetch rather than appending a false verification.
+                return _conflict_response(expected_snapshot_id, "")
             self._append_context_action(
                 trace,
                 context,
@@ -1246,8 +1374,7 @@ class ContextService:
                 "item": item,
                 "source_span_ids": item.get("source_span_ids", []),
                 "locator": item.get("locator"),
-                "dependencies": [],
-                "contradictions": [],
+                **links,
             }
 
     def context_feedback(

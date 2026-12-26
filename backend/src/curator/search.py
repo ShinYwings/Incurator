@@ -15,7 +15,6 @@ tracked files for provenance lookups.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import time
 from dataclasses import dataclass, field
@@ -75,6 +74,7 @@ class SearchHit:
     formula_status: str = ""
     anchor: str = ""
     passage: str = ""
+    truth_status: str = ""
 
 
 @dataclass
@@ -367,7 +367,6 @@ def query(
             passage=_matched_passage(m.body, parsed, 1200, m.focus) if hydrate else "",
         ) for m in direct
     ]
-    labels = _formula_labels(paths, native + tail)
     for index, h in enumerate(native + tail):
         target = hits if index < len(native) else _equation_reserve
         assert target is not None
@@ -376,7 +375,7 @@ def query(
             snippet=_matched_passage(h.full_content or h.snippet, parsed, 280),
             full_content=h.full_content if hydrate else "", docid=h.record_id,
             source_span_ids=h.source_span_ids, record_type=h.record_type,
-            support_status=h.support_status, formula_status=labels.get(h.doc_id, ""),
+            support_status=h.support_status, formula_status=h.formula_status, truth_status=h.truth_status,
         ))
     trace = result.retrieval_trace
     if composite:
@@ -455,33 +454,6 @@ def _current_graph_hits(paths: cfg.WikiPaths, hits: list[EngineHit]) -> list[Eng
                 accepted.add(hit.doc_id)
     return [h for h in hits if h.record_type not in ("community_report", "synthesis_node")
             or h.doc_id in accepted]
-
-
-def _formula_labels(paths: cfg.WikiPaths, hits: list[EngineHit]) -> dict[str, str]:
-    """Attach only metadata belonging to the ranked revision of each unit."""
-    units = {h.doc_id: h for h in hits if h.record_type == "knowledge_unit"}
-    if not units:
-        return {}
-    # The index may be refreshed between ranking and projection. Reject a
-    # replacement row even when it shares an atom's path or record id.
-    labels: dict[str, str] = {}
-    with db.connect(paths.state_db) as conn:
-        marks = ",".join("?" for _ in units)
-        for row in conn.execute(
-            f"SELECT doc_id, record_id, body, provenance_json FROM search_documents "
-            f"WHERE record_type='knowledge_unit' AND doc_id IN ({marks})", tuple(units)
-        ):
-            hit = units[row["doc_id"]]
-            try:
-                prov = json.loads(row["provenance_json"])
-            except (ValueError, TypeError):
-                continue
-            if (isinstance(prov, dict) and row["record_id"] == hit.record_id
-                    and row["body"] == hit.full_content
-                    and prov.get("source_span_ids", []) == hit.source_span_ids
-                    and (prov.get("support_status") or "") == hit.support_status):
-                labels[hit.doc_id] = str(prov.get("formula_status") or "")
-    return labels
 
 
 def _matched_passage(

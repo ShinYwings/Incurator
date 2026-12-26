@@ -1712,3 +1712,13 @@ the startup volume. A separate system process reads sequentially, discards
 the output and has a one-second timeout. This can increase disk traffic
 but reduce time spent waiting for scattered pages. SQLite still reads and
 validates the current data even if the warm-up fails.
+
+### Knowledge search integrity
+
+The plugin can request a smaller initial pack using the optional positive
+`wiki plugin context fetch --max-items` value. Other callers retain normal
+token-only admission. Expand retrieves additional ranked evidence. Verification
+reports recorded links and conflicts within scope. Inspect the primary evidence
+before treating a derived interpretation as fact. Alias lookup follows valid
+merges to the surviving entity. Invalid query or stored vectors are reported
+instead of silently producing an arbitrary similarity ranking.

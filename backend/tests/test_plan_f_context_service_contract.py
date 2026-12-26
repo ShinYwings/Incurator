@@ -1560,3 +1560,23 @@ def test_concurrent_pack_actions_read_the_latest_committed_root(tmp_path, monkey
         assert [a["order"] for a in actions] == [4, 5]
         if action == "feedback":
             assert {a["child_id"] for a in actions} == {r["feedback_id"] for r in results}
+
+
+def test_preview_budget_preserves_order_and_expandable_evidence(tmp_path: Path) -> None:
+    from curator.context_service import ContextService
+
+    service = ContextService(_seed_budget_vault(tmp_path))
+    request = QueryRequest(question="context budget evidence", mode="local")
+    full = service.context_fetch(request)
+    preview = service.context_fetch(request, max_items=2)
+    assert len(full["items"]) > 2
+    assert preview["items"] == full["items"][:2]
+    assert preview["evidence"] == full["evidence"][:2]
+    assert preview["coverage"]["sufficiency"] == "partial"
+    assert preview["budget"]["used_tokens"] == sum(i["token_cost"] for i in preview["items"])
+    assert [h["item_id"] for h in preview["next"]] == [i["record_id"] for i in full["items"][2:]]
+    more = service.context_expand(
+        pack_id=preview["pack_id"], handles=[preview["next"][0]["handle"]],
+        expected_snapshot_id=preview["snapshot"]["snapshot_id"],
+    )
+    assert more["items"] == [full["items"][2]]

@@ -67,6 +67,10 @@ class EngineHit:
     # Internal post-rerank position, including holes left by a concurrent
     # refresh. Neither this field nor a reserve page goes into a trace.
     ranked_position: int = 0
+    # The meaning and formula status must describe the same revision as
+    # the body. An index refresh after hydration can reuse the record ID.
+    truth_status: str = ""
+    formula_status: str = ""
 
 
 @dataclass
@@ -294,6 +298,18 @@ class HybridEngine:
         body = doc.get("body", "") or ""
         prov = doc.get("provenance") or {}
         locator = doc.get("projection_path") or f"{doc['record_type']}/{doc['record_id']}"
+        # A cited document does not automatically make the resulting
+        # interpretation a source assertion. Preserve explicit labels.
+        truth = ""
+        formula = ""
+        if doc["record_type"] == "knowledge_unit":
+            truth = str(prov.get("truth_status") or "derived")
+            formula = str(prov.get("formula_status") or "")
+        elif doc["record_type"] == "graph_relation":
+            if prov.get("relation_type") == "contradicts":
+                truth = "contradiction"
+            elif prov.get("assertion_source") != "source_states":
+                truth = "derived"
         return {
             "record_type": doc["record_type"],
             "record_id": doc["record_id"],
@@ -303,6 +319,8 @@ class HybridEngine:
             "full_path": locator,
             "source_span_ids": prov.get("source_span_ids", []),
             "support_status": str(prov.get("support_status") or ""),
+            "truth_status": truth,
+            "formula_status": formula,
         }
 
     # ------------------------------------------------------------------
@@ -465,6 +483,8 @@ class HybridEngine:
                     source_span_ids=data["source_span_ids"],
                     contributions=fused_hit.contributions,
                     support_status=data["support_status"],
+                    truth_status=data["truth_status"],
+                    formula_status=data["formula_status"],
                     ranked_position=position,
                 )
             )
