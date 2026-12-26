@@ -52,7 +52,7 @@ session/profile commits use Obsidian's atomic adapter processing API. Obsidian
 - **Streaming responses**: Enabled by default; can be turned off in settings.
 - **Sticky scroll**: While a response streams, the view follows the new text only when you are already scrolled to the bottom. If you scroll up to read earlier text, your position is preserved — completing a response no longer yanks the view down to the latest message.
 - **Context references**: Attach text, PDF pages, or image snippets to your messages.
-- **Knowledge on/off**: The composer’s **Knowledge: On / Off** button controls automatic prior-knowledge lookup and remembers your choice. On is the default. Off skips automatic vault evidence, project-note search, and PDF semantic suggestions; selected/open/pinned context, explicit document references and links, and deliberate tool requests remain available. The choice is captured when you send, so changing it affects the next turn. Chat/Plan mode has been removed, including previously saved Plan behavior.
+- **Knowledge** is a saved selector in the composer. The setting at Send applies throughout the turn. Choose **Off** to skip automatic vault evidence, project notes and PDF suggestions. Selected, open or pinned material, references and explicitly requested tools remain available. Older disabled settings stay Off. Chat/Plan remains retired.
 - **Context sent with the question**. The sidebar keeps the conversation and live text of included tabs. It sends prior answers without provider thinking blocks (including interrupted ones) or empty loading rows. Literal tags in code examples stay intact. It lists paths and the active tab without copying recent replies or tab bodies into system instructions. Excluded tab text does not seed link lookups. Edit requests, including bulk link removal, keep selection labels outside the source lines to preserve equations and indentation. A whole-file selection needs only a label. For a long selection already present or too large for the window, only its beginning and end are repeated as a cue.
 - Turning Knowledge off also skips automatic vault lookup and reuse of cached evidence from the next popup question. Selections, pins, document references, wikilinks and follow-ups remain available.
   The answering provider reuses supplied evidence and synthesizes the response directly. It requests additional evidence only for missing information; a second backend synthesis is reserved for an explicit request.
@@ -370,6 +370,15 @@ The popup follows the selection even if focus changes before you click Ask AI.
   line-by-line preview generation.
   A matching question term takes precedence over a selected hint. If
   neither matches, the excerpt keeps the original filename terms.
+
+  Research and Discovery also use dates at the start of filenames such
+  as `2026-05-12_results.md`. After explicitly named notes, matching
+  notes for a date in your question take priority. You can use
+  `2026-05-12` or `5월 12일`. Without a requested date, these modes
+  make room for a recent experiment and an undated reference when both
+  rank well for the topic. The four-excerpt limit still applies.
+  For Korean questions these two modes also match words with attached
+  particles when choosing a line to quote. The original text is preserved.
 
   Three things about how it is scoped:
 
@@ -848,6 +857,14 @@ modifier-click, and hover behavior. For included Markdown/PDF context, the plugi
 supplies the completed safe `vault_link_target` literal so smaller local models
 can copy the exact link instead of rebuilding a path from its display label;
 external or unsupported file paths never receive such a target. For a Markdown heading, the plugin checks the headings Obsidian recorded for that exact note. If it cannot verify the heading, the citation opens the file. A title assigned during import may not be an actual heading. When the operating system spells an accented filename differently, the link uses the path confirmed by Obsidian.
+
+For a verified original passage from a Zotero PDF, the sidebar and Quick
+Query can give the answering model a reference label and indexed PDF page number.
+Older inferred sections can point to the start of a multi-page section.
+Verify the passage on the page before quoting its precise location.
+The label comes from the reference note's filename and may differ from the
+published title. This citation includes no folder, attachment URI or
+wikilink. Use **Sources & Trace** in the sidebar to open the original PDF.
 
 ### Curator DAG Wikilinks
 
@@ -2344,9 +2361,37 @@ be trusted until the path is corrected.
 - [MCP User Guide](MCP_USER_GUIDE.md) — Connecting AI agents via MCP
 - [User Guide](USER_GUIDE.md) — wiki CLI command reference
 
+### Choosing a Knowledge mode
+
+| Mode | When to use it | What it does |
+|---|---|---|
+| Search (default when enabled) | Locate a named note, phrase or equation | Looks up original passages and sections locally. No automatic query translation, model loading, vector search, reranking or extra semantic PDF suggestions. The answer still uses your selected provider. Use Research if words or languages differ. |
+| Research | Check a claim against papers and experiments | Uses the deeper retrieval pipeline. Compares project observations with primary passages, conditions, competing explanations and gaps. |
+| Discovery | Find a testable connection | Requests exploration within the workspace policy. Checks for an existing conclusion, distinguishes inference from observation and proposes a control, measurable prediction and rejection criterion when supported. It can find no new candidate. |
+| Off | Read supplied material directly | Bypasses automatic retrieval. It does not delete the index. |
+
+On narrow desktop sidebars the model controls wrap below the mode selector.
+Open a project note before requesting a project comparison in the sidebar.
+Name the observation and the topic of the paper in the question. The two
+lookups share that subject. Retrieved project text is used in the answer
+context and is not automatically forwarded for query translation.
+Research respects the project's allowed routes. If the intended route is
+unavailable, it tries permitted local, global and enabled graph exploration
+in that order. If none applies the lookup reports an error.
+The answer model receives a notice when deep retrieval has no original
+passage or when Discovery falls back to local lookup.
+A report is a lead. Check the underlying passage before relying on its
+assumptions. Discovery results stay in the conversation until you choose
+to act. They are neither validated experiments nor claims of publication
+priority. Quick Query keeps its selected-passage focus, short evidence
+wait and read-only boundaries. It reuses pending and successful lookups
+for the same mode and backend launcher. After a failed lookup, the next
+question that needs evidence can try again.
+Use the sidebar for full project consultation.
+
 ### Knowledge startup
 
-Obsidian still checks whether a message needs stored knowledge. When Codex
+For Research and Discovery, Obsidian checks whether a message needs stored knowledge. When Codex
 extracts search terms, that short classifier run can omit optional app,
 plugin and shell startup and avoid saving a CLI session. Ordinary answers
 keep their configured tools. On Apple Silicon with the bundled Qwen3 search
@@ -2364,11 +2409,14 @@ prevents topic carryover. The transcript keeps the literal question.
 
 On matching builds, the sidebar requests up to twelve initial items with
 `wiki plugin context fetch --max-items 12`. The flag is optional. Omit it to
-use the token budget alone. Retrieval and reranking still evaluate the full
-candidate set. Additional items remain available via Expand within the
+use the token budget alone. The cap applies after the chosen retrieval and any reranking. Additional items remain available via Expand within the
 cumulative token budget. Coverage is partial when items were omitted.
 A shorter provider window can omit further items. The prompt reports that
-separately. On older backends, the plugin applies its display limit locally.
+separately. A mode request requires a matching backend. If it cannot be verified, the answer discloses the unavailable lookup.
+After a version mismatch, the next lookup checks the backend again.
+If you disable the Incurator backend, the sidebar and Quick Query tell
+the answering model when a requested lookup is unavailable. Your supplied
+context remains available. Off and turns that skip retrieval stay quiet.
 
 Verify distinguishes recorded dependencies and conflicts from a legacy
 reply without a check. A working link or a supported quotation cannot settle
@@ -2382,7 +2430,7 @@ on-disk value again inside the atomic update.
 
 Changing the backend command, arguments or repository invalidates the
 item-limit capability until the launcher version is confirmed again.
-The sidebar can still fetch with the original token-only budget.
+A caller without a mode can still fetch with the original token-only budget.
 
 If a sync deletes or replaces a conversation while Send is saving the
 question, the sidebar keeps the draft and shows the surviving conversation.

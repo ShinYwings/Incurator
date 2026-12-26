@@ -83,10 +83,19 @@ export interface MCPServerConfig {
  *  store, not the value. */
 export const OBSIDIAN_DEEPSEEK_SECRET = "obsidian-deepseek-api-key";
 
+export type KnowledgeMode = "search" | "research" | "discovery";
+
+// Missing and unrecognized profiles must stay on the lightweight path.
+export function knowledgeModeFor(settings: Pick<PluginSettings, "sidechatKnowledgeMode">): KnowledgeMode {
+  const mode = settings.sidechatKnowledgeMode;
+  return mode === "research" || mode === "discovery" ? mode : "search";
+}
+
 export interface PluginSettings {
   provider: LLMProvider;
   model: string;
   sidechatKnowledgeEnabled: boolean;
+  sidechatKnowledgeMode?: KnowledgeMode;
   codexReasoningEffort: CodexReasoningEffort;
   claudeEffort: ClaudeEffort;
   agentEffort: string;
@@ -141,6 +150,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   provider: "antigravity",
   model: "",
   sidechatKnowledgeEnabled: true,
+  sidechatKnowledgeMode: "search",
   codexReasoningEffort: "low",
   claudeEffort: "medium",
   agentEffort: "",

@@ -25,6 +25,7 @@ __all__ = [
     "backfill_span_loss",
     "classify_span_loss",
     "describe_span_loss",
+    "markdown_blocks",
     "markdown_regions",
     "spans_from_sections",
     "store_source_spans",
@@ -191,12 +192,8 @@ def markdown_regions(text: str) -> Iterator[tuple[int, int, bool]]:
     yield cursor, len(text), False
 
 
-def _block_spans(
-    text: str, *, page: int | None, title: str | None, toc_id: str | None
-) -> list[SpanRecord]:
-    """Pull fenced code and ``$$`` blocks out as spans, splitting the remaining
-    prose into paragraph spans, preserving document order."""
-    spans: list[SpanRecord] = []
+def markdown_blocks(text: str) -> list[tuple[int, int, str]]:
+    """Return ordered ranges that heading inference must leave intact."""
     # Pair display delimiters only within one prose interval. Inline code
     # remains in its paragraph, but cannot open or close an equation.
     blocks: list[tuple[int, int, str]] = []
@@ -213,7 +210,15 @@ def _block_spans(
             else:
                 blocks.append((opening, marker.end(), "equation"))
                 opening = None
+    return blocks
 
+
+def _block_spans(
+    text: str, *, page: int | None, title: str | None, toc_id: str | None
+) -> list[SpanRecord]:
+    """Pull fenced code and ``$$`` blocks out as spans, splitting the remaining
+    prose into paragraph spans, preserving document order."""
+    spans: list[SpanRecord] = []
     cursor = 0
 
     def _emit_prose(chunk: str) -> None:
@@ -227,7 +232,7 @@ def _block_spans(
                     )
                 )
 
-    for start, end, kind in blocks:
+    for start, end, kind in markdown_blocks(text):
         _emit_prose(text[cursor:start])
         block_text = text[start:end].strip()
         if block_text:

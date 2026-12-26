@@ -53,6 +53,53 @@ function settings(): PluginSettings {
   };
 }
 
+describe("Knowledge mode transport", () => {
+  const version = {build: {backend_version: "0.87.0"}};
+  it.each(["search", "research", "discovery"] as const)("checks a cold launcher once and sends %s", async knowledgeMode => {
+    const backend = vi.fn(async (args: string[]) => args[1] === "version" ? version : {ok: true, items: []});
+    const client = new IncuratorClient(settings(), "0.87.0", backend);
+    const check = client.checkBackendVersion();
+    await client.fetchContext("질문", {knowledgeMode});
+    await check;
+    await client.fetchContext("후속", {knowledgeMode});
+    expect(backend.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([
+      ["plugin", "version"], ["plugin", "context"], ["plugin", "context"],
+    ]);
+    for (const [args] of backend.mock.calls.slice(1)) {
+      expect(args.slice(-4, -2)).toEqual(["--knowledge-mode", knowledgeMode]);
+      expect(args).toContain("--max-items");
+    }
+  });
+
+  it.each(["mismatch", "switch", "abort"])("never runs a default heavy fetch on a cold %s", async scenario => {
+    const config = settings();
+    const controller = new AbortController();
+    const backend = vi.fn(async (_args: string[]) => {
+      if (scenario === "switch") config.incuratorBackendCommand = "other-wiki";
+      if (scenario === "abort") controller.abort();
+      return scenario === "mismatch" ? {build: {backend_version: "0.86.0"}} : version;
+    });
+    const client = new IncuratorClient(config, "0.87.0", backend);
+    const result = client.fetchContext("질문", {knowledgeMode: "search", signal: controller.signal});
+    if (scenario === "abort") await expect(result).rejects.toMatchObject({name: "AbortError"});
+    else await expect(result).resolves.toMatchObject({ok: false, error: expect.stringMatching(/matching/i)});
+    expect(backend).toHaveBeenCalledOnce();
+    expect(backend.mock.calls[0][0]).toEqual(["plugin", "version"]);
+  });
+
+  it("rechecks an incompatible build on the next request after an in-place update", async () => {
+    const backend = vi.fn(async (args: string[]) => args[1] === "version" ? version : {ok: true, items: []})
+      .mockResolvedValueOnce({build: {backend_version: "0.86.0"}});
+    const client = new IncuratorClient(settings(), "0.87.0", backend);
+    expect((await client.fetchContext("first", {knowledgeMode: "discovery"})).ok).toBe(false);
+    expect(backend).toHaveBeenCalledOnce();
+    expect((await client.fetchContext("second", {knowledgeMode: "search"})).ok).toBe(true);
+    expect(backend.mock.calls.map(([args]) => args[1])).toEqual(["version", "version", "context"]);
+    expect(backend.mock.calls[2][0]).toContain("second");
+    expect(backend.mock.calls[2][0]).toContain("search");
+  });
+});
+
 describe("IncuratorClient", () => {
   it("passes provider secrets through the backend runner's stdin channel", async () => {
     const calls: Array<{ args: string[]; input?: string }> = [];

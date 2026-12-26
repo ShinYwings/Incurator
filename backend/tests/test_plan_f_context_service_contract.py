@@ -1306,6 +1306,23 @@ def test_context_fetch_can_disable_explore_route_for_rollback(tmp_path: Path, mo
     assert span_id in response["source_span_ids"]
 
 
+def test_discovery_local_uses_fixed_provider_warning(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from curator import context_service as cs
+    from curator.retrieval import router
+
+    # A graph rollback and an unavailable graph must share the same safe
+    # message. Details vary and stay on the diagnostic trace.
+    paths, _ = _seed_context_vault(tmp_path)
+    service = cs.ContextService(paths, disabled_routes={"explore"})
+    for linked in (True, False):
+        monkeypatch.setattr(router, "graph_status", lambda _: SimpleNamespace(has_relations=linked))
+        response = service.context_fetch(QueryRequest(question="residual connection", knowledge_mode="discovery"))
+        assert response["route"] == "local"
+        assert "Discovery: exploration unavailable, using local retrieval" in response["warnings"]
+
+
 def test_context_fetch_route_rollback_degrades_disabled_route(tmp_path: Path, monkeypatch) -> None:
     from curator import context_service as cs
     from curator.retrieval import router
@@ -1580,3 +1597,31 @@ def test_preview_budget_preserves_order_and_expandable_evidence(tmp_path: Path) 
         expected_snapshot_id=preview["snapshot"]["snapshot_id"],
     )
     assert more["items"] == [full["items"][2]]
+
+
+@pytest.mark.parametrize(("modes", "enabled", "linked", "rollback", "expected"), [
+    (["global"], True, False, False, "global"),
+    (["explore"], True, True, False, "explore"),
+    (["explore"], False, True, False, None),
+    (["explore"], True, False, False, None),
+    (["global", "explore"], False, True, False, "global"),
+    (["source-section"], True, True, False, None),
+    (["global"], True, True, True, None),
+])
+def test_research_policy_fallback(tmp_path, monkeypatch, modes, enabled, linked, rollback, expected):
+    from dataclasses import replace
+
+    from curator import context_service as cs
+    from curator import curate_yml
+    from curator.retrieval import router
+    from curator.retrieval.models import GraphStatus
+
+    paths, _ = _seed_context_vault(tmp_path)
+    policy, digest = curate_yml.resolve_curate_policy(None)
+    policy = replace(policy, allowed_routes=frozenset(modes), exploration_enabled=enabled)
+    monkeypatch.setattr(curate_yml, "resolve_curate_policy", lambda _: (policy, digest))
+    monkeypatch.setattr(router, "graph_status", lambda _: GraphStatus(has_relations=linked))
+    service = cs.ContextService(paths, disabled_routes={"global"} if rollback else set())
+    response = service.context_fetch(QueryRequest(question="residual", intent="lookup", knowledge_mode="research"))
+    assert response["ok"] is (expected is not None)
+    assert response.get("route") == expected

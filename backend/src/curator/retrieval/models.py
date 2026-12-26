@@ -118,6 +118,9 @@ class QueryRequest:
     mode: str = "auto"  # auto | local | global | explore | source-section
     source_key: str = ""  # source id / relpath for source-section
     session_id: str | None = None
+    # The user-selected retrieval cost and scope are independent of the
+    # underlying route. Omission keeps the original automatic pipeline.
+    knowledge_mode: str | None = None
 
     @property
     def working_query(self) -> str:

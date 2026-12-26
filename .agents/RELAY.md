@@ -650,3 +650,11 @@ source because only graph descriptions and source IDs reached the model.
 No new implementation or retention decision requested. No settings,
 vault data, index or backup changes. Preserve the independent lifetime
 worktree and output.md.
+
+### Update (2026-12-27, Knowledge modes)
+Plan 24, PR 227, feature/knowledge-modes. Installed v0.87.0 with Search
+default. First paired series complete and previous settings verified.
+Final checks on the separately installed attribution and column fixes
+are running. Let the runner restore model, chat and tab. No reload or
+concurrent Obsidian CLI until it finishes. Preserve original vault, index,
+output.md and the independent lifetime worktree.

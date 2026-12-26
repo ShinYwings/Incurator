@@ -1,4 +1,4 @@
-# Incurator Search Engine Schema (v0.86.0)
+# Incurator Search Engine Schema (v0.87.0)
 
 **Local mathematical grounding.** Consider meaningful words from the original question together with the working query. A short group of directly supported or strongly corroborated Markdown displays can accompany the answering passage within the existing evidence budget. Treat section-level matches as candidates. Preserve explicit anchors, first-choice verified equations, source permissions and complete citations. Do not infer equation order from row IDs. A stale location alone cannot establish identity. Require matching current source and structural evidence before recovering a moved passage. A graph subject may nominate a display only via its own current, single-section citations. Require an exact match of cited IDs as well as row count. For translated Korean questions, complement the ranked results with at most two small Markdown sections matching three or more original terms in the paragraph. Require current, permitted source spans. An empty translated result can still admit a native match. Reject a whole native group if another copy of its paragraph or display is stale or contradictory. Skip this extra lookup for more than 64 distinct Korean terms, explicit anchors, quoted phrases and exclusions.
 
@@ -744,3 +744,66 @@ A serial initial probe consumes the same permission even if a later
 probe would qualify. If encoding finishes before the optional read-ahead
 worker can start SQL, leave the lookup to the caller. A valid vector
 requires one authoritative read. A failed encoding requires none.
+
+### Obsidian retrieval modes
+
+`wiki plugin context fetch --knowledge-mode` accepts exactly `search`,
+`research` or `discovery`. Omission preserves automatic retrieval. Off is
+handled by the caller. Unknown values are errors before model startup.
+The requested profile is distinct from the route. Record it in the
+ContextService trace and snapshot scope when supplied. The same DB, policy,
+budget, expansion handles and verification path serve all profiles.
+
+* Search dispatches before provider creation, classifier or model warm-up.
+  Require permission for local retrieval. Search indexed L1 source spans
+  with lexical matching, literal references and native section recovery.
+  Skip entity seeding, vectors, neural reranking and query generation even
+  on a miss. Derivation remains unset.
+* Research keeps intent-based hybrid and graph routing. Discovery requests
+  exploration only with enabled, permitted graph traversal and available
+  relations. Report an unavailable exploration route, and only fall back
+  to local retrieval when allowed.
+* Both deep modes prioritize query-ranked L1 text before budgeting. Reuse
+  original ranked passages on local retrieval and supplement lexically if
+  necessary. Graph routes retrieve scoped primary passages explicitly.
+  Carry genuine span IDs through locator resolution. A summary citing a
+  span cannot serve as its text. Missing primary evidence stays visible.
+* Search can add a bare Latin identifier alongside a term with an attached
+  Korean particle in the same FTS query. Keep the literal question, skip
+  constrained queries, and preserve both unicode61 and trigram lookup.
+* For Discovery exploration only, keep the strongest ranked original first.
+  Reserve a second slot for a relevant report or synthesis and admit up to
+  one of each ahead of repetitive paths. Eligibility requires a shared
+  primary span ID or subject term. Keep the original order within each
+  layer, preserve support labels and retain the remaining expansion handles.
+* An image-only placeholder and its rendered loss description carry no
+  primary text. Retain a readable explanation and the remedies from
+  SYSTEM_BEHAVIOR §26.2b. Exclude both forms when deciding whether to
+  supplement a deep lookup, reserving originals and checking the final
+  budgeted window for a missing primary passage.
+  Keep readable surrounding text when the placeholder is inline.
+
+For Research and Discovery, a lower-case word fragment interrupted by a
+new capitalized line in a ranked PDF passage can indicate interleaved
+columns. Check only the same registered source, page and section. Require
+a substantial contiguous phrase, an extended word and a sentence ending
+in a unique current paragraph. Reject missing or stale proof, restricted
+content, code and ambiguity. Forward at most one separate verbatim span
+under normal admission limits. Never join text or infer reading order.
+
+### Page coverage for inferred PDF layouts
+
+Use layout inference only for a PDF without a usable explicit outline.
+Split at the detected line and physical page boundaries. Retain each
+nonempty prefix and continuation, preserve the heading and body spelling,
+skip empty slices and disregard four-digit years as numbered headings.
+The existing fallback handles fewer than two credible headings.
+Read hydration can reproduce earlier inferred sections from the same
+parsed document, by exact content hash only. Never write legacy sections
+as new evidence. Use a new segmentation revision for local PDF span maps.
+No automatic source rewrite, index rebuild or schema migration occurs.
+
+Before inferring headings on each PDF page, reuse the span tokenizer's
+ordered fence and display ranges. A heading candidate inside either
+range cannot split the protected block. Preserve legacy boundaries for
+historical hash lookup only.

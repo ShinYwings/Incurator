@@ -26,6 +26,7 @@ import { PdfDocumentIndexService } from "./pdfDocumentIndex";
 import { selectNoteWindow } from "./noteWindow";
 import { withoutKoreanParticle } from "./questionContext";
 import { WORKSPACES_DIR } from "./workspaceScope";
+import type { KnowledgeMode } from "../types";
 
 /** One note available for consultation. */
 export interface WorkspaceNote {
@@ -191,6 +192,38 @@ function bodyTerms(query: string): string {
   });
 }
 
+/** A dated experiment may rank just below several copies of a popular
+ * method. Promote user-requested dates among actual content hits. Otherwise
+ * protect the leader and pair a recent run with an undated reference only
+ * within a bounded relevance band. Keep retrieval scores unchanged. */
+function comparisonOrder<T extends { pageNum: number; score: number }>(
+  ranked: T[], paths: string[], question: string,
+): T[] {
+  if (ranked.length < 2) return ranked;
+  const date = (hit: T) => /\/(\d{4}-\d{2}-\d{2})(?!\d)[^/]*$/.exec(paths[hit.pageNum])?.[1];
+  const requested = new Set<string>();
+  for (const match of question.matchAll(/(?:^|[\s("'“])(?:(\d{4})-(\d{2})-(\d{2})(?!\d)|(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일)/gu)) {
+    const year = match[1] ?? match[4];
+    const month = (match[2] ?? match[5]).padStart(2, "0");
+    const day = (match[3] ?? match[6]).padStart(2, "0");
+    requested.add((year ? year + "-" : "") + month + "-" + day);
+  }
+  if (requested.size) {
+    const matches = ranked.filter(hit => {
+      const iso = date(hit);
+      return iso && (requested.has(iso) || requested.has(iso.slice(5)));
+    });
+    return [...new Set([...matches, ...ranked])];
+  }
+  const close = ranked.slice(0, 16).filter(hit => hit.score >= ranked[0].score / 2);
+  const preferred = new Set([ranked[0]]);
+  const recent = close.filter(date).sort((a, b) => date(b)!.localeCompare(date(a)!))[0];
+  const reference = close.find(hit => !date(hit));
+  if (recent) preferred.add(recent);
+  if (reference) preferred.add(reference);
+  return [...new Set([...preferred, ...ranked])];
+}
+
 /**
  * Search the active workspace's notes for material bearing on `query`.
  *
@@ -204,6 +237,7 @@ export async function searchWorkspaceNotes(
   query: string,
   topK: number = WORKSPACE_NOTE_TOP_K,
   originalQuestion: string = query,
+  mode?: KnowledgeMode,
 ): Promise<WorkspaceNoteHit[]> {
   if (!workspaceRelpath || !query.trim() || topK < 1) return [];
 
@@ -229,8 +263,14 @@ export async function searchWorkspaceNotes(
   const topics = [subject, hint].filter(Boolean);
   const terms = bodyTerms(query);
   const question = finalParagraphFirst(query);
+  const compare = mode === "research" || mode === "discovery";
   const body = service.search(workspaceRelpath, terms, {
-    topK, priority: named.length ? { pages: named, snippetQueries: topics.map(bodyTerms) } : undefined,
+    topK, priority: named.length || compare ? {
+      pages: named,
+      snippetQueries: topics.map(bodyTerms),
+      rankOthers: compare ? ranked => comparisonOrder(ranked, paths, resolved.topic) : undefined,
+      lineTerms: compare && /\p{Script=Hangul}/u.test(terms) ? bodyTerms : undefined,
+    } : undefined,
   });
   const hits = named.map(pageNum =>
     body.find(hit => hit.pageNum === pageNum) ?? { pageNum, score: 0, snippet: "", snippetQuery: undefined }

@@ -110,7 +110,8 @@ describe("quick query: message building", () => {
       fileContent: "# Method\nDETAIL_" + folder + "\nFocus [[#Method]]"});
     let active = note("First");
     const streamChat = vi.fn(async () => "");
-    const fetchContext = vi.fn(async () => { throw new Error("PRIVATE Backend error"); });
+    const fetchContext = vi.fn(async () => ({ok: true, items: [{detail: "RECOVERED"}]}))
+      .mockRejectedValueOnce(new Error("PRIVATE Backend error"));
     const popup = Object.assign(Object.create(QuickQueryPopover.prototype), {
       capturedSelection: "Focus [[#Method]]", turns: [], popoverEl: null,
       startThinkingTimer: vi.fn(), stopThinkingTimer: vi.fn(),
@@ -132,7 +133,10 @@ describe("quick query: message building", () => {
     active = {...note("First"), fileContent: "# Method\nFRESH_DETAIL\nFocus [[#Method]]"};
     await ask("그럼 근거는?");
     expect(JSON.stringify(streamChat.mock.calls[1])).toContain("FRESH_DETAIL");
-    expect(fetchContext).toHaveBeenCalledOnce();
+    expect(JSON.stringify(streamChat.mock.calls[1])).toContain("RECOVERED");
+    expect(fetchContext).toHaveBeenCalledTimes(2);
+    expect(fetchContext).toHaveBeenLastCalledWith(expect.stringContaining("그럼 근거는?"),
+      expect.objectContaining({workspacePath: "/vault/01_Workspaces/First"}));
   });
 
   // Drive the actual pre-turn vault reader. Inspecting just the prompt misses
@@ -562,7 +566,7 @@ describe("popup Knowledge switch", () => {
     popup.vaultWorkspacePath = () => "/vault";
     await popup.vaultEvidenceFor("이 부분 다시 써줘");
     expect(fetchContext).not.toHaveBeenCalled();
-    popup.vaultEvidenceCache = "previous";
+    popup.vaultEvidenceCache = {mode: "search", pending: Promise.resolve("previous")};
     expect(await popup.vaultEvidenceFor("Rewrite this")).toBeUndefined();
   });
 
@@ -575,7 +579,7 @@ describe("popup Knowledge switch", () => {
     popup.vaultWorkspacePath = () => undefined;
     await expect(popup.vaultEvidenceFor("What is this?")).resolves.toBeUndefined();
     expect(fetchContext).not.toHaveBeenCalled();
-    popup.vaultEvidenceCache = "stored evidence";
+    popup.vaultEvidenceCache = {mode: "search", pending: Promise.resolve("stored evidence")};
     settings.sidechatKnowledgeEnabled = true;
     await expect(popup.vaultEvidenceFor("What is this?")).resolves.toBe("stored evidence");
     settings.sidechatKnowledgeEnabled = false;

@@ -668,6 +668,7 @@ def plugin_context_fetch(
     workspace_path: str = typer.Option("", "--workspace-path", help="Workspace/vault path."),
     limit_tokens: int = typer.Option(8000, "--limit-tokens", min=1, help="Maximum backend evidence tokens."),
     max_items: int | None = typer.Option(None, "--max-items", min=1, help="Maximum initial items. Keep remaining expansion handles."),
+    knowledge_mode: str | None = typer.Option(None, "--knowledge-mode", help="search, research or discovery. Omit for automatic retrieval."),
 ) -> None:
     """Return a ContextService evidence pack for local plugin provider grounding."""
     from .. import plugin_api
@@ -681,6 +682,7 @@ def plugin_context_fetch(
                 workspace_path=workspace_path,
                 limit_tokens=limit_tokens,
                 max_items=max_items,
+                knowledge_mode=knowledge_mode,
             )
         _print_json(result)
     except Exception as exc:

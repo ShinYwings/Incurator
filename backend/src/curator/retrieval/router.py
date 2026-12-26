@@ -75,12 +75,24 @@ def choose_route(
     # it is permitted regardless of the workspace's reasoning allowed_modes.
     allowed = policy.allowed_routes | {"source-section"}
 
+    # Named Research has no implicit source. Only offer exploration when
+    # both gates pass, even when it is the sole route listed in the policy.
+    if request.knowledge_mode == "research":
+        allowed = policy.allowed_routes & {"local", "global", "explore"}
+        if not policy.exploration_enabled or not status.has_relations:
+            allowed = allowed - {"explore"}
+
     def _pick(route: str, reason: str) -> tuple[str, str]:
         if route in allowed:
             return route, reason
         # Honor policy: degrade to a permitted route.
         if "local" in allowed:
             return "local", f"{reason}; '{route}' not allowed by curate.yml → local"
+        if request.knowledge_mode == "research":
+            # Stable precedence independent of the process hash seed.
+            # The caller rejects an empty policy before evidence assembly.
+            fallback = next((r for r in ("global", "explore") if r in allowed), "local")
+            return fallback, f"{reason}; '{route}' unavailable → {fallback}"
         return next(iter(allowed)), f"{reason}; '{route}' not allowed → policy default"
 
     # 1. Explicit mode (not auto) wins when allowed.

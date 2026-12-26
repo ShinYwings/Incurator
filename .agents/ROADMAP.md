@@ -8,6 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **v0.87.0, PR #227.** Implementation and local checks complete.
+  Plan 24 and five-lens feedback archived at 95f00767. Final CI and
+  installed follow-up checks pending. Preserve previous indexes.
+
 - **v0.86.0 — DONE, PR #226 merged 44d82435. All six checks passed.**
   Plan 23 archived at 6db482a2. Verified P4a–g, all 96 fixed-input
   records, the 12 original questions and six extended cases. Restored

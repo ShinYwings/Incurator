@@ -111,6 +111,8 @@ import {
   type IncuratorSourceStatus,
   type LLMMessage,
   type LLMContentPart,
+  type KnowledgeMode,
+  knowledgeModeFor,
   type OpenTabContext,
   type PdfPageContext,
   type LLMProvider,
@@ -165,7 +167,7 @@ export class ChatSidebarView extends ItemView {
   private activeSessionTitleEl!: HTMLElement;
   private sessionDrawerEl!: HTMLElement;
   private sessionSearchEl!: HTMLInputElement;
-  private knowledgeToggleEl!: HTMLButtonElement;
+  private knowledgeToggleEl!: HTMLSelectElement;
   private reasoningSelectEl!: HTMLSelectElement;
   private customModelInputEl!: HTMLInputElement;
   private inputAreaEl!: HTMLElement;
@@ -201,7 +203,7 @@ export class ChatSidebarView extends ItemView {
   private priorEvidence?: WeakMap<ChatMessage, {workspace: string; ids: Set<string>}>;
   // Refetch must repeat the lookup that produced this exact result. Keep
   // the transient selection out of both the displayed question and history.
-  private lastLookup?: { result: CuratorQueryResult; query: string; workspacePath: string };
+  private lastLookup?: { result: CuratorQueryResult; query: string; workspacePath: string; knowledgeMode: KnowledgeMode };
   private latestRefetch?: symbol;
   // Bug 2 (v0.14.1): serialize diff-review opens so a second pill click cannot
   // re-point the singleton DiffViewer mid-open (file-switch race).
@@ -434,13 +436,22 @@ export class ChatSidebarView extends ItemView {
     setIcon(attachBtn, "paperclip");
     attachBtn.addEventListener("click", () => this.openFilePicker());
 
-    this.knowledgeToggleEl = leftControls.createEl("button", {
+    this.knowledgeToggleEl = leftControls.createEl("select", {
       cls: "ai-agent-mode-select",
-      attr: { type: "button", title: "Toggle automatic prior-knowledge lookup (applies to the next message)" },
+      attr: { "aria-label": "Knowledge mode for the next message" },
     });
+    for (const label of ["Off", "Search", "Research", "Discovery"]) {
+      this.knowledgeToggleEl.createEl("option", {
+        text: label === "Off" ? "Knowledge off" : label, value: label.toLowerCase(),
+      });
+    }
     this.syncKnowledgeToggle();
-    this.knowledgeToggleEl.addEventListener("click", () => {
-      this.plugin.settings.sidechatKnowledgeEnabled = this.plugin.settings.sidechatKnowledgeEnabled === false;
+    this.knowledgeToggleEl.addEventListener("change", () => {
+      const mode = this.knowledgeToggleEl.value;
+      this.plugin.settings.sidechatKnowledgeEnabled = mode !== "off";
+      if (mode === "search" || mode === "research" || mode === "discovery") {
+        this.plugin.settings.sidechatKnowledgeMode = mode;
+      }
       this.syncKnowledgeToggle();
       void this.plugin.saveSettings();
       this.restoreInputFocus();
@@ -1118,6 +1129,7 @@ export class ChatSidebarView extends ItemView {
     // Bundle verification can cross a tab switch. Capture inclusion,
     // editor revisions and the original attachments before yielding.
     const automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false;
+    const knowledgeMode = knowledgeModeFor(this.plugin.settings);
     const active = this.plugin.refreshActiveContext();
     const capturedActiveCtx = this.capturePromptContext(active);
     const atSend = new Set(this.pendingContextRefs);
@@ -1274,7 +1286,7 @@ export class ChatSidebarView extends ItemView {
           if (ref.type === "file" && ref.filePath === origin.filePath && ref.content === text) whole.add(materialized[i]);
         });
       }
-      const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole);
+      const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole, knowledgeMode);
       if (this.messages !== session) return;
       signal.throwIfAborted();
       await this.streamAssistantWithContinuation(llmMessages, assistantMsg, expectedPdf, documents);
@@ -1530,7 +1542,8 @@ export class ChatSidebarView extends ItemView {
     activeCtx: ReturnType<ObsidianAIAgent["refreshActiveContext"]>,
     automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false,
     history: ChatMessage[] = this.messages,
-    whole = new Set<OpenTabContext | ContextRef>()
+    whole = new Set<OpenTabContext | ContextRef>(),
+    knowledgeMode = knowledgeModeFor(this.plugin.settings),
   ): Promise<LLMMessage[]> {
     const llmMessages: LLMMessage[] = [];
     const lastUserMessage = [...history]
@@ -1542,6 +1555,7 @@ export class ChatSidebarView extends ItemView {
     let systemText = buildBaseSystemPrompt({
       hasExternalIncuratorMcp,
       automaticKnowledge,
+      knowledgeMode: automaticKnowledge ? knowledgeMode : undefined,
     });
 
     const rulesContext = this.loadCursorStyleRules();
@@ -1605,7 +1619,8 @@ export class ChatSidebarView extends ItemView {
       automaticKnowledge,
       visibleBodies,
       history.at(-1),
-      history
+      history,
+      knowledgeMode,
     );
     const incuratorContext = signal ? await this.waitForLookup(pendingContext, signal) : await pendingContext;
     if (incuratorContext) {
@@ -2081,9 +2096,13 @@ export class ChatSidebarView extends ItemView {
     automaticKnowledge = this.plugin.settings.sidechatKnowledgeEnabled !== false,
     visibleBodies: ContextRef[] = [],
     owner = this.messages?.at(-1),
-    history = this.messages
+    history = this.messages,
+    knowledgeMode = knowledgeModeFor(this.plugin.settings),
   ): Promise<string> {
-    if (this.plugin.settings.incuratorEnabled === false) return "";
+    // Distinguish a blocked lookup from an intentional bypass without
+    // consulting the backend or workspace when integration is disabled.
+    const lookupRequested = automaticKnowledge && shouldRunCuratorDomainQuery({ query, userContextRefs });
+    if (this.plugin.settings.incuratorEnabled === false) return lookupRequested ? KNOWLEDGE_UNAVAILABLE : "";
 
     const signal = this.request?.controller.signal;
     const session = this.messages;
@@ -2143,7 +2162,7 @@ export class ChatSidebarView extends ItemView {
     const searchQuery = automaticKnowledge && subject?.trim()
       ? buildRetrievalQuery(subject, query) : query;
     const notesPending = automaticKnowledge
-      ? this.workspaceNotesFor(searchQuery, workspaceRelpath, query).catch((error) => {
+      ? this.workspaceNotesFor(searchQuery, workspaceRelpath, query, knowledgeMode).catch((error) => {
           logger.warn("Workspace note consultation failed:", error);
           return "";
         })
@@ -2152,10 +2171,10 @@ export class ChatSidebarView extends ItemView {
       1000,
       Math.min(16000, Math.floor((this.plugin.settings.maxContextLength || 128000) * 0.18))
     );
-    const lookupRequested = automaticKnowledge && shouldRunCuratorDomainQuery({ query, userContextRefs });
     const evidencePending = lookupRequested && client.available
       ? this.timedContextCall("curator_context_fetch", wsPath || "default", () => client.fetchContext(searchQuery, {
           signal,
+          knowledgeMode,
           workspacePath: wsPath,
           limitTokens: packLimit,
         })).catch((error) => {
@@ -2316,7 +2335,7 @@ export class ChatSidebarView extends ItemView {
       }
 
       // RAG hits use the semantic search index — only meaningful for tracked sources.
-      if (automaticKnowledge && useBackendPdfContext && this.plugin.settings.pdfRagEnabled && query.trim()) {
+      if (automaticKnowledge && knowledgeMode !== "search" && useBackendPdfContext && this.plugin.settings.pdfRagEnabled && query.trim()) {
         const canRag = backendCtx?.sourceTracked ?? false;
         if (canRag) {
           if (session === this.messages) this.setPrepareStatus(`Searching PDF pages — ${docLabel}...`);
@@ -2404,7 +2423,7 @@ export class ChatSidebarView extends ItemView {
             warnings: contextPack.warnings,
             context_pack: contextPack,
           };
-          this.lastLookup = {result: this.lastQueryTrace, query: searchQuery, workspacePath: wsPath};
+          this.lastLookup = {result: this.lastQueryTrace, query: searchQuery, workspacePath: wsPath, knowledgeMode};
         } else {
           sections.push(KNOWLEDGE_UNAVAILABLE);
         }
@@ -3740,6 +3759,7 @@ export class ChatSidebarView extends ItemView {
     const request = Symbol();
     this.latestRefetch = request;
     const refreshed = await client.fetchContext(query, {
+      knowledgeMode: lookup?.knowledgeMode,
       workspacePath,
       limitTokens: packLimit,
     });
@@ -4564,7 +4584,9 @@ export class ChatSidebarView extends ItemView {
    * Returns "" outside a workspace, on an empty query, or when nothing matched
    * — the prompt gets no block rather than an empty one.
    */
-  private async workspaceNotesFor(query: string, workspaceRelpath: string, question: string): Promise<string> {
+  private async workspaceNotesFor(
+    query: string, workspaceRelpath: string, question: string, knowledgeMode: KnowledgeMode,
+  ): Promise<string> {
     if (!workspaceRelpath) return "";
     try {
       const hits = await searchWorkspaceNotes(
@@ -4582,6 +4604,7 @@ export class ChatSidebarView extends ItemView {
         query,
         WORKSPACE_NOTE_TOP_K,
         question,
+        knowledgeMode,
       );
       return buildWorkspaceNotesBlock(hits);
     } catch (err) {
@@ -5256,10 +5279,15 @@ export class ChatSidebarView extends ItemView {
   }
 
   private syncKnowledgeToggle(): void {
-    const enabled = this.plugin.settings.sidechatKnowledgeEnabled !== false;
-    this.knowledgeToggleEl.setText(`Knowledge: ${enabled ? "On" : "Off"}`);
-    this.knowledgeToggleEl.setAttribute("aria-pressed", String(enabled));
-    this.knowledgeToggleEl.setAttribute("aria-label", `Automatic prior-knowledge lookup ${enabled ? "on" : "off"}`);
+    const mode = this.plugin.settings.sidechatKnowledgeEnabled === false ? "off" : knowledgeModeFor(this.plugin.settings);
+    const description = {
+      off: "Use the conversation and explicit context only.",
+      search: "Fast local keyword search without translation or vectors.",
+      research: "Compare notes and papers with translated and semantic search.",
+      discovery: "Connect research records to papers and propose a testable hypothesis.",
+    };
+    this.knowledgeToggleEl.value = mode;
+    this.knowledgeToggleEl.title = "Knowledge for the next message. " + description[mode];
   }
 
   private async onReasoningChange(effort: string): Promise<void> {
@@ -5561,6 +5589,7 @@ export class ChatSidebarView extends ItemView {
   }
 
   public syncModelControls(persist: boolean = false): void {
+    if (this.knowledgeToggleEl) this.syncKnowledgeToggle();
     if (!this.modelSelectEl || !this.customModelInputEl) return;
 
     const provider = this.plugin.settings.provider;

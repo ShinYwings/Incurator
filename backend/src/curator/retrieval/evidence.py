@@ -24,10 +24,10 @@ from .. import curate_yml, db
 from ..db.schema import _chunked
 from ..pipeline import memory_paths as mp
 from ..pipeline.claim_support import _formula_tokens
-from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
+from ..pipeline.source_spans import _PICTURE_OMITTED, _PREVIEW_CHARS, classify_span_loss, describe_span_loss
 from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
-from .natural import _ANNOTATION, native_sections, natural_equations, plain_korean_fallback, ranked_display
+from .natural import _ANNOTATION, interrupted_column, native_sections, natural_equations, plain_korean_fallback, ranked_display
 from .notation import _register_code_guard, _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
@@ -234,6 +234,17 @@ def seed_terms(query: str, limit: int = 8) -> list[str]:
     return terms[:limit]
 
 
+def _render_loss(text: str, loss: dict | None) -> tuple[str, bool]:
+    """Keep readable prose around each image. A remedy alone is derived text."""
+    if not loss:
+        return text, False
+    if not _PICTURE_OMITTED.search(text) or not _PICTURE_OMITTED.sub("", text).strip():
+        return describe_span_loss(loss), True
+    return _PICTURE_OMITTED.sub(
+        lambda match: describe_span_loss(classify_span_loss(match[0]) or loss), text,
+    ), False
+
+
 def _search_hits(
     paths: cfg.WikiPaths, query: str, limit: int, warnings: list[str], *,
     literal_question: str | None = None,
@@ -241,8 +252,9 @@ def _search_hits(
     records: dict[str, SearchHit] | None = None,
     reserve: list[SearchHit] | None = None,
     families: set[str] | None = None,
+    lexical: bool = False,
 ) -> tuple[list[EvidenceItem], dict]:
-    """DB-native hybrid search hits."""
+    """DB-native ranked hits. Lexical requests never initialize a model."""
     from .lexical import parse_query
 
     try:
@@ -251,8 +263,8 @@ def _search_hits(
         # min_score=0 — native RRF/rerank scores are not on a fixed 0–1 scale, so the
         # engine ranks and caps by `limit` rather than hard-thresholding.
         results = search.query(
-            paths, query, mode="hybrid", limit=limit, min_score=0.0,
-            hydrate=True, rerank=True, persist=False,
+            paths, query, mode="lex" if lexical else "hybrid", limit=limit, min_score=0.0,
+            hydrate=True, rerank=not lexical, persist=False,
             literal_question=literal_question, policy=policy, families=families,
             _equation_reserve=reserve,
         )
@@ -271,6 +283,9 @@ def _search_hits(
         # arrive as an anonymous `search_hit` with an empty `synthesis_node_id`,
         # so the pack's own counters reported zero synthesis while serving it.
         record_type = getattr(hit, "record_type", "") or ""
+        # A parser placeholder can match the section title. Expose the
+        # same remedy as the graph reader, never the artifact as a quote.
+        text, image_only = _render_loss(text, classify_span_loss(text) if record_type == "source_span" else None)
         # L1 spans share one context path and L2 units may share an atom.
         # Their expansion and verification handles must address separate rows.
         use_record = record_type == "source_span" or path_counts[hit.full_path] > 1
@@ -283,7 +298,7 @@ def _search_hits(
                 text=text, score=hit.score, source_span_ids=hit.source_span_ids,
                 support_status=getattr(hit, "support_status", "") or "",
                 formula_status=hit.formula_status,
-                truth_status=hit.truth_status,
+                truth_status="derived" if image_only else hit.truth_status,
                 artifact_id=hit.docid,
                 # Authenticate the same revision we ranked, before the
                 # provider window clips the displayed passage further.
@@ -508,15 +523,14 @@ def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
         # text of equation 29" — without ever naming the cause or the remedy.
         # Substituting the description does not hide evidence: there is no text
         # here to hide, and the artifact conveys nothing the description does not.
-        loss = _span_loss(span)
-        if loss is not None:
-            body = describe_span_loss(loss)
+        body, image_only = _render_loss(body, _span_loss(span))
         items.append(
             EvidenceItem(
                 id=span["id"], kind="source_span",
                 title=span.get("section_title") or span.get("relpath", ""),
                 text=body,
                 evidence_status="ok" if text is not None else "stale",
+                truth_status="derived" if image_only else "",
                 source_span_ids=[span["id"]],
                 locator=locator,
             )
@@ -648,6 +662,112 @@ def _resolve_source_id(db_path: Path, source_key: str) -> int | None:
     return int(row["id"]) if row else None
 
 
+def _native_lookup(query: str) -> str:
+    """Give both FTS tokenizers the bare identifier alongside its inflected form."""
+    from .lexical import parse_query
+    from .notation import has_notation
+
+    # Match only a whole Latin identifier plus a known particle. Stripping
+    # endings from ordinary Korean words could change the subject entirely.
+    if not re.search(r"[A-Za-z0-9][가-힣]", query) or "[[" in query or has_notation(query):
+        return query
+    parsed = parse_query(query)
+    if parsed.phrases or parsed.excludes:
+        return query
+    extra = []
+    for term in parsed.terms:
+        match = re.fullmatch(
+            r"([A-Za-z0-9][A-Za-z0-9_.-]*[A-Za-z0-9])(?:에서|으로|이란|란|[은는이가을를와과의에])", term,
+        )
+        if match and re.search("[A-Za-z]", match[1]) and match[1] not in parsed.terms:
+            extra.append(match[1])
+    return " ".join([query, *dict.fromkeys(extra)])
+
+
+def _reserve_originals(
+    paths: cfg.WikiPaths, request: QueryRequest, pack: EvidencePack,
+    policy: curate_yml.CurationPolicy | None, *, ranked: list[EvidenceItem] | None = None,
+) -> None:
+    """Reserve ranked passages for deep modes before the caller applies its budget."""
+    if request.knowledge_mode not in ("research", "discovery"):
+        return
+
+    # A current locator can still point to an unreadable image. Its
+    # generated loss description cannot suppress a readable supplement.
+    def readable(item: EvidenceItem) -> bool:
+        return (item.source_span_ids == [item.id] and item.evidence_status == "ok"
+                and item.truth_status != "derived" and bool(item.text.strip()))
+
+    # Graph routes have no primary ranking. For a hybrid lookup, reuse that
+    # ranking first, supplementing lexically only when no primary text remains.
+    # Never promote a graph component's first citation as a query match.
+    candidates = [it for it in ranked or [] if readable(it)]
+    if not candidates:
+        candidates, trace = _search_hits(
+            paths, request.working_query, 8, pack.warnings, literal_question=request.question,
+            policy=policy, families={"source_span"}, lexical=ranked is not None,
+        )
+        if ranked is None:
+            pack.retrieval_trace = trace
+        else:
+            pack.retrieval_trace["primary_lexical"] = trace
+        if excluded := trace.get("policy_excluded"):
+            pack.omitted_counts["policy_excluded"] = pack.omitted_counts.get("policy_excluded", 0) + excluded
+
+    # Two passages in one paper can be complementary, but prefer independent
+    # sources when available. Preserve richer promoted equations, stale
+    # markers and unique expansion handles for any coincident span IDs.
+    indexed = {it.id: it for it in pack.items}
+    locations = _span_relpaths(paths.state_db, [it.id for it in candidates])
+    originals: dict[str, EvidenceItem] = {}
+    for candidate in candidates:
+        item = indexed.get(candidate.id, candidate)
+        if item.id not in locations:
+            continue
+        if readable(item):
+            originals.setdefault(item.id, item)
+        elif item.source_span_ids == [item.id] and item.truth_status == "derived" and item.id not in indexed:
+            # A graph-only lookup has no existing row to explain this gap.
+            # Keep the remedy in ordinary evidence, outside the reserved slots.
+            indexed[item.id] = item
+            pack.items.append(item)
+            pack.source_span_ids = sorted(set(pack.source_span_ids) | {item.id})
+    distinct: dict[str, EvidenceItem] = {}
+    for item in originals.values():
+        distinct.setdefault(locations[item.id], item)
+    prioritized = {it.id: it for it in [*distinct.values(), *originals.values()]}
+    prefix = list(prioritized.values())[:3]
+    if not prefix:
+        return
+    # Preserve the retrieval ranking. A corroborating paragraph carries
+    # its own locator and fits the same budget as every other item.
+    for primary in prefix:
+        sibling = interrupted_column(paths.state_db, primary, policy)
+        if sibling and sibling.id not in indexed and all(sibling.id != it.id for it in prefix):
+            prefix.append(sibling)
+            break
+    promoted = {item.id for item in prefix}
+    pack.source_span_ids = sorted(set(pack.source_span_ids) | promoted)
+    if request.knowledge_mode == "discovery" and pack.route == "explore":
+        # Repeated hop labels can occupy the whole initial window. Keep the
+        # first original, then the first related report in its ranked order.
+        # A generic primer gets no preference merely for being L3 or L4.
+        terms = {t.lower() for t in seed_terms(request.working_query)}
+        layers: dict[str, EvidenceItem] = {}
+        for item in pack.items:
+            if item.kind not in ("community_report", "synthesis") or item.kind in layers:
+                continue
+            words = re.findall(r"[a-z][a-z0-9+\-]*", (item.title + " " + item.text).lower())
+            if promoted.intersection(item.source_span_ids) or terms.intersection(words):
+                layers[item.kind] = item
+        if "community_report" in layers:
+            prefix.insert(1, layers["community_report"])
+        if "synthesis" in layers:
+            prefix.insert(len(prefix) if "community_report" in layers else 1, layers["synthesis"])
+        promoted.update(item.id for item in layers.values())
+    pack.items = prefix + [item for item in pack.items if item.id not in promoted]
+
+
 def build_evidence(
     paths: cfg.WikiPaths,
     request: QueryRequest,
@@ -663,7 +783,8 @@ def build_evidence(
     workspace-specific constraints) for backward compatibility.
     """
     db_path = paths.state_db
-    q = request.working_query
+    lightweight = request.knowledge_mode == "search"
+    q = _native_lookup(request.working_query) if lightweight else request.working_query
     warnings: list[str] = []
     pack = EvidencePack(route=route, warnings=warnings)
 
@@ -678,7 +799,7 @@ def build_evidence(
     # which `intent` routes to `global`, and `global` does not seed entities —
     # warning there would fire on a path working exactly as designed, and a
     # warning that fires when nothing is wrong is one the user learns to skip.
-    if request.english_query_status in ("unset", "fallback") and q and not seed_terms(q):
+    if not lightweight and request.english_query_status in ("unset", "fallback") and q and not seed_terms(q):
         cause = (
             "the derivation failed and terms were scraped from the raw message"
             if request.english_query_status == "fallback"
@@ -741,6 +862,7 @@ def build_evidence(
             pack.omitted_counts["global_reports"] = report_omitted
         pack.synthesis_node_ids = syn_ids
         pack.community_report_ids = report_ids
+        _reserve_originals(paths, request, pack, policy, ranked=None if items else pack.items)
         _apply_policy_scope(db_path, pack, policy)
         return pack
 
@@ -772,17 +894,18 @@ def build_evidence(
         pack.synthesis_node_ids = syn_ids
         pack.community_report_ids = report_ids
         pack.source_span_ids = sorted(set(span_ids) | set(report_spans) | set(syn_spans))
+        _reserve_originals(paths, request, pack, policy)
         _apply_policy_scope(db_path, pack, policy)
         return pack
 
     # Language derivation can lose an equation. Carry the original reference
     # alongside the English query through the same scoped retrieval.
-    ent_items, span_ids = _entity_evidence(db_path, q)
+    ent_items, span_ids = ([], []) if lightweight else _entity_evidence(db_path, q)
     records: dict[str, SearchHit] = {}
     reserve: list[SearchHit] | None = [] if plain_korean_fallback(request) else None
     hits, pack.retrieval_trace = _search_hits(
         paths, q, limit, warnings, literal_question=request.question, policy=policy, records=records,
-        reserve=reserve,
+        reserve=reserve, families={"source_span"} if lightweight else None, lexical=lightweight,
     )
     pack.items = ent_items + _span_items(db_path, span_ids) + hits
     # Search already removed restricted candidates. Count them once before
@@ -899,4 +1022,5 @@ def build_evidence(
         if item.source_span_ids and (proof := moved.get(item.source_span_ids[0])):
             item.locator = proof.locator
     pack.source_span_ids = sorted({sid for item in pack.items for sid in item.source_span_ids})
+    _reserve_originals(paths, request, pack, policy, ranked=direct + ranked)
     return pack

@@ -1,4 +1,4 @@
-# Incurator Plugin Schema & API Contract (v0.86.0)
+# Incurator Plugin Schema & API Contract (v0.87.0)
 
 For Knowledge Markdown citations, check an exact heading against Obsidian metadata for the same file. Fall back to the file when the heading cannot be verified. Keep block and PDF targets. Never mutate the backend trace. Use the exact path and heading spelling verified by Obsidian, including the NFC path when the raw spelling failed.
 
@@ -7,7 +7,7 @@ For Knowledge Markdown citations, check an exact heading against Obsidian metada
 **Natural questions (v0.85.0).** Automatic local Wiki evidence may
 include cited source equations for a natural-language question. Keep
 source identifiers and candidate qualifications when assembling context.
-The Knowledge toggle continues to govern automatic retrieval.
+The Knowledge selector continues to govern automatic retrieval.
 
 Audience: Obsidian plugin developers, frontend contributors, and coding agents.
 
@@ -442,8 +442,20 @@ is absent, and is captured at Send before asynchronous preparation. Off disables
 automatic vault evidence, workspace-note consultation and PDF semantic
 suggestions; selected/open/pinned context and explicit document references,
 wikilinks and deliberate tool requests remain available. The base prompt must
-not advertise automatic curator tools when off. The composer exposes an
-accessible pressed-state Knowledge toggle. Chat/Plan and its prompt addendum
+not advertise automatic curator tools when off. The composer exposes a
+native Knowledge select with Off, Search, Research and Discovery.
+Allow the toolbar groups to wrap when the sidebar narrows on desktop.
+The optional sidechatKnowledgeMode defaults to search on enabled installs.
+Freeze it alongside the legacy boolean before asynchronous work. Bind
+automatic lookups, Refetch and pending popup evidence to their owning
+mode. The selection also controls response guidance. Search favors short
+source lookup. Research separates observations, paper claims, conditions
+and disagreements. Discovery checks existing work, labels hypotheses and
+requests a discriminating test with a matched control, prediction and
+rejection condition. Allow abstention. Keep Quick Query read-only and
+selection-focused. Preserve fixed missing-primary and Discovery local
+fallback notices in the provider pack even when evidence is clipped.
+Keep arbitrary diagnostics on the trace. No implicit candidate promotion. Chat/Plan and its prompt addendum
 are removed; a legacy stored `chatMode` key has no behavioral effect.
 
 Evidence lookup runs concurrently with document preparation, with immediate
@@ -558,6 +570,7 @@ interface PluginSettings {
                                    // region-extraction model is sourced from the
                                    // backend `llm.latex_extract_model`/`vision_model`
                                    // via the Dashboard runtime snapshot — see §2.6.
+  sidechatKnowledgeMode?: "search" | "research" | "discovery";
   sidechatKnowledgeEnabled: boolean; // default true; automatic prior-knowledge lookup
   codexReasoningEffort: CodexReasoningEffort;  // ""|"low"|"medium"|"high"|"xhigh"|"max"|"ultra"
   claudeEffort: ClaudeEffort;      // ""|"low"|"medium"|"high"|"xhigh"|"max"
@@ -919,6 +932,16 @@ Rules:
   (`vault_pdf` with `.pdf`; Markdown kinds with `.md`). External, stale,
   unavailable, duplicate-anchor, source-fallback, mismatched, or otherwise
   ambiguous locators MUST NOT become vault-link targets.
+- The provider can receive a plain `pdf_excerpt` line for a fresh,
+  source-supported L1 passage with one matching span ID. Require an exact
+  `vault_pdf` locator, a registered source, a positive PDF page, a canonical
+  Zotero attachment target and a safe Markdown stub under `04_Resources/`.
+  Emit only the escaped leaf name without `.md` as `reference_label` and
+  the registered page as `indexed_page_number`. Older inferred sections
+  may point to a section's first page. Keep this metadata in the item budget.
+  The label identifies the reference and makes no claim about the formal
+  publication title. Never forward the URI, key, folders or a fabricated
+  link. Preserve the original locator for Sources & Trace.
 - Ordinary visible-vault wikilinks in assistant Markdown remain owned by
   Obsidian's native renderer and navigation. The plugin MUST NOT scan the full
   vault for prompt candidates or regex-rewrite arbitrary answer prose after
@@ -1712,8 +1735,10 @@ Rules:
   cost; the guide states this so the behavior does not read as the update bug it
   resembles.
 - **With Knowledge on, the popover's vault evidence is bounded and cached** (v0.62.4). It waits at
-  most 4 s — measured, the fetch takes 59–99 s — and fetches once per popover
-  rather than once per follow-up. An edit request skips it entirely, matching the
+  most 4 s — measured, the fetch takes 59–99 s — and shares a pending or
+  successful fetch for the same mode and backend launcher. A timeout keeps
+  the fetch pending. Only a failed fetch that still owns the cache clears
+  it, allowing the next eligible question to retry. An edit request skips it entirely, matching the
   sidechat. Evidence is a bonus, never the gate on an answer.
 - **With Knowledge on, the popover resolves vault evidence BEFORE the turn** (v0.62.3,
   §4.2). It issues one backend context fetch for the question, formatted by the
@@ -3277,9 +3302,22 @@ mechanisms MUST NOT be conflated.
   The per-page anchor uses the first matching term group from the question,
   selected hint and original full query. Use that same group for clipped
   line recovery. Punctuation alone cannot displace a filename-only match.
-  Fill remaining slots in body BM25 order, keeping the
+  In Search and legacy calls fill remaining slots in body BM25 order, keeping the
   four-note default and 1,200-character excerpt limit. No filename enters
   the indexed body.
+
+- **Research and Discovery compare project evidence (v0.87.0).** Keep the
+  same scope and excerpt budget. After named notes, prefer positive body
+  matches with an ISO filename date requested in the original question
+  (ISO or Korean month/day). Otherwise keep the strongest content match
+  and make room for a recent dated match and a complementary undated
+  match within the top 16 candidates scoring at least half the strongest
+  remaining BM25 score. Fill open slots by relevance. Reorder before line
+  previews. File modification time serves only cache invalidation.
+  Korean questions in these two modes retain exact and particle-stripped
+  terms for preview line matching. Return the original lines. This leaves
+  indexed text, Search rankings and PDF previews unchanged.
+  Retrieved project notes stay out of backend search queries.
 
 - **The block says whose words these are.** `<workspace_notes>` carries a note
   stating the content is the reader's own working notes and must be attributed
@@ -3744,9 +3782,15 @@ Never borrow an attachment, assistant text or another conversation. Session
 loading can reuse parsed JSON while retaining the commit-time revalidation.
 
 An asynchronous backend version result is valid only for the checked
-command, argument list and repository. A changed launcher uses token-only
-admission until a matching build is confirmed again. A failed lookup never
+command, argument list and repository. A changed launcher must confirm a matching build before a mode-specific
+fetch. Legacy calls without a mode can use token-only admission. A failed lookup never
 triggers a second paid request to discover compatibility.
+Cache a matching build for the same launcher. Recheck a mismatch on the
+next requested lookup so an in-place backend update can take effect.
+With the backend disabled, the sidebar and Quick Query send only the
+fixed lookup-unavailable notice for a requested automatic lookup.
+Do not consult the backend or reuse cached evidence. Off and turns that
+intentionally skip retrieval stay quiet. Keep supplied context available.
 
 A Send owns the activated session ID and its in-memory transcript. After
 the initial write, confirm the merged session still contains the submitted

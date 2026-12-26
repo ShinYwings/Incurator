@@ -16,16 +16,15 @@ def fetch_context(
     workspace_path: str = "",
     limit_tokens: int = 8000,
     max_items: int | None = None,
+    knowledge_mode: str | None = None,
 ) -> dict[str, Any]:
     """Return a ContextService evidence pack.
 
-    Everything inside the system — route selection, entity seeding, BM25/vector
-    matching — operates in English by contract (USER_GUIDE: "using English only
-    as the internal search/reasoning language"). Only the question the user
-    typed and the answer they read are in their own language.
+    Explicit Search is a local, literal source lookup. It bypasses English
+    routing, entity seeding and model startup, including on a miss.
 
-    The English query is derived HERE, not accepted as an argument. It is an
-    invariant with no exceptions, and an invariant that depends on the caller
+    For semantic retrieval the English query is derived HERE. An invariant
+    that depends on the caller
     remembering to pass a parameter is not an invariant: `working_query` falls
     back to `question` when unset, so a forgetful caller silently makes every
     internal component read the original language. That is precisely how a
@@ -40,6 +39,11 @@ def fetch_context(
     step decides such a message is not a knowledge question at all, by reading
     intent rather than by matching any list of words.
     """
+    if knowledge_mode not in (None, "search", "research", "discovery"):
+        return {
+            "ok": False, "operation": "context_fetch",
+            "error": "knowledge_mode must be search, research or discovery",
+        }
     if not query_text.strip():
         return {
             "ok": False,
@@ -56,6 +60,14 @@ def fetch_context(
         from ..context_service import ContextService
         from ..query import derive_search_query
         from ..retrieval import QueryRequest, model_startup
+
+        # Dispatch before even constructing the classifier or scheduling a
+        # GGUF load. Empty results must have the same cost ceiling as hits.
+        if knowledge_mode == "search":
+            return ContextService(paths, config=config).context_fetch(
+                QueryRequest(question=query_text, workspace_path=workspace_path, knowledge_mode=knowledge_mode),
+                limit_tokens=max(1, int(limit_tokens)), max_items=max_items,
+            )
 
         with llm.build_client(config) as client:
             model_startup.begin(config)
@@ -116,6 +128,7 @@ def fetch_context(
                     is_knowledge_question=True if classified else None,
                     workspace_path=workspace_path,
                     mode="auto",
+                    knowledge_mode=knowledge_mode,
                 ),
                 limit_tokens=max(1, int(limit_tokens)),
                 max_items=max_items,

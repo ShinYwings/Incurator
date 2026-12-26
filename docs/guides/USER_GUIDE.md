@@ -1730,3 +1730,65 @@ was unusable or the vector stage failed. A family with no candidates is
 an ordinary empty result. Metal corpus indexing checks the normalized
 length before accepting the batch so a failed check can still trigger
 the single CPU retry.
+
+### Choosing evidence for Obsidian chat
+
+`wiki plugin context fetch` accepts an optional `--knowledge-mode` for a
+single question. Leave it out to keep the previous automatic behavior.
+Off skips this command entirely. The three enabled choices use the same
+existing database and workspace source restrictions.
+
+| Mode | When to use it | What the backend retrieves |
+| --- | --- | --- |
+| `search` | Find a known term, citation or equation. | The original wording, literal references and matching source passages. Retrieval runs locally without a translation model, vector search, graph traversal or neural reranking. |
+| `research` | Compare results or ask for an overview across papers. | English query derivation and the automatic hybrid, synthesis or exploration route, with ranked originals alongside derived evidence when available. |
+| `discovery` | Investigate a potential connection or design a test. | Source passages and scoped graph exploration. If exploration is disabled or no relations exist, check the warning for a fallback to permitted local retrieval. |
+
+For example, try `wiki plugin context fetch --query "residual learning" --knowledge-mode search --max-items 3`.
+A Korean term may miss an English-only paper in Search. Use Research to
+cross that language boundary. A miss never starts semantic search on its
+own. The chat answer can still use your selected provider. Retrieval mode
+does not alter existing indexes or install additional models.
+
+A cited graph edge or report can guide inspection, but only the referenced
+passage tells you what the paper actually says. Check the path and page
+when supplied. If the original is missing, leave the interpretation open.
+
+For a plain Korean Search, a Latin identifier followed by a common
+particle, such as `RANSAC에서`, also matches the identifier `RANSAC`.
+Quoted phrases, exclusions, wikilinks and mathematical references retain
+their original constraints.
+
+In Discovery, a source passage comes first when available. A related
+community report or synthesis can appear next even in a two-item window.
+Relevant representatives of both layers take precedence over repeated
+graph paths. Open additional results using Expand.
+
+If a PDF region was stored only as an image, the result explains how to
+read it. Research and Discovery still look for a readable original and
+warn when the selected evidence contains none.
+Readable text around an image stays in the passage.
+
+In Research and Discovery, a PDF column break can interrupt a sentence.
+If a second verified paragraph on that same page and in that section
+matches the interrupted phrase unambiguously, the answer model can
+receive it as a separate citation. The original text stays unchanged.
+
+### PDF coverage when the outline is missing
+
+New imports of PDFs without a table of contents keep the text before
+the first detected heading, including opening pages, and separate
+sections at physical page boundaries. If two headings share a page,
+each keeps its text. A bibliography line beginning with a four-digit
+year does not count as a numbered heading. Explicit PDF outlines keep
+their existing behavior.
+
+This change leaves registered sources and their citations intact. A
+paper indexed earlier can still lack sections. Rebuilding vectors uses
+existing passages and cannot fill those gaps. Restoring missing passages
+requires a separate source refresh. Existing citations can still retrieve
+matching text under the earlier section boundaries.
+
+When detecting PDF headings, the importer skips lines inside fenced code
+examples and display equations on the same page. A heading-like line in
+an example stays in that example, and a display keeps its delimiters.

@@ -378,6 +378,50 @@ describe("searchWorkspaceNotes", () => {
   });
 });
 
+describe("deep project comparisons", () => {
+  const dated = (day: number) => WS + "/logs/2026-05-" + String(day).padStart(2, "0") + "_run.md";
+  const protocol = WS + "/methods.md";
+  const files = {
+    ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [dated(i + 1), "기하학 비교"])),
+    [protocol]: "기하학 비교",
+    [dated(9)]: "기하학 " + "unrelated ".repeat(500),
+    ["01_Workspaces/Other/2026-05-10.md"]: "기하학 비교",
+  };
+
+  it.each(["research", "discovery"] as const)("preserves the leader, recent relevant evidence and a reference in %s", async mode => {
+    const vault = vaultWith(files);
+    const q = "기하학을 비교";
+    const ordinary = await searchWorkspaceNotes(vault, WS, q, 4, q, "search");
+    expect(ordinary.map(h => h.path)).toEqual([1, 2, 3, 4].map(dated));
+    const deep = await searchWorkspaceNotes(vault, WS, q, 4, q, mode);
+    expect(deep.map(h => h.path)).toEqual([dated(1), dated(8), protocol, dated(2)]);
+    expect(vault.read).toHaveBeenCalledTimes(10);
+    expect(await searchWorkspaceNotes(vault, "", q, 4, q, mode)).toEqual([]);
+  });
+
+  it.each(["5월 6일", "2026-05-06", "2026년 5월 6일"])("prioritizes a requested %s after named notes", async date => {
+    const vault = vaultWith({ ...files, [WS + "/named.md"]: "unrelated" });
+    const q = `named.md ${date} 기하학 비교`;
+    const hits = await searchWorkspaceNotes(vault, WS, q, 3, q, "research");
+    expect(hits.map(h => h.path)).toEqual([WS + "/named.md", dated(6), dated(1)]);
+  });
+
+  it("does not treat a date from a prior turn as an explicit date or invent an unmatched record", async () => {
+    const vault = vaultWith(files);
+    const q = "기하학 비교";
+    const hits = await searchWorkspaceNotes(vault, WS, "5월 6일\n\n" + q, 2, q, "discovery");
+    expect(hits.map(h => h.path)).toEqual([dated(1), dated(8)]);
+    expect(await searchWorkspaceNotes(vault, WS, "5월 6일", 4, "5월 6일", "research")).toEqual([]);
+  });
+
+  it("matches particles attached to source terms while quoting the original Korean line", async () => {
+    const text = "첫 실험 장비 거리\n오차\n" + "filler ".repeat(2200) + "\n첫 실험 장비의 거리 오차는 42 mm";
+    const q = "첫 실험 장비 거리 오차";
+    const hits = await searchWorkspaceNotes(vaultWith({ [dated(5)]: text }), WS, q, 4, q, "discovery");
+    expect(hits[0].snippet).toContain("장비의 거리 오차는 42 mm");
+  });
+});
+
 describe("buildWorkspaceNotesBlock", () => {
   it("is empty when nothing matched, so no stray block reaches the prompt", () => {
     expect(buildWorkspaceNotesBlock([])).toBe("");

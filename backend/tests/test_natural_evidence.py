@@ -787,3 +787,285 @@ def test_translated_section_trace_does_not_credit_original_language(paths, monke
     assert display in pack.source_span_ids
     assert "original_language_items" not in pack.retrieval_trace
     assert pack.retrieval_trace["translated_section_items"] == 2
+
+
+def test_search_cli_no_startup_even_for_empty_invalid_or_forbidden(paths, monkeypatch):
+    import json
+    from unittest.mock import Mock
+
+    from typer.testing import CliRunner
+
+    from curator import cli, llm, query
+    from curator.retrieval import model_startup, providers
+
+    # Even a rejected or empty call cannot silently trigger a hybrid retry.
+    forbidden = Mock(side_effect=AssertionError("unexpected expensive operation"))
+    for mod, name in (
+        (llm, "build_client"), (model_startup, "begin"), (query, "derive_search_query"),
+        (providers, "build_embedder"), (providers, "build_reranker"), (evidence, "_entity_evidence"),
+    ):
+        monkeypatch.setattr(mod, name, forbidden)
+    monkeypatch.setattr(cli, "_plugin_paths", lambda _: paths)
+    runner = CliRunner()
+
+    def fetch(question, mode="search"):
+        result = runner.invoke(cli.app, [
+            "plugin", "context", "fetch", "--query", question, "--knowledge-mode", mode,
+        ])
+        assert result.stdout, result.output
+        forbidden.assert_not_called()
+        return json.loads(result.stdout)
+
+    policy, digest = curate_yml.resolve_curate_policy(None)
+    policy = replace(policy, source_exclude=("B.md",))
+    monkeypatch.setattr(curate_yml, "resolve_curate_policy", lambda _: (policy, digest))
+    sid = span(paths, "Residual learning skips layers.", kind="paragraph")
+    denied = span(paths, "Residual learning.", source=2, kind="paragraph")
+    graph_hit(paths, [sid], description="Residual learning.")
+    pack = fetch("residual learning")
+    assert pack["ok"] and pack["route"] == "local"
+    assert [i["record_id"] for i in pack["items"]] == [sid]
+    assert denied not in str(pack)
+    trace = db.get_query_trace(paths.state_db, pack["trace_id"])["retrieval_trace"]["context_service"]
+    assert trace["knowledge_mode"] == "search" and trace["derivation"]["status"] == "unset"
+    assert fetch("xyzzy")["items"] == []
+    assert not fetch("residual", "off")["ok"]
+    policy = replace(policy, allowed_routes=frozenset({"global"}))
+    rejected = fetch("residual")
+    assert not rejected["ok"] and "local" in rejected["error"]
+
+
+def test_search_recovers_korean_section_without_faking_translation(paths):
+    from curator.retrieval.natural import native_sections
+
+    span(paths, "공간 직선과 평면의 관계", kind="paragraph")
+    display = span(paths, "$$d=x+y$$")
+    req = QueryRequest(question=NATIVE.question, knowledge_mode="search")
+    assert display in {i.id for i in native_sections(paths.state_db, req, None, {}, [], {})}
+    pack = ContextService(paths).context_fetch(req)
+    assert display in pack["source_span_ids"]
+    assert not any("entity seeding" in w for w in pack["warnings"])
+
+
+@pytest.mark.parametrize("mode, intent, route", [
+    ("research", "lookup", "local"), ("research", "synthesis", "global"),
+    ("discovery", "lookup", "explore"),
+])
+def test_deep_mode_reserves_ranked_originals_and_keeps_derived_evidence(paths, monkeypatch, mode, intent, route):
+    from contextlib import nullcontext
+
+    from curator import llm, plugin_api, query
+    from curator.retrieval.models import DerivedQuery
+
+    # The report cites a distracting source first. A graph citation alone
+    # is insufficient. The ranked passage must contain the original text.
+    first = span(paths, "A separate observation.", kind="paragraph")
+    text = "Signed displacement retains direction."
+    sid = span(paths, text, kind="paragraph", source=2, page=17)
+    graph_hit(paths, [first, sid], relation=True)
+    report = db.upsert_community_report(
+        paths.state_db, community_key="group", title="Signed displacement", full_content="Interpretation.",
+        source_span_ids=[first, sid],
+    )
+    monkeypatch.setattr(llm, "build_client", lambda _: nullcontext(object()))
+    monkeypatch.setattr(query, "derive_search_query", lambda *args: DerivedQuery("signed displacement", True, intent))
+    pack = plugin_api.fetch_context(paths, query_text=QUERY.question, knowledge_mode=mode, max_items=2)
+    assert pack["ok"] and pack["route"] == route
+    original, derived = pack["items"]
+    assert original["record_id"] == sid and original["text"] == text
+    assert original["source_span_ids"] == [sid] and original["locator"]["relpath"] == "B.md"
+    assert original["locator"]["page_number"] == 17
+    assert original["record_id"] != derived["record_id"]
+    if route != "local":
+        assert report in pack["community_report_ids"]
+
+
+def test_discovery_honors_policy_and_discloses_missing_support(paths, monkeypatch):
+    secret = span(paths, "Signed displacement.", source=2, kind="paragraph")
+    graph_hit(paths, [secret], relation=True)
+    policy, digest = curate_yml.resolve_curate_policy(None)
+    policy = replace(policy, source_exclude=("B.md",), exploration_enabled=False)
+    monkeypatch.setattr(curate_yml, "resolve_curate_policy", lambda _: (policy, digest))
+    req = replace(QUERY, mode="auto", intent="discovery", knowledge_mode="discovery")
+    pack = ContextService(paths).context_fetch(req)
+    assert pack["route"] == "local" and secret not in str(pack)
+    assert any("explor" in w for w in pack["warnings"])
+    assert any("primary" in w for w in pack["warnings"])
+    policy = replace(policy, allowed_routes=frozenset({"explore"}))
+    assert not ContextService(paths).context_fetch(req)["ok"]
+
+
+def test_discovery_two_slots_pair_a_passage_with_a_relevant_report(paths):
+    from curator.pipeline import synthesis
+
+    unrelated = span(paths, "Unrelated note.", kind="paragraph")
+    sid = span(paths, "Signed displacement retains direction.", kind="paragraph", source=2, page=17)
+    second = span(paths, "Signed displacement measures an offset.", kind="paragraph", source=2, page=18)
+    graph_hit(paths, [unrelated], relation=True)
+    report = db.upsert_community_report(
+        paths.state_db, community_key="group", title="Signed displacement", full_content="Interpretation.",
+        source_span_ids=[sid, second],
+    )
+    digest = synthesis.corpus_dependency_hash(db.list_community_reports(paths.state_db))
+    generic = db.upsert_synthesis_node(
+        paths.state_db, title="Unrelated", statement="Other topic",
+        dependency_hash=synthesis.layer_dependency_hash(digest, 1),
+        community_report_ids=[report], source_span_ids=[unrelated],
+    )
+    req = replace(QUERY, mode="auto", knowledge_mode="discovery")
+    pack = ContextService(paths).context_fetch(req, max_items=2)
+    first, connection = pack["items"]
+    assert first["record_id"] in {sid, second}
+    assert connection["record_id"] == report
+    assert {generic, sid, second} - {first["record_id"]} <= {it["item_id"] for it in pack["next"]}
+
+
+@pytest.mark.parametrize("trigram", [True, False])
+@pytest.mark.parametrize("word", ["RANSAC에서", "RANSAC란?", "3DGS의"])
+def test_search_particle_preserves_raw_query_under_either_tokenizer(paths, monkeypatch, trigram, word):
+    identifier = "3DGS" if word.startswith("3DGS") else "RANSAC"
+    sid = span(paths, f"The {identifier} algorithm.", kind="paragraph")
+    fts = db.fts_search
+    seen = []
+
+    def one_table(path, match, **kw):
+        if kw["trigram"] != trigram:
+            return []
+        seen.append(match)
+        return fts(path, match, **kw)
+
+    monkeypatch.setattr(db, "fts_search", one_table)
+    pack = evidence.build_evidence(paths, QueryRequest(question=word, knowledge_mode="search"), "local")
+    # Check actual MATCH terms, since an unbounded substring scan on a miss
+    # could otherwise conceal a failure on one of the two tokenizers.
+    assert len(seen) == 1 and word.strip("?") in seen[0] and seen[0].count(identifier) == 2
+    assert pack.source_span_ids == [sid]
+
+
+@pytest.mark.parametrize("question", [
+    '"RANSAC란"', "RANSAC에서 -bias", "-RANSAC란", "[[Note]] RANSAC에서", "$x+y$ RANSAC에서",
+    "RANSAC그래프", "공간에서", "X는",
+])
+def test_search_identifier_guard_keeps_constraint_and_unknown_suffixes(paths, monkeypatch, question):
+    from curator import search
+
+    calls = []
+
+    def lookup(paths, q, **kw):
+        calls.append((q, kw["literal_question"]))
+        return search.SearchResults(hits=[])
+
+    monkeypatch.setattr(search, "query", lookup)
+    evidence.build_evidence(paths, QueryRequest(question=question, knowledge_mode="search"), "local")
+    assert calls == [(question, question)]
+
+
+@pytest.mark.parametrize("related", [True, False])
+def test_discovery_twelve_slots_reserve_only_relevant_layers(paths, monkeypatch, related):
+    from curator.retrieval.models import EvidenceItem, EvidencePack
+
+    ids = [span(paths, f"Signed displacement {i}.", kind="paragraph") for i in range(3)]
+    sources = [EvidenceItem(s, "search_hit", "Measurement", "Direct passage", source_span_ids=[s]) for s in ids]
+    walks = [EvidenceItem(f"path{i}", "memory_path", "associative path", "defines") for i in range(12)]
+    unrelated = EvidenceItem("generic", "community_report", "Weather", "Forecast")
+    report = EvidenceItem("report", "community_report", "Signed displacement" if related else "Other", "Report")
+    synthesis = EvidenceItem("node", "synthesis", "Observation", "Synthesis", source_span_ids=ids[:1] if related else [])
+    pack = EvidencePack("explore", items=[*walks, synthesis, unrelated, report])
+    monkeypatch.setattr(evidence, "_search_hits", lambda *a, **kw: (sources, {}))
+    evidence._reserve_originals(paths, replace(QUERY, knowledge_mode="discovery"), pack, None)
+    visible = [item.id for item in pack.items[:12]]
+    assert visible[0] == ids[0] and set(ids).issubset(visible)
+    assert "generic" not in visible
+    assert ("report" in visible) == ("node" in visible) == related
+    assert len(pack.items) == len({item.id for item in pack.items}) == 18
+
+
+@pytest.mark.parametrize("mode", ["research", "discovery"])
+def test_image_only_hit_explains_the_gap_without_claiming_primary_text(paths, mode):
+    image = span(paths, "**==> picture [185 x 12] intentionally omitted <==**", kind="paragraph")
+    graph_hit(paths, [image], relation=True)
+    req = QueryRequest(question="Model", english_query="Model", intent="lookup", knowledge_mode=mode)
+    pack = ContextService(paths).context_fetch(req, max_items=2)
+    gap, = pack["items"]
+    assert gap["record_id"] == image
+    assert gap["truth_state"] == "derived"
+    assert "unreadable region" in gap["text"] and "185x12" in gap["text"] and "Do not guess" in gap["text"]
+    assert "intentionally omitted" not in gap["text"]
+    assert "no primary source passage in selected evidence" in pack["warnings"]
+
+
+def test_rendered_image_gap_still_requests_and_prefers_a_readable_supplement(paths, monkeypatch):
+    from curator.retrieval.models import EvidenceItem, EvidencePack
+
+    body = "**==> picture intentionally omitted <==**"
+    image = span(paths, body, kind="paragraph")
+    original = span(paths, "Signed displacement", source=2, kind="paragraph")
+    # A successful hydration of parser output is no proof of readable text.
+    monkeypatch.setattr(evidence, "_hydrate_full_texts", lambda *_: {image: body})
+    gap, = evidence._span_items(paths.state_db, [image])
+    assert gap.evidence_status == "ok" and "unreadable region" in gap.text
+    source = EvidenceItem(original, "search_hit", "Measurement", "Signed displacement", source_span_ids=[original])
+    calls = []
+
+    def lookup(*args, **kwargs):
+        calls.append(kwargs["lexical"])
+        return [gap, source], {}
+
+    monkeypatch.setattr(evidence, "_search_hits", lookup)
+    req = replace(QUERY, knowledge_mode="research")
+    pack = EvidencePack("local", items=[gap])
+    evidence._reserve_originals(paths, req, pack, None, ranked=[gap])
+    assert calls == [True]
+    assert [item.id for item in pack.items] == [original, image]
+
+
+def test_search_keeps_readable_prose_around_unreadable_images(paths):
+    body = "Signed displacement **==> picture intentionally omitted <==** remains negative."
+    span(paths, body, kind="paragraph")
+    pack = ContextService(paths).context_fetch(replace(QUERY, knowledge_mode="research"))
+    item, = pack["items"]
+    assert item["text"].startswith("Signed displacement ") and item["text"].endswith(" remains negative.")
+    assert "unreadable region" in item["text"] and "intentionally omitted" not in item["text"]
+    assert "no primary source passage in selected evidence" not in pack["warnings"]
+
+
+@pytest.mark.parametrize("fault", [
+    "", "ordinary_wrap", "compound", "duplicate", "stale", "anchor_stale",
+    "other_page", "other_section", "other_source", "excluded", "code", "not_pdf", "cutoff",
+])
+def test_interrupted_pdf_column_uses_a_separate_verbatim_span(paths, fault):
+    # The next capitalized line belongs to another column. A separate
+    # registered paragraph can supply the condition without joining prose.
+    start = "During the final phase of our calibration procedure we re"
+    body = start + "-\nFigure 8 shows the effect of noise."
+    if fault == "ordinary_wrap":
+        body = start + "-\nquire simultaneous observations."
+    complete = start + ("-enter the loop." if fault == "compound" else "quire simultaneous observations.")
+    with db.connect(paths.state_db) as conn:
+        if fault != "not_pdf":
+            conn.execute("UPDATE sources SET file_type='pdf' WHERE id=1")
+    anchor = span(paths, body, kind="paragraph")
+    match = span(paths, complete + ("." * 1201 if fault == "cutoff" else ""),
+                 page=2 if fault == "other_page" else 1,
+                 section="other" if fault == "other_section" else "s",
+                 source=2 if fault == "other_source" else 1, kind="code" if fault == "code" else "paragraph")
+    if fault == "duplicate":
+        span(paths, start + "quire no observations.", kind="paragraph")
+    if fault in {"stale", "anchor_stale"}:
+        with db.connect(paths.state_db) as conn:
+            conn.execute("UPDATE source_spans SET content_hash='old',text_preview='old' WHERE id=?",
+                         (match if fault == "stale" else anchor,))
+    policy, _ = curate_yml.resolve_curate_policy(None)
+    if fault == "excluded":
+        policy = replace(policy, source_exclude=("A.md",))
+    hit = evidence.EvidenceItem(id=anchor, kind="search_hit", title="Model", text=body, source_span_ids=[anchor])
+    pack = evidence.EvidencePack(route="local", items=[hit])
+    req = QueryRequest(question="What is the condition on calibration?", knowledge_mode="research")
+    evidence._reserve_originals(paths, req, pack, policy, ranked=[hit])
+    assert pack.items[0] is hit and hit.text == body
+    if fault:
+        assert len(pack.items) == 1
+    else:
+        assert [item.id for item in pack.items] == [anchor, match]
+        assert pack.items[1].text == complete
+        assert pack.items[1].source_span_ids == [match] and match in pack.source_span_ids

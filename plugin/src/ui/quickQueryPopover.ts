@@ -1,6 +1,6 @@
 import type { FileView, MarkdownRenderer as MarkdownRendererType, MarkdownView } from "obsidian";
 import type ObsidianAIAgent from "../../main";
-import { getModelOption, type ActiveContext, type LLMMessage, type StreamChunk } from "../types";
+import { getModelOption, knowledgeModeFor, type KnowledgeMode, type ActiveContext, type LLMMessage, type StreamChunk } from "../types";
 import { contextReader } from "../context/contextReader";
 import { escapeTableWikilinkAliases } from "../context/answerLinkNavigation";
 import { bindRecipient } from "../agent/llm/bindRecipient";
@@ -162,15 +162,10 @@ export class QuickQueryPopover {
   };
   private bibliographyIntent: { documentKey: string; question: string } | undefined;
 
-  /** One fetch per popover. `runQuery` is also the follow-up path and the
-   *  selection does not change between turns, so the same 59-99 s retrieval
-   *  was being re-issued for every follow-up. Cache the final evidence or
-   *  failure notice. A timeout leaves the pending lookup intact. */
-  private vaultEvidenceCache: VaultEvidenceBlock | undefined;
-
-  /** The in-flight fetch, so a turn that times out does not discard it. The
-   *  result still lands in `vaultEvidenceCache` for the next question. */
-  private vaultEvidencePending: Promise<VaultEvidenceBlock> | undefined;
+  // The selection stays fixed, but the user can change modes between
+  // questions. Reuse the promise (including a late result) only within
+  // its mode and launcher. A superseded promise never clears a newer cache.
+  private vaultEvidenceCache?: { mode: KnowledgeMode; launcher: string; pending: Promise<VaultEvidenceBlock> };
   private isProcessing = false;
   private turns: QuickQueryTurn[] = [];
   private titleEl: HTMLElement | null = null;
@@ -614,10 +609,12 @@ export class QuickQueryPopover {
     }
 
     const selectionOnly = activeContext.viewType === "other";
+    const knowledgeMode = selectionOnly || this.plugin.settings.sidechatKnowledgeEnabled === false
+      ? undefined : knowledgeModeFor(this.plugin.settings);
     let readyVaultEvidence: VaultEvidenceBlock | undefined;
-    const vaultEvidencePending = selectionOnly ? undefined : this.vaultEvidenceFor(question, (block) => {
+    const vaultEvidencePending = !knowledgeMode ? undefined : this.vaultEvidenceFor(question, (block) => {
       readyVaultEvidence = block;
-    }).catch((error) => {
+    }, knowledgeMode).catch((error) => {
       logger.warn("Vault evidence preparation failed:", error);
       return KNOWLEDGE_UNAVAILABLE;
     });
@@ -739,6 +736,7 @@ export class QuickQueryPopover {
       quotedPages,
       pinnedContextRefs: selectionOnly ? undefined : this.plugin.getPinnedContextRefs(),
       vaultEvidenceBlock,
+      knowledgeMode,
     });
     return { messages, provenance };
   }
@@ -892,12 +890,14 @@ export class QuickQueryPopover {
    *    caught throws, so a hung backend blocked the answer indefinitely.
    *  - **Every follow-up re-paid it.** `runQuery` is also the follow-up path and
    *    the selection does not change, so the same query was re-issued each time.
-   *    One popover, one fetch.
+   *    Reuse the fetch while the mode stays the same.
    *  - **Edit requests paid too.** "rewrite this" does not use vault evidence;
    *    the sidechat already skips retrieval for those and this did not. */
   private async vaultEvidenceFor(
     question: string,
-    onReady?: (block: VaultEvidenceBlock | undefined) => void
+    onReady?: (block: VaultEvidenceBlock | undefined) => void,
+    knowledgeMode = this.plugin.settings.sidechatKnowledgeEnabled === false
+      ? undefined : knowledgeModeFor(this.plugin.settings),
   ): Promise<VaultEvidenceBlock | undefined> {
     // The SAME gate the sidebar uses, not a narrower one. Both surfaces are
     // answering "should I even go to the vault for this", and the popover's copy
@@ -905,46 +905,39 @@ export class QuickQueryPopover {
     // the vault round-trip the sidebar skips outright. One decision, one
     // implementation; a second copy of a policy drifts by construction.
     // Check before the cache and any in-flight lookup from a previous turn.
-    if (this.plugin.settings.sidechatKnowledgeEnabled === false || this.plugin.settings.incuratorEnabled === false) return undefined;
+    if (!knowledgeMode) return undefined;
     if (!shouldRunCuratorDomainQuery({ query: question, userContextRefs: [
       {type: "selection", label: "Quick Query", content: this.capturedSelection},
     ] })) return undefined;
-    if (this.vaultEvidenceCache !== undefined) return this.vaultEvidenceCache || undefined;
-
     const client = this.plugin.incuratorClient;
-    if (!client?.available) return KNOWLEDGE_UNAVAILABLE;
-
-    // The SELECTION carries the topic; the question is usually deictic.
-    const retrievalQuery = buildQuickQueryRetrievalQuery(this.capturedSelection, question);
-
-    // Start it ONCE and keep the promise. Losing the race must not throw the
-    // work away: the fetch runs to completion in the background and its result
-    // lands in the cache, so a follow-up — the common next action — gets the
-    // evidence this turn had to answer without. Racing a fresh fetch each turn
-    // would instead re-pay 59-99 s and keep missing.
-    this.vaultEvidencePending ??= client
-      .fetchContext(retrievalQuery, {
+    if (this.plugin.settings.incuratorEnabled === false || !client?.available) return KNOWLEDGE_UNAVAILABLE;
+    const launcher = client.launcherIdentity;
+    if (this.vaultEvidenceCache?.mode !== knowledgeMode || this.vaultEvidenceCache.launcher !== launcher) {
+      const retrievalQuery = buildQuickQueryRetrievalQuery(this.capturedSelection, question);
+      const pending = client.fetchContext(retrievalQuery, {
+        knowledgeMode,
         workspacePath: this.vaultWorkspacePath(),
         limitTokens: QUICK_QUERY_VAULT_EVIDENCE_TOKENS,
       })
-      .then((pack) => {
-        // LABELLED with the question, not the retrieval query: the label says
-        // what the evidence was gathered for, and the retrieval query opens with
-        // the passage the model is already looking at.
-        this.vaultEvidenceCache = pack.ok ? prepareCuratorContextPack(pack, question) : KNOWLEDGE_UNAVAILABLE;
-        return this.vaultEvidenceCache;
-      })
-      .catch((e) => {
-        // Logged, not silent. A quiet failure here reads as "it stopped finding
-        // my notes", which is the defect that took a live run to catch.
-        logger.warn("Vault evidence fetch failed; answering from the selection alone:", e);
-        this.vaultEvidenceCache = KNOWLEDGE_UNAVAILABLE;
-        return this.vaultEvidenceCache;
+        // Label the evidence with the human question, without repeating the selected passage.
+        .then((pack) => pack.ok ? prepareCuratorContextPack(pack, question) : KNOWLEDGE_UNAVAILABLE)
+        .catch((error) => {
+          logger.warn("Vault evidence fetch failed; answering from the selection alone:", error);
+          return KNOWLEDGE_UNAVAILABLE;
+        });
+      this.vaultEvidenceCache = {mode: knowledgeMode, launcher, pending};
+      // A timeout leaves the same fetch running. Only an actual failure
+      // lets the next eligible question retry, including after setup.
+      void pending.then(block => {
+        if (block === KNOWLEDGE_UNAVAILABLE && this.vaultEvidenceCache?.pending === pending) {
+          this.vaultEvidenceCache = undefined;
+        }
       });
+    }
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const evidence = await Promise.race([
-      this.vaultEvidencePending.then((block) => {
+      this.vaultEvidenceCache.pending.then((block) => {
         onReady?.(block || undefined);
         return block;
       }),
