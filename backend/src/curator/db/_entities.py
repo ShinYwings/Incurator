@@ -1722,7 +1722,7 @@ def _classify_relation_lifecycle(
             "SELECT resolution_state FROM graph_entities WHERE id = ?",
             (endpoint,),
         ).fetchone()
-        if state is not None and str(state[0]) != "canonical":
+        if state is None or str(state[0]) != "canonical":
             return "quarantined", "endpoint_unresolved"
 
     # Authored relations are structural topology, not extracted propositions.
@@ -2071,7 +2071,7 @@ def list_community_reports(
         if include_retired:
             return reports
         ids = sorted({rid for r in reports if r["support_hash"] for rid in r["relation_ids"]})
-        supports, _ = _graph_supports(conn, ids)
+        supports, _ = _graph_supports(conn, ids, serving=True)
         return [
             r for r in reports
             if not r["support_hash"] or _report_supported(r["relation_ids"], r["source_span_ids"], supports)
@@ -2120,7 +2120,7 @@ def graph_config_hash() -> str:
 
 
 def _graph_supports(
-    conn: sqlite3.Connection, relation_ids: list[str] | None = None,
+    conn: sqlite3.Connection, relation_ids: list[str] | None = None, *, serving: bool = False,
 ) -> tuple[dict[str, list[sqlite3.Row]], list[sqlite3.Row]]:
     """Partition stored assertions into eligible, contradicted and pending.
 
@@ -2130,17 +2130,26 @@ def _graph_supports(
     """
     # Rebuild and audit inspect the full graph once. Reads check only the
     # selected relations and their units, in bounded batches without JSON1.
+    # Require the published relation and both endpoints on reads only.
+    # Rebuild must be able to reactivate a formerly quarantined relation.
+    published = (
+        "JOIN graph_relations e ON e.id=r.relation_id "
+        "AND e.lifecycle_status='active' AND e.edge_class='extracted' "
+        "JOIN graph_entities a ON a.id=e.source_entity_id AND a.resolution_state='canonical' "
+        "JOIN graph_entities b ON b.id=e.target_entity_id AND b.resolution_state='canonical' "
+    ) if serving else ""
     rows: list[sqlite3.Row] = []
     batches = [()] if relation_ids is None else _chunked(relation_ids)
     for ids in batches:
-        where = "WHERE r.relation_id IN (" + ",".join("?" for _ in ids) + ")" if ids else ""
+        where = "AND r.relation_id IN (" + ",".join("?" for _ in ids) + ")" if ids else ""
         rows.extend(conn.execute(
             "SELECT r.*, k.source_span_ids AS unit_spans, k.retired_at, "
             "k.support_status AS unit_status, k.source_id, g.source_id AS generation_source, "
             "g.status, s.content_hash FROM graph_relation_supports r "
             "LEFT JOIN knowledge_units k ON k.id=r.knowledge_unit_id "
             "LEFT JOIN compiler_generations g ON g.id=k.generation_id "
-            f"LEFT JOIN sources s ON s.id=k.source_id {where} "
+            f"LEFT JOIN sources s ON s.id=k.source_id {published} "
+            f"WHERE r.support_status='verified' {where} "
             "ORDER BY r.relation_id, r.source_lineage_hash, r.support_hash, r.knowledge_unit_id",
             ids,
         ))
@@ -2149,7 +2158,7 @@ def _graph_supports(
     # evidence is absent can arrive later. A known hash mismatch cannot.
     fresh: set[tuple[str, str]] = set()
     disproved: set[tuple[str, str]] = set()
-    owners = {r["knowledge_unit_id"]: r["source_id"] for r in rows if r["support_status"] == "verified"}
+    owners = {r["knowledge_unit_id"]: r["source_id"] for r in rows}
     for chunk in _chunked(sorted(owners)):
         marks = ",".join("?" for _ in chunk)
         for uid, sid, status, expected, actual, source in conn.execute(
@@ -2172,9 +2181,6 @@ def _graph_supports(
     eligible: dict[str, list[sqlite3.Row]] = {}
     invalid = []
     for row in rows:
-        group = eligible.setdefault(row["relation_id"], [])
-        if row["support_status"] != "verified":
-            continue
         spans = _loads_list(row["source_span_ids"])
         unit_spans = _loads_list(row["unit_spans"])
         uid = row["knowledge_unit_id"]
@@ -2192,7 +2198,7 @@ def _graph_supports(
             row["status"] == "authoritative" and row["unit_status"] == "verified"
             and row["content_hash"] is not None and all((uid, sid) in fresh for sid in spans)
         ):
-            group.append(row)
+            eligible.setdefault(row["relation_id"], []).append(row)
     return eligible, invalid
 
 
@@ -2225,7 +2231,7 @@ def _supported_relations(
     # The original row remains available for inspection and future revival.
     if supports is None:
         ids = [r["id"] for r in rows if r["edge_class"] == "extracted"]
-        supports, _ = _graph_supports(conn, ids)
+        supports, _ = _graph_supports(conn, ids, serving=True)
     projected = []
     for row in rows:
         evidence = supports.get(row["id"])

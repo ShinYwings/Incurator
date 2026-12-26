@@ -264,7 +264,9 @@ def test_rebuild_quarantines_contradicted_proof_and_preserves_history(vault, bre
         conn.execute("BEGIN IMMEDIATE")
         assert db.rebuild_graph_generation(path, conn=conn)["retired"] == 1
         conn.rollback()
-    assert db.list_community_reports(path) == [before]
+    # Rollback preserves history without making disproved evidence eligible.
+    assert db.list_community_reports(path, include_retired=True) == [before]
+    assert db.list_community_reports(path) == []
     assert db.rebuild_graph_generation(path)["retired"] == 1
     assert db.rebuild_graph_generation(path)["retired"] == 0
     assert db.graph_audit(path) == []
@@ -359,6 +361,7 @@ def test_partial_peer_owner_is_not_tombstoned(vault, pending):
 
 @pytest.mark.parametrize("omitted", [
     "claim_supports", "source_spans", "knowledge_units", "compiler_generations", "graph_relation_supports",
+    "graph_relations", "graph_entities",
 ])
 def test_partial_import_defers_evidence_then_recovers_on_both_peers(vault, tmp_path, omitted):
     _seed_source(vault, "04_Resources/a.md", SOURCE_A, "hash-a", "CTX-aaaa1111")
@@ -374,7 +377,7 @@ def test_partial_import_defers_evidence_then_recovers_on_both_peers(vault, tmp_p
     # A peer can receive a published relation and report before any proof.
     # Keep the inspection view, but never index or traverse the unsupported row.
     assert db.list_community_reports(peer, include_retired=True)
-    assert db.relation_neighborhood(peer, report["entity_ids"])
+    assert bool(db.relation_neighborhood(peer, report["entity_ids"])) == (omitted != "graph_relations")
     materializer.materialize_search_documents(peer)
     with db.connect(peer) as conn:
         original = conn.execute("SELECT * FROM graph_relation_supports").fetchone()
@@ -385,6 +388,7 @@ def test_partial_import_defers_evidence_then_recovers_on_both_peers(vault, tmp_p
     assert not db.list_community_reports(peer)
     db.rebuild_graph_generation(peer)
     assert not db.list_community_reports(peer)
+    assert not db.graph_audit(peer)
     with db.connect(peer) as conn:
         assert conn.execute("SELECT * FROM graph_relation_supports").fetchone() == original
     for source, dest in ((owner, peer), (peer, owner)):

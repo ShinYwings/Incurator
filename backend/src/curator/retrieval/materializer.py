@@ -376,7 +376,7 @@ def materialize_search_documents(
                 "ORDER BY e.id"
             ).fetchall()
         ]
-        supports, _ = _graph_supports(conn)
+        supports, _ = _graph_supports(conn, serving=True)
         relations = _supported_relations(conn, [
             dict(row)
             for row in conn.execute(

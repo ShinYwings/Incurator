@@ -274,7 +274,7 @@ def generate_report_prose(
         if current != report or report.get("retired_at") is not None:
             raise RuntimeError("Community report changed before publication")
         entities = _graph_rows(conn, "graph_entities", entity_ids)
-        supports, _ = _graph_supports(conn, relation_ids)
+        supports, _ = _graph_supports(conn, relation_ids, serving=True)
         relations = _graph_rows(conn, "graph_relations", relation_ids, supports)
         if (
             len(entities) != len(entity_ids) or len(relations) != len(relation_ids)

@@ -2646,7 +2646,8 @@ Rules:
   compilation, report generation, search and traversal use the same evidence
   check. An imported `active` extracted relation without any support rows
   cannot serve. Even before a rebuild, a compiled report must retain proof
-  for each cited relation and all its cited spans. A surviving sibling
+  for each cited active relation, its canonical endpoints and all its cited
+  spans. A surviving sibling
   cannot authorize the missing sibling's citations. Inspection of stored
   rows remains available.
 - An active proposition can retain eligible evidence after its latest

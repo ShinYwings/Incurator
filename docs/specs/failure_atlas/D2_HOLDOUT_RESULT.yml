@@ -654,7 +654,7 @@ evaluated_code:
     backend/src/curator/retrieval/chunking.py: 8c45af7ba7457f5930fc05c0a3f0de10eb6cc424c4b70b722510dd2decd59255
     backend/src/curator/db/__init__.py: 9d9b18355372e1f77534aef353a07c3ee1f3e9ce3413ffec7d8030da86a4a16c
     backend/src/curator/db/schema.py: 2c49a2ef23f271519dce87a6b2e3b05ab388bd77de785b3fe7e60c2d43fbcb34
-    backend/src/curator/db/_entities.py: e696de44b51b8c67b53a8f9f9a37b469a934a4afc5ea2bd3b0cf34c1b269cfff
+    backend/src/curator/db/_entities.py: 91e8e89375dc966bbed40cc0db379ed6aff9b5c747a75aa189223c97810d5b13
     backend/src/curator/db/jobs.py: 068d2111bcfab902d56ea6ded90e1c29db77abc6331ad1427f9ec9f2433f1dfc
     backend/src/curator/db/sources.py: 7137cfd4e68a5f21ef0e5d905ff0359ecb11381bb83be7db4f09058c94651a57
   preflight_family_metrics:
