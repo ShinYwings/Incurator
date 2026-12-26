@@ -592,3 +592,17 @@ Restored gpt-6.3-astra in the live client and saved settings, Knowledge on.
 No change to global backend provider, notes or index. Private evaluation
 in .cache/answer-time/REPORT.md and ANSWERS_KR.md. Independent worktree
 and output.md preserved. No open task on this release.
+
+### Update (2026-12-27, Knowledge design audit)
+
+Read-only product audit on master at 4882a8d5, v0.85.7. The prior
+25.71 s median measured an isolated prompt-builder and CLI replay.
+Actual Send and first-visible-token latency remain unmeasured. All
+twelve questions took the local route. No L4 evidence was exercised.
+Reproduced loss of provenance labels, incomplete source checks,
+unchecked dependencies and contradictions, split UTF-8 decoding and
+send/save/cancel races. Findings and reproduction details remain local
+in .cache/answer-time/SYSTEM_AUDIT_KR.md. No fixes shipped in this audit.
+Verified Knowledge on and gpt-6.3-astra unchanged. No edits to product
+code, settings, notes or index. Preserve unrelated output.md and the
+independent lifetime worktree.
