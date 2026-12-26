@@ -126,3 +126,11 @@ portability review. Register a single Python predicate before ranking in
 all three formula lookups, exercise with a SQLite authorizer denying JSON
 and leave indexed provenance unchanged. Investigate workspace ordering
 separately, without writing project files or embedding workspace drafts.
+
+### Plan 18 citation review
+- “Document correctly showed file-only location, but literal.source_matches('[[Example#Old title]]') still admitted a hit, including fenced content. In prose, '[[Example#Old title]] $$gradient = alpha + beta$$' was also promoted.”
+- “The moved case also failed '[[Example#Current]]' in open scope despite materializer verifying destination, because literal.py:115 still compares old s.relpath. Preserve restrictive source policy.”
+
+Use the projection to remove obsolete headings before the FTS cutoff and
+on the final link. A changed path still requires fresh move proof, both
+workspace permissions and exact text. Test reused paths and rejected scopes.
