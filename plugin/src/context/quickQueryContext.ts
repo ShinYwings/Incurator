@@ -17,7 +17,8 @@ import {
   POPOVER_PROFILE,
   surfaceToolReality,
 } from "./promptRegistry";
-import type { ActiveContext, ContextRef, LLMMessage, PdfWindowPage } from "../types";
+import { knowledgeGuidance } from "./systemPrompt";
+import type { ActiveContext, ContextRef, KnowledgeMode, LLMMessage, PdfWindowPage } from "../types";
 
 export interface QuickQueryTurn {
   question: string;
@@ -30,6 +31,7 @@ export type VaultEvidenceBlock = string | ReturnType<typeof prepareCuratorContex
 export interface QuickQueryMessageArgs {
   selectedText: string;
   question: string;
+  knowledgeMode?: KnowledgeMode;
   /**
    * The provider this turn will actually run on.
    *
@@ -369,6 +371,7 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
   // A note containing a tag in its body cannot insert a policy instruction.
   const systemText = [
     "Read-only Obsidian assistant. Answer briefly in the question's language, focusing on the primary selected passage.",
+    knowledgeGuidance(args.knowledgeMode),
     "Positions (위쪽, below) refer to content WITHIN the current document.",
     blocks.some(block => block.startsWith("<pinned_sources>")) && "Use relevant <pinned_sources>.",
     blocks.some(block => block.startsWith("<quick_query_followups>")) && "Follow-ups belong to the same popover.",

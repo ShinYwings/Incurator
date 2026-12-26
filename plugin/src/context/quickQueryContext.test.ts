@@ -485,3 +485,16 @@ describe("the popover's retrieval query (v0.62.4)", () => {
     );
   });
 });
+
+it("keeps optional mode instructions inside the read-only popup surface", () => {
+  const request = { selectedText: "selection", question: "compare" };
+  const [base] = buildQuickQueryMessages(request);
+  for (const knowledgeMode of ["search", "research", "discovery"] as const) {
+    const [system] = buildQuickQueryMessages({ ...request, knowledgeMode });
+    expect(system.content).toContain("Read-only");
+    expect(system.content).toContain(knowledgeMode === "search" ? "Search mode"
+      : knowledgeMode === "research" ? "Research mode" : "Discovery mode");
+    expect(system.content).not.toMatch(/curator_query|curator_fetch_context|<workspace_notes/);
+  }
+  expect(base.content).not.toContain("Discovery mode");
+});

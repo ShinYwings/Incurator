@@ -141,3 +141,38 @@ describe("getEditLoopContract", () => {
     expect(text).toContain("not applied");
   });
 });
+
+describe("captured Knowledge guidance", () => {
+  const prompt = (knowledgeMode: "search" | "research" | "discovery", automaticKnowledge = true) =>
+    buildBaseSystemPrompt({ hasExternalIncuratorMcp: true, knowledgeMode, automaticKnowledge });
+
+  it("keeps Search lightweight and does not request automatic secondary MCP queries", () => {
+    const text = prompt("search");
+    expect(text).toContain("Search mode");
+    expect(text).toContain("literal");
+    expect(text).not.toMatch(/curator_check_workspace|curator_query|hypothesis/i);
+  });
+
+  it("requires primary evidence, comparable conditions and honest gaps in both deep modes", () => {
+    for (const mode of ["research", "discovery"] as const) {
+      const text = prompt(mode);
+      expect(text).toContain("project observation");
+      expect(text).toContain("primary passage");
+      expect(text).toContain("missing");
+      expect(text).toContain("conditions");
+      expect(text).toContain("curator_fetch_context");
+    }
+    expect(prompt("research")).not.toContain("Discovery mode");
+  });
+
+  it("checks prior work and allows a negative discovery result without promotion", () => {
+    const text = prompt("discovery");
+    expect(text).toMatch(/already documented/);
+    expect(text).toMatch(/matched control.*metric.*reject/);
+    expect(text).toContain("no new candidate");
+    expect(text).toContain("Never promote");
+    expect(prompt("discovery", false)).toBe(buildBaseSystemPrompt({
+      automaticKnowledge: false, hasExternalIncuratorMcp: true,
+    }));
+  });
+});

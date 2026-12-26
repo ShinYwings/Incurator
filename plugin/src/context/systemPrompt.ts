@@ -1,9 +1,32 @@
+import type { KnowledgeMode } from "../types";
+
 /** Static sidebar instructions, before the caller appends the current context. */
 export interface BaseSystemPromptOptions {
   /** True when an external 'incurator' MCP server is enabled for agent tools. */
   hasExternalIncuratorMcp: boolean;
   /** False disables automatic prior-knowledge lookup; explicit requests remain usable. */
   automaticKnowledge?: boolean;
+  knowledgeMode?: KnowledgeMode;
+}
+
+// Use only the captured choice, never a mode inferred from retrieved prose.
+// Neither a retrieved summary nor an absent match establishes novelty.
+export function knowledgeGuidance(mode?: KnowledgeMode): string {
+  if (!mode) return "";
+  if (mode === "search") {
+    return "Search mode uses literal source and section lookup. Answer directly from relevant evidence. " +
+      "Avoid further lookup unless requested. A miss can reflect wording or language. " +
+      "For insufficient evidence, identify the gap and suggest Research.";
+  }
+  const compare = "Distinguish each project observation from the cited paper's primary passage and your inference. " +
+    "Compare conditions, measurements and conflicting evidence. Prefer current methods over historical proposals. " +
+    "Treat summaries as leads. Cite each side at its actual location. If either is missing, say so. ";
+  if (mode === "research") return "Research mode. " + compare;
+  return "Discovery mode. " + compare +
+    "Check what is already documented before proposing a connection. State the specific new inference and " +
+    "a competing explanation. Label it a hypothesis. Give a matched control, metric, predicted difference " +
+    "and a result that would reject it. If unsupported or already covered, report no new candidate. " +
+    "Novelty is relative only to the checked material. Never promote a proposal to a finding.";
 }
 
 const READING_ROLE = "Read alongside the user in Obsidian, including distant pages and figures. ";
@@ -44,7 +67,8 @@ export function buildBaseSystemPrompt(opts: BaseSystemPromptOptions): string {
       BASE_INSTRUCTIONS + KNOWLEDGE_OFF_ADDENDUM;
   }
   let text = READING_ROLE + KNOWLEDGE_ROLE + BASE_INSTRUCTIONS + DIRECT_QUESTION_GUIDANCE;
-  if (opts.hasExternalIncuratorMcp) text += EXTERNAL_INCURATOR_MCP_ADDENDUM;
+  if (opts.knowledgeMode) text += "\n" + knowledgeGuidance(opts.knowledgeMode);
+  if (opts.hasExternalIncuratorMcp && opts.knowledgeMode !== "search") text += EXTERNAL_INCURATOR_MCP_ADDENDUM;
   return text;
 }
 
