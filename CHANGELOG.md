@@ -2,6 +2,19 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.87.1] - 2026-12-27
+
+### Fixed
+
+- Keep PDF evidence on physical pages even when the outline skips the
+  preamble or repeats a page. Verify page links against the source, retain
+  older passage IDs and omit unverified jump targets. A full text index
+  refresh also clears obsolete postings in both lexical indexes.
+- Skip vector imports and unnecessary section scans for lexical lookup.
+  Focus long workspace excerpts on nearby terms across table rows.
+  Defer standalone bibliography entries for method questions while
+  keeping explicit citation requests and fallback evidence available.
+
 ## [0.87.0] - 2026-12-27
 
 ### Added
