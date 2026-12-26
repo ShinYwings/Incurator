@@ -361,7 +361,7 @@ def hydrate_span_text(db_path: Path, span_id: str) -> str:
 
 
 def _unchanged_blocks(
-    paths: cfg.WikiPaths, rows: list[Any],
+    paths: cfg.WikiPaths, rows: list[Any], locations: dict[str, dict],
 ) -> dict[str, str]:
     """Recover exact Markdown blocks if the parser now splits them differently."""
     # A changed heading/fence boundary can leave the entire original passage
@@ -383,15 +383,34 @@ def _unchanged_blocks(
         return {}
     blocks = [b.strip() for b in re.split(r"\n\s*\n", parsed.text) if b.strip()]
     counts = Counter(blocks)
-    unique = {source_spans._hash(b): b for b in blocks if counts[b] == 1}
-    return {
-        r["id"]: block for r in rows
-        if (block := unique.get(r["content_hash"]))
-        and " ".join(block.split())[:source_spans._PREVIEW_CHARS] == r["text_preview"]
-    }
+    # A historical heading can be inside a code fence today. The hash
+    # proves text, never its heading or role. Retain such a block as code
+    # only. Do not infer structure for a block crossing a fence boundary.
+    regions = list(source_spans.markdown_regions(parsed.text))
+    wanted = {r["content_hash"]: r for r in rows}
+    out: dict[str, str] = {}
+    cursor = 0
+    for block in blocks:
+        start = parsed.text.index(block, cursor)
+        cursor = start + len(block)
+        row = wanted.get(source_spans._hash(block))
+        if (not row or counts[block] != 1
+                or " ".join(block.split())[:source_spans._PREVIEW_CHARS] != row["text_preview"]):
+            continue
+        fenced = next((code for a, b, code in regions if a <= start and cursor <= b), None)
+        if fenced is None or (row["span_type"] == "code" and not fenced):
+            continue
+        locations[row["id"]] = {
+            "section_title": None, "toc_id": None, "page_number": None,
+            "span_type": "code" if fenced else row["span_type"],
+        }
+        out[row["id"]] = block
+    return out
 
 
-def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
+def hydrate_spans(
+    db_path: Path, span_ids: list[str], locations: dict[str, dict] | None = None,
+) -> dict[str, str]:
     """Best-effort batch hydration, re-parsing each cited source only once.
 
     Returns ``span_id -> full text`` for every span that hydrates and verifies;
@@ -401,6 +420,10 @@ def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
     """
     if not span_ids:
         return {}
+    # Location overrides belong to this proof only. Never mutate the
+    # registered path or heading, which remain inputs to scope checks.
+    if locations is None:
+        locations = {}
     # Chunk the IN (...) parameter list under SQLite's variable cap so a source
     # with thousands of spans does not crash bulk hydration.
     rows: list[Any] = []
@@ -433,7 +456,11 @@ def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
         from ..retrieval.evidence import _moved_passages
 
         verified = _moved_passages(paths, moved, None)
-        out.update({sid: verified[sid].text for sid in moved if sid in verified})
+        for sid in moved:
+            item = verified.get(sid)
+            if item and item.locator:
+                out[sid] = item.text
+                locations[sid] = {"relpath": item.locator.relpath}
     for relpath, group in by_relpath.items():
         try:
             index = _reparse_hash_index(paths, relpath)
@@ -444,7 +471,7 @@ def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
                 and not row["metadata"]
             ]
             if missing and paths.state_db.resolve() == db_path.resolve():
-                out.update(_unchanged_blocks(paths, missing))
+                out.update(_unchanged_blocks(paths, missing, locations))
         except Exception as e:
             # KEEP broad: best-effort batch hydration — a source that is missing
             # or unparseable just omits its spans (caller flags them); now logged

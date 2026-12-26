@@ -43,7 +43,9 @@ _MAX_GLOBAL_SYNTHESIS = 6
 _Candidate = TypeVar("_Candidate", dict, mp.MemoryPath, EvidenceItem)
 
 
-def _hydrate_full_texts(db_path: Path, span_ids: list[str]) -> dict[str, str]:
+def _hydrate_full_texts(
+    db_path: Path, span_ids: list[str], locations: dict[str, dict],
+) -> dict[str, str]:
     """Hydrate exact full span text for evidence items (F10, §10.2).
 
     Lazy-imports the compile pipeline to avoid a module-level import cycle
@@ -51,7 +53,7 @@ def _hydrate_full_texts(db_path: Path, span_ids: list[str]) -> dict[str, str]:
     """
     from ..pipeline.compile import hydrate_spans
 
-    return hydrate_spans(db_path, span_ids)
+    return hydrate_spans(db_path, span_ids, locations)
 
 
 def _span_relpaths(db_path: Path, span_ids: list[str]) -> dict[str, str]:
@@ -324,6 +326,7 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
              AND d.record_id = s.id AND d.source_id = s.source_id
             WHERE a.id = ? AND (a.toc_id <> '' OR a.section_title <> '')
               AND s.span_type IN ('paragraph', 'heading_section')
+              AND json_extract(d.provenance_json, '$.span_type') IS NOT 'code'
               AND length(d.body) <= 1200
             LIMIT 65
             """, (equation.id,),
@@ -469,13 +472,15 @@ def _entity_evidence(db_path: Path, query: str) -> tuple[list[EvidenceItem], lis
 def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
     if not span_ids:
         return []
-    full = _hydrate_full_texts(db_path, span_ids)
+    locations: dict[str, dict] = {}
+    full = _hydrate_full_texts(db_path, span_ids, locations)
     span_by_id = {span["id"]: span for span in db.get_source_spans_by_ids(db_path, span_ids)}
     spans = [span_by_id[span_id] for span_id in span_ids if span_id in span_by_id]
     src_ids = [s["source_id"] for s in spans if s.get("source_id") is not None]
     src_meta = _source_meta_by_ids(db_path, list(set(src_ids)))
     items: list[EvidenceItem] = []
     for span in spans:
+        span = {**span, **locations.get(span["id"], {})}
         text = full.get(span["id"])
         sid = span.get("source_id")
         locator = _build_locator(span, src_meta.get(sid, {}) if sid is not None else {})

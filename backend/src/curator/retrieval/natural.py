@@ -28,7 +28,7 @@ _SPANS = """
 # record in the same section and page is not independent math evidence.
 _FIELDS = """s.id, s.section_title, s.relpath, s.content_hash, s.text_preview,
              src.relpath AS current_path, d.body,
-             EXISTS (
+             json_extract(d.provenance_json, '$.span_type') IS 'code' OR EXISTS (
                  SELECT 1 FROM source_spans code
                  LEFT JOIN search_documents doc ON doc.record_type='source_span'
                    AND doc.record_id=code.id AND doc.source_id=s.source_id

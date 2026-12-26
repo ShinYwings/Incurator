@@ -640,7 +640,10 @@ For a moved Markdown note, search can recover full text when the registered
 file, its contents and the original passage still match uniquely. If the
 parser now splits an unchanged note differently, a complete code or section
 block with the original hash can still be read. Ambiguous or changed text
-keeps the preview warning. Reindexing leaves your Markdown files intact.
+keeps the preview warning. Verified moves point to the current file. A
+recovered block without a verified heading links to the file, and text
+inside a code fence stays out of exact equation results. Reindexing leaves
+your Markdown files intact.
 
 When no usable graph summary is available, global search honors the original
 note or equation reference and the workspace source filters. If sources

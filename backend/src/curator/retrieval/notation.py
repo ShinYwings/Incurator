@@ -104,6 +104,7 @@ def formula_matches(
         JOIN source_spans AS s ON s.id = d.record_id
         WHERE search_documents_fts MATCH ?
           AND d.record_type = 'source_span' AND s.span_type <> 'code'
+          AND json_extract(d.provenance_json, '$.span_type') IS NOT 'code'
           AND (d.source_id IS NULL OR d.source_id = s.source_id)
           {scope}
         ORDER BY bm25(search_documents_fts), s.id LIMIT 32

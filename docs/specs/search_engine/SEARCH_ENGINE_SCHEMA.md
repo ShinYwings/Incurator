@@ -442,8 +442,12 @@ When the current parser splits an unchanged local document differently,
 an unresolved section or code span may match one whole blank-line-delimited
 block by its stored text hash and preview. Exclude ambiguous blocks,
 changed source revisions, reference stubs, redirected paths and loss records.
-This proof recovers only text and preserves the recorded span type. It
-cannot admit a scoped result or promote a code sample to an equation.
+Keep the recorded span immutable. Pass verified moved paths through index
+provenance, source-section packs and indirect citations. A recovered block
+without structural proof gets a file locator only. In the search projection,
+classify a former section inside a current fence as code. Never use that
+text as literal or inferred math. Never recover an old code span as prose.
+Location recovery grants no scope permissions.
 
 ### 10.1 Generation-Aware Materialization
 

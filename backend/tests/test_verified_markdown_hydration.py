@@ -95,3 +95,56 @@ def test_changed_parser_boundaries_require_exact_code_in_unchanged_local_note(va
         with db.connect(vault.state_db) as conn:
             conn.execute("UPDATE sources SET is_reference=1")
     _check(vault, sid, None if fault else block)
+
+
+@pytest.mark.parametrize("size", [1, 22])
+def test_relocation_follows_verified_text_even_for_indirect_citations(vault, size):
+    from curator import context_service
+    from curator.retrieval import evidence
+    from curator.retrieval.models import QueryRequest
+
+    note = vault.root / "New.md"
+    body = ("Current passage. " * size).strip()
+    note.write_text("# Example\n\n" + body)
+    parsed = _register(vault, note)
+    records = spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    sid = spans.store_source_spans(vault.state_db, 1, "Old.md", records)[0]
+    _check(vault, sid, body)
+    item = evidence.build_evidence(
+        vault, QueryRequest(question="Example", source_key="New.md"), "source-section"
+    ).items[0]
+    indirect = context_service._locator_map(vault.state_db, [item])[sid]
+    doc = db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")
+    assert item.locator.relpath == indirect.relpath == note.name
+    assert item.locator.heading == indirect.heading == "Example"
+    assert doc["provenance"]["relpath"] == note.name
+    # A view of the new path is not a grant to cross a workspace boundary.
+    assert evidence._span_relpaths(vault.state_db, [sid]) == {}
+
+
+@pytest.mark.parametrize("fenced", [True, False])
+def test_legacy_section_respects_current_code_fence_and_has_no_guessed_heading(vault, fenced):
+    from curator import context_service
+    from curator.retrieval import evidence, literal
+
+    note = vault.root / "Example.md"
+    formula = "$$gradient = alpha + beta$$"
+    block = ("The demonstration follows here. " * 14) + formula
+    text = "```text\n\n" + block + "\n\n```" if fenced else block
+    note.write_text("# Current\n\n" + text)
+    _register(vault, note)
+    sid = db.upsert_source_span(
+        vault.state_db, source_id=1, relpath=note.name, span_type="heading_section",
+        content_hash=spans._hash(block), text_preview=block[:200], section_title="Old title",
+        toc_id="old-section",
+    )
+    _check(vault, sid, block)
+    assert bool(literal.source_matches(vault.state_db, formula, formula, None, [])) != fenced
+    item = evidence._span_items(vault.state_db, [sid])[0]
+    indirect = context_service._locator_map(vault.state_db, [item])[sid]
+    for location in (item.locator, indirect):
+        assert location.locator_status == "fallback_file"
+        assert location.heading is None and location.toc_id is None
+    doc = db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")
+    assert doc["provenance"]["span_type"] == ("code" if fenced else "heading_section")
+    assert db.get_source_spans_by_ids(vault.state_db, [sid])[0]["span_type"] == "heading_section"

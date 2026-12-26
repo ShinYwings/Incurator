@@ -13,7 +13,8 @@ from typing import Any, Iterable
 
 from .. import constants as consts
 from .. import db
-from ..db._entities import _CURRENT_EMBEDDING_SQL, _register_chunk_check, _supported_relations
+from ..source_identity import normalize_relpath
+from ..db._entities import _CURRENT_EMBEDDING_SQL, _graph_supports, _register_chunk_check, _report_supported, _supported_relations
 
 __all__ = ["MaterializeResult", "materialize_search_documents"]
 
@@ -260,7 +261,9 @@ def _current_embedding_count(db_path: Path) -> int:
     return int(row[0] or 0)
 
 
-def _hydrated_span_texts(db_path: Path, span_ids: list[str]) -> dict[str, str]:
+def _hydrated_span_texts(
+    db_path: Path, span_ids: list[str], locations: dict[str, dict],
+) -> dict[str, str]:
     """Full span text, recovered by re-parsing the source and matching on hash.
 
     Lazily imported: `pipeline.compile` imports this module, so a module-level
@@ -274,7 +277,7 @@ def _hydrated_span_texts(db_path: Path, span_ids: list[str]) -> dict[str, str]:
     try:
         from ..pipeline.compile import hydrate_spans
 
-        return hydrate_spans(db_path, span_ids)
+        return hydrate_spans(db_path, span_ids, locations)
     except Exception:  # noqa: BLE001 - degrade to previews, and say so
         _LOG.warning(
             "could not hydrate span text for the search index; "
@@ -373,13 +376,14 @@ def materialize_search_documents(
                 "ORDER BY e.id"
             ).fetchall()
         ]
+        supports, _ = _graph_supports(conn)
         relations = _supported_relations(conn, [
             dict(row)
             for row in conn.execute(
                 "SELECT * FROM graph_relations "
                 "WHERE lifecycle_status = 'active' ORDER BY id"
             ).fetchall()
-        ])
+        ], supports)
         all_relation_entity_ids = {
             str(value)
             for row in conn.execute(
@@ -387,13 +391,11 @@ def materialize_search_documents(
             ).fetchall()
             for value in (row["source_entity_id"], row["target_entity_id"])
         }
-        reports = [
-            dict(row)
-            for row in conn.execute(
-                "SELECT * FROM community_reports "
-                "WHERE retired_at IS NULL ORDER BY id"
-            ).fetchall()
-        ]
+        reports = []
+        for row in conn.execute("SELECT * FROM community_reports WHERE retired_at IS NULL ORDER BY id"):
+            rels = _loads_list(row["relation_ids"])
+            if not rels or _report_supported(rels, _loads_list(row["source_span_ids"]), supports):
+                reports.append(dict(row))
         syntheses = sorted(current_synthesis_nodes(db_path, conn=conn), key=lambda row: row["id"])
 
     span_source_ids = {str(row["id"]): int(row["source_id"]) for row in spans}
@@ -494,14 +496,25 @@ def materialize_search_documents(
         if len(str(row.get("text_preview") or "")) >= source_spans._PREVIEW_CHARS
     ]
     truncated_ids = set(truncated)
-    span_full_text = _hydrated_span_texts(db_path, truncated)
+    # Short moved passages also need a verified destination. Retain their
+    # original preview bytes. Only long spans use the full re-parsed body.
+    locations: dict[str, dict] = {}
+    inspect = [
+        row["id"] for row in spans if row["id"] in truncated_ids
+        or (sources[row["source_id"]]["file_type"] == "md" and (
+            row["span_type"] == "heading_section"
+            or normalize_relpath(row["relpath"]) != normalize_relpath(sources[row["source_id"]]["relpath"])
+        ))
+    ]
+    span_full_text = _hydrated_span_texts(db_path, inspect, locations)
     preview_fallbacks = 0
 
     for row in spans:
+        row = {**row, **locations.get(row["id"], {})}
         source_id = int(row["source_id"])
         title = str(row.get("section_title") or sources.get(source_id, {}).get("relpath") or "")
         span_id = str(row["id"])
-        hydrated = span_full_text.get(span_id)
+        hydrated = span_full_text.get(span_id) if span_id in truncated_ids else None
         if hydrated:
             body = hydrated
         elif span_id not in truncated_ids:
