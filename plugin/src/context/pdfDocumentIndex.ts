@@ -15,6 +15,8 @@ export interface PdfIndexPage {
 export interface PdfSearchOptions {
   topK?: number;
   excludePages?: number[];
+  /** Workspace notes already resolved by name. Preserve their BM25 scores. */
+  priority?: { pages: number[]; snippetQuery: string };
 }
 
 interface IndexedPage extends PdfIndexPage {
@@ -178,12 +180,25 @@ export class PdfDocumentIndexService {
       hits.push({
         pageNum: page.pageNum,
         score: Number((score * qualityBoost).toFixed(4)),
-        snippet: makeSnippet(page.text, queryTerms),
+        snippet: "",
         sectionTitle: page.sectionTitle,
       });
     }
 
-    return hits.sort((a, b) => b.score - a.score).slice(0, topK);
+    // Score every page, but pay the second tokenization pass only for
+    // returned pages. Positive named hits must survive the cutoff even
+    // when other pages mention their filenames more frequently.
+    const named = new Set(options.priority?.pages);
+    const chosen = hits.sort((a, b) =>
+      Number(named.has(b.pageNum)) - Number(named.has(a.pageNum)) || b.score - a.score
+    ).slice(0, topK);
+    const topic = options.priority ? [...new Set(tokenize(options.priority.snippetQuery))] : [];
+    for (const hit of chosen) {
+      const page = index.pages.get(hit.pageNum)!;
+      const focus = named.has(hit.pageNum) && topic.some(term => page.termFrequency.has(term));
+      hit.snippet = makeSnippet(page.text, focus ? topic : queryTerms);
+    }
+    return chosen;
   }
 }
 

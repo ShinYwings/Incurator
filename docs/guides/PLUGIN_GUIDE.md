@@ -364,6 +364,10 @@ The popup follows the selection even if focus changes before you click Ask AI.
   If you name several files, their excerpts follow mention order. Search
   still looks for the relevant passage in each file and fills the remaining
   slots by content. Wikilinks and embeds keep their separate lookup.
+  For a named note, the excerpt focuses on the remaining question. For
+  example, `design.md AX42` searches inside that file for AX42 even if
+  several unrelated lines mention the filename. Only returned pages need
+  line-by-line preview generation.
 
   Three things about how it is scoped:
 

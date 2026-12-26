@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { PdfDocumentIndexService } from "./pdfDocumentIndex";
 import type { PdfWindowPage, PdfOutlineItem } from "../types";
 
@@ -15,6 +15,22 @@ describe("PdfDocumentIndexService", () => {
   });
 
   // ── search ────────────────────────────────────────────────────────────────
+
+  it("tokenizes lines only on pages retained after stable ranking and exclusions", () => {
+    svc.upsertDocument(DOC, Array.from({ length: 12 }, (_, i) => page(i, "topic\nbody")));
+    // Observe the expensive line scan itself. A timing assertion would
+    // depend on the host. PDF ties retain the original insertion order.
+    const split = vi.spyOn(String.prototype, "split");
+    try {
+      const hits = svc.search(DOC, "topic", { topK: 2, excludePages: [0] });
+      const scans = split.mock.calls.filter(([sep]) => String(sep) === String(/\n+/)).length;
+      expect(hits.map(h => h.pageNum)).toEqual([1, 2]);
+      expect(hits.map(h => h.snippet)).toEqual(["topic", "topic"]);
+      expect(scans).toBe(2);
+    } finally {
+      split.mockRestore();
+    }
+  });
 
   it("returns empty hits for unknown document", () => {
     expect(svc.search("nope", "anything")).toEqual([]);

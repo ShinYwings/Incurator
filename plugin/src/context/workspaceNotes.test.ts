@@ -173,6 +173,27 @@ describe("searchWorkspaceNotes", () => {
     expect(hits[0].snippet).toContain("PROOF");
   });
 
+  it.each(["", "[[First|장문 레퍼런스]] ", "https://example.com/note.md "])(
+    "preserves the requested term when a path competes for the snippet after %s", async prefix => {
+      const path = "manual_longfolder/handbook_details.md";
+      const gap = "\n" + "draft ".repeat(500) + "\n";
+      const text = "manual handbook" + gap + "## longfolder AX420" + gap + "AX42 FOUND";
+      const vault = vaultWith({ [WS + "/" + path]: text, ...mentions });
+      const ask = prefix + path + "에서 AX42는 어디에?";
+      const hits = await searchWorkspaceNotes(vault, WS, ask);
+      expect(hits[0].path).toBe(WS + "/" + path);
+      expect(hits[0].snippet).toContain("AX42 FOUND");
+    }
+  );
+
+  it("keeps the selected topic for a filename-only question", async () => {
+    const text = "00 Project methodology md\n" + "draft ".repeat(800) + "\nPlücker FOUND";
+    const vault = vaultWith({ [named]: text });
+    const ask = "00_Project/methodology.md";
+    const hits = await searchWorkspaceNotes(vault, WS, buildRetrievalQuery("Plucker", ask), 4, ask);
+    expect(hits[0].snippet).toContain("Plücker FOUND");
+  });
+
   it("recognizes adjacent names in a comma-separated list", async () => {
     const other = WS + "/other.md";
     const vault = vaultWith({ [named]: "Protocol.", [other]: "Draft." });
