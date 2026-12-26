@@ -8,12 +8,9 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **ACTIVE — v0.87.0, plan 24.** Separate Search, Research, Discovery
-  from Off. Make everyday lookup light, ground project hypotheses in
-  current notes and papers and test the incremental value versus Off.
-  P4 review covers bare Korean suffixes, dated evidence and report
-  admission under tight budgets, safe gap guidance, deterministic Research fallback,
-  unreadable sources, PDF layout and columns, attribution and backend recovery.
+- **v0.87.0, PR #227.** Implementation and local checks complete.
+  Plan 24 and five-lens feedback archived at 95f00767. Final CI and
+  installed follow-up checks pending. Preserve previous indexes.
 
 - **v0.86.0 — DONE, PR #226 merged 44d82435. All six checks passed.**
   Plan 23 archived at 6db482a2. Verified P4a–g, all 96 fixed-input
