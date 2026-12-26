@@ -444,6 +444,7 @@ suggestions; selected/open/pinned context and explicit document references,
 wikilinks and deliberate tool requests remain available. The base prompt must
 not advertise automatic curator tools when off. The composer exposes a
 native Knowledge select with Off, Search, Research and Discovery.
+Allow the toolbar groups to wrap when the sidebar narrows on desktop.
 The optional sidechatKnowledgeMode defaults to search on enabled installs.
 Freeze it alongside the legacy boolean before asynchronous work. Bind
 automatic lookups, Refetch and pending popup evidence to their owning

@@ -4,6 +4,13 @@ import { join } from "path";
 import { describe, expect, it } from "vitest";
 
 describe("chat sidebar context chip source contract", () => {
+  it("wraps the Knowledge and model groups in narrow desktop sidebars", () => {
+    const dir = fileURLToPath(new URL(".", import.meta.url));
+    const styles = readFileSync(join(dir, "../../styles.css"), "utf8");
+    const toolbar = styles.split("@media (max-width: 560px)")[0].split(".ai-agent-bottom-toolbar {")[1];
+    expect(toolbar.split("}")[0]).toContain("flex-wrap: wrap;");
+  });
+
   it("resets model effort through the shared catalogue normalizer", () => {
     const dir = fileURLToPath(new URL(".", import.meta.url));
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");

@@ -2362,6 +2362,7 @@ be trusted until the path is corrected.
 | Discovery | Find a testable connection | Requests exploration within the workspace policy. Checks for an existing conclusion, distinguishes inference from observation and proposes a control, measurable prediction and rejection criterion when supported. It can find no new candidate. |
 | Off | Read supplied material directly | Bypasses automatic retrieval. It does not delete the index. |
 
+On narrow desktop sidebars the model controls wrap below the mode selector.
 Open a project note before requesting a project comparison in the sidebar.
 Name the observation and the topic of the paper in the question. The two
 lookups share that subject. Retrieved project text is used in the answer
