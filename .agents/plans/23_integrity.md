@@ -121,3 +121,15 @@ to relations. Preserve active, correctly authored contradictions and
 restricted policy. Red test failed support after fetch, valid and invalid
 supports on one edge, and direct authored evidence. Verify no query per
 edge or new model/DB operation. No change to ranking or eligibility rules.
+
+### P4g · Preserve citation links inside assistant tables
+Apply display-only table syntax handling to the two Markdown answer
+renderers. Restrict to complete wikilink aliases in a header/delimiter
+table, skip fences, code, math and already escaped separators. Use the
+same display text for formula stamping. Never normalize or mutate source
+answers. Protect native internal Markdown links before applying page
+and section heuristics. Preserve hidden pages, explicit block locators,
+PDF navigation and modifier clicks. Cover synthetic variants under Vitest.
+Re-render every actual final answer inside installed Obsidian and check
+rendered anchors, table structure, resolved notes, headings and handler
+ownership, especially when the title itself looks like a page.

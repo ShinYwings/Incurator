@@ -620,3 +620,6 @@ PR #226 review fixes P4a–f implemented. Six checks green on e618bb0b.
 All twelve live original questions retained the intended source/formula
 and core answer. Finish extended live checks, verify settings restoration,
 complete rank parity, full local tests and final release checks before merge.
+Extended sends completed and settings restored. All 96 fixed-input records
+matched. Actual answer rendering caught three split table links and PDF
+label overrides. Plan 23 P4g is scoped to display and navigation.

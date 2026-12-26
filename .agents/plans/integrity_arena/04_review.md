@@ -14,3 +14,14 @@ PR #226 P4d. The matched version is cached on a sidebar client created once. Cha
 PR #226 P4e. A real global answer correctly cited a report. The subsequent bare request for evidence ran a new global retrieval with a different list of reports, so the answer incorrectly retracted that report as never supplied. The answer should distinguish a change in retrieval from a fabricated citation. No cross-session, stale-content or caller-asserted proof.
 
 PR #226 P4f. Entity verification still reports an extracted contradiction whose last claim failed. Repro in test_verify_graph_conflict_respects_the_pack_source_filter add support_existing(path,rid,[sid]), fetch Rotation, UPDATE claim_supports SET support_status='failed', then verify still returns [rid] although _supported_relations(...) = []. Cause context_service._recorded_links conflicts SELECT checks only lifecycle_status and cached bridge status, not live support. Existing synthetic no-support entity test should be authored edge or supply live supports.
+
+PR #226 P4g. See the User Report immediately preceding this revision.
+Three independent readers found the same PDF misclassification. One
+suggested normalizing file paths only on failed lookups. A native render
+probe contradicted the need for normalization. Escaping table separators
+alone produced NFC anchors, the correct files and headings. Another
+suggestion to own all note clicks conflicts with the spec for modifier
+click and hover. Keep native note ownership. A real render with the
+existing parser attached still selected two PDF sections and page 11.
+One title matches even with an empty alias, so fixing only fallback
+text would be insufficient.

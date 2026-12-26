@@ -8,8 +8,8 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **ACTIVE — v0.86.0, plan 23 — Knowledge integrity and real sidebar performance.** Fix
-  PR #226 review P4a–f cases preserved in integrity_arena/04_review.md. Fix
+- **ACTIVE — v0.86.0, plan 23 — Knowledge integrity and real sidebar performance.**
+  PR #226 review P4a–g cases preserved in integrity_arena/04_review.md. Fix
   provenance, verification, transport, user input and cancellation before
   retrieval efficiency and full live acceptance. Preserve provider settings.
   그럼 발견한 문제들 우선순위대로 다 고쳐줘. 정확도 유지하면서 속도도 개선하고 실제 Obsidian에서 Knowledge 켜고 gpt-6-astra로 기존 12문항이랑 L3/L4, 모순, 후속 질문까지 테스트해줘. 끝나면 gpt-6.3-astra로 복구해줘.
