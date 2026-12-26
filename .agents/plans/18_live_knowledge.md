@@ -76,3 +76,12 @@ when the newest assertion is stale. Exercise a surviving valid sibling.
 - “Ten excluded reports outranked one allowed report. The global route returned zero items, ten policy exclusions and one report omission.” Include an ungrounded L3 and an empty admitted graph with a scoped native fallback.
 - Reindexing after a note move produced truncated bodies despite a current owner and matching span hashes. Handle exact identity, ambiguity, drift and workspace restrictions.
 - Corpus embedding is CPU-bound on Apple Silicon. Retain query execution and validate accelerated embeddings and CPU recovery.
+
+### Plan 18 hydration verification
+- Four failed long-span hydrations on reindex. One moved paragraph passes full source and span verification. Three heading/code spans still occur as exact unambiguous blank-line delimited blocks in unchanged parsed Markdown, although the current structural split differs. Do not authorize changed documents or guess a missing passage from a preview.
+
+Keep current parser semantics. For a missing structural hash only, match
+a unique whole block with the same hash and preview in a local unchanged
+Markdown source. Keep reference documents out. Never emit guessed headings,
+change persisted identity, reassign a source or index a matching prefix.
+Exercise changed, repeated, stale-owner and redirected files.
