@@ -581,18 +581,14 @@ Private timings and answers in .cache/knowledge-latency/REPORT.md and
 ANSWERS_KR.md. No open task on this release. Preserve the independent
 lifetime worktree and untracked output.md.
 
-### Update (2026-12-26, answer and retrieval time)
-On fix/knowledge-answer-time from b6888de7. Arena 22 active. Improve
-whole-turn timing while retaining source and answer quality. Verify 12
-fresh Korean questions with Knowledge and gpt-6-astra. Restore gpt-6.3-astra.
-Preserve the separate lifetime work, global provider, output.md and notes.
-Plan 22 approved. Bounded vector read and direct answer style, then sequential live testing.
+### Update (2026-12-26, Knowledge answer and retrieval time complete)
 
-PR #225 in review. The review command required login. Independent reviewers
-verified two edge cases in Plan 22. First serial run in progress on the
-archived backend with installed 0.85.6. Model temporarily gpt-6-astra.
-
-PR #225 on fix/knowledge-answer-time. Plan 22 at 870c8a0e. All four review
-cases verified fixed. Installed v0.85.7. Local checks passed. Complete the
-new run, restore gpt-6.3-astra, confirm fixed-input ranking and remote checks
-before merge and cleanup. Keep user-specific results outside the repository.
+Master, PR #225 merged a1648de5 after six green checks. Plan 22 archived
+at 870c8a0e. Release branches pruned locally and remotely. v0.85.7 installed.
+The fresh twelve-question Korean Knowledge comparison passed with
+gpt-6-astra. Median complete turn fell from 32.81 s to 25.71 s.
+All primary note links resolved, 96 fixed-input ranked records matched.
+Restored gpt-6.3-astra in the live client and saved settings, Knowledge on.
+No change to global backend provider, notes or index. Private evaluation
+in .cache/answer-time/REPORT.md and ANSWERS_KR.md. Independent worktree
+and output.md preserved. No open task on this release.
