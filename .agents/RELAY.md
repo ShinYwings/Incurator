@@ -556,16 +556,14 @@ model calls. All 28,977 current vectors verified after merge. No active
 implementation plan for this work. Only the previously recorded operational
 graph quota item remains. Preserve the earlier lifetime relay above.
 
-### Update (2026-12-26, approved graph continuation)
-On fix/hybrid-latency from 40e937ab. The user approved gpt-6-astra to
-complete the 189 reports, L4, vector refresh, fresh Korean questions
-and speed work. Restore gpt-6.3-astra at end. Full backup and private
-evidence in .cache/astra-refresh. No change to global Codex settings,
-original source notes, output.md or the independent lifetime worktree.
-
-### Update (2026-12-26, PR #223)
-On fix/hybrid-latency. Review and Plan 20 archived in fc007ac4. Graph
-and index verified, 12 matched questions passed in live Knowledge. The
-code-review CLI required login and alternate review verified all findings.
-Wait for CI and independent final fresh replay. Restore gpt-6.3-astra
-before returning. Unrelated worktree and output.md remain untouched.
+### Update (2026-12-26, graph and Knowledge work complete)
+Master bab09919, PR #223 merged after six green checks. Plan 20 and
+review evidence in fc007ac4. The review CLI required authentication and
+the standing alternate review procedure verified every confirmed finding.
+Installed v0.85.5. Approved graph continuation is complete. No pending
+reports, six current syntheses and all vectors checked. Both matched and
+fresh runs passed all twelve Korean equation and primary note checks.
+gpt-6.3-astra restored in the sidebar and saved settings, Knowledge on.
+Private evaluation in .cache/astra-refresh/REPORT.md. The local and remote
+release branches are pruned. The independent lifetime worktree and
+output.md remain untouched. No open task from the graph quota item.

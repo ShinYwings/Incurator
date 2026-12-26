@@ -8,15 +8,17 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.85.5 — verified locally, PR #223 awaiting CI.**
+- **v0.85.5 — DONE, PR #223 merged bab09919.**
   User authorized gpt-6-astra for pending graph, index and 12 Korean questions.
   Preserve the full candidate set, source proof and settings. Restore
   gpt-6.3-astra in Obsidian. Continue from the eligible partial graph.
   PR #223 review ab08c93a extends the same support check to linked legacy inputs in L4 and global reads.
   Follow-up review d4e7b0d5 covers translated evidence, section capacity and malformed Unicode.
   Review e1cf08a9 and c28fc1d8 cover display priority and internal trace attribution.
-  Plan 20 archived at fc007ac4. Graph, current vectors and twelve matched
-  Knowledge prompts verified. Preserve the full read budget.
+  Plan 20 archived at fc007ac4. All six checks passed. Global synthesis,
+  complete vector coverage, twelve fixed-query and twelve freshly derived
+  prompts and source links verified. Full candidate budget retained.
+  Requested model restored and Knowledge on. No remaining graph quota task.
 
 - **v0.85.4 — DONE, PR #222 merged 33c2c0af.**
   Plan 19 and review in 3d5cb564. Named-note topics preserved and
