@@ -9,3 +9,6 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
+
+### PR #220 review, Plan 17 P4 replica revival
+- “If ALL same-key replicas are retired, rebuild prefers matching hash but upsert prefers lowest id. In-memory fixture retired REP-z with correct hash, retired REP-a with stale hash and 'OLD FACT'. Rebuild revived REP-a with CURRENT hash and 'OLD FACT', leaving correct REP-z retired.” Include a future peer revision.
