@@ -46,3 +46,8 @@ A page-faithful reference extraction finds missed paragraphs, misplaced section 
 - PR #228 review. On path mismatch a locator can retain a former PDF path now occupied by another source. Never use that stale path as fallback.
 
 The navigation pass must use the current registered source for a file-only fallback and omit all unproved locators. Cover this via a real path-mismatch assertion.
+
+- PR #228 review. A long graph passage of 1600 characters with a fresh page 4 locator loses it to a contained 1200-character hit on a stale page 2. Preserve fresh locator on the shorter slice.
+- Local CI found a frozen evaluation hash on retrieval/engine.py. Keep the frozen engine and its recorded evaluation unchanged.
+
+The verified source must own the slice locator. Red test the crossover and retain graph proof even on file-only fallback. Reject import changes to evaluated code. Keep the indexed inner join and measure it again without changing ranking.
