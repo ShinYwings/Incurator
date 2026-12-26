@@ -201,6 +201,7 @@ class LlamaCppEmbedder:
         *,
         dim: int = consts.DEFAULT_EMBED_DIM,
         n_ctx: int | None = None,
+        for_corpus: bool = False,
     ) -> None:
         from llama_cpp import Llama  # lazy: optional dependency
 
@@ -214,13 +215,36 @@ class LlamaCppEmbedder:
         # each 512-token decode only adds allocation and cache-clearing work.
         if n_ctx is None:
             n_ctx = 512 if model == consts.DEFAULT_EMBED_MODEL else 32768
-        self._llm = Llama(
-            model_path=model_path,
-            embedding=True,
-            pooling_type=getattr(llama_cpp, "LLAMA_POOLING_TYPE_LAST", 2),
-            n_ctx=n_ctx,
-            verbose=False,
+
+        def load(layers: int) -> Llama:
+            return Llama(
+                model_path=model_path, embedding=True, n_ctx=n_ctx, verbose=False,
+                pooling_type=getattr(llama_cpp, "LLAMA_POOLING_TYPE_LAST", 2),
+                n_gpu_layers=layers,
+            )
+
+        # Only the bundled corpus profile has been compared on both devices.
+        # Preserve CPU query arithmetic and custom GGUF dimension discovery.
+        self._load = load
+        self._llm: Llama | None = None
+        self._metal = False
+        self._default_corpus = (
+            for_corpus and model == consts.DEFAULT_EMBED_MODEL and n_ctx == 512
+            and Path(model_path).name == consts.DEFAULT_EMBED_GGUF_FILE
+            and dim == consts.DEFAULT_EMBED_DIM
         )
+        if (self._default_corpus and platform.system() == "Darwin"
+                and platform.machine() == "arm64"):
+            try:
+                if getattr(llama_cpp, "llama_supports_gpu_offload", lambda: False)():
+                    self._llm = load(-1)
+                    self._metal = True
+                    return
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Metal encoder unavailable (%s), retrying on CPU", type(exc).__name__,
+                )
+        self._llm = load(0)
 
     @property
     def fingerprint(self) -> str:
@@ -229,23 +253,63 @@ class LlamaCppEmbedder:
     def _embed_inputs(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
+        if self._llm is None:
+            self._llm = self._load(0)
         raw = self._llm.embed(texts if len(texts) > 1 else texts[0])
         vectors = _coerce_vectors(raw)
         if len(vectors) != len(texts):
             raise ValueError(f"embed count mismatch: got {len(vectors)} for {len(texts)} inputs")
+        if self._default_corpus:
+            import numpy as np
+
+            # Validate before changing dim or letting the writer see any row.
+            # A finite Python float may overflow during float32 normalization.
+            with np.errstate(over="ignore", invalid="ignore"):
+                matrix = np.asarray(vectors, dtype=np.float32)  # [B, D]
+                if matrix.shape != (len(texts), self.dim):
+                    raise ValueError("unexpected Qwen3 corpus embedding dimension")
+                norms = np.linalg.norm(matrix, axis=1)  # [B]
+            if not np.all(np.isfinite(norms) & (norms > 0)):
+                raise ValueError("invalid Qwen3 corpus embedding norm")
         if vectors and len(vectors[0]) != self.dim:
             self.dim = len(vectors[0])
         return vectors
 
+    def _release_metal(self) -> None:
+        # Drop the device before allocating CPU weights on unified memory.
+        close = getattr(self._llm, "close", None)
+        self._llm = None
+        self._metal = False
+        if close is not None:
+            try:
+                close()
+            except Exception as exc:
+                # A lost device may reject cleanup too. Never reuse that handle.
+                logging.getLogger(__name__).warning("Metal encoder cleanup failed (%s)", type(exc).__name__)
+
     def embed(self, texts: list[str]) -> list[list[float]]:
+        if self._metal:
+            try:
+                return self._embed_inputs(texts)
+            except Exception as exc:
+                # The native boundary can fail mid-batch. Retry all originals
+                # once, outside this handler, then keep subsequent batches on CPU.
+                logging.getLogger(__name__).warning(
+                    "Metal embedding failed (%s), retrying on CPU", type(exc).__name__,
+                )
+            self._release_metal()
         return self._embed_inputs(texts)
 
     def embed_query(self, texts: list[str]) -> list[list[float]]:
+        if self._metal:
+            self._release_metal()
         prefixed = [f"Instruct: {self.query_instruction}\nQuery: {text}" for text in texts]
         return self._embed_inputs(prefixed)
 
 
-def build_embedder(search_config: dict, *, ollama_host: str | None = None) -> Embedder | None:
+def build_embedder(
+    search_config: dict, *, ollama_host: str | None = None, for_corpus: bool = False,
+) -> Embedder | None:
     """Construct an embedder from ``search.embedding`` (``provider::model``).
 
     Returns ``None`` when no embedding is configured (FTS5-only mode).
@@ -271,6 +335,7 @@ def build_embedder(search_config: dict, *, ollama_host: str | None = None) -> Em
                 model or consts.DEFAULT_EMBED_MODEL,
                 str(model_path),
                 dim=dim,
+                for_corpus=for_corpus,
             )
         except Exception:
             return None

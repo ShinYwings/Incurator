@@ -278,6 +278,16 @@ Rules:
   dependencies when writing. Discard superseded results, count them as
   failures and warn that a refresh is needed. Other current rows in the
   batch remain usable.
+- The default llama.cpp Qwen3 0.6B Q8_0 corpus encoder can offload to
+  Metal on arm64 macOS when the runtime reports GPU support. Keep query
+  embeddings on CPU. Retain the 512-token cap, last-token pooling, model
+  identity and float32 normalization. Require one finite 1,024-dimensional
+  vector with a finite, nonzero float32 norm per input. If device probing
+  or loading fails, load the CPU encoder. On Metal inference or validation
+  failure, release the native model and retry the entire uncommitted batch
+  once on CPU. Log a device cleanup error and still attempt the CPU retry.
+  Keep later batches on CPU. A failed CPU batch follows the
+  existing warning and retry-on-next-reindex rules.
 - `search_index_meta` stores lightweight engine metadata such as chunking profile
   fingerprints, model fingerprints, and rebuild timestamps when needed.
 
@@ -423,6 +433,15 @@ Rules:
 Plan B (Evidence Compiler Integrity) binds search-derived state into the
 staged compiler generation contract (SCHEMA.md §20.3, SYSTEM_BEHAVIOR §26.3)
 and removes the preview-as-evidence defect (Failure Atlas F10).
+
+Single and batch hydration share the same local Markdown move checks as
+evidence recovery. A stale path cannot redirect a reader to another file.
+When the current parser splits an unchanged local document differently,
+an unresolved section or code span may match one whole blank-line-delimited
+block by its stored text hash and preview. Exclude ambiguous blocks,
+changed source revisions, reference stubs, redirected paths and loss records.
+This proof recovers only text and preserves the recorded span type. It
+cannot admit a scoped result or promote a code sample to an equation.
 
 ### 10.1 Generation-Aware Materialization
 
