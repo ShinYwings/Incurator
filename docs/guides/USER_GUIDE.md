@@ -1683,3 +1683,14 @@ Search, indexing and synthesis check linked reports against their supporting
 claims even when an older device supplied no support hash. A broken ID list
 or missing proof hides that report until corrected. Standalone legacy reports
 with no relation links remain available. Raw inspection remains possible.
+
+### Finding a source equation across languages
+
+When a Korean question has English search terms and the first pass found
+no equation, a paragraph in the leading result's note can supply a small
+equation group. It needs two distinct matching words in the paragraph and
+another in the heading. Tied sections and unverified locations are skipped.
+A complete Korean derivation that independently confirms a formula quoted
+and cited by the first result can use one additional evidence slot. This
+does not change the verification status of the claim. Invalid Unicode and
+excessively nested report IDs cannot block unrelated results.

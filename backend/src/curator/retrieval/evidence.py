@@ -844,6 +844,12 @@ def build_evidence(
         promoted_ids = {it.id for it in direct}
         primary = direct + [it for it in scoped[:keep] if it.id not in promoted_ids]
         extra = native_sections(db_path, request, policy, moved, primary, graph_spans)
+        # A successful translation can rank only graph summaries. Use a
+        # second lexical nomination only if no primary display or stronger
+        # equation evidence would be displaced. Never rescore the candidates.
+        if (not extra and not direct and not formulas and request.english_query_status == "derived"
+                and not any(ranked_display(records[it.id]) for it in scoped)):
+            extra = native_sections(db_path, request, policy, moved, primary, graph_spans, translated=True)
         if extra:
             from .lexical import parse_query
 

@@ -705,3 +705,45 @@ def test_missing_ranked_document_cannot_shift_a_later_hit_onto_the_first_page(pa
     ])
     pack = evidence.build_evidence(paths, _fallback_request(), "local", limit=1)
     assert not pack.items
+
+
+@pytest.mark.parametrize("fault", ["", "tie", "other", "repeated", "file", "stale", "excluded", "phrase"])
+def test_derived_section_needs_distinct_heading_and_body_proof(paths, fault):
+    from curator.retrieval.models import EvidenceItem
+    from curator.retrieval.natural import native_sections
+
+    # Only the heading contains the third independent subject term.
+    source = span(paths, "Kernel overview", section="intro", kind="paragraph")
+    first = EvidenceItem("hit", "search_hit", "", "Overview", source_span_ids=[source])
+    prose = "Kernel shift in this example" + (" model" if fault == "repeated" else "")
+    span(paths, prose, kind="paragraph", source=2 if fault == "other" else 1)
+    sid = span(paths, "$$u=x+y$$", source=2 if fault == "other" else 1)
+    if fault == "tie":
+        span(paths, prose + " elsewhere", section="r", kind="paragraph")
+        span(paths, "$$v=x-y$$", section="r")
+    if fault in ("file", "stale"):
+        with db.connect(paths.state_db) as conn:
+            if fault == "file":
+                conn.execute("""UPDATE search_documents SET provenance_json='{"file_only":true}'
+                                WHERE record_id=?""", (sid,))
+            else:
+                conn.execute("UPDATE source_spans SET text_preview='',content_hash='old' WHERE id=?", (sid,))
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("A.md",)) if fault == "excluded" else None
+    req = replace(NATIVE, english_query='kernel shift model' + (' "test"' if fault == "phrase" else ""),
+                  english_query_status="derived")
+    items = native_sections(paths.state_db, req, policy, {}, [first], {}, translated=True)
+    assert (sid in {item.id for item in items}) == (not fault)
+
+
+@pytest.mark.parametrize("fault", ["", "unquoted", "uncited"])
+def test_complete_native_group_can_confirm_a_primary_quote(paths, fault):
+    from curator.retrieval.models import EvidenceItem
+    from curator.retrieval.natural import native_sections
+
+    span(paths, "공간 직선과 평면의 관계", kind="paragraph")
+    displays = [span(paths, f"$$d = x + {i}$$") for i in range(8)]
+    first = EvidenceItem("hit", "search_hit", "", "text" if fault == "unquoted" else "see $$d = x + 3$$",
+                         source_span_ids=[] if fault == "uncited" else [displays[3]])
+    primary = [first, EvidenceItem("extra", "search_hit", "", "$$a=b$$")]
+    items = native_sections(paths.state_db, replace(NATIVE, english_query_status="derived"), None, {}, primary, {})
+    assert len(items) == (0 if fault else 9)

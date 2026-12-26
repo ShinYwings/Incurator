@@ -656,3 +656,15 @@ Apply the same evidence check during materialization, global selection,
 synthesis generation and post-ranking reads. A support hash or any relation
 link requires eligible assertions. Malformed ID arrays never count as
 standalone reports. Raw audit reads bypass this serving filter.
+
+### Derived terms and section proof
+
+If a Korean local query has a derived English query and neither the primary
+ranked evidence nor the native supplement supplied a display, inspect at most
+18 additional lexical source candidates. Require the leading source, two
+distinct body terms, one independent heading term, a unique best section
+and the normal group, policy and location checks. No additional model call
+or ranking change. A verified complete native group may occupy position
+eleven when it contains an exact display cited and quoted by the first
+result. Keep that result's own support label. Reject malformed Unicode or
+excessive nesting before batching remote report IDs.
