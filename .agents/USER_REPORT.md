@@ -9,3 +9,5 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
+
+- PR #228 review, Plan 25. A one-page no-outline PDF with Methods, First paragraph, Results, Final result assigns the last paragraph to Methods. With a preamble all headings become Page 1. Test blank-delimited headings and a paragraph spanning multiple boundaries.
