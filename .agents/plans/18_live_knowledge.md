@@ -228,3 +228,18 @@ the precise call. Test with a scalar-only object rejecting all slicing,
 absent output, decode failure, truncation and device selection. Validate
 on the installed model over a complete set of fresh questions. No dependency
 changes, parallel ranking, persisted schema or user-facing changes.
+
+### Plan 18 P5c, PR #221, 2026-12-26
+- “Add a verified primary-page KU (third hit) to the same no-punctuation fallback fixture. Its normal source display S1 makes direct nonempty. Unset returned [A,S1,B,K,…], fallback returned [A,S1,C,D,B,K,…].” A 1,613-char display is also clipped before that check.
+- “Real HybridEngine on a temporary DB, stub only fusion.rrf_fuse = [FusedHit('removed-by-reindex',.8,1), FusedHit(valid_paragraph,.6,2)], limit=1, no models. Without reserve [] as expected. With reserve the ordinary rank-two paragraph becomes visible, while trace.fused only names missing rank one.”
+- “A malformed projection in a hidden KU has provenance.source_span_ids = null or [{}].” Also test a primary display containing a blank line.
+
+Two independent in-memory verifications including a definition pair
+confirmed the union of promoted and as-yet unseen primary entries. Preserve
+the existing 10-item group budget. Use the full uncropped body with a
+single structural display guard. Shorter excerpt limits remain unchanged.
+Reject malformed reserve provenance before computing the permitted set.
+Partition using the post-rerank ordinal before hydration. Fused ordinals
+would incorrectly use pre-rerank order. Keep this private to the engine,
+record the structural D2 change without rerunning the consumed holdout.
+No changes to scoring, trace payloads, or the persisted schema.
