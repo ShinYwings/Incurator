@@ -744,3 +744,27 @@ A serial initial probe consumes the same permission even if a later
 probe would qualify. If encoding finishes before the optional read-ahead
 worker can start SQL, leave the lookup to the caller. A valid vector
 requires one authoritative read. A failed encoding requires none.
+
+### Obsidian retrieval modes
+
+`wiki plugin context fetch --knowledge-mode` accepts exactly `search`,
+`research` or `discovery`. Omission preserves automatic retrieval. Off is
+handled by the caller. Unknown values are errors before model startup.
+The requested profile is distinct from the route. Record it in the
+ContextService trace and snapshot scope when supplied. The same DB, policy,
+budget, expansion handles and verification path serve all profiles.
+
+* Search dispatches before provider creation, classifier or model warm-up.
+  Require permission for local retrieval. Search indexed L1 source spans
+  with lexical matching, literal references and native section recovery.
+  Skip entity seeding, vectors, neural reranking and query generation even
+  on a miss. Derivation remains unset.
+* Research keeps intent-based hybrid and graph routing. Discovery requests
+  exploration only with enabled, permitted graph traversal and available
+  relations. Report an unavailable exploration route, and only fall back
+  to local retrieval when allowed.
+* Both deep modes prioritize query-ranked L1 text before budgeting. Reuse
+  original ranked passages on local retrieval and supplement lexically if
+  necessary. Graph routes retrieve scoped primary passages explicitly.
+  Carry genuine span IDs through locator resolution. A summary citing a
+  span cannot serve as its text. Missing primary evidence stays visible.

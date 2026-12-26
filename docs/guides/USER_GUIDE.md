@@ -1730,3 +1730,26 @@ was unusable or the vector stage failed. A family with no candidates is
 an ordinary empty result. Metal corpus indexing checks the normalized
 length before accepting the batch so a failed check can still trigger
 the single CPU retry.
+
+### Choosing evidence for Obsidian chat
+
+`wiki plugin context fetch` accepts an optional `--knowledge-mode` for a
+single question. Leave it out to keep the previous automatic behavior.
+Off skips this command entirely. The three enabled choices use the same
+existing database and workspace source restrictions.
+
+| Mode | When to use it | What the backend retrieves |
+| --- | --- | --- |
+| `search` | Find a known term, citation or equation. | The original wording, literal references and matching source passages. Retrieval runs locally without a translation model, vector search, graph traversal or neural reranking. |
+| `research` | Compare results or ask for an overview across papers. | English query derivation and the automatic hybrid, synthesis or exploration route, with ranked originals alongside derived evidence when available. |
+| `discovery` | Investigate a potential connection or design a test. | Source passages and scoped graph exploration. If exploration is disabled or no relations exist, check the warning for a fallback to permitted local retrieval. |
+
+For example, try `wiki plugin context fetch --query "residual learning" --knowledge-mode search --max-items 3`.
+A Korean term may miss an English-only paper in Search. Use Research to
+cross that language boundary. A miss never starts semantic search on its
+own. The chat answer can still use your selected provider. Retrieval mode
+does not alter existing indexes or install additional models.
+
+A cited graph edge or report can guide inspection, but only the referenced
+passage tells you what the paper actually says. Check the path and page
+when supplied. If the original is missing, leave the interpretation open.
