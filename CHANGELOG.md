@@ -2,6 +2,18 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.85.7] - 2026-12-26
+
+### Fixed
+
+- Reduce unnecessary repetition in direct Knowledge answers while retaining
+  the key reasoning, assumptions, exact source links and requested detail.
+  Keep the selected model and reasoning effort.
+- Reduce scattered disk reads during the first parallel vector lookup on
+  eligible Apple Silicon installations. Warm the local file cache once
+  after admission. SQLite still checks all evidence and scores every
+  candidate even if the optional warm-up fails.
+
 ## [0.85.6] - 2026-12-26
 
 ### Fixed
