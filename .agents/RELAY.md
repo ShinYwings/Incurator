@@ -484,3 +484,11 @@ before cleanup. Production last_root remains second_brain. Schema 14 unchanged.
 The operational vector and L3/L4 refresh remains paused. No installation,
 reindex, migration, provider submission or data change on the production vault.
 No remaining code task for PR #220. Keep lifetime work in its separate checkout.
+
+### Update (2026-12-26, live Knowledge verification)
+
+On fix/knowledge-throughput, base 877a4b49. The user has now authorized
+v0.85.2 deployment, resuming the paused full reindex and graph generation,
+12 live Knowledge questions, fixes and research grounded in their vault.
+Check actual note structure first. Preserve source files, unrelated worktrees
+and output.md. No global model-setting edits. Planning and preflight active.
