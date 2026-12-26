@@ -623,6 +623,16 @@ When a worker refreshes search after each source, it can reuse up to eight uncha
 
 On Apple Silicon, supported llama.cpp builds accelerate the default Qwen3 reranker with Metal. The same model can load on the CPU if Metal initialization fails. No index rebuild is needed.
 
+Lexical search leaves your local models loaded. Vector-only searches skip
+the reranker. Default Qwen3 embeddings use less working memory while keeping
+the same input limit. Search skips a stored vector when its chunk or upstream
+dependencies have changed. Run `wiki reindex --embed` to refresh stale rows.
+
+When no usable graph summary is available, global search honors the original
+note or equation reference and the workspace source filters. If sources
+change while you inspect a result, refetch the evidence before expanding
+or verifying it. Concurrent feedback stays attached to the original answer.
+
 When compiling long PDFs and Markdown, span registration and claim checks
 share database connections in batches. A final unreadable graph response
 can trigger two smaller requests once. Each half must pass its evidence

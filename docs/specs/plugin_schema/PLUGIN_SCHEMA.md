@@ -3565,6 +3565,18 @@ stale/refetch-required, and offer a refetch action. Refetch re-runs
 `wiki plugin context fetch` for the original question and replaces the displayed
 pack; it must not merge old and new snapshot evidence.
 
+**Action identity.** Only the live panel can submit actions. Verify preserves
+the singular `item` with the same locator checks as fetch. Match the root
+pack, trace, snapshot, handle, record and kind before replacing the row.
+Expand targets omitted `next[]` handles. A successful child pack has its own
+id and refers to the original `root_pack_id`. Match the trace, snapshot,
+requested handle and record before adding evidence. Keep the root identity
+and the original answer's citations. Report an empty or refused expansion
+without consuming the handle. A budget refusal allows a later retry.
+Keep conflict metadata separate from the root evidence. A stale panel
+offers Refetch and disables evidence actions. Ignore superseded responses
+after a chat switch or pack replacement, including overlapping refreshes.
+
 Each evidence item also exposes a feedback affordance: 👍 (`relevant`) / 👎
 (`irrelevant`) buttons plus a "Report…" menu for `incorrect`, `stale`,
 `insufficient`, and `duplicate`. Selecting one dispatches a single

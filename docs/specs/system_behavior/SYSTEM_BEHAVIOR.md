@@ -3981,6 +3981,15 @@ heuristics never compensate for unchecked or broadly grounded claims.
 
 ### 27.5 Claim-Grounded Community Reports
 
+The prose writer checks the exact live report and its grounding after
+inference. A changed dependency invalidates the old prose at rebuild.
+Publish L4 only against the same ready reports, with all nodes and
+dependency edges in one transaction. A failed rebuild preserves the prior
+committed layer. A layer carrying a corpus hash and cardinality may serve
+only while both still match the ready reports. Global fallback skips empty
+skeletons and preserves the original references and workspace scope,
+including in diagnostics. Report L4 outcomes independently of L3 failures.
+
 - **Content/config-derived identity (Arena decision 11).** `community_key` is a
   function of `(level, member_hash, support_hash, config_hash)`. When the active
   membership or eligible support set changes, the identity changes — a correct
@@ -4546,6 +4555,14 @@ Allowed `purpose` values are `ground`, `verify`, `synthesize`, and `discover`.
 Allowed detail levels are `manifest`, `index`, `excerpt`, and `source`.
 
 ### 31.3 Root Trace And Snapshot Contract
+
+Each context mutation reads the latest root inside its SQLite write
+transaction. Concurrent expansions spend the remaining cumulative budget
+once. Feedback and any provisional candidate commit together. Verification,
+expansion and synthesis append their actions without replacing concurrent
+history. Expansion and verification check the stored source epoch against
+the current source and span hashes. If it changed, refetch before using
+any further handles. Feedback can still describe a historical answer.
 
 Exactly one `QTR-*` root owns the logical context request. All retrieval,
 packing, expansion, verification, synthesis, degradation, and feedback actions

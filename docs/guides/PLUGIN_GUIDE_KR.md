@@ -1827,6 +1827,13 @@ expected/current snapshot id를 보여주며 **Refetch**를 제공합니다. Ref
 snapshot의 evidence를 병합하지 않습니다. backend synthesized answer는 기본적으로
 주입하지 않습니다.
 
+표시된 항목은 **Verify**로 검증하고 생략된 항목은 옆의 **Expand**로 불러옵니다.
+불러온 근거는 패널에 추가되며 원래 답변의 인용은 그대로 유지됩니다. 추가된
+항목이 없으면 같은 핸들로 다시 시도할 수 있습니다. 항목이 예산을 초과하면
+사용 가능한 컨텍스트 크기를 늘려 다시 시도하거나 새 팩을 가져오세요.
+팩이 오래된 상태라면 근거에 대한 작업을 진행하기 전에 **Refetch**를 누르세요.
+뒤늦게 도착한 응답은 다른 채팅이나 새로 가져온 팩을 변경하지 않습니다.
+
 Sources & Trace의 각 evidence item에는 피드백 컨트롤이 있습니다: 👍(relevant) /
 👎(irrelevant) 버튼과 incorrect/stale/insufficient/duplicate를 위한 **Report…**
 메뉴입니다. 하나를 선택하면 표시된 trace id와 pack id에 대해
