@@ -3318,8 +3318,10 @@ mechanisms MUST NOT be conflated.
   terms for preview line matching. Return the original lines. This leaves
   indexed text, Search rankings and PDF previews unchanged.
   For long workspace notes in any Knowledge mode, prefer a compact passage
-  containing several distinct question terms across nearby lines. Keep
-  the existing window when the evidence is sparse. Preserve original text,
+  containing several distinct question terms across nearby lines. Skip the
+  index's stop words and fold accents for comparisons only. Take offsets
+  from the original text even when a combining mark changes the length of
+  a normalized word. Keep the existing window when evidence is sparse. Preserve original text,
   named-note focus, per-note allowance and BM25 scores.
   Retrieved project notes stay out of backend search queries.
 

@@ -22,7 +22,7 @@
  * 673-page document). This builds once per workspace with `upsertDocument` and
  * reuses it until the workspace's files actually change.
  */
-import { PdfDocumentIndexService } from "./pdfDocumentIndex";
+import { PdfDocumentIndexService, STOP_WORDS } from "./pdfDocumentIndex";
 import { selectNoteWindow } from "./noteWindow";
 import { withoutKoreanParticle } from "./questionContext";
 import { WORKSPACES_DIR } from "./workspaceScope";
@@ -199,11 +199,15 @@ function bodyTerms(query: string): string {
 function nearbyTerms(text: string, question: string, line: string): string {
   if (text.length <= SNIPPET_LIMIT) return "";
   const tokens = /[\p{L}\p{N}\p{M}]{2,}/gu;
-  const stem = (word: string) => withoutKoreanParticle(word.normalize("NFC").toLowerCase());
+  // Fold accents like the index, then recompose Hangul before stripping
+  // particles. Common function words cannot outvote an actual BM25 hit.
+  const stem = (word: string) => /^[a-zA-Z0-9]+$/.test(word)
+    ? word.toLowerCase()
+    : withoutKoreanParticle(word.normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g, "").normalize("NFC"));
   // The date can identify a note while matching unrelated log metadata.
   // Focus on the question before trailing instructions about citations.
   const topic = question.split(/[?？]/, 1)[0].replace(/\d{4}년|\d{1,2}월\s*\d{1,2}일|\d{4}-\d{2}-\d{2}/gu, " ");
-  const terms = new Set((topic.match(tokens) ?? []).slice(0, 64).map(stem));
+  const terms = new Set((topic.match(tokens) ?? []).slice(0, 64).map(stem).filter(word => !STOP_WORDS.has(word)));
   if (terms.size < 3) return "";
   const recent = new Map<string, number>();
   let best = "";

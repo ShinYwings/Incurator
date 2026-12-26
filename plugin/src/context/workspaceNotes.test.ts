@@ -296,6 +296,26 @@ describe("searchWorkspaceNotes", () => {
   });
 
   it.each(["search", "research", "discovery"] as const)(
+    "never replaces the sole normalized match with nearby stopwords in %s", async mode => {
+      const text = "This is the introduction of an unrelated note.\n" + "draft ".repeat(900)
+        + "\nPlücker FOUND\n" + "tail ".repeat(800);
+      const q = "What is the meaning of Plucker?";
+      const [hit] = await searchWorkspaceNotes(vaultWith({ [WS + "/log.md"]: text }), WS, q, 4, q, mode);
+      expect(hit.snippet).toContain("Plücker FOUND");
+    }
+  );
+
+  it.each(["search", "research", "discovery"] as const)(
+    "counts an accented term across rows and retains its original spelling in %s", async mode => {
+      const result = "Vector\nshape\nPlücker FOUND".normalize("NFD");
+      const text = "Vector shape\n" + "draft ".repeat(900) + "\n" + result + "\n" + "tail ".repeat(800);
+      const q = "Vector shape Plucker";
+      const [hit] = await searchWorkspaceNotes(vaultWith({ [WS + "/log.md"]: text }), WS, q, 4, q, mode);
+      expect(hit.snippet).toContain(result);
+    }
+  );
+
+  it.each(["search", "research", "discovery"] as const)(
     "keeps co-occurring measurements across nearby lines in %s", async mode => {
       const table = "| Device | Room | Time |\n|---|---|---|\n| AX50 | Loft | 23 ms |\n| ZB20 | Loft | 14 ms |";
       const vault = vaultWith({

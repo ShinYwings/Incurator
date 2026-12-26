@@ -41,7 +41,7 @@ interface PdfIndex {
   avgPageLength: number;
 }
 
-const STOP_WORDS = new Set([
+export const STOP_WORDS: ReadonlySet<string> = new Set([
   "a",
   "an",
   "and",
