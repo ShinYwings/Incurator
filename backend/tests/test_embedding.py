@@ -304,7 +304,7 @@ def test_embed_corpus_records_failures(db_path: Path):
     assert emb.embedded == 0 and emb.failures >= 1 and "ollama down" in emb.warning
 
 
-@pytest.mark.parametrize("kind", ["short", "long", "non-finite"])
+@pytest.mark.parametrize("kind", ["short", "long", "non-finite", "zero", "underflow"])
 def test_embed_corpus_rejects_invalid_batch_atomically(
     db_path: Path, kind: str
 ) -> None:
@@ -322,6 +322,11 @@ def test_embed_corpus_rejects_invalid_batch_atomically(
                 return vectors[:-1]
             if kind == "long":
                 return [*vectors, [1.0, 0.0, 0.0, 0.0]]
+            if kind in ("zero", "underflow"):
+                vectors[-1] = [0.0] * self.dim  # [D]
+                if kind == "underflow":
+                    vectors[-1][0] = 1e-22
+                return vectors
             vectors[0][0] = float("nan")
             return vectors
 
@@ -332,6 +337,22 @@ def test_embed_corpus_rejects_invalid_batch_atomically(
     assert result.degraded is True
     assert "embedding failed:" in result.warning
     assert db.get_search_embeddings(db_path, "ollama", "bge-m3") == []
+
+
+def test_invalid_first_batch_cannot_set_expected_dimension(db_path: Path) -> None:
+    for rid in ["ATM-1", "ATM-2"]:
+        _doc(db_path, rid, "title", "short document")
+    assert embedding.materialize_chunks(db_path).chunks == 2
+
+    class _BadFirst(_FakeEmbedder):
+        # The failed batch has no valid direction or dimension to reuse.
+        batches = iter([[[0.0]], [[1.0, 0.0, 0.0, 0.0]]])
+
+        def embed(self, texts):
+            return next(self.batches)
+
+    result = embedding.embed_corpus(db_path, _BadFirst(), batch_size=1)
+    assert (result.failures, result.embedded) == (1, 1)
 
 
 def test_embed_corpus_rejects_mixed_dimensions_atomically(db_path: Path) -> None:

@@ -1806,10 +1806,21 @@ def get_graph_entity(db_path: Path, entity_id: str) -> dict | None:
 
 
 def find_graph_entities(db_path: Path, name_like: str, limit: int = 12) -> list[dict]:
+    # A matched name determines order, but only its surviving canonical
+    # entity can provide evidence. UNION visits each (name, id) once, so
+    # broken cycles terminate. Collapse aliases before taking the limit.
     with connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT * FROM graph_entities WHERE canonical_name LIKE ? "
-            "ORDER BY canonical_name LIMIT ?",
+            """WITH RECURSIVE matches(name, id) AS (
+                   SELECT canonical_name, id FROM graph_entities WHERE canonical_name LIKE ?
+                   UNION
+                   SELECT m.name, e.redirect_to_entity_id
+                   FROM matches m JOIN graph_entities e ON e.id = m.id
+                   WHERE e.resolution_state = 'redirected'
+               )
+               SELECT e.* FROM matches m JOIN graph_entities e ON e.id = m.id
+               WHERE e.resolution_state = 'canonical'
+               GROUP BY e.id ORDER BY MIN(m.name), e.entity_type, e.id LIMIT ?""",
             (f"%{name_like}%", limit),
         ).fetchall()
         return [_decode_entity_row(row) for row in rows]

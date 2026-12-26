@@ -9,6 +9,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from curator import db
@@ -78,6 +79,64 @@ def test_vector_search_mixed_index_dimensions_raise(db_path: Path):
 
     with pytest.raises(vector.VectorCompatibilityError):
         vector.vector_search(db_path, [1.0, 0.0], provider="ollama", model="bge-m3")
+
+
+@pytest.mark.parametrize("query", [[0, 0], [1e-30, 0], [1e-22, 0], [float("nan"), 1], [1e30, 0]])
+def test_degenerate_query_cannot_turn_into_arbitrary_ties(db_path, query):
+    _embed_doc(db_path, "A", "a", [1, 0])
+    with pytest.raises(vector.VectorCompatibilityError, match="norm"):
+        vector.vector_search(db_path, query, provider="ollama", model="bge-m3")
+
+
+@pytest.mark.parametrize("invalid", [0.0, float("nan"), float("inf"), 2.0])
+def test_unusable_row_cannot_hide_valid_tied_neighbors(db_path, invalid):
+    # The first row would win if NaN compared equal, or zero outranked
+    # a negative cosine. The two remaining valid rows must keep SQL order.
+    for doc in ("C", "B", "A"):
+        _embed_doc(db_path, doc, doc.lower(), [-1, 0])
+    blob = np.array([invalid, 0], dtype="<f4").tobytes()  # [D=2]
+    with db.connect(db_path) as conn:
+        conn.execute("UPDATE search_embeddings SET vector=? WHERE chunk_id='CHK-C'", (blob,))
+    with pytest.warns(RuntimeWarning, match="1 invalid"):
+        hits = vector.vector_search(db_path, [1, 0], provider="ollama", model="bge-m3", limit=1)
+    assert [(hit.doc_id, hit.score) for hit in hits] == [("B", -1.0)]
+    with db.connect(db_path) as conn:
+        conn.execute("UPDATE search_embeddings SET vector=?", (blob,))
+    with pytest.raises(vector.VectorCompatibilityError, match="invalid"):
+        vector.vector_search(db_path, [1, 0], provider="ollama", model="bge-m3")
+
+
+def test_projection_uses_one_buffer_and_preserves_exact_cosines(db_path):
+    # A family restriction must not alter the layout of the original
+    # float32 product. Keep even the skipped rows in the reference matrix.
+    data = np.random.default_rng(71).normal(size=(17, 31))  # [N=17, D=31]
+    for i, row in enumerate(data):
+        _embed_doc(db_path, str(i), f"ATM-{i}", row, "knowledge_unit" if i % 2 else "entity")
+    query = np.arange(data.shape[1], dtype=np.float32)  # [D]
+    original = b"".join(pack_vector(row)[0] for row in data)
+    mat = np.frombuffer(original, dtype="<f4").reshape(data.shape)  # [N, D]
+    scores = mat @ (query / float(np.linalg.norm(query)))  # [N, D] @ [D] -> [N]
+    with db.connect(db_path) as conn:
+        snapshot = vector._read_rows(conn, "ollama", "bge-m3")
+    # The BLAS kernel can select a different accumulation order on a
+    # page-aligned bytearray than it used with the original bytes object.
+    assert isinstance(snapshot.buffer, bytes)
+    assert snapshot.buffer == original
+    hits = vector._rank_rows(snapshot, query, {"knowledge_unit"}, 50)
+    assert [(hit.doc_id, hit.score) for hit in hits] == sorted(
+        [(str(i), float(scores[i])) for i in range(1, len(data), 2)],
+        key=lambda hit: hit[1], reverse=True,
+    )
+
+
+@pytest.mark.parametrize("field,bad", [("dim", "oops"), ("vector", b""), ("vector", "12345678")])
+def test_malformed_storage_with_valid_neighbor_reports_incompatibility(db_path, field, bad):
+    for doc in ("a", "b"):
+        _embed_doc(db_path, doc, doc, [1, 0])
+    with db.connect(db_path) as conn:
+        conn.execute(f"UPDATE search_embeddings SET {field}=? WHERE chunk_id='CHK-a'", (bad,))
+    with pytest.raises(vector.VectorCompatibilityError):
+        vector.vector_search(db_path, [1, 0], provider="ollama", model="bge-m3")
 
 
 # --- typed expansion --------------------------------------------------------
