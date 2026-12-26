@@ -2,6 +2,25 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.86.0] - 2026-12-27
+
+### Added
+
+- `wiki plugin context fetch --max-items` bounds the initial evidence
+  returned after ranking. Matching sidebar builds ask for twelve items
+  and retain remaining evidence for expansion against the same snapshot.
+
+### Fixed
+
+- Preserve truth and formula labels, detect incomplete citations, check
+  recorded dependencies and conflicts, and report verification limits.
+- Preserve multibyte characters across process output boundaries. Protect
+  the next draft during saves, surface failures and cancel pending searches.
+- Reduce repeated session writes and parsing. Use the preceding question
+  for short follow-ups when the document context is unchanged and clear.
+- Reduce vector memory duplication, reject invalid vectors and resolve
+  merged entity names to their surviving records.
+
 ## [0.85.7] - 2026-12-26
 
 ### Fixed
