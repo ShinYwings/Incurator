@@ -802,3 +802,8 @@ Read hydration can reproduce earlier inferred sections from the same
 parsed document, by exact content hash only. Never write legacy sections
 as new evidence. Use a new segmentation revision for local PDF span maps.
 No automatic source rewrite, index rebuild or schema migration occurs.
+
+Before inferring headings on each PDF page, reuse the span tokenizer's
+ordered fence and display ranges. A heading candidate inside either
+range cannot split the protected block. Preserve legacy boundaries for
+historical hash lookup only.

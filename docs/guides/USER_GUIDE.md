@@ -1788,3 +1788,7 @@ paper indexed earlier can still lack sections. Rebuilding vectors uses
 existing passages and cannot fill those gaps. Restoring missing passages
 requires a separate source refresh. Existing citations can still retrieve
 matching text under the earlier section boundaries.
+
+When detecting PDF headings, the importer skips lines inside fenced code
+examples and display equations on the same page. A heading-like line in
+an example stays in that example, and a display keeps its delimiters.

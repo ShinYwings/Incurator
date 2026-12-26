@@ -59,3 +59,24 @@ def test_new_parser_does_not_reuse_an_incomplete_old_map(tmp_path, monkeypatch):
     monkeypatch.setattr(compiler.metadata, "version", lambda name: "1.0")
     key = compiler._pdf_cache_identity(target, digest)
     assert key and key != hashlib.sha256(old.encode()).hexdigest()
+
+
+def test_apparent_headings_inside_pdf_code_preserve_fence_and_example_math():
+    for block in ("~~~text\nRESULTS\n$$x=y$$\n~~~", "````txt\n```\n1. Results\n$$x=y$$\n````"):
+        parsed = paper(f"Introduction\n{block}\nMethods\nBody")
+        sections = ingest_raw._extract_pdf_sections(parsed)
+        assert [part["title"] for part in sections] == ["Introduction", "Methods"]
+        spans = source_spans.spans_from_sections(sections)
+        assert [(s.span_type, s.text) for s in spans if s.span_type in ("code", "equation")] == [("code", block)]
+        # Legacy headings count even when they were in code. The old page
+        # hash map still needs exactly the same structural partition.
+        old = ingest_raw._infer_sections_from_layout(parsed.metadata["pdf_pages"], legacy=True)
+        assert len(old) == 3 and old[-1]["text"] == parsed.metadata["pdf_pages"][0]["text"]
+
+
+def test_apparent_headings_inside_pdf_displays_do_not_break_the_equation():
+    for block in ("$$\nABC\n$$", "$$\r\n\r\n1. Expression\r\n$$"):
+        parsed = paper(f"Introduction\n{block}\nMethods\nBody")
+        sections = ingest_raw._extract_pdf_sections(parsed)
+        assert [part["title"] for part in sections] == ["Introduction", "Methods"]
+        assert [s.text for s in source_spans.spans_from_sections(sections) if s.span_type == "equation"] == [block]
