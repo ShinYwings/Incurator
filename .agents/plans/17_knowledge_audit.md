@@ -70,3 +70,15 @@ focused tests, both full suites and provider-free testbed validation.
 - “current_synthesis_nodes returns [] but global fallback returns BOTH old report and SYN text via _search_hits.” Check the lookup between graph changes and index refresh, including empty skeletons, interrupted inference, persisted fused identities and hydrate=False.
 - “After edit and rebuild two live reports: one empty with current dep, one obsolete dep with 'oldprose'. _report_items returns only the stale replica!” Include a matching first row and a conflicting peer.
 - “In-memory two-peer test pushed an initial 2020 QTR, finalized via _update_context_trace_after_synthesis with ['PTR-A'], then _lw_upsert returned 'skipped' and peer retained [].” Preserve ordinary feedback creation time and advance synthesis finalization.
+
+### P4 verification addendum
+
+### PR #220 P4 residual cases
+- A fresh fetch with an expected ID from a stale action immediately conflicted. Derive the same ID on both paths without storing raw paths.
+- A build without SQLite JSON1 raised during lexical-only materialization. Keep the shared readiness test portable and exercise such a connection directly.
+Store a digest of the invariant request scope in internal trace diagnostics.
+Use its combination with the current source epoch for fetch and conflict.
+An old pack lacking the digest can only request a refetch on epoch drift.
+No raw workspace, question or source path goes into this additional diagnostic.
+No schema or public payload shape changes. Test round-trip rebase. For SQLite
+without JSON1 use one deterministic connection-local provenance predicate.

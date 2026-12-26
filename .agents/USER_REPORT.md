@@ -10,7 +10,6 @@ Agents must check this document and triage the received items into the `To-Do (Q
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
 
-### PR #220 review, Plan 17 P4
-- “current_synthesis_nodes returns [] but global fallback returns BOTH old report and SYN text via _search_hits.” Check the lookup between graph changes and index refresh, including empty skeletons, interrupted inference, persisted fused identities and hydrate=False.
-- “After edit and rebuild two live reports: one empty with current dep, one obsolete dep with 'oldprose'. _report_items returns only the stale replica!” Include a matching first row and a conflicting peer.
-- “In-memory two-peer test pushed an initial 2020 QTR, finalized via _update_context_trace_after_synthesis with ['PTR-A'], then _lw_upsert returned 'skipped' and peer retained [].” Preserve ordinary feedback creation time and advance synthesis finalization.
+### PR #220 P4 residual cases
+- A fresh fetch with an expected ID from a stale action immediately conflicted. Derive the same ID on both paths without storing raw paths.
+- A build without SQLite JSON1 raised during lexical-only materialization. Keep the shared readiness test portable and exercise such a connection directly.
