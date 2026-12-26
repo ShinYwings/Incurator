@@ -567,3 +567,9 @@ gpt-6.3-astra restored in the sidebar and saved settings, Knowledge on.
 Private evaluation in .cache/astra-refresh/REPORT.md. The local and remote
 release branches are pruned. The independent lifetime worktree and
 output.md remain untouched. No open task from the graph quota item.
+
+### Update (2026-12-26, Knowledge latency)
+On fix/knowledge-latency from f6929cdc. Plan 21 Arena in progress. Measure
+translation and model setup on the installed path, preserve exact evidence,
+rerun twelve fresh Knowledge questions with gpt-6-astra, then restore
+gpt-6.3-astra. Preserve global config, output.md and lifetime-dev.
