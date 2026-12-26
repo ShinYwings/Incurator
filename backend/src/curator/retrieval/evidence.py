@@ -249,13 +249,11 @@ def _search_hits(
 
         # min_score=0 — native RRF/rerank scores are not on a fixed 0–1 scale, so the
         # engine ranks and caps by `limit` rather than hard-thresholding.
-        # The reranker already scores the entire fused list. Inspect one
-        # more page from the same call only on translation failure.
-        depth = limit + min(limit, 8) if reserve is not None else limit
         results = search.query(
-            paths, query, mode="hybrid", limit=depth, min_score=0.0,
+            paths, query, mode="hybrid", limit=limit, min_score=0.0,
             hydrate=True, rerank=True, persist=False,
             literal_question=literal_question, policy=policy, families=families,
+            _equation_reserve=reserve,
         )
     except Exception as e:  # backend error → degrade gracefully
         warnings.append(f"search unavailable: {e}")
@@ -263,15 +261,8 @@ def _search_hits(
     warnings.extend(results.warnings if hasattr(results, "warnings") else [])
     items: list[EvidenceItem] = []
     parsed = parse_query(query)
-    visible = results.hits
-    if reserve is not None:
-        if not results.fallback_mode:
-            reserve.extend(visible[limit:depth])
-        visible = visible[:limit]
-        if "fused" in results.retrieval_trace:
-            results.retrieval_trace["fused"] = results.retrieval_trace["fused"][:limit]
-    path_counts = Counter(hit.full_path for hit in visible)
-    for hit in visible:
+    path_counts = Counter(hit.full_path for hit in results.hits)
+    for hit in results.hits:
         # Re-projecting a literal match with the English terms would lose it.
         text = hit.passage or search._matched_passage(hit.full_content or hit.snippet or "", parsed, 1200)
         # A search hit over a report or synthesis node IS L3/L4 evidence. The
@@ -839,7 +830,15 @@ def build_evidence(
             pack.retrieval_trace["natural_equations"] = {kind: len({eq.id for eq in equations})}
 
     if not anchors and (scoped or pack.retrieval_trace):
-        primary = direct or scoped[:1]
+        # A fallback supplement cannot leapfrog a display that ranked
+        # directly. Keep the primary prefix before appending the new group.
+        keep = 1
+        if reserve is not None:
+            for index, item in enumerate(scoped, 1):
+                if (records[item.id].record_type == "source_span"
+                        and re.fullmatch(r"\$\$.*\$\$", item.text.strip(), re.DOTALL)):
+                    keep = index
+        primary = direct or scoped[:keep]
         extra = native_sections(db_path, request, policy, moved, primary, graph_spans)
         if extra:
             from .lexical import parse_query

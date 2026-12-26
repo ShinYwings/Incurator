@@ -645,6 +645,10 @@ recovered block without a verified heading links to the file, and text
 inside a code fence stays out of exact equation results. Reindexing leaves
 your Markdown files intact.
 
+The local reranker reads one relevance score for each passage. If the
+runtime cannot supply a valid ranking, the search uses its combined
+keyword and vector results and reports the reranker failure.
+
 If Korean query translation fails, local search can surface one equation
 directly cited by a leading graph result. When the first result is a
 Markdown paragraph, it can also retrieve a verified equation from that

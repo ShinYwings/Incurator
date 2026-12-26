@@ -8,6 +8,8 @@ All notable changes to Incurator are documented here.
 
 - Recover a directly cited or verified source equation when the Korean
   query translation provider is unavailable. Reuse the existing ranking.
+- Read only the first native rank score per passage. Avoid reading past
+  the shorter classifier output when reranking Knowledge results.
 - Rank unambiguous Markdown filenames and paths from the question ahead
   of body-only mentions within the active workspace. Keep matched snippets.
 - Carry verified note locations through citations and exclude fenced samples

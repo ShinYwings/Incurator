@@ -214,6 +214,7 @@ def query(
     persist_empty: bool = True,
     literal_question: str | None = None,
     policy: CurationPolicy | None = None,
+    _equation_reserve: list[SearchHit] | None = None,
 ) -> SearchResults:
     """Run a DB-native hybrid search and return ranked, hydrated hits (v0.3.2).
 
@@ -284,11 +285,14 @@ def query(
     # checked result can be persisted. ContextService owns its own root.
     scoped = bool(policy and (policy.source_include or policy.source_exclude))
     composite = bool(direct or warnings or scoped or not persist_empty)
+    # The existing reranker scores the whole fused list. A non-persisting
+    # local evidence request can inspect a second page without scoring twice.
+    extra = min(limit, 8) if _equation_reserve is not None and not persist and not direct else 0
     result = engine.search(
         question,
         families=families,
         mode=mode,
-        limit=limit,
+        limit=limit + extra,
         min_score=min_score,
         rerank=rerank,
         want_hyde=want_hyde,
@@ -297,6 +301,15 @@ def query(
     )
     warnings.extend(result.warnings)
     native = result.hits
+    tail = []
+    if extra:
+        # Partition *before* filtering. Denied or retired primary hits
+        # must never admit a lower-ranked ordinary candidate in their place.
+        if not result.fallback_mode:
+            tail = [h for h in native[limit:] if h.record_type == "knowledge_unit"]
+        native = native[:limit]
+        if "fused" in result.retrieval_trace:
+            result.retrieval_trace["fused"] = result.retrieval_trace["fused"][:limit]
     # A parent can reuse this trace even on a non-persisting read. Remove
     # excluded document identities and keep only their count for budgeting.
     # Never discard individual backing spans from mixed-source claims.
@@ -304,12 +317,14 @@ def query(
         from .retrieval.evidence import _scope_filter_spans
 
         permitted = set(_scope_filter_spans(
-            paths.state_db, list({sid for h in native for sid in h.source_span_ids}), policy,
+            paths.state_db, list({sid for h in native + tail for sid in h.source_span_ids}), policy,
         ))
+        primary_count = len(native)
         native = [h for h in native if h.source_span_ids and permitted.issuperset(h.source_span_ids)]
+        tail = [h for h in tail if h.source_span_ids and permitted.issuperset(h.source_span_ids)]
         result.retrieval_trace.pop("fused", None)
-        if len(native) < len(result.hits):
-            result.retrieval_trace["policy_excluded"] = len(result.hits) - len(native)
+        if len(native) < primary_count:
+            result.retrieval_trace["policy_excluded"] = primary_count - len(native)
 
     current = _current_graph_hits(paths, native)
     if len(current) != len(native):
@@ -342,16 +357,17 @@ def query(
             passage=_matched_passage(m.body, parsed, 1200, m.focus) if hydrate else "",
         ) for m in direct
     ]
-    labels = _formula_labels(paths, native)
-    hits.extend(
-        SearchHit(
+    labels = _formula_labels(paths, native + tail)
+    for index, h in enumerate(native + tail):
+        target = hits if index < len(native) else _equation_reserve
+        assert target is not None
+        target.append(SearchHit(
             full_path=h.full_path, title=h.title, score=h.score,
             snippet=_matched_passage(h.full_content or h.snippet, parsed, 280),
             full_content=h.full_content if hydrate else "", docid=h.record_id,
             source_span_ids=h.source_span_ids, record_type=h.record_type,
             support_status=h.support_status, formula_status=labels.get(h.doc_id, ""),
-        ) for h in native
-    )
+        ))
     trace = result.retrieval_trace
     if composite:
         trace["literal"] = {"formula": sum(bool(m.focus) for m in direct),

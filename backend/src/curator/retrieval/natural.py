@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 from pathlib import Path
@@ -96,7 +95,7 @@ def _supported(
         hit = claims[row["unit"]]
         if (not _usable(row, policy, moved) or row["statement"].strip() != hit.full_content.strip()
                 or row["id"] not in hit.source_span_ids
-                or json.loads(row["source_span_ids"]) != hit.source_span_ids):
+                or _loads_list(row["source_span_ids"]) != hit.source_span_ids):
             continue
         cited = _expressions(hit.full_content)
         proof = moved.get(row["id"])
@@ -319,7 +318,10 @@ def natural_equations(
                 return "graph", cited
         if section:
             return "section", section
-        if plain_korean_fallback(request):
+        if plain_korean_fallback(request) and not any(
+            h.record_type == "source_span" and h.full_content.strip().startswith("$$")
+            and _REGIONS.fullmatch(h.full_content.strip()) for h in hits
+        ):
             # Cross-script retrieval can rank an English entity highly
             # without any lexical overlap. The entity can only nominate
             # a single directly cited display. Never break conflicting ties.

@@ -370,6 +370,8 @@ class LlamaCppReranker:
         # sidebar request. Keep all passages and the same rank pooling on Metal.
         import llama_cpp
 
+        if not hasattr(llama_cpp, "LLAMA_POOLING_TYPE_RANK"):
+            raise ValueError("runtime lacks rank pooling")
         # Rank pooling uses the same 512-token native batch as embedding.
         if n_ctx is None:
             n_ctx = 512 if model == consts.DEFAULT_RERANK_MODEL else 2048
@@ -377,7 +379,7 @@ class LlamaCppReranker:
         def load(layers: int) -> Llama:
             return Llama(
                 model_path=model_path, embedding=True, n_ctx=n_ctx, verbose=False,
-                pooling_type=getattr(llama_cpp, "LLAMA_POOLING_TYPE_RANK", 4),
+                pooling_type=llama_cpp.LLAMA_POOLING_TYPE_RANK,
                 n_gpu_layers=layers,
             )
 
@@ -402,15 +404,33 @@ class LlamaCppReranker:
     def score(self, query: str, passages: list[str]) -> list[float]:
         # Sequence batching perturbs near ties on Metal. Keep independent
         # pairs and let the engine discard the whole rerank on a missing logit.
+        import llama_cpp
+
+        # Llama.embed slices pooled buffers by the hidden width. The RANK
+        # contract is float[n_cls_out], often just one value. Mirror the
+        # single-sequence decode and copy only the first logit while live.
+        llm = self._llm
+        batch, ctx = llm._batch, llm._ctx
+        if ctx.pooling_type() != llama_cpp.LLAMA_POOLING_TYPE_RANK:
+            raise ValueError("model did not select rank pooling")
         scores: list[float] = []  # [N], one primary logit per passage
         for passage in passages:
-            emb = self._llm.embed(self._format(query, passage))
-            value = emb
-            while isinstance(value, (list, tuple)):
-                if not value:
+            tokens = llm.tokenize(self._format(query, passage).encode("utf-8"))[:llm.n_batch]  # [T]
+            if not tokens:
+                raise ValueError("empty reranker sequence")
+            batch.reset()
+            try:
+                batch.add_sequence(tokens, 0, True)
+                ctx.kv_cache_clear()
+                ctx.decode(batch)
+                output = llama_cpp.llama_get_embeddings_seq(ctx.ctx, 0)  # [n_cls_out]
+                if not output:
                     raise ValueError("missing reranker logit")
-                value = value[0]
-            scores.append(float(value))
+                scores.append(float(output[0]))
+            finally:
+                batch.reset()
+                ctx.kv_cache_clear()
+                llm.reset()
         return scores
 
 

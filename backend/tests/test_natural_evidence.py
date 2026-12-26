@@ -573,7 +573,7 @@ def test_cross_language_graph_nomination_requires_one_current_display(paths, mon
     assert (sid in [item.id for item in pack.items]) == (not fault)
 
 
-@pytest.mark.parametrize("fault", ["", "different", "mixed", "replaced", "inline", "stale", "code", "lex"])
+@pytest.mark.parametrize("fault", ["", "different", "mixed", "replaced", "inline", "stale", "code", "lex", "broken", "primary"])
 def test_second_page_only_supplies_proven_same_note_formulas(paths, monkeypatch, fault):
     from curator import search
 
@@ -585,6 +585,8 @@ def test_second_page_only_supplies_proven_same_note_formulas(paths, monkeypatch,
     ranked = search.query(paths, QUERY.working_query, mode="hybrid", persist=False, hydrate=True)
     ku = next(h for h in ranked if h.record_type == "knowledge_unit")
     with db.connect(paths.state_db) as conn:
+        if fault == "broken":
+            conn.execute("UPDATE knowledge_units SET source_span_ids='not-json'")
         if fault == "inline":
             conn.execute("UPDATE knowledge_units SET unit_type='claim'")
         if fault == "replaced":
@@ -596,18 +598,32 @@ def test_second_page_only_supplies_proven_same_note_formulas(paths, monkeypatch,
     # The tail also shares a path with a visible hit. It must not rename
     # that hit, take a primary slot or escape into trace diagnostics.
     filler = [search.SearchHit("page" + str(i), docid="id" + str(i), full_content="Other.") for i in range(7)]
+    if fault == "primary":
+        body2 = "$$a=b+c$$"
+        primary = span(paths, body2)
+        filler[-1] = search.SearchHit("L1", docid=primary, record_type="source_span",
+                                      full_content=body2, source_span_ids=[primary])
     ku.full_path = filler[0].full_path
+    from curator.retrieval.engine import EngineHit, EngineResult, HybridEngine
+
     limits = []
 
     def once(*args, **kwargs):
         limits.append(kwargs["limit"])
-        return search.SearchResults(
-            hits=([first_hit, *filler, ku])[:limits[-1]],
+        hits = [
+            EngineHit(
+                f"DOC-{h.record_type}-{h.docid}", h.record_type, h.docid, full_path=h.full_path,
+                title=h.title, full_content=h.full_content, source_span_ids=h.source_span_ids,
+                support_status=h.support_status,
+            ) for h in [first_hit, *filler, ku]
+        ]
+        return EngineResult(
+            hits=hits[:limits[-1]],
             fallback_mode="lex" if fault == "lex" else "",
             retrieval_trace={"fused": [{"doc_id": "id" + str(i)} for i in range(limits[-1])]},
         )
 
-    monkeypatch.setattr(search, "query", once)
+    monkeypatch.setattr(HybridEngine, "search", once)
     pack = evidence.build_evidence(paths, _fallback_request(), "local")
     items = [i.id for i in pack.items]
     assert (sid in items) == (not fault)
@@ -625,3 +641,40 @@ def test_native_fallback_is_independent_of_question_mark(paths):
         req = replace(NATIVE, question=NATIVE.question + ending, english_query=NATIVE.question,
                       english_query_status="fallback")
         assert display in {i.id for i in native_sections(paths.state_db, req, None, {}, [], {})}
+
+
+@pytest.mark.parametrize("reason", ["policy", "stale", "tail_policy"])
+def test_hidden_page_cannot_fill_a_filtered_primary_slot(paths, monkeypatch, reason):
+    from curator.retrieval.engine import EngineHit, EngineResult, HybridEngine
+
+    allowed = span(paths, "Local paragraph.", kind="paragraph")
+    denied = span(paths, "Other workspace.", kind="paragraph", source=2)
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("B.md",))
+    first = EngineHit("first", "source_span", denied, full_path="B", source_span_ids=[denied])
+    tail = EngineHit("tail", "source_span", allowed, full_path="A", source_span_ids=[allowed])
+    if reason == "stale":
+        first = replace(first, record_type="community_report", record_id="REP-obsolete", source_span_ids=[allowed])
+    if reason == "tail_policy":
+        first, tail = tail, first
+
+    monkeypatch.setattr(HybridEngine, "search", lambda *a, **kw: EngineResult(hits=[first, tail][:kw["limit"]]))
+    pack = evidence.build_evidence(paths, _fallback_request(), "local", policy=policy, limit=1)
+    assert [it.id for it in pack.items] == ([allowed] if reason == "tail_policy" else [])
+    assert pack.omitted_counts.get("policy_excluded", 0) == int(reason == "policy")
+
+
+def test_native_fallback_keeps_the_primary_display_ahead_of_secondary_sections(paths, monkeypatch):
+    from curator import search
+
+    first = span(paths, "First paragraph.", kind="paragraph")
+    primary = span(paths, "$$b=e+f$$")
+    other = span(paths, "공간 직선과 평면의 관계", source=2, kind="paragraph")
+    secondary = span(paths, "$$a=b+c$$", source=2)
+    req = replace(NATIVE, english_query=NATIVE.question, english_query_status="fallback")
+    hits = [
+        search.SearchHit("L1", docid=sid, record_type="source_span", full_content=body, source_span_ids=[sid])
+        for sid, body in [(first, "First paragraph."), (primary, "$$b=e+f$$")]
+    ]
+    monkeypatch.setattr(search, "query", lambda *a, **kw: search.SearchResults(hits=hits))
+    pack = evidence.build_evidence(paths, req, "local")
+    assert [it.id for it in pack.items] == [first, primary, other, secondary]

@@ -463,7 +463,17 @@ eight more candidates already scored by the same hybrid search. Accept
 only a current verified equation from its own source, never an inline
 claim or a secondary page of ordinary hits. Preserve path collision handling,
 candidate budget and the provider warning. Punctuation alone must not decide
-whether Korean section recovery runs on fallback.
+whether Korean section recovery runs on fallback. Partition the two pages
+before policy and staleness filtering. Restrict both, count primary-page
+omissions only, and skip unreadable claim citations. Do not promote a
+fallback display ahead of a standalone formula anywhere on the primary page.
+
+**Rank pooling.** One formatted pair occupies one sequence, with the
+existing token limit and all input tokens marked for embedding output.
+The native rank buffer has classifier width. Copy its first scalar before
+resetting the context. Never slice it by hidden embedding width. Fail
+the entire rerank on missing or incompatible output. Preserve the engine's
+explicit fallback and the original fusion order.
 
 ### 10.1 Generation-Aware Materialization
 
