@@ -2038,10 +2038,14 @@ def upsert_community_report(
 
 def _decode_report_row(row: sqlite3.Row) -> dict:
     data = dict(row)
-    data["findings"] = _loads_list(data.pop("finding_json", "[]"))
-    data["entity_ids"] = _loads_list(data.get("entity_ids"))
-    data["relation_ids"] = _loads_list(data.get("relation_ids"))
-    data["source_span_ids"] = _loads_list(data.get("source_span_ids"))
+    # Inspection must still show the other fields of a damaged peer row.
+    # Treat excessive nesting like the other malformed arrays in this view.
+    data["findings"] = data.pop("finding_json", "[]")
+    for key in ("findings", "entity_ids", "relation_ids", "source_span_ids"):
+        try:
+            data[key] = _loads_list(data.get(key))
+        except RecursionError:
+            data[key] = []
     return data
 
 
@@ -2060,13 +2064,17 @@ def _supported_reports(
         try:
             for key in ("entity_ids", "relation_ids", "source_span_ids"):
                 ids = json.loads(report[key])
-                if not isinstance(ids, list) or not all(isinstance(v, str) and v.strip() for v in ids):
+                # JSON permits escaped lone surrogates. Require SQLite-safe
+                # UTF-8 before a single bad ID can abort the shared lookup.
+                if not isinstance(ids, list) or not all(
+                    isinstance(v, str) and v.strip().encode("utf-8") for v in ids
+                ):
                     break
                 report[key] = ids
             else:
                 report["findings"] = _loads_list(report.pop("finding_json"))
                 reports.append(report)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             continue
 
     # Validate linked legacy reports even when they predate the support

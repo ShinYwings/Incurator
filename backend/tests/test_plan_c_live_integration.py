@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import tempfile
 from pathlib import Path
 
@@ -519,3 +520,32 @@ def test_malformed_report_is_not_standalone_evidence(vault, bad):
     assert len(db.list_community_reports(path, include_retired=True)) == 2
     materializer.materialize_search_documents(path)
     assert not db.fts_search(path, "standalone")
+
+
+@pytest.mark.parametrize("bad", [
+    pytest.param(json.dumps([chr(0xD800)]), id="unpaired-surrogate"),
+    pytest.param("[" * sys.getrecursionlimit() + "]" * sys.getrecursionlimit(), id="deep-array"),
+])
+def test_unreadable_peer_ids_do_not_block_other_reports_or_audit(vault, tmp_path, bad):
+    from curator.pipeline import synthesis
+
+    owner = vault.state_db
+    good = db.upsert_community_report(owner, community_key="good", full_content="intact")
+    broken = db.upsert_community_report(owner, community_key="broken", full_content="diagnostic")
+    with db.connect(owner) as conn:
+        conn.execute("UPDATE community_reports SET relation_ids=? WHERE id=?", (bad, broken))
+
+    # The sync payload wraps report arrays in JSON strings. Both records
+    # can arrive intact even when one inner array is unsafe to consume.
+    peer = tmp_path / "peer.sqlite"
+    db.init_db(peer)
+    batch = tmp_path / "reports.jsonl"
+    db_sync.export_knowledge(owner, batch, tables=["community_reports"])
+    assert db_sync.import_knowledge(peer, batch).inserted == 2
+    assert [r["id"] for r in synthesis.global_evidence_rows(peer)[1]] == [good]
+    assert db.get_community_report(peer, broken)["full_content"] == "diagnostic"
+    assert {r["id"] for r in db.list_community_reports(peer, include_retired=True)} == {good, broken}
+    materializer.materialize_search_documents(peer)
+    assert db.fts_search(peer, "intact") and not db.fts_search(peer, "diagnostic")
+    with db.connect(peer) as conn:
+        assert conn.execute("SELECT relation_ids FROM community_reports WHERE id=?", (broken,)).fetchone()[0] == bad

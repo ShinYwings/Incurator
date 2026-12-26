@@ -676,6 +676,15 @@ evaluated_code:
       diagnostics. The frozen direct engine reads prebuilt search documents,
       with no report listing or synthesis generation. Its scoring and document
       lookup functions are unchanged. Retain the original holdout result.
+  peer_report_ids_v0855_rearm:
+    date: '2026-12-26'
+    prior_entities_sha256: e744d3c5a365f03da2ed516c228bcf48b375108a5df585c6dfbc0b1dbe294d50
+    reason: >-
+      Isolate malformed peer report IDs before SQLite binding and keep
+      diagnostics readable when a report array exceeds the JSON decoder's
+      nesting limit. The frozen direct engine never decodes community reports
+      or checks their graph support. Only the database module fingerprint
+      changes. Preserve the consumed holdout measurements and run count.
   file_sha256:
     backend/scripts/failure_atlas_holdout.py: c6afe0307dd3f68fa9902387bb0dc269db6ff9d6b73ad2f3ac1cc6ecc883297a
     backend/src/curator/retrieval/evaluation.py: 0cc9e655142c725dd4bbbabfd2b44d6bf0355265bb2510fbb78cbd47d7d43c17
@@ -686,7 +695,7 @@ evaluated_code:
     backend/src/curator/retrieval/chunking.py: 8c45af7ba7457f5930fc05c0a3f0de10eb6cc424c4b70b722510dd2decd59255
     backend/src/curator/db/__init__.py: 9d9b18355372e1f77534aef353a07c3ee1f3e9ce3413ffec7d8030da86a4a16c
     backend/src/curator/db/schema.py: 2c49a2ef23f271519dce87a6b2e3b05ab388bd77de785b3fe7e60c2d43fbcb34
-    backend/src/curator/db/_entities.py: e744d3c5a365f03da2ed516c228bcf48b375108a5df585c6dfbc0b1dbe294d50
+    backend/src/curator/db/_entities.py: 013d12c3d0cf75271b75fd0f4be1f91d91895fbd043cd7b61b8111ba057608a8
     backend/src/curator/db/jobs.py: 068d2111bcfab902d56ea6ded90e1c29db77abc6331ad1427f9ec9f2433f1dfc
     backend/src/curator/db/sources.py: 7137cfd4e68a5f21ef0e5d905ff0359ecb11381bb83be7db4f09058c94651a57
   preflight_family_metrics:
