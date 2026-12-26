@@ -825,6 +825,12 @@ navigation.
 
 ### Assistant Vault-Page Wikilinks
 
+The sidebar and Quick Query keep aliased citations together inside Markdown
+tables. This display adjustment leaves the saved answer intact. In the
+sidebar, a heading or label such as `P11` or `§44` on a resolved Markdown
+note keeps its native note destination. PDF navigation and explicit block
+links still work.
+
 When the Sidechat provider has an exact vault-relative path from the context you
 included, a usable Incurator evidence locator, or a tool result, it can cite that
 page as an Obsidian wikilink such as
@@ -1527,6 +1533,11 @@ operations allow up to 60 minutes and 64 MiB. Reaching a bound stops the process
 and reports a visible failure; long operations keep their larger policy instead
 of being truncated by the normal-command limits.
 
+The plugin decodes each output stream continuously. A Korean character,
+equation symbol or emoji split across two reads stays intact in a result
+or diagnostic. Both streams count toward the same byte limit. MCP connection
+checks and server responses also preserve characters split across reads.
+
 ### Dashboard tabs (v0.3.3)
 
 - **Overview → System** card shows the DB-native search engine plus the live
@@ -1672,6 +1683,17 @@ array rather than crashing.
 > "Cross-Device Knowledge Sync" and the Sync Ignore Guide.
 
 ### Session history (`sessions.json`)
+
+**Sending and stopping a question.** While a question is being saved,
+you can start another draft. Send clears only the original text and consumes
+only the original unpinned attachments after the save succeeds. A failed
+initial save leaves the draft and attachments available for retry and
+prevents a model request. If a later save fails, the sidebar reports the
+error and keeps the conversation in view.
+
+During Knowledge lookup, **Stop** cancels the current search. You can send
+the next question without waiting for the search timeout. A late result
+cannot replace the next answer's sources or start a model request.
 
 Plugin data is split across these files.
 
@@ -2331,3 +2353,46 @@ keep their configured tools. On Apple Silicon with the bundled Qwen3 search
 models and a supported external CLI, the one-shot Knowledge command can load
 the local weights while it waits. A negative classification returns no
 evidence. No source lookup runs ahead of the decision.
+
+### Knowledge follow-ups, coverage and Verify
+
+For a short follow-up such as “Why?”, the sidebar can search again with the
+immediately preceding question in the same conversation. This applies when
+both turns have no document or the same single Markdown note. A new selection
+takes priority. Changing notes, adding attachments or asking a new question
+prevents topic carryover. The transcript keeps the literal question.
+
+On matching builds, the sidebar requests up to twelve initial items with
+`wiki plugin context fetch --max-items 12`. The flag is optional. Omit it to
+use the token budget alone. Retrieval and reranking still evaluate the full
+candidate set. Additional items remain available via Expand within the
+cumulative token budget. Coverage is partial when items were omitted.
+A shorter provider window can omit further items. The prompt reports that
+separately. On older backends, the plugin applies its display limit locally.
+
+Verify distinguishes recorded dependencies and conflicts from a legacy
+reply without a check. A working link or a supported quotation cannot settle
+a mathematical disagreement. Compare primary equations and disclose competing
+interpretations. For a direct question the answer prioritizes the result,
+its essential assumptions and the applicable source.
+
+Large chat histories retain the same merge and corruption checks. Session
+loading validates each JSON object once and the writer checks the fresh
+on-disk value again inside the atomic update.
+
+Changing the backend command, arguments or repository invalidates the
+item-limit capability until the launcher version is confirmed again.
+The sidebar can still fetch with the original token-only budget.
+
+If a sync deletes or replaces a conversation while Send is saving the
+question, the sidebar keeps the draft and shows the surviving conversation.
+It does not submit the question to the model or move the old transcript into
+another chat. Later saves check the same owner before updating the display.
+A partial answer stopped by the reader remains visible with an interruption
+notice. Knowledge skips interrupted, failed or truncated answers when
+choosing a topic for a follow-up.
+
+A fresh search can return different reports. When you ask for evidence
+in the same conversation, the sidebar distinguishes IDs cited from the
+preceding pack from new results. It retains only the relevant IDs in memory.
+Missing from the new selection alone cannot invalidate a previous citation.

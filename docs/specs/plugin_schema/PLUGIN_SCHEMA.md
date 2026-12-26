@@ -1,4 +1,4 @@
-# Incurator Plugin Schema & API Contract (v0.85.0)
+# Incurator Plugin Schema & API Contract (v0.86.0)
 
 For Knowledge Markdown citations, check an exact heading against Obsidian metadata for the same file. Fall back to the file when the heading cannot be verified. Keep block and PDF targets. Never mutate the backend trace. Use the exact path and heading spelling verified by Obsidian, including the NFC path when the raw spelling failed.
 
@@ -924,6 +924,10 @@ Rules:
   vault for prompt candidates or regex-rewrite arbitrary answer prose after
   generation. Hidden Curator links, PDF page/section links, and explicit block
   locators retain their existing scoped handlers.
+  Sidebar and Quick Query display Markdown MUST protect unescaped alias
+  separators in table wikilinks without modifying stored answers or code.
+  Resolved Markdown note titles and aliases MUST NOT trigger PDF page or
+  section inference. Explicit block locators keep their own navigation.
   From v0.61.0 it also returns `state=attachment_file_denied` when the file is
   present and the backend is not permitted to open it. This is distinct from
   `attachment_file_missing` and must not be presented as a missing file; the
@@ -1136,6 +1140,13 @@ Rules:
 - When synchronized, separate sessions from different devices must be preserved.
   Concurrent edits to the same session are last-writer-wins by `updatedAt`.
 - `activeChatSessionId` is the session currently visible in the sidebar.
+- A Send owns the input revision, raw value, session and captured attachment
+  identities. Commit the question before consuming those inputs. Preserve
+  newer edits, including retyped identical text, and new or pinned chips.
+  A failed start remains retryable without a duplicate question or model
+  request. Skip standalone saves of an empty assistant placeholder. Finish
+  with a visible error or stopped state on interruption and report write
+  failures without discarding the draft or a completed answer.
 - Sidebar chat titles are display summaries derived from the first assistant
   answer after the first user question. Until that answer exists, the first user
   question is the temporary title. Session rows display relative last activity
@@ -1931,6 +1942,13 @@ Rules:
   terminates the subprocess, escalates to a forced kill after a bounded grace
   period, and settles the caller exactly once. Long commands must not inherit
   the normal-command bounds.
+- Decode stdout and stderr as independent continuous UTF-8 streams under
+  the shared raw byte limit. Bind automatic sidebar evidence fetches to
+  the initiating turn's cancellation signal. On Stop or session replacement,
+  terminate the owned command and detach the UI from any late response.
+  No canceled search may populate trace actions or launch generation.
+- Keep independent UTF-8 decoding state per stream and child for MCP
+  initialization checks and tool calls, including process restarts.
 
 ## 8. Current Rules
 
@@ -3709,3 +3727,36 @@ Rows stack; they must not reuse the Overview path grid. Grid columns are sized
 from content, and these paths are long unbreakable strings — in real Obsidian
 that collapsed the label column to one character per line and pushed the grant
 button outside the modal. Paths and details wrap with `overflow-wrap: anywhere`.
+
+### Knowledge admission and provenance
+
+The optional positive integer `--max-items` on `wiki plugin context fetch`
+bounds initial admission after ranking alongside the token ceiling. An absent
+option preserves token-only admission. Surplus items retain expansion handles
+and the original snapshot. The sidebar opts into twelve on matching backend
+builds. A locally shortened prompt reports partial coverage and remaining
+count separately from backend omissions. Never infer semantic consistency
+from a transport success, an empty legacy list or a live locator. Verify
+reports the scope of recorded checks and preserves source and formula states.
+For a short referential follow-up, search may use the immediately previous
+user question under unchanged, unambiguous Markdown or document-free scope.
+Never borrow an attachment, assistant text or another conversation. Session
+loading can reuse parsed JSON while retaining the commit-time revalidation.
+
+An asynchronous backend version result is valid only for the checked
+command, argument list and repository. A changed launcher uses token-only
+admission until a matching build is confirmed again. A failed lookup never
+triggers a second paid request to discover compatibility.
+
+A Send owns the activated session ID and its in-memory transcript. After
+the initial write, confirm the merged session still contains the submitted
+turn before clearing the input or calling the provider. If a sync tombstone
+or a newer transcript won, show the selected surviving chat without writing
+the prior transcript there. An explicit chat switch takes precedence over
+a pending save. Follow-up search requires a complete prior answer. Mark
+interrupted partial output in the displayed text without adding stored fields.
+
+Historical citation hints for an eligible follow-up intersect the preceding
+answer's visible typed references with its original sidebar pack, in the
+same workspace and live message identity. Never reuse claim text, infer
+current validity, or treat an absent fresh result as a retraction.

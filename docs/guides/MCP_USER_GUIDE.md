@@ -453,6 +453,23 @@ and plugin, and they never edit read-only source truth (`03_Notes/`,
 
 #### `curator_fetch_context`
 
+Read `items[].truth_state`, `support_state`, `freshness_state` and any
+`formula_state` separately. A verified quotation can support a derived
+interpretation or a recorded contradiction. Reports and syntheses are
+derived. If any citation fails to resolve, the item becomes
+`orphaned_support` and stale even when its displayed link still works.
+Compare conflicting values against the original passage. Verification
+handles check recorded dependencies and conflicts within the permitted
+scope. An empty list does not prove that the sources agree.
+An extracted contradiction must still have verified support. If only one
+of two claims still supports that link, verification reports the link for
+that claim and the related entities. Directly authored contradictions
+remain visible while active and in scope.
+Refetch after a claim or graph item changes, even if it cites exactly the
+same passages. For a clipped search excerpt, verification compares the
+complete indexed text with the current record before joining its links.
+A snapshot conflict leaves the original trace intact.
+
 If the global route falls back to search, original references and workspace
 filters still apply. Concurrent pack actions share one cumulative budget and
 ordered history. Refetch after a source or span change before reusing handles.

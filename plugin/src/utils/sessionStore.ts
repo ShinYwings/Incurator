@@ -25,8 +25,9 @@ export type SessionStoreState =
 
 const adapterQueues = new WeakMap<object, Map<string, Promise<void>>>();
 
-function parseSessionStoreText(raw: string): SessionData {
-  const parsed = JSON.parse(raw) as unknown;
+// The preflight reader already parsed the entire history. Validate that
+// object once. The atomic updater must still parse its own fresh snapshot.
+function validatedSessionData(parsed: unknown): SessionData {
   if (
     typeof parsed !== "object" ||
     parsed === null ||
@@ -56,7 +57,7 @@ export async function readSessionStore(
   try {
     return {
       kind: "valid",
-      value: parseSessionStoreText(state.raw),
+      value: validatedSessionData(state.value),
     };
   } catch (error) {
     return { kind: "corrupt", raw: state.raw, error };
@@ -70,8 +71,8 @@ export function writeMergedSessionStore(
 ): Promise<SessionData> {
   const queues = queueFor(adapter);
   const previous = queues.get(path) ?? Promise.resolve();
-  const localSnapshot = parseSessionStoreText(
-    JSON.stringify(sanitizeSessionDataForSync(local))
+  const localSnapshot = validatedSessionData(
+    JSON.parse(JSON.stringify(sanitizeSessionDataForSync(local)))
   );
   let result: SessionData;
   const operation = previous
@@ -90,7 +91,7 @@ export function writeMergedSessionStore(
       const committedRaw = await adapter.process(path, (currentRaw) => {
         let current: SessionData;
         try {
-          current = parseSessionStoreText(currentRaw);
+          current = validatedSessionData(JSON.parse(currentRaw));
         } catch {
           throw new SessionStoreBlockedError("corrupt");
         }
@@ -101,7 +102,7 @@ export function writeMergedSessionStore(
         );
       });
       try {
-        result = parseSessionStoreText(committedRaw);
+        result = validatedSessionData(JSON.parse(committedRaw));
       } catch {
         throw new SessionStoreBlockedError("corrupt");
       }

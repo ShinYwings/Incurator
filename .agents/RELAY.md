@@ -606,3 +606,24 @@ in .cache/answer-time/SYSTEM_AUDIT_KR.md. No fixes shipped in this audit.
 Verified Knowledge on and gpt-6.3-astra unchanged. No edits to product
 code, settings, notes or index. Preserve unrelated output.md and the
 independent lifetime worktree.
+
+### Update (2026-12-27, Knowledge integrity and live Send)
+On fix/knowledge-integrity from 05170b6a. User authorized fixes to all
+audit findings, accuracy-preserving speed improvements and real Obsidian
+Send verification with Knowledge, gpt-6-astra, the original twelve questions,
+L3/L4, conflict and follow-ups. Restore gpt-6.3-astra. Keep live data,
+independent worktree and output.md intact. Planning in progress.
+Plan 23 accepted after three independent proposals and cross-critiques. Real Send baseline started.
+Plan 23 revision. Two reviewers checked initial item admission and version compatibility. Additive CLI option requires v0.86.0.
+PR #226 opened on fix/knowledge-integrity. Review command requires login. Using the recorded independent review procedure. Local validation and live acceptance underway.
+PR #226 review fixes P4a–f implemented. Six checks green on e618bb0b.
+All twelve live original questions retained the intended source/formula
+and core answer. Finish extended live checks, verify settings restoration,
+complete rank parity, full local tests and final release checks before merge.
+Extended sends completed and settings restored. All 96 fixed-input records
+matched. Actual answer rendering caught three split table links and PDF
+label overrides. Plan 23 P4g is scoped to display and navigation.
+Installed 0.86.0. P4g corrected and all 27 rendered anchors verified.
+Both full local suites passed. Live sends, settings, original chat and
+config restoration verified. Plan 23 archived at 6db482a2. Awaiting
+release CI on fix/knowledge-integrity and merge of #226.

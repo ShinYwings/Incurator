@@ -1,4 +1,4 @@
-# Incurator Search Engine Schema (v0.85.0)
+# Incurator Search Engine Schema (v0.86.0)
 
 **Local mathematical grounding.** Consider meaningful words from the original question together with the working query. A short group of directly supported or strongly corroborated Markdown displays can accompany the answering passage within the existing evidence budget. Treat section-level matches as candidates. Preserve explicit anchors, first-choice verified equations, source permissions and complete citations. Do not infer equation order from row IDs. A stale location alone cannot establish identity. Require matching current source and structural evidence before recovering a moved passage. A graph subject may nominate a display only via its own current, single-section citations. Require an exact match of cited IDs as well as row count. For translated Korean questions, complement the ranked results with at most two small Markdown sections matching three or more original terms in the paragraph. Require current, permitted source spans. An empty translated result can still admit a native match. Reject a whole native group if another copy of its paragraph or display is stale or contradictory. Skip this extra lookup for more than 64 distinct Korean terms, explicit anchors, quoted phrases and exclusions.
 
@@ -259,7 +259,17 @@ CREATE TABLE IF NOT EXISTS search_index_meta (
 Rules:
 
 - `vector` must encode `dim` little-endian float32 values.
-- Stored vectors should be L2-normalized so cosine search can use dot product.
+- Require a finite nonzero float32 norm before storing a normalized vector or
+  scoring a query. The normalized length must be within 0.001 of one, including
+  near float32 underflow. Reject a bad corpus batch before any of it is written. An
+  invalid query takes the existing `vector_failed` path. If stored numeric
+  data is unusable, warn and exclude those rows before the per-document
+  maximum. Count invalid numeric rows only in requested families. Report
+  `vector_partial` in engine results and traces when eligible rows survive.
+  If eligible rows exist but none are valid, fail the vector stage. An empty
+  family remains a normal empty result. Malformed widths and mixed dimensions
+  remain compatibility errors. For Metal corpus indexing apply the same
+  normalized-length check before returning from the single CPU retry boundary.
 - `provider` and `model` are part of the primary key because different vector
   spaces cannot be compared.
 - A vector can serve only when its status is `ready`, its `input_hash` matches
@@ -573,6 +583,10 @@ path stays unchanged because only authoritative records are ever materialized.
   (SCHEMA §21.4) is materialized against its canonical survivor
   (`redirect_to_entity_id`) instead. No served search row references a redirected
   entity directly; the graph audit (SYSTEM_BEHAVIOR §27.6) asserts this.
+- Graph name lookup follows accepted redirect chains within one snapshot.
+  Return the survivor's own description and span IDs, deduplicating survivors
+  before the limit. Missing targets and cycles provide no evidence. Explicit
+  inspection by entity ID still supports lineage and reversal.
 - **Only `active` relations materialize into authoritative graph search.**
   `provisional`, `quarantined`, and `retired` relations (SCHEMA §21.6) are
   excluded, exactly as non-`verified` / retired claims are excluded in §10.1.
@@ -690,6 +704,13 @@ CPU query encoding. Complete the snapshot before waiting. If the same
 connection observes a different SQLite data version, read again before
 scoring. Retain model identity, dependency checks, vector arithmetic,
 candidate order and the post-scoring hydration boundary.
+
+While SQLite visits each eligible row, append its little-endian bytes to
+one request-local buffer and retain only metadata for that row. Validate
+the accepted snapshot before using that buffer as a NumPy matrix. Keep the
+original matrix shape, one float32 matrix-vector multiplication and the
+first matching chunk and document on ties. Never reuse a projection across
+queries or change the ranking depth for memory savings.
 
 Eligibility checks include the configured GGUF repository as well as the
 filename and model identity. A custom encoder repository disables parallel

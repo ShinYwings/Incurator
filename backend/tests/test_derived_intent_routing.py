@@ -288,7 +288,7 @@ def test_the_intent_survives_the_boundary(tmp_path, monkeypatch) -> None:
         def __init__(self, *a, **k) -> None:
             pass
 
-        def context_fetch(self, request, limit_tokens=0):
+        def context_fetch(self, request, limit_tokens=0, max_items=None):
             seen["request"] = request
             return {"ok": True, "operation": "context_fetch", "items": []}
 

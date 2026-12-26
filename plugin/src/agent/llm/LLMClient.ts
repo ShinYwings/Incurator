@@ -1239,6 +1239,9 @@ export class LLMClient {
 
       const child = spawn(serverConfig.command, serverConfig.args, { env });
 
+      // The two pipes can each split a UTF-8 character across reads.
+      const stdoutDecoder = new TextDecoder();
+      const stderrDecoder = new TextDecoder();
       let stdoutBuffer = "";
       let stderrBuffer = "";
       let resolved = false;
@@ -1253,7 +1256,7 @@ export class LLMClient {
 
       child.stdout.on("data", (data) => {
         if (resolved) return;
-        stdoutBuffer += data.toString();
+        stdoutBuffer += stdoutDecoder.decode(data, { stream: true });
         
         // Try to parse out the first complete JSON object (MCP initialize response)
         const lines = stdoutBuffer.split("\n");
@@ -1277,7 +1280,7 @@ export class LLMClient {
       });
 
       child.stderr.on("data", (data) => {
-        stderrBuffer += data.toString();
+        stderrBuffer += stderrDecoder.decode(data, { stream: true });
       });
 
       child.on("error", (err) => {

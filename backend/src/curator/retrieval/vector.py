@@ -9,14 +9,17 @@ document; ``sqlite-vec`` is the documented accelerator only past ~50k chunks.
 
 from __future__ import annotations
 
+import math
 import os
 import sqlite3
 import stat
 import subprocess
+import warnings
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from threading import Event
 
@@ -41,17 +44,41 @@ class VectorHit:
     rank: int  # 1-based; lower = better
 
 
-def _read_rows(conn: sqlite3.Connection, provider: str, model: str) -> list[sqlite3.Row]:
+@dataclass(frozen=True)
+class _Projection:
+    # Keep dimensions and individual byte lengths until the caller has
+    # accepted this snapshot. A stale worker may read an incompatible row.
+    rows: list[tuple[str, int, int, str, str]]
+    buffer: bytes  # [N * D * 4] little-endian bytes when valid
+
+
+def _read_rows(conn: sqlite3.Connection, provider: str, model: str) -> _Projection:
     # Both paths must retain SQLite's row order. Equal cosine scores keep
     # the first matching chunk, then the first encountered document.
     _register_chunk_check(conn)
-    return conn.execute(
+    cursor = conn.execute(
         "SELECT e.chunk_id, e.dim, e.vector, c.doc_id, c.record_type "
         "FROM search_embeddings e JOIN search_chunks c ON e.chunk_id = c.chunk_id "
         "JOIN search_documents d ON d.doc_id = c.doc_id "
         f"WHERE e.provider = ? AND e.model = ? AND {_CURRENT_EMBEDDING_SQL}",
         (provider, model),
-    ).fetchall()
+    )
+    # Copy each BLOB directly into the one backing store while its tuple
+    # is alive. Keeping the original SQLite rows until a later bytes.join
+    # would materialize two complete copies of the corpus at peak.
+    # Return the same immutable bytes layout as bytes.join. A bytearray
+    # changes alignment and can change the BLAS reduction on Apple CPUs.
+    buffer = BytesIO()
+
+    def collect(_cursor: sqlite3.Cursor, row: tuple) -> tuple[str, int, int, str, str]:
+        chunk, dim, blob, doc, family = row
+        if not isinstance(blob, bytes) or not isinstance(dim, int):
+            return chunk, 0, -1, doc, family
+        buffer.write(blob)
+        return chunk, dim, len(blob), doc, family
+
+    cursor.row_factory = collect
+    return _Projection(cursor.fetchall(), buffer.getvalue())
 
 
 def _read_ahead(path: Path, info: os.stat_result) -> None:
@@ -78,7 +105,7 @@ def _read_ahead(path: Path, info: os.stat_result) -> None:
 
 def _read_during_encode(
     path: Path, provider: str, model: str, encoded: Event, read_ahead: bool,
-) -> list[sqlite3.Row] | None:
+) -> _Projection | None:
     # data_version detects another connection's commit only when compared
     # on the same handle. A replacement DB has a separate counter, so verify
     # file identity as well. Exhaust the cursor BEFORE waiting: no transaction
@@ -110,7 +137,7 @@ def _read_during_encode(
 @contextmanager
 def _overlap_read(
     path: Path, provider: str, model: str, read_ahead: bool,
-) -> Iterator[Future[list[sqlite3.Row] | None] | None]:
+) -> Iterator[Future[_Projection | None] | None]:
     # Only index reads move to the worker. The caller keeps ownership of its
     # native model and must release the worker even on a failed embedding.
     encoded = Event()
@@ -144,17 +171,25 @@ def vector_search(
 
 
 def _rank_rows(
-    rows: list[sqlite3.Row], query_vec, families: set[str] | None, limit: int,
+    projection: _Projection, query_vec, families: set[str] | None, limit: int,
+    *, diagnostics: list[str] | None = None,
 ) -> list[VectorHit]:
     # Compute exactly the same float32 cosine on both paths. The engine's
     # embedding validator already rejects an empty query before scoring.
     q = np.asarray(query_vec, dtype=np.float32)  # [D]
-    norm = float(np.linalg.norm(q)) or 1.0
+    norm = float(np.linalg.norm(q))
+    if q.ndim != 1 or not math.isfinite(norm) or norm == 0:
+        raise VectorCompatibilityError("query vector must have a finite nonzero float32 norm")
     q = q / norm  # [D] / scalar
-    if not rows:
+    # Near float32 underflow a nonzero squared norm can round so far
+    # that the resulting direction would permit a cosine above one.
+    if abs(float(np.linalg.norm(q)) - 1) > 1e-3:
+        raise VectorCompatibilityError("invalid query norm after float32 normalization")
+    if not projection or not projection.rows:
         return []
 
-    dims = {int(row["dim"]) for row in rows}
+    rows = projection.rows
+    dims = {row[1] for row in rows}
     if len(dims) != 1:
         raise VectorCompatibilityError(
             f"search embeddings have mixed dimensions: {sorted(dims)}"
@@ -164,26 +199,45 @@ def _rank_rows(
         raise VectorCompatibilityError(
             f"query dimension {q.shape[0]} does not match index dimension {dim}"
         )
-    for row in rows:
-        if len(row["vector"]) != dim * 4:
+    for chunk, _, length, _, _ in rows:
+        if length != dim * 4:
             raise VectorCompatibilityError(
-                f"embedding blob for {row['chunk_id']} does not match dimension {dim}"
+                f"embedding blob for {chunk} does not match dimension {dim}"
             )
 
-    mat = np.frombuffer(b"".join(r["vector"] for r in rows), dtype="<f4").reshape(len(rows), dim)  # [N, D]
-    sims = mat @ q  # [N, D] @ [D] → [N], all normalized → cosine
-
-    # collapse to the single best chunk per document
+    # Validate numeric rows without changing the shape or order of the
+    # float32 product. Repacking the valid subset could change rounding on
+    # a tie. A zero vector can otherwise outrank every negative cosine.
+    mat = np.frombuffer(projection.buffer, dtype="<f4").reshape(len(rows), dim)  # [N, D]
+    with np.errstate(invalid="ignore", over="ignore"):
+        norms = np.sqrt(np.einsum("ij,ij->i", mat, mat))  # [N, D] x [N, D] -> [N]
+        sims = mat @ q  # [N, D] @ [D] -> [N]
+    valid = (np.abs(norms - 1) <= 1e-3) & np.isfinite(sims)  # [N]
+    # Count only eligible numerical failures. A valid row in an unrelated
+    # family cannot turn a failed lookup into an apparently clean miss.
+    invalid = 0
     best: dict[str, tuple[float, str, str]] = {}
-    for i, row in enumerate(rows):
-        doc_id = row["doc_id"]
-        record_type = row["record_type"]
+    for i, (chunk, _, _, doc_id, record_type) in enumerate(rows):
         if families and record_type not in families:
+            continue
+        if not valid[i]:
+            invalid += 1
             continue
         score = float(sims[i])
         current = best.get(doc_id)
         if current is None or score > current[0]:
-            best[doc_id] = (score, row["chunk_id"], record_type)
+            best[doc_id] = (score, chunk, record_type)
+
+    if invalid and not best:
+        raise VectorCompatibilityError("all eligible stored vectors have invalid norms or scores")
+    if invalid:
+        # Expansion can visit the same rows multiple times. Keep one
+        # nonfatal warning per count without discarding usable neighbors.
+        message = f"vector_partial: skipping {invalid} invalid stored vectors"
+        if diagnostics is None:
+            warnings.warn(message, RuntimeWarning, stacklevel=2)
+        elif message not in diagnostics:
+            diagnostics.append(message)
 
     ranked = sorted(best.items(), key=lambda kv: kv[1][0], reverse=True)[:limit]
     return [

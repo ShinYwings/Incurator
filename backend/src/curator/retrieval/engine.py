@@ -67,6 +67,10 @@ class EngineHit:
     # Internal post-rerank position, including holes left by a concurrent
     # refresh. Neither this field nor a reserve page goes into a trace.
     ranked_position: int = 0
+    # The meaning and formula status must describe the same revision as
+    # the body. An index refresh after hydration can reuse the record ID.
+    truth_status: str = ""
+    formula_status: str = ""
 
 
 @dataclass
@@ -155,7 +159,7 @@ class HybridEngine:
     # ------------------------------------------------------------------
 
     def _vector_list(
-        self, text: str, families: set[str] | None
+        self, text: str, families: set[str] | None, diagnostics: list[str] | None = None,
     ) -> _VectorOutcome:
         """Return vector candidates or an explicit provider-failure warning."""
         from . import model_startup
@@ -182,13 +186,12 @@ class HybridEngine:
             # Only a successful encode can require a fresh SQL read. An
             # empty projection is valid and must not trigger a second scan.
             rows = pending.result() if pending is not None else None
-            if rows is not None:
-                hits = vector._rank_rows(rows, vecs[0], families, _CANDIDATE_CAP)
-            else:
-                hits = vector.vector_search(
-                    self.db_path, vecs[0], provider=self.embedder.provider,
-                    model=self.embedder.model, families=families, limit=_CANDIDATE_CAP,
-                )
+            if rows is None:
+                with db.connect(self.db_path) as conn:
+                    rows = vector._read_rows(conn, self.embedder.provider, self.embedder.model)
+            # Both scans contribute nonfatal diagnostics to the same trace.
+            # _VectorOutcome.warning is reserved for failures that drop hits.
+            hits = vector._rank_rows(rows, vecs[0], families, _CANDIDATE_CAP, diagnostics=diagnostics)
         except vector.VectorCompatibilityError as exc:
             return _VectorOutcome(warning=f"vector_failed: {exc}")
         top_score = hits[0].score if hits else None
@@ -294,6 +297,18 @@ class HybridEngine:
         body = doc.get("body", "") or ""
         prov = doc.get("provenance") or {}
         locator = doc.get("projection_path") or f"{doc['record_type']}/{doc['record_id']}"
+        # A cited document does not automatically make the resulting
+        # interpretation a source assertion. Preserve explicit labels.
+        truth = ""
+        formula = ""
+        if doc["record_type"] == "knowledge_unit":
+            truth = str(prov.get("truth_status") or "derived")
+            formula = str(prov.get("formula_status") or "")
+        elif doc["record_type"] == "graph_relation":
+            if prov.get("relation_type") == "contradicts":
+                truth = "contradiction"
+            elif prov.get("assertion_source") != "source_states":
+                truth = "derived"
         return {
             "record_type": doc["record_type"],
             "record_id": doc["record_id"],
@@ -303,6 +318,8 @@ class HybridEngine:
             "full_path": locator,
             "source_span_ids": prov.get("source_span_ids", []),
             "support_status": str(prov.get("support_status") or ""),
+            "truth_status": truth,
+            "formula_status": formula,
         }
 
     # ------------------------------------------------------------------
@@ -341,7 +358,7 @@ class HybridEngine:
 
         vectors_available = self._vectors_available()
         if mode in ("hybrid", "vec") and vectors_available:
-            outcome = self._vector_list(expanded.vec_texts[0], families)
+            outcome = self._vector_list(expanded.vec_texts[0], families, warnings)
             if outcome.warning:
                 vector_failed = True
                 warnings.append(outcome.warning)
@@ -384,7 +401,7 @@ class HybridEngine:
 
         if mode in ("hybrid", "vec") and vectors_available and not vector_failed:
             for i, text in enumerate(expanded.vec_texts[1:], 1):
-                outcome = self._vector_list(text, families)
+                outcome = self._vector_list(text, families, warnings)
                 if outcome.warning:
                     vector_failed = True
                     warnings.append(outcome.warning)
@@ -394,7 +411,7 @@ class HybridEngine:
                 )
                 chunk_by_doc.update(outcome.chunk_by_doc)
             if expanded.hyde_text and not vector_failed:
-                outcome = self._vector_list(expanded.hyde_text, families)
+                outcome = self._vector_list(expanded.hyde_text, families, warnings)
                 if outcome.warning:
                     vector_failed = True
                     warnings.append(outcome.warning)
@@ -465,6 +482,8 @@ class HybridEngine:
                     source_span_ids=data["source_span_ids"],
                     contributions=fused_hit.contributions,
                     support_status=data["support_status"],
+                    truth_status=data["truth_status"],
+                    formula_status=data["formula_status"],
                     ranked_position=position,
                 )
             )

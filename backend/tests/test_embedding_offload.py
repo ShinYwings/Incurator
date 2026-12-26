@@ -50,6 +50,10 @@ def native(tmp_path, monkeypatch):
                     return rows[:, :-1].tolist()
                 if state.failure == "zero":
                     rows[-1] = 0
+                if state.failure == "subnormal":
+                    # A nonzero float32 norm can still produce an invalid
+                    # direction when the squared norm is subnormal.
+                    rows[-1] *= 1e-22
                 if state.failure == "nan":
                     rows[-1, 0] = np.nan
                 if state.failure == "overflow":
@@ -117,7 +121,7 @@ def test_unavailable_or_unqualified_uses_cpu(native, tmp_path, monkeypatch, cond
     assert native.events[:-1] == ([("load", -1)] if condition == "load" else []) + [("load", 0)]
 
 
-@pytest.mark.parametrize("failure", ["raise", "cleanup", "count", "dim", "zero", "nan", "overflow"])
+@pytest.mark.parametrize("failure", ["raise", "cleanup", "count", "dim", "zero", "nan", "overflow", "subnormal"])
 def test_retry_whole_batch_once_and_stay_on_cpu(native, failure):
     model = providers.build_embedder(native.config, for_corpus=True)
     assert model.embed(["first"])[0][1] == 1

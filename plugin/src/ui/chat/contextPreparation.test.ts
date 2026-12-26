@@ -22,6 +22,7 @@ import { IncuratorClient } from "../../agent/incuratorClient";
 import { LLMClient } from "../../agent/llmClient";
 import { inputBudget } from "../../context/fullContext";
 import { DEFAULT_SETTINGS } from "../../types";
+import { mergeSessionData } from "../../utils/sessionData";
 import { composePdfContextText } from "../../context/pdfCapture";
 
 function deferred<T>() {
@@ -102,7 +103,16 @@ describe("Sources & Trace actions through the real client", () => {
     expect(pack.items[0]).toMatchObject({summary: "verified", locator: {heading: null, locator_status: "fallback_file"}});
     expect(pack.items[0]).not.toHaveProperty("claim");
     expect(locator.heading).toBe("Missing");
-    expect(notice).toHaveBeenCalledWith("Context evidence verified.");
+    expect(notice).toHaveBeenCalledWith(expect.stringMatching(/checks unavailable/));
+  });
+
+  it("shows conflicting records, the check scope and missing support", async () => {
+    const {backend, root, item, action} = panel();
+    backend.mockResolvedValue({...root, operation: "context_verify", item: {...item, truth_state: "orphaned_support"},
+      warnings: ["checked recorded links only; semantic consistency not evaluated"],
+      dependencies: ["KNU-1"], contradictions: ["KNU-2"]});
+    await action("verify");
+    expect(notice).toHaveBeenCalledWith(expect.stringMatching(/1 dependencies.*1 conflicts.*incomplete.*consistency/i));
   });
 
   it("retains refused handles, then admits the matching expansion child without changing answer citations", async () => {
@@ -189,6 +199,34 @@ describe("Sources & Trace actions through the real client", () => {
 });
 
 describe("sidechat preparation scheduling", () => {
+  it("uses the previous question only for an unambiguous follow-up with Knowledge", async () => {
+    const {view, fetchContext} = harness();
+    const q = "평면의 교선은 어떻게 구해?";
+    const user: any = {role: "user", content: q};
+    const latest = {role: "user", content: "왜?"};
+    Object.assign(view.plugin.settings, {sidechatKnowledgeEnabled: true, provider: "openai"});
+    Object.assign(view.plugin, {getAvailableModels: () => ({}), sessionData: {chatSessions: []}});
+    Object.assign(view, {pendingContextRefs: [], loadCursorStyleRules: () => "",
+      messages: [user, {role: "assistant", content: "Never search this answer"}, latest,
+        {role: "assistant", content: "", isStreaming: true}]});
+    const ask = () => view.buildLLMMessages({openTabs: []});
+    await ask();
+    expect(fetchContext).toHaveBeenLastCalledWith(q + "\n\n왜?", expect.anything());
+    latest.content = "다른 최적화 방법은?";
+    await ask();
+    expect(fetchContext).toHaveBeenLastCalledWith(latest.content, expect.anything());
+    latest.content = "왜?";
+    for (const failure of ["Stopped before the answer was ready.", "❌ Error: timeout"]) {
+      view.messages[1].content = failure;
+      await ask();
+      expect(fetchContext).toHaveBeenLastCalledWith(latest.content, expect.anything());
+    }
+    view.messages[1].content = "answered";
+    user.contextRefs = [{type: "file", filePath: "Other.md", sourceViewType: "auto"}];
+    await ask();
+    expect(fetchContext).toHaveBeenLastCalledWith(latest.content, expect.anything());
+  });
+
   it("preserves the Knowledge lens, source citations and complete equations in a fresh CLI question", async () => {
     const {view} = harness();
     const question = "노트에서 이 확률 분포의 정의를 찾아줘";
@@ -1014,4 +1052,285 @@ describe("assembled Knowledge-off chat", () => {
     }
     expect(view.pendingContextRefs).toHaveLength(5);
   });
+});
+
+describe("durable, interruptible sidebar Send", () => {
+  function sender(question = "노트에서 이 확률 분포의 정의를 찾아줘") {
+    const {view, fetchContext} = harness();
+    const session = {id: "A", title: "untouched", updatedAt: 5, messages: [] as any[]};
+    Object.assign(view.plugin, {
+      assertActivePluginBundle: vi.fn(), refreshActiveContext: () => ({openTabs: []}),
+      sessionData: {activeChatSessionId: session.id, chatSessions: [session]},
+      saveSessionData: vi.fn(async () => {}), getAvailableModels: () => ({}),
+    });
+    Object.assign(view.plugin.settings, {sidechatKnowledgeEnabled: true});
+    Object.assign(view, {
+      messages: [], pendingContextRefs: [], inputEl: {value: question, style: {}}, inputRevision: 1,
+      sendBtn: {setAttribute: vi.fn()}, renderContextChips: vi.fn(), renderMessages: vi.fn(),
+      syncSessionControls: vi.fn(), maybeAutoOpenDiff: vi.fn(), loadCursorStyleRules: () => "",
+      renderAssistantMessage: vi.fn(), streamAssistantWithContinuation: vi.fn(async (_: any, answer: any) => {
+        answer.content = "완료";
+        answer.isStreaming = false;
+      }),
+    });
+    notice.mockClear();
+    return {view, fetchContext, session, save: view.plugin.saveSessionData, question};
+  }
+
+  it.each(["다음 질문", "열린 탭 뭐 있어?"])("leaves the newer draft intact after saving %s", async question => {
+    const {view} = sender(question);
+    view.plugin.assertActivePluginBundle = async () => { view.inputEl.value = "새 초안"; };
+    await view.handleSend();
+    expect(view.inputEl.value).toBe("새 초안");
+    expect(view.messages[0].content).toBe(question);
+  });
+
+  it("recognizes an identical retyped draft and consumes only captured chips", async () => {
+    const {view, save, question} = sender();
+    const original = {type: "selection", label: "old", content: "original"};
+    const next = {type: "selection", label: "next", content: "next"};
+    view.pendingContextRefs = [original];
+    save.mockImplementationOnce(() => {
+      view.inputRevision++;
+      view.pendingContextRefs.push(next);
+    });
+    await view.handleSend();
+    expect(view.inputEl.value).toBe(question);
+    expect(view.pendingContextRefs).toEqual([next]);
+  });
+
+  it.each(["first", "final", "replacement", "last deleted"])("keeps a synced winner separate during %s save", async stage => {
+    const {view, save, question} = sender();
+    const other = {id: stage === "replacement" ? "A" : "B", title: "synced",
+      messages: [{role: "user" as const, id: "remote", timestamp: 2, content: "other transcript"}],
+      createdAt: 2, updatedAt: Number.MAX_SAFE_INTEGER};
+    const sync = () => {
+      view.plugin.sessionData = mergeSessionData(view.plugin.sessionData, {
+        chatSessions: stage === "last deleted" ? [] : [other], activeChatSessionId: other.id,
+        deletedSessionIds: stage === "replacement" ? [] : ["A"],
+      });
+    };
+    if (stage === "final") {
+      save.mockResolvedValueOnce(undefined);
+      view.streamAssistantWithContinuation.mockImplementationOnce(async (_: any, m: any) => {
+        m.content = "answer in A";
+        m.isStreaming = false;
+        view.inputEl.value = "next draft";
+      });
+    }
+    save.mockImplementationOnce(sync);
+    await view.handleSend();
+    expect(view.inputEl.value).toBe(stage === "final" ? "next draft" : question);
+    expect(view.streamAssistantWithContinuation).toHaveBeenCalledTimes(stage === "final" ? 1 : 0);
+    expect(view.messages.map((m: any) => m.content)).toEqual(stage === "last deleted" ? [] : ["other transcript"]);
+    expect(view.plugin.sessionData.activeChatSessionId).toBeTruthy();
+    await view.persistCurrentSession();
+    expect(JSON.stringify(view.plugin.sessionData)).not.toContain(question);
+    expect(notice).toHaveBeenCalledWith(expect.stringMatching(/conversation.*changed/i));
+  });
+
+  it("does not write into a synced fallback selected between saves", async () => {
+    const {view, save, question, session} = sender();
+    view.activateChatSession(session);
+    const other = {id: "B", messages: [{role: "assistant", content: "original"}]};
+    view.plugin.sessionData = {activeChatSessionId: "B", chatSessions: [other], deletedSessionIds: ["A"]};
+    await view.handleSend();
+    expect(save).not.toHaveBeenCalled();
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+    expect(view.messages.map((m: any) => m.content)).toEqual(["original"]);
+    expect(view.inputEl.value).toBe(question);
+  });
+
+  it("does not switch back after a manual activation during the first save", async () => {
+    const {view, save, question} = sender();
+    save.mockImplementationOnce(() => view.activateChatSession({id: "B", messages: [{role: "assistant", content: "B"}]}));
+    await view.handleSend();
+    expect(view.inputEl.value).toBe(question);
+    expect(view.messages.map((m: any) => m.content)).toEqual(["B"]);
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+  });
+
+  it("preserves partial output on Stop but excludes its topic from follow-up retrieval", async () => {
+    const {view, fetchContext, question} = sender();
+    view.streamAssistantWithContinuation.mockImplementationOnce(async (_: any, m: any) => {
+      m.content = "incomplete";
+      view.request.controller.abort();
+      view.request.controller.signal.throwIfAborted();
+    });
+    await view.handleSend();
+    const prior = view.messages[1];
+    expect(prior.content).toMatch(/incomplete[\s\S]*Stopped/);
+    view.messages.push({role: "user", content: "왜?"}, {role: "assistant", content: "", isStreaming: true});
+    const ask = () => view.buildIncuratorProviderContext({openTabs: []}, "왜?");
+    await ask();
+    expect(fetchContext).toHaveBeenLastCalledWith("왜?", expect.anything());
+    prior.content = "❌ A is false. B is correct.";
+    prior.truncated = true;
+    await ask();
+    expect(fetchContext).toHaveBeenLastCalledWith("왜?", expect.anything());
+    prior.truncated = false;
+    await ask();
+    expect(fetchContext).toHaveBeenLastCalledWith(question + "\n\n왜?", expect.anything());
+  });
+
+  it("keeps both drafts available if a write fails during a new edit", async () => {
+    const {view, save, question} = sender();
+    save.mockImplementationOnce(async () => {
+      view.inputEl.value = "다음 질문";
+      throw new Error("disk full");
+    });
+    await view.handleSend();
+    expect(view.inputEl.value).toBe("다음 질문");
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining(question));
+    expect(view.messages).toEqual([]);
+  });
+
+  it("does not consume input or call the model when the active session has disappeared", async () => {
+    const {view, save, question} = sender();
+    view.plugin.sessionData.chatSessions = [];
+    await view.handleSend();
+    expect(save).not.toHaveBeenCalled();
+    expect(view.inputEl.value).toBe(question);
+    expect(view.messages).toEqual([]);
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+  });
+
+  it("leaves the next chat alone after a failed in-flight start", async () => {
+    const {view, save} = sender();
+    save.mockImplementationOnce(async () => {
+      view.activateChatSession({id: "B", messages: [{role: "assistant", content: "other"}]});
+      view.inputEl.value = "다음 질문";
+      throw new Error("disk full");
+    });
+    await view.handleSend();
+    expect(view.inputEl.value).toBe("다음 질문");
+    expect(view.messages).toHaveLength(1);
+    expect(view.messages[0].content).toBe("other");
+    expect(view.failedStart).toBeUndefined();
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+  });
+
+  it.each(["노트에서 분포를 찾아줘", "열린 탭 뭐 있어?"])("retries an interrupted initial save once for %s", async question => {
+    const {view, save, session} = sender(question);
+    const chip = {type: "selection", label: "selection", content: "original"};
+    const list = question.startsWith("열린");
+    if (!list) view.pendingContextRefs = [chip];
+    let attempt: string | undefined;
+    save.mockImplementationOnce(() => {
+      attempt = session.messages[0].id;
+      throw new Error("disk full");
+    });
+    await view.handleSend();
+    expect(view.inputEl.value).toBe(question);
+    if (!list) expect(view.pendingContextRefs).toEqual([chip]);
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+    expect(view.messages).toHaveLength(0);
+    expect(session.messages).toHaveLength(0);
+    expect(session.updatedAt).toBe(5);
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining("disk full"));
+    await view.handleSend();
+    expect(view.inputEl.value).toBe("");
+    expect(session.messages.map(m => m.role)).toEqual(["user", "assistant"]);
+    expect(session.messages[0].id).toBe(attempt);
+    expect(view.streamAssistantWithContinuation).toHaveBeenCalledTimes(list ? 0 : 1);
+  });
+
+  it("never writes an empty placeholder and preserves a finished answer on final save failure", async () => {
+    const {view, save, session} = sender();
+    const saved: any[][] = [];
+    const auto = {type: "file", label: "Auto.md", filePath: "Auto.md", sourceViewType: "auto", content: "note"};
+    view.buildAutoContextRefs = () => [{...auto}];
+    save.mockImplementation(async () => {
+      saved.push(session.messages);
+      if (saved.length === 2) throw new Error("disk full");
+    });
+    await view.handleSend();
+    expect(saved.map(items => items.length)).toEqual([1, 2]);
+    expect(view.messages[1]).toMatchObject({content: "완료", isStreaming: false});
+    expect(view.request).toBeUndefined();
+    expect(view.isGenerating).toBe(false);
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining("disk full"));
+  });
+
+  it("stops cleanly on a materialized attachment save error before calling the model", async () => {
+    const {view, save, session} = sender();
+    view.pendingContextRefs = [{type: "selection", label: "selection", content: "original"}];
+    save.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("disk full"));
+    await view.handleSend();
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+    expect(session.messages[1]).toMatchObject({content: expect.stringContaining("disk full"), isStreaming: false});
+    expect(view.isGenerating).toBe(false);
+    expect(view.request).toBeUndefined();
+  });
+
+  it("cancels a pending Knowledge command immediately and rejects late ownership", async () => {
+    const {view} = sender();
+    const late = deferred<any>();
+    const started = deferred<AbortSignal>();
+    const backend = vi.fn<(args: string[], stdin?: string, signal?: AbortSignal) => Promise<any>>()
+      .mockImplementationOnce(async (_args, _stdin, signal) => {
+        started.resolve(signal!);
+        return late.promise;
+      }).mockResolvedValueOnce({ok: true, trace_id: "fresh", items: []});
+    const client = new IncuratorClient(view.plugin.settings, "0.85.1", backend);
+    view.getIncuratorClient = () => client;
+    const send = view.handleSend();
+    const signal = await started.promise;
+    await view.handleSend();
+    expect(signal?.aborted).toBe(true);
+    await send;
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+    expect(view.messages[1]).toMatchObject({isStreaming: false, content: expect.stringMatching(/stopped/i)});
+    expect(view.lastLookup).toBeUndefined();
+    view.inputEl.value = "노트에서 Gaussian Splatting을 찾아줘";
+    await view.handleSend();
+    late.resolve({ok: true, trace_id: "late", items: []});
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(view.lastLookup.result.trace_id).toBe("fresh");
+    expect(view.streamAssistantWithContinuation).toHaveBeenCalledOnce();
+  });
+});
+
+it("distinguishes a previously supplied report from a fresh selection or a fabricated ID", async () => {
+  const {view, fetchContext} = harness();
+  const previous = {role: "assistant", content: "", isStreaming: true};
+  const question = "노트 전체의 주제를 정리해줘";
+  view.messages = [{role: "user", content: question}, previous];
+  const pack = {ok: true, route: "global", items: ["REP-12345678", "SYN-abcdef12", "REP-33333333"].map(
+    record_id => ({kind: "community_report", record_id, detail: "FIRST_DETAIL"}))};
+  fetchContext.mockResolvedValueOnce(pack as any);
+  const ask = (q: string) => view.buildIncuratorProviderContext({}, q, [], true);
+  await ask(question);
+  previous.isStreaming = false;
+  previous.content = "<thinking>REP-33333333</thinking> REP-12345678, SYN-abcdef123 and REP-88888888.";
+  view.messages.push({role: "user", content: "그 근거는?"}, {role: "assistant", content: ""});
+  fetchContext.mockResolvedValue({ok: true, items: []} as any);
+  const followup = await ask("그 근거는?");
+  expect(followup).toContain("previously_supplied_ids: REP-12345678");
+  expect(followup).not.toMatch(/FIRST_DETAIL|33333333|88888888|abcdef12/);
+  expect(await ask("새 이론은?")).not.toContain("previously_supplied_ids");
+  view.contextWorkspacePath = () => "Other";
+  expect(await ask("왜?")).not.toContain("previously_supplied_ids");
+  view.contextWorkspacePath = () => "/vault/01_Workspaces/Lab";
+  view.messages[1] = {...previous};
+  expect(await ask("왜?")).not.toContain("previously_supplied_ids");
+});
+
+it("leaves note headings and aliases to Obsidian even when they look like PDF destinations", () => {
+  const { view } = harness();
+  view.app.metadataCache = {
+    getFirstLinkpathDest: (path: string) => path === "노트" ? {extension: "md"} : null,
+  };
+  const anchor = (href: string, textContent: string) => ({
+    getAttribute: (key: string) => key === "data-href" ? href : null,
+    classList: { contains: (cls: string) => cls === "internal-link" },
+    addClass: vi.fn(), addEventListener: vi.fn(), textContent, dataset: {},
+  });
+  const links = [
+    anchor("노트#Heading", "Alias §19.2–19.4"), anchor("노트", "Alias §44"),
+    anchor("노트#P11. Heading", "P11"), anchor("노트#^abc", "Block"),
+    anchor("paper.pdf#page=41", "p.41"), anchor("#section=12", "§12"),
+  ];
+  view.attachAssistantAnswerLinkNavigation({querySelectorAll: () => links});
+  expect(links.map(link => link.addEventListener.mock.calls.length)).toEqual([0, 0, 0, 1, 1, 1]);
 });

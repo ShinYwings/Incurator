@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SessionData } from "../types";
 import {
   SessionStoreBlockedError,
@@ -219,4 +219,17 @@ describe("sessions.json sync status must not be misdescribed", () => {
       .find((l) => l.includes("sessions.json") && /device-local/i.test(l));
     expect(line, `main.ts still calls sessions.json device-local: ${line}`).toBeUndefined();
   });
+});
+
+it("parses an on-disk session only once per read", async () => {
+  const adapter = new MemoryAdapter();
+  const raw = JSON.stringify(data("existing", 2));
+  adapter.files.set("chat", raw);
+  const parse = vi.spyOn(JSON, "parse");
+  try {
+    expect((await readSessionStore(adapter, "chat")).kind).toBe("valid");
+    expect(parse.mock.calls.filter(([arg]) => arg === raw)).toHaveLength(1);
+  } finally {
+    parse.mockRestore();
+  }
 });

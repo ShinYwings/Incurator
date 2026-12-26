@@ -95,14 +95,19 @@ def _input_hash(text: str) -> str:
 
 def pack_vector(vec: list[float] | np.ndarray) -> tuple[bytes, int]:
     """L2-normalize and pack a vector to little-endian float32 bytes."""
-    arr = np.asarray(vec, dtype=np.float32)
+    arr = np.asarray(vec, dtype=np.float32)  # [D]
     if arr.ndim != 1 or arr.size == 0 or not np.isfinite(arr).all():
         raise ValueError("embedding vector must be a non-empty finite numeric sequence")
     norm = float(np.linalg.norm(arr))
-    if not math.isfinite(norm):
-        raise ValueError("embedding vector norm must be finite")
-    norm = norm or 1.0
-    arr = (arr / norm).astype("<f4")
+    # A zero or underflowed norm cannot represent a cosine direction.
+    # Reject the entire batch before any of its rows become ready.
+    if not math.isfinite(norm) or norm == 0:
+        raise ValueError("embedding vector norm must be finite and nonzero")
+    arr = (arr / norm).astype("<f4")  # [D] / scalar -> [D]
+    # Subnormal squared lengths can leave a non-unit result even with a
+    # nonzero divisor. Apply the serving tolerance before publishing it.
+    if abs(float(np.linalg.norm(arr)) - 1) > 1e-3:
+        raise ValueError("invalid embedding norm after float32 normalization")
     return arr.tobytes(), arr.shape[0]
 
 
@@ -289,8 +294,9 @@ def embed_corpus(
                 expected=len(batch),
                 expected_dim=expected_dim,
             )
-            expected_dim = batch_dim
+            # An invalid first batch must not constrain subsequent batches.
             packed_vectors = [pack_vector(vector) for vector in vectors]
+            expected_dim = batch_dim
         except Exception as exc:  # transport / model failure → degrade
             failures += len(batch)
             warning = f"embedding failed: {exc}"

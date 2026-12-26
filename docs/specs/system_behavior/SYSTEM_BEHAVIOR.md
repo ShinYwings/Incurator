@@ -1,4 +1,4 @@
-# Incurator - System Behavior (v0.85.0)
+# Incurator - System Behavior (v0.86.0)
 
 During a graph refresh, a context fetch may retry its final SQLite trace write twice on a busy writer. Reuse the trace ID and assembled evidence. Never repeat model calls or drop a failed trace silently. Propagate other errors and exhausted retries.
 
@@ -4694,6 +4694,38 @@ state. If an item still carries `source_span_ids` but no backing span/locator ca
 be resolved, it is returned as `truth_state=orphaned_support` with stale
 freshness and an `unavailable` locator; it must not be labeled
 `source_supported`. A working-looking link must never be fabricated.
+
+Every cited span must have a registered source and a usable locator. A
+representative locator may still point to a surviving span if another
+is missing. The whole item then carries `orphaned_support` and `stale`.
+For complete evidence, preserve a knowledge unit's indexed truth label
+independently from textual support and formula preservation. A derived
+insight or recorded contradiction remains one even with verified support.
+Community reports and syntheses are derived evidence.
+
+`context_verify` uses the typed artifact identity behind the displayed
+record path. Inside the snapshot transaction, resolve direct dependency
+IDs and explicit contradiction IDs. Include the cited source spans of
+derived items, recorded artifact links, entity and relation inputs, report
+members and the reports behind a synthesis. Recheck the owning claim or
+graph record before joining those links. A retired claim, redirected entity
+or expired synthesis can require a refetch even with unchanged source hashes.
+The same rule applies to a rewritten claim, graph description, report or
+synthesis whose ID and citations were preserved. Match the direct evidence
+projection or the original complete search body and title against current
+authoritative content. Keep only a digest of the complete search body in
+trace diagnostics so a clipped excerpt cannot authenticate a replacement
+that retains those words. A mismatch adds no verification action.
+Check linked atom contradictions, unit flags and live graph conflicts.
+For active contradictions with canonical endpoints, include authored
+links directly for the entity. Batch-check extracted links against the
+same live evidence as search. A unit must itself have a surviving assertion
+on the link, even if another unit still supports the proposition.
+Restrict link IDs to the admitted pack under a source filter. Return
+deterministically sorted IDs and describe the checked scope in `warnings`.
+An empty list means no recorded links in that scope. A legacy response
+without the scope warning cannot establish even that. Verification makes
+no semantic or mathematical consistency claim.
 
 `context_expand` consumes successfully expanded handles from the root pack state.
 Repeating the same handle in the same snapshot returns no duplicate item and

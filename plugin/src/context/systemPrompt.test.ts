@@ -6,6 +6,8 @@ describe("buildBaseSystemPrompt", () => {
   it.each([false, true])("keeps direct Knowledge answers concise without capping detail (MCP %s)", (hasExternalIncuratorMcp) => {
     const text = buildBaseSystemPrompt({ hasExternalIncuratorMcp, automaticKnowledge: true });
     expect(text).toContain("Lead with the result");
+    expect(text).toContain("primary equations");
+    expect(text).toContain("consistency");
     expect(text).toContain("For a direct question");
     expect(text).toContain("key equation once when relevant");
     expect(text).toContain("essential assumptions");

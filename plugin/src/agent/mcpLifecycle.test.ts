@@ -173,3 +173,21 @@ describe("MCP process lifecycle", () => {
     expect(mcp.ready).toBe(true);
   });
 });
+
+it("reads a Korean MCP tool response split into individual UTF-8 bytes", async () => {
+  vi.useFakeTimers();
+  const child = new FakeMcpProcess();
+  processMocks.spawn.mockReturnValue(child);
+  const mcp = client();
+  const starting = mcp.start();
+  await vi.advanceTimersByTimeAsync(500);
+  await starting;
+  child.respond = false;
+  const request = mcp.callTool("lookup", {});
+  const {id} = JSON.parse(child.stdin.write.mock.calls.at(-1)![0]);
+  const result = {content: [{type: "text", text: "한글.md 𝛼"}]};
+  for (const byte of Buffer.from(JSON.stringify({jsonrpc: "2.0", id, result}) + "\n")) {
+    child.stdout.emit("data", Buffer.from([byte]));
+  }
+  await expect(request).resolves.toEqual(result);
+});

@@ -2,6 +2,7 @@ import type { FileView, MarkdownRenderer as MarkdownRendererType, MarkdownView }
 import type ObsidianAIAgent from "../../main";
 import { getModelOption, type ActiveContext, type LLMMessage, type StreamChunk } from "../types";
 import { contextReader } from "../context/contextReader";
+import { escapeTableWikilinkAliases } from "../context/answerLinkNavigation";
 import { bindRecipient } from "../agent/llm/bindRecipient";
 import { inputBudget, prepareFullContext } from "../context/fullContext";
 import { wholeMarkdown } from "../context/wholeMarkdown";
@@ -854,14 +855,15 @@ export class QuickQueryPopover {
         MarkdownRenderer: typeof MarkdownRendererType;
         htmlToMarkdown: (input: HTMLElement) => string;
       };
+      const display = escapeTableWikilinkAliases(finalText);
       await MarkdownRenderer.render(
         this.plugin.app,
-        finalText,
+        display,
         answerEl,
         "",
         this.plugin
       );
-      stampMathSourceData(answerEl, finalText);
+      stampMathSourceData(answerEl, display);
       attachLatexCopyHandler(answerEl, htmlToMarkdown);
     } catch {
       answerEl.createEl("div", {
