@@ -1,0 +1,78 @@
+# v0.85.3 Master Implementation Plan
+
+Date 2026-12-26. Arena in live_knowledge_arena. Release base 877a4b49.
+Status APPROVED for backward-compatible repairs after independent critiques.
+
+## 1. Objective
+Complete the authorized v0.85.2 deployment and refresh. Correct graph
+eligibility, search scope and source hydration. Reduce corpus indexing time
+and investigate end-to-end latency on twelve original Korean questions.
+
+## 2. Explicit Non-Goals
+Retain the user's primary notes, registered corpus, history and workspace
+boundaries. No bulk ingest, new schema, model-family or prompt change.
+Restore the user's requested Obsidian selector after testing. No unrelated
+changes to the separate lifetime worktree, output.md or global settings.
+
+## 3. Strict Quality Conditions & Release Gates
+Prove each bug with failing fixtures before editing the implementation.
+Rehearse rebuild privately, inspect source coverage, verify replay safety,
+require current nonempty report prose and L4 with grounded citations. Confirm
+a full current vector count, finite output, active model and dimensions.
+Verify fresh retrieval for each question, exact display, note locator,
+mathematical response and latency. Keep limitations visible. Require both
+suites, types, lint, build, testbed smoke, adversarial review and green CI.
+
+## 4. Locked Design Decisions
+- Recheck verified graph assertions against available authoritative generation,
+  source, unit, lineage and span evidence during deterministic rebuild.
+  Distinguish incomplete peer data from contradicted ownership. Transition only
+  proven stale assertions. Keep live siblings and authored edges. Never attach
+  an unsupported latest description to surviving evidence. Check relation
+  projections, synthesis and the read-only audit.
+- Apply strict scope to graph candidates before capping and choosing fallback,
+  including ungrounded graph items. Preserve the existing spanless local entity
+  contract, accurate exclusion counts and scoped explore persistence.
+- For an interrupted local Markdown move, reuse the existing ownership, file,
+  source hash and unique span proof before indexing full text. Do not relax
+  workspace checks or rewrite the source registry.
+- Use Metal for the default corpus GGUF on compatible Apple Silicon only.
+  Preserve CPU queries, input limits, model, normalization, candidate counts
+  and serial reranking. Validate and retry the same uncommitted batch once
+  on CPU if GPU loading or computation fails. Verify ready rows and report
+  any degraded indexing. No change to translation or intent classification.
+
+## 5. Scope Exclusions & Stop Conditions
+Keep private observations and prompts in ignored storage. Never re-run frozen
+D2 inputs. Stop if the target vault changes, user sources would be rewritten,
+a new storage contract is necessary, or real provider access is unavailable.
+Keep progress that can safely be resumed across transient provider failures.
+
+## 6. Evidence Ledger
+Fresh SQLite backup passed quick_check. Generated files and plugin assets
+backed up separately. Rehearsal on private copies preserved all completed
+source coverage. See Arena for stale assertion, replica and scope cases.
+The first embedding timing comparison retained top-five membership but
+changed four of 144 top-twelve slots. Inspect downstream answers directly.
+No assumption that corpus throughput predicts interactive latency.
+
+## 7. Execution Phases
+- P0 inspect vault, permissions and tools, benchmark, rehearse and protect state.
+- P1 English docs and specs first, then faithful Korean guides.
+- P2 no DDL. Exercise current, retired, mixed-lineage and partial graph states.
+- P3 targeted red tests, small implementations and independent verification.
+- P4 resume guarded batches, build L3/L4, materialize, check full vector
+  coverage, then replay the actual questions through the installed client.
+- P5 evaluate tool calls on testbed, local gates, PR review, CI, release,
+  verify runtime configuration and preserve private acceptance evidence.
+
+Graph review resolution. Keep the cached relation history in storage. Use
+one shared projection of the supported fact and verified references for
+generation, materialization and natural retrieval. Avoid changing raw prose
+when the newest assertion is stale. Exercise a surviving valid sibling.
+
+### Plan 18 inspection and review
+- Retired units in discarded generations left verified graph supports, including references to absent spans. A rebuild trusts that flag and can feed stale citations to L4. A cached relation description may originate in a stale assertion even when an earlier support is valid.
+- “Ten excluded reports outranked one allowed report. The global route returned zero items, ten policy exclusions and one report omission.” Include an ungrounded L3 and an empty admitted graph with a scoped native fallback.
+- Reindexing after a note move produced truncated bodies despite a current owner and matching span hashes. Handle exact identity, ambiguity, drift and workspace restrictions.
+- Corpus embedding is CPU-bound on Apple Silicon. Retain query execution and validate accelerated embeddings and CPU recovery.

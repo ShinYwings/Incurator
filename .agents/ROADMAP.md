@@ -21,7 +21,7 @@ phase, order is free; across phases it is not.
   investigate accuracy and latency defects. Research note and agent retrieval
   after inspecting the actual vault structure. Keep private inputs local to
   the evaluation and the user's configured inference providers.
-  Candidate v0.85.3 for backward-compatible fixes. Branch fix/knowledge-throughput.
+  Plan 18_live_knowledge.md approved for v0.85.3 fixes. Branch fix/knowledge-throughput.
   그럼 전체 벡터 재색인이랑 L3·L4 해설 재생성도 진행해줘. 그리고 검색에만 24초 걸리는 건 너무 느린데 정확도 유지하면서 검색 속도도 개선해줘
 
 - **v0.85.1 — DONE, scoped graph retry and Knowledge grounding.**

@@ -492,3 +492,9 @@ v0.85.2 deployment, resuming the paused full reindex and graph generation,
 12 live Knowledge questions, fixes and research grounded in their vault.
 Check actual note structure first. Preserve source files, unrelated worktrees
 and output.md. No global model-setting edits. Planning and preflight active.
+
+Arena complete. Plan 18_live_knowledge.md active for v0.85.3.
+0.85.2 installed and running in Obsidian. Knowledge enabled. The
+gpt-6.3-astra selector was rejected by the account. Use tested gpt-6-astra
+for the replay, then RESTORE gpt-6.3-astra per user. Private snapshots
+in .cache/live-dec26. Initial CPU reindex interrupted under contention.
