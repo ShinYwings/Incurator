@@ -25,3 +25,10 @@ click and hover. Keep native note ownership. A real render with the
 existing parser attached still selected two PDF sections and page 11.
 One title matches even with an empty alias, so fixing only fallback
 text would be insufficient.
+
+P4g boundary critique. Independent reproduction showed that a four-space
+indented Markdown table is literal code. A list, ATX heading or blockquote
+immediately following a table is outside the table. Callout tables need
+matching quote prefixes. A resolved note with a block-looking alias must
+not redirect to the alias. Recheck the source-level formula stamping
+assertions against the exact display string after the renderer resolves.

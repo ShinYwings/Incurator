@@ -133,3 +133,7 @@ PDF navigation and modifier clicks. Cover synthetic variants under Vitest.
 Re-render every actual final answer inside installed Obsidian and check
 rendered anchors, table structure, resolved notes, headings and handler
 ownership, especially when the title itself looks like a page.
+
+P4g boundary tests require literal indented code, block transitions,
+quoted tables and actual href precedence over an alias. Both reviewers
+concur on preserving native note ownership and literal code.
