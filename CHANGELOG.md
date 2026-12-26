@@ -2,6 +2,17 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.85.6] - 2026-12-26
+
+### Fixed
+
+- Reduce Codex CLI startup work for Knowledge search terms. If an older
+  CLI rejects the new flags before inference, use the original invocation.
+- On supported Apple Silicon configurations, load the bundled local models
+  during remote question classification and read current vectors while
+  the CPU encodes the query. Keep the classification gate, fresh evidence
+  and full reranking. Recheck model files and database changes before use.
+
 ## [0.85.5] - 2026-12-26
 
 ### Fixed
