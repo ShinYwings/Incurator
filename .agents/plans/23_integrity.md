@@ -95,3 +95,21 @@ must never overwrite the fallback session. Preserve drafts and handle
 concurrent intentional switches without reactivating a prior conversation.
 Test remote tombstone at start and later save, same-ID replacement, success
 and manual switches. Keep valid local-only tests and no storage change.
+
+### P4c follow-up and P4d · Stale turn and launcher guards
+Preserve a visible interrupted state for partial stops. Require a completed
+reply for a previous user question to guide retrieval. Do not match arbitrary
+emoji as errors. Bind item-limit capability to checked launch settings and
+verify again after the asynchronous version response. On missing proof,
+use token-only admission. Test a changed launcher during and after the check.
+Never replay an uncertain provider request.
+
+### P4e · Distinguish historical citations from new retrieval
+The live global follow-up falsely retracted a report present in the prior pack.
+Two reviewers rejected replaying old text or trusting answer prose alone.
+Keep an ephemeral list of the typed IDs in the prior sidebar projection, keyed
+by the precise assistant object and workspace. On eligible short follow-ups,
+intersect exact visible references with these IDs. Disclose that historical
+membership does not verify current claims. Provide general absence guidance
+on reload. Red tests cover unrelated and prefix IDs, hidden statuses, different
+workspaces and new queries. Verify on live global Send and conflict follow-up.
