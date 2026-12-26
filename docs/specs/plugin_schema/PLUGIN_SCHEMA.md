@@ -937,7 +937,8 @@ Rules:
   `vault_pdf` locator, a registered source, a positive PDF page, a canonical
   Zotero attachment target and a safe Markdown stub under `04_Resources/`.
   Emit only the escaped leaf name without `.md` as `reference_label` and
-  the page number. Keep the line within the passage's budget boundary.
+  the registered page as `indexed_page_number`. Older inferred sections
+  may point to a section's first page. Keep this metadata in the item budget.
   The label identifies the reference and makes no claim about the formal
   publication title. Never forward the URI, key, folders or a fabricated
   link. Preserve the original locator for Sources & Trace.

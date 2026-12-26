@@ -265,7 +265,7 @@ describe("providerContextFormat", () => {
     it.each(["search_hit", "source_span"])("keeps the escaped label and page with the %s body", kind => {
       const original = {...item, kind, locator: Object.freeze({...locator})};
       const pack = prepareCuratorContextPack({ok: true, items: [original]}, "Compare");
-      expect(pack.text).toContain('pdf_excerpt: reference_label="기하 &amp; &quot;Motion&quot;-2" page_number=8');
+      expect(pack.text).toContain('pdf_excerpt: reference_label="기하 &amp; &quot;Motion&quot;-2" indexed_page_number=8');
       expect(pack.text).toContain("Original passage.");
       expect(pack.text).not.toMatch(/vault_link_target|\[\[|04_Resources|Private|\.md|zotero:|ABCD2345/);
       expect(original.locator).toEqual(locator);

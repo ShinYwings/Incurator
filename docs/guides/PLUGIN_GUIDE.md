@@ -859,7 +859,9 @@ can copy the exact link instead of rebuilding a path from its display label;
 external or unsupported file paths never receive such a target. For a Markdown heading, the plugin checks the headings Obsidian recorded for that exact note. If it cannot verify the heading, the citation opens the file. A title assigned during import may not be an actual heading. When the operating system spells an accented filename differently, the link uses the path confirmed by Obsidian.
 
 For a verified original passage from a Zotero PDF, the sidebar and Quick
-Query can give the answering model a reference label and PDF page number.
+Query can give the answering model a reference label and indexed PDF page number.
+Older inferred sections can point to the start of a multi-page section.
+Verify the passage on the page before quoting its precise location.
 The label comes from the reference note's filename and may differ from the
 published title. This citation includes no folder, attachment URI or
 wikilink. Use **Sources & Trace** in the sidebar to open the original PDF.

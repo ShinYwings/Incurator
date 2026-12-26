@@ -197,7 +197,7 @@ function zoteroPdfExcerpt(item: CuratorContextItem): string | null {
       relpath.split("/").some(part => !part.trim() || part.startsWith("."))) return null;
   const label = safeVaultRelpath(relpath)?.split("/").pop()?.trim();
   if (!label || label.includes(key)) return null;
-  return `pdf_excerpt: reference_label="${escapeAttribute(label)}" page_number=${page_number}`;
+  return `pdf_excerpt: reference_label="${escapeAttribute(label)}" indexed_page_number=${page_number}`;
 }
 
 export function formatCuratorQueryResult(result: CuratorQueryResult, query: string): string {
