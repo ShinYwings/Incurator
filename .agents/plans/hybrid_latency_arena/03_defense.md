@@ -17,3 +17,14 @@ a missing relation to bypass the support stamp. Retrieval review tested the
 fallback with a real compiled skeleton. Compatibility critique ruled out
 rejecting all unstamped rows. Keep standalone records, raw diagnostics and
 the original scope order. Share the eligibility check before hashing.
+
+### Translated evidence
+Retrieval proposed same-source equation unit title matching. Graph found
+stale-title and mixed-scope loopholes in this nomination path and tested
+them against fixtures. A second proposal uses at least two words from a
+current paragraph and one additional translated subject from the heading.
+All matches in the private pilot contained the intended display. Enforce
+a unique best section, current structural metadata and no prior display or
+promotion. Retain the ordinary native cap except for direct corroboration
+of a complete group by the leading passage. Keep verified evidence separate
+from a primary claim's own verification state.

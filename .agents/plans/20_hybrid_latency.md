@@ -52,3 +52,23 @@ performance, restoration, cleanup and relay.
 5. Stop condition. No changes to the evaluator, model or stored contracts.
 6. Evidence. Two independent failures and compatibility concerns captured
    verbatim in ab08c93a. Proceed with the narrow common check.
+
+## Live acceptance addendum from USER_REPORT.md at d4e7b0d5
+1. Objective. Retain equation provenance on successful Korean derivation
+   and contain malformed peer IDs before batch binding.
+2. Non-goals. No retry model call, weaker claim status, changes to raw
+   rankings, fallback, transcript storage or hardcoded subject terms.
+3. Tests. Exercise ambiguous, stale, restricted and over-budget sections,
+   exact source recovery, malformed Unicode and deeply nested arrays.
+4. Decision. Reuse the existing bounded paragraph/section read as the last
+   option after native or ranked math. Require two distinct body words
+   plus a third independent word in the English heading, and a unique best
+   eligible section. A complete native derivation can use one more slot when
+   the primary cites and quotes a verified display in that group. Never
+   claim support on the primary unit on that basis. Reject invalid UTF-8
+   or excessive nesting locally before binding peer keys.
+5. Limits. Preserve prefix, section character cap and at least one
+   remaining position. No title-only proof or disclosure outside scope.
+6. Evidence. Initial live replay found ten exact source displays and two
+   misses after derivation. Rerun against all twelve fixed derived queries
+   and repeat live Knowledge generation for all changed prompts.
