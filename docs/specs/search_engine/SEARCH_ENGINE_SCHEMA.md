@@ -673,3 +673,19 @@ Protect unpromoted ranked displays before borrowing that extra position.
 Inspect the full original hit even when the user-visible excerpt was clipped.
 Count only original-language additions in `original_language_items`. A
 translated section uses `translated_section_items` in the retrieval trace.
+
+### Request-local model preparation and parallel vector reads
+
+The single-use plugin fetch command may prepare the bundled Apple Silicon
+CPU query encoder and Metal reranker while the external CLI classifies
+the question. Serialize native constructors, check both weight files and
+effective settings again before use, and join before emitting command JSON.
+No pre-admission source read, inference, Ollama unload, or shared handle.
+Vetoes and setup failures cannot reuse a partial pair. The normal factories
+remain authoritative on failure or configuration drift.
+
+After admission, a large local index can read eligible vectors during
+CPU query encoding. Complete the snapshot before waiting. If the same
+connection observes a different SQLite data version, read again before
+scoring. Retain model identity, dependency checks, vector arithmetic,
+candidate order and the post-scoring hydration boundary.
