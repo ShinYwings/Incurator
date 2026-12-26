@@ -26,11 +26,10 @@ def test_exclude_unsuitable_database(tmp_path, monkeypatch, case):
         if case == "relative":
             monkeypatch.chdir(tmp_path)
             path = Path(path.name)
-    info = path.stat()
-    if case == "volume":
-        fields = list(info)
-        fields[2] += 1
-        info = os.stat_result(fields)
+    # A developer's temporary directory can itself be on another volume.
+    fields = list(path.stat())
+    fields[2] = Path("/").stat().st_dev + int(case == "volume")
+    info = os.stat_result(fields)
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("ineligible read"))
     vector._read_ahead(path, info)
 
@@ -41,6 +40,7 @@ def test_hint_never_replaces_authoritative_read(tmp_path, monkeypatch, case):
     db.init_db(path)
     # Use the measured size for the guard without expanding a live SQLite file.
     fields = list(path.stat())
+    fields[2] = Path("/").stat().st_dev
     fields[6] = 512 << 20
     info = os.stat_result(fields)
     calls = []

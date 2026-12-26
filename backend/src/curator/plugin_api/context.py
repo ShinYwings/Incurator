@@ -89,6 +89,8 @@ def fetch_context(
                     "warnings": [f"no retrieval: {reason}"],
                     "coverage": {"sufficiency": "not_applicable"},
                 }
+            if classified:
+                model_startup.confirm_knowledge()
             # Propagate HOW the query was produced -- do not assert it.
             #
             # This line read `status = "derived"` unconditionally, and that one

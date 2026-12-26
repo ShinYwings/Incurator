@@ -714,3 +714,7 @@ out of the SQLite process protects process-owned locks. No data from this
 read is parsed or returned. Only SQLite supplies rows. Keep the same
 SQL predicates, snapshot checks, retry semantics and exact ranking on
 success, launch error, timeout and nonzero exit.
+
+An unavailable classifier leaves the Knowledge verdict unknown. Its
+scraped terms can still trigger normal retrieval with the prepared pair.
+Neither a true nor a false guess authorizes additional file read-ahead.

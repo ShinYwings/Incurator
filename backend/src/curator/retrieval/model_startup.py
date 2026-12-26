@@ -67,6 +67,7 @@ class _Command:
     pool: ThreadPoolExecutor
     identity: tuple | None = None
     pending: Future[_Pair] | None = None
+    confirmed: bool = False
     read_ahead: bool = False
 
 
@@ -99,6 +100,14 @@ def begin(config: dict) -> None:
             state.pending = None
 
 
+def confirm_knowledge() -> None:
+    # Normal retrieval accepts unclassified fallback terms. The additional
+    # disk read requires an affirmative verdict from the classifier itself.
+    state = _command.get()
+    if state is not None:
+        state.confirmed = True
+
+
 def take(config: dict) -> _Pair | None:
     # A deployment or settings edit may have raced the remote classifier.
     # Consume at most once, and retry ordinary setup on incomplete loading.
@@ -114,7 +123,7 @@ def take(config: dict) -> _Pair | None:
     if pair[0] is None or pair[1] is None or state.identity != _identity(config):
         return None
     # Only an admitted search using the validated pair can warm index pages.
-    state.read_ahead = True
+    state.read_ahead = state.confirmed
     return pair
 
 
