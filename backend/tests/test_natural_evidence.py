@@ -978,3 +978,52 @@ def test_discovery_twelve_slots_reserve_only_relevant_layers(paths, monkeypatch,
     assert "generic" not in visible
     assert ("report" in visible) == ("node" in visible) == related
     assert len(pack.items) == len({item.id for item in pack.items}) == 18
+
+
+@pytest.mark.parametrize("mode", ["research", "discovery"])
+def test_image_only_hit_explains_the_gap_without_claiming_primary_text(paths, mode):
+    image = span(paths, "**==> picture [185 x 12] intentionally omitted <==**", kind="paragraph")
+    graph_hit(paths, [image], relation=True)
+    req = QueryRequest(question="Model", english_query="Model", intent="lookup", knowledge_mode=mode)
+    pack = ContextService(paths).context_fetch(req, max_items=2)
+    gap, = pack["items"]
+    assert gap["record_id"] == image
+    assert gap["truth_state"] == "derived"
+    assert "unreadable region" in gap["text"] and "185x12" in gap["text"] and "Do not guess" in gap["text"]
+    assert "intentionally omitted" not in gap["text"]
+    assert "no primary source passage in selected evidence" in pack["warnings"]
+
+
+def test_rendered_image_gap_still_requests_and_prefers_a_readable_supplement(paths, monkeypatch):
+    from curator.retrieval.models import EvidenceItem, EvidencePack
+
+    body = "**==> picture intentionally omitted <==**"
+    image = span(paths, body, kind="paragraph")
+    original = span(paths, "Signed displacement", source=2, kind="paragraph")
+    # A successful hydration of parser output is no proof of readable text.
+    monkeypatch.setattr(evidence, "_hydrate_full_texts", lambda *_: {image: body})
+    gap, = evidence._span_items(paths.state_db, [image])
+    assert gap.evidence_status == "ok" and "unreadable region" in gap.text
+    source = EvidenceItem(original, "search_hit", "Measurement", "Signed displacement", source_span_ids=[original])
+    calls = []
+
+    def lookup(*args, **kwargs):
+        calls.append(kwargs["lexical"])
+        return [gap, source], {}
+
+    monkeypatch.setattr(evidence, "_search_hits", lookup)
+    req = replace(QUERY, knowledge_mode="research")
+    pack = EvidencePack("local", items=[gap])
+    evidence._reserve_originals(paths, req, pack, None, ranked=[gap])
+    assert calls == [True]
+    assert [item.id for item in pack.items] == [original, image]
+
+
+def test_search_keeps_readable_prose_around_unreadable_images(paths):
+    body = "Signed displacement **==> picture intentionally omitted <==** remains negative."
+    span(paths, body, kind="paragraph")
+    pack = ContextService(paths).context_fetch(replace(QUERY, knowledge_mode="research"))
+    item, = pack["items"]
+    assert item["text"].startswith("Signed displacement ") and item["text"].endswith(" remains negative.")
+    assert "unreadable region" in item["text"] and "intentionally omitted" not in item["text"]
+    assert "no primary source passage in selected evidence" not in pack["warnings"]

@@ -1090,7 +1090,8 @@ class ContextService:
         # citing a span, or an original omitted for budget, is insufficient.
         if request.knowledge_mode in ("research", "discovery") and not any(
             item["source_span_ids"] == [item["record_id"]] and item["text"].strip()
-            and item["freshness_state"] == "ok" for item in selected_payloads
+            and item["freshness_state"] == "ok" and item["truth_state"] == "source_supported"
+            for item in selected_payloads
         ):
             pack.warnings.append("no primary source passage in selected evidence")
         omitted_payloads = [

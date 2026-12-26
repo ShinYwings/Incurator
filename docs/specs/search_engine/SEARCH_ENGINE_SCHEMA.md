@@ -776,3 +776,9 @@ budget, expansion handles and verification path serve all profiles.
   one of each ahead of repetitive paths. Eligibility requires a shared
   primary span ID or subject term. Keep the original order within each
   layer, preserve support labels and retain the remaining expansion handles.
+* An image-only placeholder and its rendered loss description carry no
+  primary text. Retain a readable explanation and the remedies from
+  SYSTEM_BEHAVIOR §26.2b. Exclude both forms when deciding whether to
+  supplement a deep lookup, reserving originals and checking the final
+  budgeted window for a missing primary passage.
+  Keep readable surrounding text when the placeholder is inline.

@@ -24,7 +24,7 @@ from .. import curate_yml, db
 from ..db.schema import _chunked
 from ..pipeline import memory_paths as mp
 from ..pipeline.claim_support import _formula_tokens
-from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
+from ..pipeline.source_spans import _PICTURE_OMITTED, _PREVIEW_CHARS, classify_span_loss, describe_span_loss
 from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
 from .natural import _ANNOTATION, native_sections, natural_equations, plain_korean_fallback, ranked_display
@@ -234,6 +234,17 @@ def seed_terms(query: str, limit: int = 8) -> list[str]:
     return terms[:limit]
 
 
+def _render_loss(text: str, loss: dict | None) -> tuple[str, bool]:
+    """Keep readable prose around each image. A remedy alone is derived text."""
+    if not loss:
+        return text, False
+    if not _PICTURE_OMITTED.search(text) or not _PICTURE_OMITTED.sub("", text).strip():
+        return describe_span_loss(loss), True
+    return _PICTURE_OMITTED.sub(
+        lambda match: describe_span_loss(classify_span_loss(match[0]) or loss), text,
+    ), False
+
+
 def _search_hits(
     paths: cfg.WikiPaths, query: str, limit: int, warnings: list[str], *,
     literal_question: str | None = None,
@@ -272,6 +283,9 @@ def _search_hits(
         # arrive as an anonymous `search_hit` with an empty `synthesis_node_id`,
         # so the pack's own counters reported zero synthesis while serving it.
         record_type = getattr(hit, "record_type", "") or ""
+        # A parser placeholder can match the section title. Expose the
+        # same remedy as the graph reader, never the artifact as a quote.
+        text, image_only = _render_loss(text, classify_span_loss(text) if record_type == "source_span" else None)
         # L1 spans share one context path and L2 units may share an atom.
         # Their expansion and verification handles must address separate rows.
         use_record = record_type == "source_span" or path_counts[hit.full_path] > 1
@@ -284,7 +298,7 @@ def _search_hits(
                 text=text, score=hit.score, source_span_ids=hit.source_span_ids,
                 support_status=getattr(hit, "support_status", "") or "",
                 formula_status=hit.formula_status,
-                truth_status=hit.truth_status,
+                truth_status="derived" if image_only else hit.truth_status,
                 artifact_id=hit.docid,
                 # Authenticate the same revision we ranked, before the
                 # provider window clips the displayed passage further.
@@ -509,15 +523,14 @@ def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
         # text of equation 29" — without ever naming the cause or the remedy.
         # Substituting the description does not hide evidence: there is no text
         # here to hide, and the artifact conveys nothing the description does not.
-        loss = _span_loss(span)
-        if loss is not None:
-            body = describe_span_loss(loss)
+        body, image_only = _render_loss(body, _span_loss(span))
         items.append(
             EvidenceItem(
                 id=span["id"], kind="source_span",
                 title=span.get("section_title") or span.get("relpath", ""),
                 text=body,
                 evidence_status="ok" if text is not None else "stale",
+                truth_status="derived" if image_only else "",
                 source_span_ids=[span["id"]],
                 locator=locator,
             )
@@ -679,10 +692,16 @@ def _reserve_originals(
     if request.knowledge_mode not in ("research", "discovery"):
         return
 
+    # A current locator can still point to an unreadable image. Its
+    # generated loss description cannot suppress a readable supplement.
+    def readable(item: EvidenceItem) -> bool:
+        return (item.source_span_ids == [item.id] and item.evidence_status == "ok"
+                and item.truth_status != "derived" and bool(item.text.strip()))
+
     # Graph routes have no primary ranking. For a hybrid lookup, reuse that
-    # ranking first, supplementing lexically only when every hit was derived.
+    # ranking first, supplementing lexically only when no primary text remains.
     # Never promote a graph component's first citation as a query match.
-    candidates = [it for it in ranked or [] if it.source_span_ids == [it.id]]
+    candidates = [it for it in ranked or [] if readable(it)]
     if not candidates:
         candidates, trace = _search_hits(
             paths, request.working_query, 8, pack.warnings, literal_question=request.question,
@@ -703,9 +722,16 @@ def _reserve_originals(
     originals: dict[str, EvidenceItem] = {}
     for candidate in candidates:
         item = indexed.get(candidate.id, candidate)
-        if (item.source_span_ids == [item.id] and item.evidence_status == "ok"
-                and item.text.strip() and item.id in locations):
+        if item.id not in locations:
+            continue
+        if readable(item):
             originals.setdefault(item.id, item)
+        elif item.source_span_ids == [item.id] and item.truth_status == "derived" and item.id not in indexed:
+            # A graph-only lookup has no existing row to explain this gap.
+            # Keep the remedy in ordinary evidence, outside the reserved slots.
+            indexed[item.id] = item
+            pack.items.append(item)
+            pack.source_span_ids = sorted(set(pack.source_span_ids) | {item.id})
     distinct: dict[str, EvidenceItem] = {}
     for item in originals.values():
         distinct.setdefault(locations[item.id], item)

@@ -1763,3 +1763,8 @@ In Discovery, a source passage comes first when available. A related
 community report or synthesis can appear next even in a two-item window.
 Relevant representatives of both layers take precedence over repeated
 graph paths. Open additional results using Expand.
+
+If a PDF region was stored only as an image, the result explains how to
+read it. Research and Discovery still look for a readable original and
+warn when the selected evidence contains none.
+Readable text around an image stays in the passage.
