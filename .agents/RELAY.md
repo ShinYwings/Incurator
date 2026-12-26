@@ -567,3 +567,18 @@ gpt-6.3-astra restored in the sidebar and saved settings, Knowledge on.
 Private evaluation in .cache/astra-refresh/REPORT.md. The local and remote
 release branches are pruned. The independent lifetime worktree and
 output.md remain untouched. No open task from the graph quota item.
+
+### Update (2026-12-26, Knowledge latency)
+On fix/knowledge-latency from f6929cdc. Plan 21 Arena in progress. Measure
+translation and model setup on the installed path, preserve exact evidence,
+rerun twelve fresh Knowledge questions with gpt-6-astra, then restore
+gpt-6.3-astra. Preserve global config, output.md and lifetime-dev.
+
+PR #224 open for v0.85.6. Review skill required login. Independent
+reviewers confirmed thread scheduling failure 8226c40a. Plan 21 updated.
+
+PR #224, fix/knowledge-latency. v0.85.6 installed. Full local checks
+passed. Independent review fixed all three confirmed findings through
+59bf15ae. Fresh prompts, answers and links verified for all twelve questions.
+Original model and saved plugin settings match the pre-test state. Await
+full fixed-query equivalence and remote checks before merge and cleanup.

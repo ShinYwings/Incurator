@@ -1694,3 +1694,13 @@ A complete Korean derivation that independently confirms a formula quoted
 and cited by the first result can use one additional evidence slot. This
 does not change the verification status of the claim. Invalid Unicode and
 excessively nested report IDs cannot block unrelated results.
+
+### Timing of hybrid queries
+
+For the bundled search models on Apple Silicon, a remote classifier and
+local model loading can run at the same time in the single-use Obsidian
+command. Local model configurations that need Ollama memory release keep
+their normal order. For larger indexes, the CPU query encoder can overlap
+the vector read after retrieval starts. A concurrent commit causes a fresh
+read. Neither optimization saves an answer or translation, skips validation
+or reduces the number of passages scored.

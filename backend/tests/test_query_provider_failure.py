@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from contextvars import Context
 from pathlib import Path
+from subprocess import CompletedProcess, TimeoutExpired
 
 import pytest
 
-from curator import llm
+from curator import db, llm, query
 
 
 _MESSAGES = [llm.ChatMessage(role="user", content="answer")]
@@ -109,6 +111,109 @@ def test_codex_nonzero_exit_rejects_valid_looking_output(
 
     with pytest.raises(llm.CodexCliError, match="exited 7"):
         llm.CodexCliClient().chat(_MESSAGES)
+
+
+@pytest.fixture
+def query_db(tmp_path, monkeypatch) -> Path:
+    path = tmp_path / "state.sqlite"
+    db.init_db(path)
+    monkeypatch.setattr(llm, "_repo_cache_dir", lambda *parts: tmp_path)
+    return path
+
+
+def test_codex_query_launch_covers_failover_and_repair_only(query_db, monkeypatch) -> None:
+    class _Offline:
+        model = "offline"
+
+        def chat(self, *args, **kwargs):
+            raise llm.LLMError("unavailable")
+
+    client = llm.CodexCliClient(model="selected", effort="medium")
+    chain = llm.FailoverClient([_Offline(), client], probe_interval=0)
+    queries, answers = [], []
+
+    def run(cmd, *, input, **kwargs):
+        if "User: answer" in input:
+            answers.append(cmd)
+            return CompletedProcess(cmd, 0, "answer", "")
+        queries.append((cmd, input))
+        # Simulate a second request sharing the client while this one is active.
+        if len(queries) == 1:
+            Context().run(client.chat, _MESSAGES)
+            return CompletedProcess(cmd, 0, "invalid JSON", "")
+        return CompletedProcess(cmd, 0, '{"search_query":"Plücker","intent":"discovery"}', "")
+
+    monkeypatch.setattr(llm.subprocess, "run", run)
+    result = query.derive_search_query(query_db, chain, "Plücker의 연결은?")
+    assert (result.status, result.search_query, result.intent) == ("derived", "Plücker", "discovery")
+    assert client.chat(_MESSAGES) == "answer"
+    assert len(answers) == len(queries) == 2
+    assert all("--ephemeral" not in cmd and "--disable" not in cmd for cmd in answers)
+    for cmd, prompt in queries:
+        assert cmd[1:5] == ["--profile", "incurator", "-c", "project_doc_max_bytes=0"]
+        assert "model_reasoning_effort=medium" in cmd
+        assert cmd[cmd.index("-m") + 1] == "selected"
+        assert cmd[cmd.index("--sandbox") + 1] == "read-only"
+        assert "--ephemeral" in cmd and cmd[-1] == "-"
+        assert {cmd[i + 1] for i, flag in enumerate(cmd) if flag == "--disable"} == {
+            "apps", "plugins", "shell_tool", "shell_snapshot",
+        }
+        assert "Plücker의 연결은?" in prompt
+    assert "failed validation" in queries[1][1]
+    with db.connect(query_db) as conn:
+        row = conn.execute("SELECT prompt_version, model_provider, model_name, validator_status FROM prompt_runs").fetchone()
+    assert tuple(row) == ("v2", "codex-cli", "selected", "repaired")
+
+
+@pytest.mark.parametrize(("code", "error"), [
+    (2, "error: unexpected argument '--ephemeral' found\n\nUsage: codex exec [OPTIONS] [PROMPT]"),
+    (2, "error: unexpected argument '--disable' found"),
+    (1, "Error: Unknown feature flag: shell_snapshot\n"),
+])
+def test_codex_query_retries_only_unsupported_launch_options(query_db, monkeypatch, code, error) -> None:
+    calls = []
+
+    def run(cmd, *, input, **kwargs):
+        calls.append((cmd, input))
+        if len(calls) == 1:
+            return CompletedProcess(cmd, code, "", error)
+        return CompletedProcess(cmd, 0, '{"is_knowledge_question":false}', "")
+
+    monkeypatch.setattr(llm.subprocess, "run", run)
+    result = query.derive_search_query(query_db, llm.CodexCliClient(), "rewrite this")
+    assert result.status == "derived" and result.is_knowledge_question is False
+    assert len(calls) == 2 and calls[0][1] == calls[1][1]
+    assert "--ephemeral" in calls[0][0]
+    assert "--ephemeral" not in calls[1][0] and "--disable" not in calls[1][0]
+
+
+@pytest.mark.parametrize("failure", ["missing", "timeout", "quota", "other_flag", "mixed", "partial", "stdout"])
+def test_codex_query_never_replays_provider_failures(query_db, monkeypatch, failure) -> None:
+    commands = []
+
+    def run(cmd, **kwargs):
+        commands.append(cmd)
+        if len(commands) > 1:
+            return CompletedProcess(cmd, 0, "answer", "")
+        if failure == "missing":
+            raise FileNotFoundError()
+        if failure == "timeout":
+            raise TimeoutExpired(cmd, 900)
+        if failure == "quota":
+            return CompletedProcess(cmd, 1, "", "quota exceeded")
+        if failure == "other_flag":
+            return CompletedProcess(cmd, 1, "", "Error: Unknown feature flag: unrelated")
+        if failure == "mixed":
+            return CompletedProcess(cmd, 2, "", "error: unexpected argument '--disable' found\nprovider failed")
+        if failure == "partial":
+            Path(cmd[cmd.index("--output-last-message") + 1]).write_text("partial")
+        return CompletedProcess(cmd, 1, "partial" if failure == "stdout" else "", "Error: Unknown feature flag: apps")
+
+    monkeypatch.setattr(llm.subprocess, "run", run)
+    client = llm.CodexCliClient()
+    assert query.derive_search_query(query_db, client, "기하학").status == "fallback"
+    assert client.chat(_MESSAGES) == "answer"
+    assert len(commands) == 2 and "--ephemeral" in commands[0] and "--ephemeral" not in commands[1]
 
 
 class _SuccessfulProvider:

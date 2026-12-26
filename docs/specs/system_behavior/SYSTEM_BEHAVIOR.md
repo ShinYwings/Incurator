@@ -2347,6 +2347,21 @@ whether the message is a knowledge question at all — a judgment about what the
 user's *message* is, which the retrieval layer should not make on behalf of four
 other callers. A request that arrives already `"derived"` is not derived again.
 
+**Codex launch for query derivation (v0.85.6).** Extracting terms and intent
+uses only the supplied message. For `curator.query_search_terms@v2`, the
+Codex CLI runs with `--ephemeral` and disables `apps`, `plugins`, `shell_tool`
+and `shell_snapshot` for that invocation. The same scope covers a JSON repair
+and a failover to Codex. The `incurator` profile, read-only sandbox, configured
+model and effort, prompt text, validation and provider attribution stay intact.
+No MCP configuration is edited. Concurrent requests and subsequent answers,
+query expansion and graph generation keep their normal launch settings.
+
+If an older CLI rejects one of these extra options before execution and
+produces no output, the backend retries the original command once without
+the extra options. A missing executable, timeout, capacity refusal, partial
+answer or other provider failure follows the existing failure and failover
+policy. This change introduces no cache of terms or evidence.
+
 The pack returns `english_query`: the funnel derives onto a local copy, so
 callers that echo the query (`QueryOrchestrator`) must read it from the response
 or they report a query the system never ran.

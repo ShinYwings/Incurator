@@ -9,8 +9,14 @@ document; ``sqlite-vec`` is the documented accelerator only past ~50k chunks.
 
 from __future__ import annotations
 
+import os
+import sqlite3
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
 
 import numpy as np
 
@@ -33,6 +39,61 @@ class VectorHit:
     rank: int  # 1-based; lower = better
 
 
+def _read_rows(conn: sqlite3.Connection, provider: str, model: str) -> list[sqlite3.Row]:
+    # Both paths must retain SQLite's row order. Equal cosine scores keep
+    # the first matching chunk, then the first encountered document.
+    _register_chunk_check(conn)
+    return conn.execute(
+        "SELECT e.chunk_id, e.dim, e.vector, c.doc_id, c.record_type "
+        "FROM search_embeddings e JOIN search_chunks c ON e.chunk_id = c.chunk_id "
+        "JOIN search_documents d ON d.doc_id = c.doc_id "
+        f"WHERE e.provider = ? AND e.model = ? AND {_CURRENT_EMBEDDING_SQL}",
+        (provider, model),
+    ).fetchall()
+
+
+def _read_during_encode(
+    path: Path, provider: str, model: str, encoded: Event,
+) -> list[sqlite3.Row] | None:
+    # data_version detects another connection's commit only when compared
+    # on the same handle. A replacement DB has a separate counter, so verify
+    # file identity as well. Exhaust the cursor BEFORE waiting: no transaction
+    # or WAL snapshot spans the remaining CPU inference.
+    original = path.stat()
+    try:
+        with db.connect(path) as conn:
+            before = conn.execute("PRAGMA data_version").fetchone()[0]
+            rows = _read_rows(conn, provider, model)
+            encoded.wait()
+            after = conn.execute("PRAGMA data_version").fetchone()[0]
+            if before == after and os.path.samestat(original, path.stat()):
+                return rows
+    except sqlite3.OperationalError:
+        # An early lock may be gone by the ordinary read boundary. Discard
+        # this attempt just like an invalidated projection. The caller's one
+        # authoritative read remains outside this handler and can fail loudly.
+        return None
+    return None
+
+
+@contextmanager
+def _overlap_read(
+    path: Path, provider: str, model: str,
+) -> Iterator[Future[list[sqlite3.Row] | None] | None]:
+    # Only SQLite moves to the worker. The caller keeps ownership of its
+    # native model and must release the worker even on a failed embedding.
+    encoded = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            pending = pool.submit(_read_during_encode, path, provider, model, encoded)
+        except RuntimeError:  # Thread startup unavailable: retain synchronous retrieval.
+            pending = None
+        try:
+            yield pending
+        finally:
+            encoded.set()
+
+
 def vector_search(
     db_path: Path,
     query_vec,
@@ -43,21 +104,22 @@ def vector_search(
     limit: int = 50,
 ) -> list[VectorHit]:
     """Return the best-matching documents for ``query_vec`` by cosine similarity."""
-    q = np.asarray(query_vec, dtype=np.float32)
+    q = np.asarray(query_vec, dtype=np.float32)  # [D]
     if q.size == 0:
         return []
-    norm = float(np.linalg.norm(q)) or 1.0
-    q = q / norm
-
     with db.connect(db_path) as conn:
-        _register_chunk_check(conn)
-        rows = conn.execute(
-            "SELECT e.chunk_id, e.dim, e.vector, c.doc_id, c.record_type "
-            "FROM search_embeddings e JOIN search_chunks c ON e.chunk_id = c.chunk_id "
-            "JOIN search_documents d ON d.doc_id = c.doc_id "
-            f"WHERE e.provider = ? AND e.model = ? AND {_CURRENT_EMBEDDING_SQL}",
-            (provider, model),
-        ).fetchall()
+        rows = _read_rows(conn, provider, model)
+    return _rank_rows(rows, q, families, limit)
+
+
+def _rank_rows(
+    rows: list[sqlite3.Row], query_vec, families: set[str] | None, limit: int,
+) -> list[VectorHit]:
+    # Compute exactly the same float32 cosine on both paths. The engine's
+    # embedding validator already rejects an empty query before scoring.
+    q = np.asarray(query_vec, dtype=np.float32)  # [D]
+    norm = float(np.linalg.norm(q)) or 1.0
+    q = q / norm  # [D] / scalar
     if not rows:
         return []
 
@@ -77,8 +139,8 @@ def vector_search(
                 f"embedding blob for {row['chunk_id']} does not match dimension {dim}"
             )
 
-    mat = np.frombuffer(b"".join(r["vector"] for r in rows), dtype="<f4").reshape(len(rows), dim)
-    sims = mat @ q  # all normalized → cosine
+    mat = np.frombuffer(b"".join(r["vector"] for r in rows), dtype="<f4").reshape(len(rows), dim)  # [N, D]
+    sims = mat @ q  # [N, D] @ [D] → [N], all normalized → cosine
 
     # collapse to the single best chunk per document
     best: dict[str, tuple[float, str, str]] = {}

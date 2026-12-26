@@ -243,7 +243,7 @@ def query(
         literal_question: Original notation and links before translation.
         policy:       Restrict return values and diagnostics to this workspace.
     """
-    from .retrieval import lexical, providers
+    from .retrieval import lexical, model_startup, providers
     from .retrieval.engine import HybridEngine
 
     config = cfg.load_config(paths)
@@ -251,14 +251,18 @@ def query(
     # Lexical lookups must leave other local workloads alone. Only an
     # actual hybrid rank pass needs the second GGUF and its VRAM reservation.
     want_hyde = mode == "hybrid" and rerank
-    if mode in ("hybrid", "vec"):
-        _free_ollama_vram_before_llama_cpp(config, search_config, include_reranker=want_hyde)
-    ollama_host = (config.get("llm", {}).get("ollama", {}) or {}).get("host")
-    embedder = (
-        providers.build_embedder(search_config, ollama_host=ollama_host)
-        if mode in ("hybrid", "vec") else None
-    )
-    reranker = providers.build_reranker(search_config) if want_hyde else None
+    prepared = model_startup.take(config) if want_hyde else None
+    if prepared is not None:
+        embedder, reranker = prepared
+    else:
+        if mode in ("hybrid", "vec"):
+            _free_ollama_vram_before_llama_cpp(config, search_config, include_reranker=want_hyde)
+        ollama_host = (config.get("llm", {}).get("ollama", {}) or {}).get("host")
+        embedder = (
+            providers.build_embedder(search_config, ollama_host=ollama_host)
+            if mode in ("hybrid", "vec") else None
+        )
+        reranker = providers.build_reranker(search_config) if want_hyde else None
 
     # Tier-2 LLM query expansion (lex/vec/hyde) only on the answer path, where one
     # extra LLM call is acceptable alongside synthesis. Fail-safe → Tier-1 only.

@@ -2313,3 +2313,13 @@ be trusted until the path is corrected.
 - [Full Workflow](WORKFLOW_GUIDE.md) — How the entire system fits together
 - [MCP User Guide](MCP_USER_GUIDE.md) — Connecting AI agents via MCP
 - [User Guide](USER_GUIDE.md) — wiki CLI command reference
+
+### Knowledge startup
+
+Obsidian still checks whether a message needs stored knowledge. When Codex
+extracts search terms, that short classifier run can omit optional app,
+plugin and shell startup and avoid saving a CLI session. Ordinary answers
+keep their configured tools. On Apple Silicon with the bundled Qwen3 search
+models and a supported external CLI, the one-shot Knowledge command can load
+the local weights while it waits. A negative classification returns no
+evidence. No source lookup runs ahead of the decision.

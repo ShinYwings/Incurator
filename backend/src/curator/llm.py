@@ -23,6 +23,8 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generator
@@ -1444,6 +1446,41 @@ class DeepSeekApiError(LLMError):
     pass
 
 
+_codex_query_only = ContextVar("codex_query_only", default=False)
+_QUERY_DISABLED_FEATURES = ("apps", "plugins", "shell_tool", "shell_snapshot")
+
+
+@contextmanager
+def codex_query_launch(*, enabled: bool) -> Generator[None, None, None]:
+    # A repair or failover can reach a different client. Scope the launch to
+    # this prompt run so shared clients keep their normal settings elsewhere.
+    token = _codex_query_only.set(enabled)
+    try:
+        yield
+    finally:
+        _codex_query_only.reset(token)
+
+
+def _query_flags_rejected(result: subprocess.CompletedProcess[str], output: str) -> bool:
+    # Only replay a parser rejection of an option we just added. Never repeat
+    # an inference that could have run or produced even a partial answer.
+    if result.stdout or result.returncode not in (1, 2):
+        return False
+    error = result.stderr.strip()
+    if result.returncode == 2:
+        first, _, details = error.partition("\n")
+        rejected = first in (
+            "error: unexpected argument '--ephemeral' found",
+            "error: unexpected argument '--disable' found",
+        ) and (not details or "\nUsage: codex " in error)
+    else:
+        rejected = any(error == f"Error: Unknown feature flag: {f}" for f in _QUERY_DISABLED_FEATURES)
+    try:
+        return rejected and os.path.getsize(output) == 0
+    except OSError:
+        return False
+
+
 class CodexCliClient:
     """LLM client backed by the OpenAI Codex CLI (`codex exec`)."""
 
@@ -1501,17 +1538,27 @@ class CodexCliClient:
             "--sandbox", "read-only",
             "--skip-git-repo-check",
             "--output-last-message", out_file,
-            "-",
         ]
+        # Term extraction depends solely on the supplied message. Avoid
+        # starting interactive features or persisting a disposable session.
+        extra = []
+        if _codex_query_only.get():
+            extra.append("--ephemeral")
+            for feature in _QUERY_DISABLED_FEATURES:
+                extra.extend(["--disable", feature])
         try:
-            result = subprocess.run(
-                cmd,
-                input=prompt,
-                capture_output=True,
-                text=True,
-                timeout=900,
-                env=_repo_temp_env(),
-            )
+            while True:
+                result = subprocess.run(
+                    [*cmd, *extra, "-"],
+                    input=prompt,
+                    capture_output=True,
+                    text=True,
+                    timeout=900,
+                    env=_repo_temp_env(),
+                )
+                if not extra or not _query_flags_rejected(result, out_file):
+                    break
+                extra = []
         except FileNotFoundError:
             if _os.path.exists(out_file):
                 _os.unlink(out_file)
