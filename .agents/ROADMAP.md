@@ -12,6 +12,7 @@ phase, order is free; across phases it is not.
   User authorized gpt-6-astra for pending graph, index and 12 Korean questions.
   Preserve the full candidate set, source proof and settings. Restore
   gpt-6.3-astra in Obsidian. Continue from the eligible partial graph.
+  PR #223 review ab08c93a extends the same support check to linked legacy inputs in L4 and global reads.
   Plan 20_hybrid_latency.md approved for v0.85.5 on fix/hybrid-latency.
 
 - **v0.85.4 — DONE, PR #222 merged 33c2c0af.**

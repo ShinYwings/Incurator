@@ -39,3 +39,16 @@ Snapshot and resume authorized work. English guides, paired translations
 and specs, red tests, incremental fixes, review, local gates, normal PR
 and green CI. Validate L4, vector refresh, fresh questions, measured
 performance, restoration, cleanup and relay.
+
+## Review addendum from USER_REPORT.md at ab08c93a
+1. Objective. Close the linked-legacy evidence gap across all serving paths.
+2. Exclusions. No changes to raw inspection, standalone reports or storage.
+3. Quality gate. Reproduce failed supports and malformed peer IDs, prove
+   visibility returns on repair, check existing audit fixtures and D2 pins.
+4. Decision. Three reviewers independently reproduced stale global evidence.
+   A local-only filter cannot protect stamped L4 generation. Share a single
+   batch eligibility check between indexed reads and live report listing.
+   A malformed list must never authorize a standalone record.
+5. Stop condition. No changes to the evaluator, model or stored contracts.
+6. Evidence. Two independent failures and compatibility concerns captured
+   verbatim in ab08c93a. Proceed with the narrow common check.
