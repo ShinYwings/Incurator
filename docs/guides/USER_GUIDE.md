@@ -136,6 +136,12 @@ To refine the knowledge graph (L2 Atoms → L3 Concepts → shared L4 Synthesis)
 ```bash
 wiki build
 ```
+
+Each L3 report carries its own source IDs into synthesis. Every new L4 insight
+must explicitly cite at least one eligible span. An empty or invalid reply
+leaves the previous layer and its pages intact. Search hides a stamped layer
+when its inputs have changed. A build with no ready reports clears that layer.
+
 - **L4 Synthesis**: corpus-wide, cross-cutting insights distilled from the community reports — shared and workspace-independent.
 
 > [!TIP]
@@ -656,6 +662,12 @@ note among the next already ranked candidates. These are source candidates.
 Check their assumptions before applying them. The translation warning remains.
 A directly ranked display keeps priority even if the preview is shortened.
 A note removed during search leaves its original position unavailable.
+
+Hybrid search shares database reads within each ranking phase and checks
+the evidence again after scoring. This keeps the full candidate budget.
+A compiled report that lost its supporting claims cannot serve as evidence
+just because its text is still indexed. Global search checks L4 against
+the same complete set of supported reports used to select L3 results.
 
 When no usable graph summary is available, global search honors the original
 note or equation reference and the workspace source filters. If sources
@@ -1664,3 +1676,21 @@ moves through L2 rather than sitting at 10% until the phase ends.
 If the last line reports events that could not be recorded, the command says so
 — a busy database can cost a line of history, and an incomplete history should
 not be mistaken for a quiet job.
+
+### Older reports and synchronization
+
+Search, indexing and synthesis check linked reports against their supporting
+claims even when an older device supplied no support hash. A broken ID list
+or missing proof hides that report until corrected. Standalone legacy reports
+with no relation links remain available. Raw inspection remains possible.
+
+### Finding a source equation across languages
+
+When a Korean question has English search terms and the first pass found
+no equation, a paragraph in the leading result's note can supply a small
+equation group. It needs two distinct matching words in the paragraph and
+another in the heading. Tied sections and unverified locations are skipped.
+A complete Korean derivation that independently confirms a formula quoted
+and cited by the first result can use one additional evidence slot. This
+does not change the verification status of the claim. Invalid Unicode and
+excessively nested report IDs cannot block unrelated results.

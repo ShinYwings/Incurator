@@ -1311,6 +1311,11 @@ Rules:
   `curator.synthesis_write` contract enforces the span-id and confidence
   validators) and records the originating community reports in
   `community_report_ids`.
+- Since v0.85.5 the publisher additionally requires a nonempty list of
+  explicit span IDs for each insight. It rejects the proposed layer if any
+  ID is blank or outside the ready report corpus, and records dependencies
+  for exactly the declared spans. An explicit citation of the entire set is
+  valid. Missing citations never inherit the upstream set (Failure Atlas F6).
 - `dependency_hash` is the content-addressed hash of the **entire community-report
   corpus**, suffixed with the layer's intended node count — see §20.4b, which
   defines the exact format and why the cardinality is carried here. The synthesis

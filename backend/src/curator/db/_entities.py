@@ -2038,11 +2038,55 @@ def upsert_community_report(
 
 def _decode_report_row(row: sqlite3.Row) -> dict:
     data = dict(row)
-    data["findings"] = _loads_list(data.pop("finding_json", "[]"))
-    data["entity_ids"] = _loads_list(data.get("entity_ids"))
-    data["relation_ids"] = _loads_list(data.get("relation_ids"))
-    data["source_span_ids"] = _loads_list(data.get("source_span_ids"))
+    # Inspection must still show the other fields of a damaged peer row.
+    # Treat excessive nesting like the other malformed arrays in this view.
+    data["findings"] = data.pop("finding_json", "[]")
+    for key in ("findings", "entity_ids", "relation_ids", "source_span_ids"):
+        try:
+            data[key] = _loads_list(data.get(key))
+        except RecursionError:
+            data[key] = []
     return data
+
+
+def _supported_reports(
+    conn: sqlite3.Connection, rows: Iterable[sqlite3.Row],
+    supports: dict[str, list[sqlite3.Row]] | None = None,
+) -> list[dict]:
+    # Strictly decode peer IDs on serving reads. The diagnostic decoder
+    # intentionally coerces malformed arrays to [], which would make a
+    # damaged linked report indistinguishable from a standalone report.
+    reports = []
+    for row in rows:
+        report = dict(row)
+        if report["retired_at"] is not None:
+            continue
+        try:
+            for key in ("entity_ids", "relation_ids", "source_span_ids"):
+                ids = json.loads(report[key])
+                # JSON permits escaped lone surrogates. Require SQLite-safe
+                # UTF-8 before a single bad ID can abort the shared lookup.
+                if not isinstance(ids, list) or not all(
+                    isinstance(v, str) and v.strip().encode("utf-8") for v in ids
+                ):
+                    break
+                report[key] = ids
+            else:
+                report["findings"] = _loads_list(report.pop("finding_json"))
+                reports.append(report)
+        except (TypeError, ValueError, RecursionError):
+            continue
+
+    # Validate linked legacy reports even when they predate the support
+    # stamp. Materialization already has the eligible assertions in hand.
+    if supports is None:
+        relation_ids = sorted({rid for r in reports for rid in r["relation_ids"]})
+        supports, _ = _graph_supports(conn, relation_ids, serving=True)
+    return [
+        r for r in reports
+        if not (r["support_hash"] or r["relation_ids"])
+        or _report_supported(r["relation_ids"], r["source_span_ids"], supports)
+    ]
 
 
 def list_community_reports(
@@ -2064,18 +2108,9 @@ def list_community_reports(
             f"SELECT * FROM community_reports {where} ORDER BY rank DESC, level",
             params,
         ).fetchall()
-        reports = [_decode_report_row(row) for row in rows]
-        # A peer may import a complete report ahead of some of its evidence.
-        # Only compiled reports have a support hash. Keep legacy standalone
-        # reports and the explicit inspection view readable.
         if include_retired:
-            return reports
-        ids = sorted({rid for r in reports if r["support_hash"] for rid in r["relation_ids"]})
-        supports, _ = _graph_supports(conn, ids, serving=True)
-        return [
-            r for r in reports
-            if not r["support_hash"] or _report_supported(r["relation_ids"], r["source_span_ids"], supports)
-        ]
+            return [_decode_report_row(row) for row in rows]
+        return _supported_reports(conn, rows)
 
 
 def get_community_report(
@@ -3298,8 +3333,10 @@ def _decode_search_document(row: sqlite3.Row) -> dict:
     return data
 
 
-def get_search_document(db_path: Path, doc_id: str) -> dict | None:
-    with connect(db_path) as conn:
+def get_search_document(
+    db_path: Path, doc_id: str, *, conn: sqlite3.Connection | None = None,
+) -> dict | None:
+    with _maybe_conn(db_path, conn) as conn:
         row = conn.execute(
             "SELECT * FROM search_documents WHERE doc_id = ?", (doc_id,)
         ).fetchone()
@@ -3393,16 +3430,20 @@ def _decode_search_chunk(row: sqlite3.Row) -> dict:
     return data
 
 
-def list_search_chunks_for_doc(db_path: Path, doc_id: str) -> list[dict]:
-    with connect(db_path) as conn:
+def list_search_chunks_for_doc(
+    db_path: Path, doc_id: str, *, conn: sqlite3.Connection | None = None,
+) -> list[dict]:
+    with _maybe_conn(db_path, conn) as conn:
         rows = conn.execute(
             "SELECT * FROM search_chunks WHERE doc_id = ? ORDER BY chunk_index", (doc_id,)
         ).fetchall()
         return [_decode_search_chunk(r) for r in rows]
 
 
-def get_search_chunk(db_path: Path, chunk_id: str) -> dict | None:
-    with connect(db_path) as conn:
+def get_search_chunk(
+    db_path: Path, chunk_id: str, *, conn: sqlite3.Connection | None = None,
+) -> dict | None:
+    with _maybe_conn(db_path, conn) as conn:
         row = conn.execute(
             "SELECT * FROM search_chunks WHERE chunk_id = ?", (chunk_id,)
         ).fetchone()

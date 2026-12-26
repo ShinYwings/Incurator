@@ -8,6 +8,16 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **v0.85.5 — verified locally, PR #223 awaiting CI.**
+  User authorized gpt-6-astra for pending graph, index and 12 Korean questions.
+  Preserve the full candidate set, source proof and settings. Restore
+  gpt-6.3-astra in Obsidian. Continue from the eligible partial graph.
+  PR #223 review ab08c93a extends the same support check to linked legacy inputs in L4 and global reads.
+  Follow-up review d4e7b0d5 covers translated evidence, section capacity and malformed Unicode.
+  Review e1cf08a9 and c28fc1d8 cover display priority and internal trace attribution.
+  Plan 20 archived at fc007ac4. Graph, current vectors and twelve matched
+  Knowledge prompts verified. Preserve the full read budget.
+
 - **v0.85.4 — DONE, PR #222 merged 33c2c0af.**
   Plan 19 and review in 3d5cb564. Named-note topics preserved and
   discarded page previews skipped. All six remote checks passed.
@@ -27,7 +37,7 @@ phase, order is free; across phases it is not.
   the evaluation and the user's configured inference providers.
   v0.85.2 deployed, followed by v0.85.3. Current vectors verified, all
   twelve target equations in Knowledge prompts. Plan 18 and review in
-  d1f2511c. The remaining provider-dependent work is in Blocked / Icebox.
+  d1f2511c. The provider-dependent work resumed in Plan 20.
   그럼 전체 벡터 재색인이랑 L3·L4 해설 재생성도 진행해줘. 그리고 검색에만 24초 걸리는 건 너무 느린데 정확도 유지하면서 검색 속도도 개선해줘
 
 - **v0.85.1 — DONE, scoped graph retry and Knowledge grounding.**
@@ -1152,15 +1162,6 @@ dashboard surfaces, validated against real plugin behaviour rather than unit
 tests alone.
 
 ## Blocked / Icebox
-
-### December 26 Knowledge refresh — configured inference quota
-
-The configured graph provider stopped during L3 prose generation. Current
-rows with prose can be reused. Resume missing eligible reports after the
-quota reset or explicit approval of another provider. Recheck eligibility
-and prompt traces, complete L4 and projections, refresh the vector index,
-verify coverage, then compare translated and original-language results.
-Keep the selected sidebar model unchanged. No automatic provider switch.
 
 ### I4. Antigravity live validation after provider refusal — **COMPLETE 2026-09-11**
 

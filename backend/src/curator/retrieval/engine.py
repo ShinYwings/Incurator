@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import sqlite3
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -161,15 +162,15 @@ class HybridEngine:
     # rerank
     # ------------------------------------------------------------------
 
-    def _best_chunk_text(self, doc_id: str, vec_chunk: str | None) -> str:
+    def _best_chunk_text(self, doc_id: str, vec_chunk: str | None, conn: sqlite3.Connection) -> str:
         if vec_chunk:
-            chunk = db.get_search_chunk(self.db_path, vec_chunk)
+            chunk = db.get_search_chunk(self.db_path, vec_chunk, conn=conn)
             if chunk:
                 return chunk["text"]
-        chunks = db.list_search_chunks_for_doc(self.db_path, doc_id)
+        chunks = db.list_search_chunks_for_doc(self.db_path, doc_id, conn=conn)
         if chunks:
             return chunks[0]["text"]
-        doc = db.get_search_document(self.db_path, doc_id)
+        doc = db.get_search_document(self.db_path, doc_id, conn=conn)
         return (doc or {}).get("body", "") if doc else ""
 
     def _rerank(
@@ -183,7 +184,11 @@ class HybridEngine:
         if not self.reranker:
             ordered = [(h, h.score) for h in fused][:limit]
             return ordered, "no_rerank"
-        passages = [self._best_chunk_text(h.doc_id, chunk_by_doc.get(h.doc_id)) for h in fused]
+        # Finish every passage read before handing control to the reranker.
+        passages = []
+        if fused:
+            with db.connect(self.db_path) as conn:
+                passages = [self._best_chunk_text(h.doc_id, chunk_by_doc.get(h.doc_id), conn) for h in fused]
         try:
             raw = self.reranker.score(question, passages)
             if len(raw) != len(passages):
@@ -228,19 +233,22 @@ class HybridEngine:
         """
         if not fused:
             return fused
+        # Connection setup checks the schema. Pay that cost once per phase,
+        # without retaining any document for later presentation.
         rescored = []
-        for hit in fused:
-            doc = db.get_search_document(self.db_path, hit.doc_id)
-            status = str(((doc or {}).get("provenance") or {}).get("support_status") or "")
-            factor = _SUPPORT_RANK_FACTORS.get(status, 1.0)
-            if factor != 1.0:
-                hit = replace(hit, score=hit.score * factor)
-            rescored.append(hit)
+        with db.connect(self.db_path) as conn:
+            for hit in fused:
+                doc = db.get_search_document(self.db_path, hit.doc_id, conn=conn)
+                status = str(((doc or {}).get("provenance") or {}).get("support_status") or "")
+                factor = _SUPPORT_RANK_FACTORS.get(status, 1.0)
+                if factor != 1.0:
+                    hit = replace(hit, score=hit.score * factor)
+                rescored.append(hit)
         rescored.sort(key=lambda h: h.score, reverse=True)
         return rescored
 
-    def _hydrate(self, doc_id: str) -> dict | None:
-        doc = db.get_search_document(self.db_path, doc_id)
+    def _hydrate(self, doc_id: str, conn: sqlite3.Connection) -> dict | None:
+        doc = db.get_search_document(self.db_path, doc_id, conn=conn)
         if not doc:
             return None
         body = doc.get("body", "") or ""
@@ -384,15 +392,20 @@ class HybridEngine:
         else:
             ranked = [(h, h.score) for h in fused][:limit]
 
+        # Re-read after inference, including missing rows so that a concurrent
+        # deletion cannot shift the reserve-page boundary.
+        hydrated = []
+        if ranked:
+            with db.connect(self.db_path) as conn:
+                hydrated = [(hit, score, self._hydrate(hit.doc_id, conn)) for hit, score in ranked]
         hits: list[EngineHit] = []
-        for position, (fused_hit, final) in enumerate(ranked, 1):
+        for position, (fused_hit, final, data) in enumerate(hydrated, 1):
             # Claim support demotes, it no longer excludes. Until v0.47.0 an
             # unvalidated unit was absent from the index entirely, so a missing
             # validator silently hid 61% of a real vault's knowledge. Serving it
             # ranked below verified knowledge — and labelled, see
             # `context_service._item_payload` — keeps the quality signal while
             # letting the reader actually reach the claim.
-            data = self._hydrate(fused_hit.doc_id)
             if not data:
                 continue
             hits.append(

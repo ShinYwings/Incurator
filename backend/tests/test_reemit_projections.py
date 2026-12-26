@@ -65,8 +65,13 @@ def vault():
             source_entity_id=source_ent,
             target_entity_id=target_ent,
             relation_type="eases",
+            lifecycle_status="active",
             source_span_ids=[span],
             confidence=0.9,
+        )
+        db.upsert_claim_support(
+            paths.state_db, knowledge_unit_id=unit_id, source_span_id=span, support_role="primary",
+            support_status="verified", evidence_hash="c1",
         )
         db.upsert_graph_relation_support(
             paths.state_db,
@@ -248,7 +253,8 @@ def test_reemit_chunks_more_than_999_report_span_ids(vault, monkeypatch) -> None
     ]
     with db.connect(paths.state_db) as conn:
         conn.execute(
-            "UPDATE community_reports SET source_span_ids = ?",
+            # This synthetic span list is independent of the one-span claim.
+            "UPDATE community_reports SET relation_ids='[]', source_span_ids = ?",
             (compile_mod.json.dumps(span_ids),),
         )
 

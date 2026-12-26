@@ -104,18 +104,37 @@ def current_synthesis_nodes(
             reader.execute("BEGIN")
         nodes = db.list_synthesis_nodes(path, conn=reader)
         if any(_LAYER_CARDINALITY_SEP in n["dependency_hash"] for n in nodes):
-            reports = [
-                r for r in db.list_community_reports(path, conn=reader)
-                if str(r.get("full_content") or "").strip()
-            ]
-            if not reports or not layer_is_current(nodes, corpus_dependency_hash(reports)):
-                return []
+            return _validated_layer(nodes, db.list_community_reports(path, conn=reader))
         return nodes
 
 
+def _validated_layer(nodes: list[dict], reports: list[dict]) -> list[dict]:
+    # A corpus stamp covers all ready inputs, including reports outside the
+    # requested workspace. Validate it before narrowing either evidence list.
+    ready = [r for r in reports if str(r.get("full_content") or "").strip()]
+    if not ready or not layer_is_current(nodes, corpus_dependency_hash(ready)):
+        return []
+    return nodes
+
+
+def global_evidence_rows(path: Path) -> tuple[list[dict], list[dict]]:
+    """Read L4 and its supporting reports from the same graph generation."""
+    with db.connect(path) as reader:
+        reader.execute("BEGIN")
+        nodes = db.list_synthesis_nodes(path, conn=reader)
+        reports = db.list_community_reports(path, conn=reader)
+    if any(_LAYER_CARDINALITY_SEP in n["dependency_hash"] for n in nodes):
+        nodes = _validated_layer(nodes, reports)
+    return nodes, reports
+
+
 def _reports_block(reports: list[dict]) -> str:
+    # Keep each report's evidence beside its prose. The corpus-wide allowlist
+    # alone gives the model no way to associate an opaque ID with a report.
     return "\n\n".join(
-        f'[{r["id"]}] {r.get("title","")}\n{r.get("summary","")}\n{r.get("full_content","")}'.strip()
+        (f'[{r["id"]}] {r.get("title","")}\n'
+         f'Source span IDs: {" ".join(r.get("source_span_ids") or [])}\n'
+         f'{r.get("summary","")}\n{r.get("full_content","")}').strip()
         for r in reports
     )
 
@@ -242,16 +261,29 @@ def generate_synthesis(
         errs = "; ".join(result.validation.errors) if getattr(result, "validation", None) else "Unknown LLM error"
         raise RuntimeError(f"Synthesis generation failed: {errs}")
 
+    # Validate the entire replacement before retiring any nodes. The shared
+    # span validator allows missing citations, but an L4 insight cannot
+    # inherit unrelated evidence from the corpus-wide allowlist (F6).
+    items = cast(Any, result.parsed).syntheses
+    if not 1 <= len(items) <= max_syntheses:
+        raise RuntimeError(f"Synthesis requires between 1 and {max_syntheses} insights")
+    for item in items:
+        if not item.title.strip() or not item.statement.strip():
+            raise RuntimeError("Synthesis requires a nonblank title and statement")
+        if not item.source_span_ids or any(
+            not sid.strip() or sid not in span_hashes for sid in item.source_span_ids
+        ):
+            raise RuntimeError("Synthesis requires explicit allowed source span IDs for each insight")
+
     # Replacement, provenance and peer tombstones become visible together.
     # Retain the cardinality stamp for incomplete legacy and imported layers.
     node_ids: list[str] = []
-    parsed = cast(Any, result.parsed)
-    layer_hash = layer_dependency_hash(dep_hash, len(parsed.syntheses))
+    layer_hash = layer_dependency_hash(dep_hash, len(items))
     with db.connect(paths.state_db) as conn:
         check_publication(conn)
         db.clear_synthesis_nodes(paths.state_db, conn=conn)
-        for item in parsed.syntheses:
-            item_spans = list(item.source_span_ids) or span_ids
+        for item in items:
+            item_spans = item.source_span_ids
             syn_id = db.upsert_synthesis_node(
                 paths.state_db,
                 title=item.title,

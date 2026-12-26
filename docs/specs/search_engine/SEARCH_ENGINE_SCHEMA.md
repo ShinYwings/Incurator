@@ -472,6 +472,15 @@ Reject malformed reserve references before scope checks. Restrict both, count pr
 omissions only, and skip unreadable claim citations. Do not promote a
 fallback display ahead of a standalone formula anywhere on the primary page.
 
+**Read boundaries.** Batch the candidate reads for each ranking phase on
+one SQLite connection. Close the reader before native scoring and hydrate
+from a fresh read afterwards. Preserve retrieval budgets, tie order and
+per-pair scores. Revalidate the active support for compiled reports and
+their linked projections before serving indexed text. For global evidence,
+use a single snapshot of all supported reports for both L4 freshness and
+L3 selection. Apply result limits and source filters after checking the
+corpus hash.
+
 **Rank pooling.** One formatted pair occupies one sequence, with the
 existing token limit and all input tokens marked for embedding output.
 The native rank buffer has classifier width. Copy its first scalar before
@@ -640,3 +649,27 @@ provided `EvidencePack`.  The orchestrator then serializes
 
 Pre-Plan-A `query_traces` rows retain their pre-existing `retrieval_trace_json`
 shape.  A reader MUST check `"contract_version"` before accessing Plan-A fields.
+
+### Linked report eligibility across reads
+
+Apply the same evidence check during materialization, global selection,
+synthesis generation and post-ranking reads. A support hash or any relation
+link requires eligible assertions. Malformed ID arrays never count as
+standalone reports. Raw audit reads bypass this serving filter.
+
+### Derived terms and section proof
+
+If a Korean local query has a derived English query and neither the primary
+ranked evidence nor the native supplement supplied a display, inspect at most
+18 additional lexical source candidates. Require the leading source, two
+distinct body terms, one independent heading term, a unique best section
+and the normal group, policy and location checks. No additional model call
+or ranking change. A verified complete native group may occupy position
+eleven when it contains an exact display cited and quoted by the first
+result. Keep that result's own support label. Reject malformed Unicode or
+excessive nesting before batching remote report IDs.
+
+Protect unpromoted ranked displays before borrowing that extra position.
+Inspect the full original hit even when the user-visible excerpt was clipped.
+Count only original-language additions in `original_language_items`. A
+translated section uses `translated_section_items` in the retrieval trace.

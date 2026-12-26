@@ -7,6 +7,7 @@ rerank reordering, graceful degradation, and durable QTR- trace rows.
 from __future__ import annotations
 
 import math
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -157,6 +158,54 @@ def test_engine_reranker_reorders_and_clears_fallback(db_path: Path):
     assert result.fallback_mode == ""  # reranker engaged
     assert result.hits[0].record_id == "ATM-2"
     assert result.hits[0].rerank_score >= result.hits[-1].rerank_score
+
+
+@pytest.mark.parametrize("with_vectors", [False, True])
+def test_candidate_connections_are_phase_local(db_path: Path, monkeypatch, with_vectors: bool):
+    _seed(db_path)
+    # Count actual handles used for candidate lookups, not unrelated FTS,
+    # vector or trace queries. A per-row open also repeats schema setup.
+    reads = []
+    connect = sqlite3.connect
+
+    def observe(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+
+        def record(sql):
+            if sql.startswith(("SELECT * FROM search_documents WHERE doc_id",
+                               "SELECT * FROM search_chunks WHERE")):
+                reads.append(conn)
+
+        conn.set_trace_callback(record)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", observe)
+
+    class _PublishingReranker:
+        def score(self, query, passages):
+            # No reader may outlive the passage phase. A refreshed projection
+            # during scoring must supply the final text and citation together.
+            for reader in set(reads):
+                with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+                    reader.execute("SELECT 1")
+            db.upsert_search_document(
+                db_path, record_type="knowledge_unit", record_id="ATM-2",
+                body="Updated projection.", content_hash="new", dependency_hash="new",
+                provenance={"source_span_ids": ["SPAN-new"]},
+            )
+            return [float("attention" in text.lower()) for text in passages]
+
+    engine = HybridEngine(
+        db_path, embedder=_FakeEmbedder() if with_vectors else None, reranker=_PublishingReranker(),
+    )
+    result = engine.search("residual attention", persist=False)
+    assert [hit.record_id for hit in result.hits] == ["ATM-2", "ATM-1"]
+    assert result.hits[0].full_content == "Updated projection."
+    assert result.hits[0].source_span_ids == ["SPAN-new"]
+    # Two support reads, two best passages and two fresh document reads.
+    assert len(reads) == 6
+    assert len(set(reads)) == 3
+    assert reads[::2] == reads[1::2]
 
 
 def test_engine_reranker_failure_degrades(db_path: Path):

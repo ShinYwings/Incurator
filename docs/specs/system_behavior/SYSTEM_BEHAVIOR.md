@@ -2752,14 +2752,25 @@ Rules:
   of other LLM wiki repos). It is generated wholesale and content-addressed by the
   report-corpus hash, so it is skipped when nothing changed and regenerated
   entirely when any report changes (`compile_global_l3` → `generate_synthesis`).
-  The skip is gated on the layer being COMPLETE as well as current: the rebuild
-  clears the layer and then writes each node in its own commit, so an
-  interrupted run leaves survivors that all carry the current corpus hash and
-  would otherwise be read as finished forever. The stored hash therefore records
+  The skip requires a complete, current layer. Earlier versions cleared the
+  layer and wrote each node in its own commit, so an interrupted run could
+  leave survivors that all carried the current corpus hash and would otherwise
+  be read as finished forever. The stored hash therefore records
   the layer's intended cardinality (SCHEMA §20.4b), and a node count that does
   not match forces regeneration. Rows written before that rule carry no
   cardinality, which reads as unknown rather than current, so a vault frozen by
   the earlier behavior regenerates exactly once.
+  Since v0.85.2 the writer replaces the layer in one transaction (§27.5).
+  Each ready report in the synthesis input lists its own supporting span IDs
+  alongside its title, summary and prose. The full list of allowed IDs still
+  bounds the response. With ready reports, the writer accepts between one
+  and the requested maximum number of insights. Each needs a nonblank title
+  and statement and at least one explicit citation. Every cited ID must be
+  nonblank and belong to the ready reports. A single violation rejects the
+  replacement before any layer or page is removed. Rebuilding from existing
+  atoms keeps the previous SYN pages on a skipped or failed refresh. Current
+  evidence checks still exclude a stale layer. With no ready reports the
+  writer clears the obsolete synthesis without calling the model.
   The per-workspace **Curation lens** sits ABOVE this layer: it selects and
   recombines L3/L4 nodes at query time and is never persisted (see SCHEMA §11.11).
 - L1 (source_spans / CTX) is deterministic structure preservation, not

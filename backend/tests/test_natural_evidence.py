@@ -705,3 +705,85 @@ def test_missing_ranked_document_cannot_shift_a_later_hit_onto_the_first_page(pa
     ])
     pack = evidence.build_evidence(paths, _fallback_request(), "local", limit=1)
     assert not pack.items
+
+
+@pytest.mark.parametrize("fault", ["", "tie", "other", "repeated", "file", "stale", "excluded", "phrase"])
+def test_derived_section_needs_distinct_heading_and_body_proof(paths, fault):
+    from curator.retrieval.models import EvidenceItem
+    from curator.retrieval.natural import native_sections
+
+    # Only the heading contains the third independent subject term.
+    source = span(paths, "Kernel overview", section="intro", kind="paragraph")
+    first = EvidenceItem("hit", "search_hit", "", "Overview", source_span_ids=[source])
+    prose = "Kernel shift in this example" + (" model" if fault == "repeated" else "")
+    span(paths, prose, kind="paragraph", source=2 if fault == "other" else 1)
+    sid = span(paths, "$$u=x+y$$", source=2 if fault == "other" else 1)
+    if fault == "tie":
+        span(paths, prose + " elsewhere", section="r", kind="paragraph")
+        span(paths, "$$v=x-y$$", section="r")
+    if fault in ("file", "stale"):
+        with db.connect(paths.state_db) as conn:
+            if fault == "file":
+                conn.execute("""UPDATE search_documents SET provenance_json='{"file_only":true}'
+                                WHERE record_id=?""", (sid,))
+            else:
+                conn.execute("UPDATE source_spans SET text_preview='',content_hash='old' WHERE id=?", (sid,))
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("A.md",)) if fault == "excluded" else None
+    req = replace(NATIVE, english_query='kernel shift model' + (' "test"' if fault == "phrase" else ""),
+                  english_query_status="derived")
+    items = native_sections(paths.state_db, req, policy, {}, [first], {}, translated=True)
+    assert (sid in {item.id for item in items}) == (not fault)
+
+
+@pytest.mark.parametrize("fault", ["", "unquoted", "uncited"])
+def test_complete_native_group_can_confirm_a_primary_quote(paths, fault):
+    from curator.retrieval.models import EvidenceItem
+    from curator.retrieval.natural import native_sections
+
+    span(paths, "공간 직선과 평면의 관계", kind="paragraph")
+    displays = [span(paths, f"$$d = x + {i}$$") for i in range(8)]
+    first = EvidenceItem("hit", "search_hit", "", "text" if fault == "unquoted" else "see $$d = x + 3$$",
+                         source_span_ids=[] if fault == "uncited" else [displays[3]])
+    primary = [first, EvidenceItem("extra", "search_hit", "", "$$a=b$$")]
+    items = native_sections(paths.state_db, replace(NATIVE, english_query_status="derived"), None, {}, primary, {})
+    assert len(items) == (0 if fault else 9)
+
+
+@pytest.mark.parametrize("formula", ["$$z=q+r$$", "$$z=" + "q+" * 800 + "r$$"], ids=["short", "clipped"])
+def test_extra_slot_cannot_hide_an_independent_ranked_display(paths, monkeypatch, formula):
+    from curator import search
+
+    span(paths, "공간 직선과 평면의 관계", kind="paragraph")
+    displays = [span(paths, f"$$d = x + {i}$$") for i in range(8)]
+    other = span(paths, "$$x=2y$$", section="unrelated")
+    graph_hit(paths, [other])
+    with db.connect(paths.state_db) as conn:
+        ent = conn.execute("SELECT * FROM graph_entities").fetchone()
+    ranked = span(paths, formula, section="ranked")
+    hits = [
+        search.SearchHit("01", docid="KNU-ranked", record_type="knowledge_unit", source_span_ids=[displays[3]],
+                         full_content="see $$d = x + 3$$", support_status="unchecked"),
+        search.SearchHit("02", docid=ent["id"], record_type="graph_entity", source_span_ids=[other],
+                         title=ent["canonical_name"], full_content=ent["description"]),
+        search.SearchHit("03", docid=ranked, record_type="source_span", source_span_ids=[ranked],
+                         full_content=formula),
+    ]
+    monkeypatch.setattr(search, "query", lambda *a, **kw: search.SearchResults(hits=hits))
+    pack = evidence.build_evidence(paths, replace(NATIVE, english_query_status="derived"), "local")
+    assert ranked in [it.id for it in pack.items[:12]]
+
+
+def test_translated_section_trace_does_not_credit_original_language(paths, monkeypatch):
+    from curator import search
+
+    top = span(paths, "Kernel overview", section="intro", kind="paragraph")
+    span(paths, "Kernel shift in this example", kind="paragraph")
+    display = span(paths, "$$u=x+y$$")
+    hit = search.SearchHit("01", docid=top, record_type="source_span", full_content="Kernel overview",
+                           source_span_ids=[top])
+    monkeypatch.setattr(search, "query", lambda *a, **kw: search.SearchResults(hits=[hit]))
+    req = replace(NATIVE, english_query="kernel shift model", english_query_status="derived")
+    pack = evidence.build_evidence(paths, req, "local")
+    assert display in pack.source_span_ids
+    assert "original_language_items" not in pack.retrieval_trace
+    assert pack.retrieval_trace["translated_section_items"] == 2

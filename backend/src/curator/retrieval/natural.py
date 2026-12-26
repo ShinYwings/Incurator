@@ -211,7 +211,7 @@ def _section(
             or not _current({"body": hit.full_content, "text_preview": anchor["anchor_preview"],
                              "content_hash": anchor["anchor_hash"]})):
         return []
-    if any(not _usable(row, policy, moved) or not _REGIONS.fullmatch(row["body"])
+    if any(not row["section_title"] or not _usable(row, policy, moved) or not _REGIONS.fullmatch(row["body"])
            or not row["body"].startswith("$$") for row in rows):
         return []
     # Prefer a unique symbol in the prose. A short derivation can also be
@@ -343,6 +343,7 @@ def natural_equations(
 def native_sections(
     path: Path, request: QueryRequest, policy: CurationPolicy | None,
     moved: dict[str, EvidenceItem], primary: list[EvidenceItem], graph: dict[str, EvidenceItem],
+    *, translated: bool = False, protect_display: bool = False,
 ) -> list[EvidenceItem]:
     """Recover highly specific Korean paragraphs lost in English query derivation."""
     from .lexical import lexical_search, parse_query
@@ -355,6 +356,16 @@ def native_sections(
     terms = {t for t in _terms(raw) if "가" <= t[0] <= "힣"}
     if not 3 <= len(terms) <= 64 or parsed.excludes or parsed.phrases:
         return []
+    if translated:
+        # Only look for an English section in the note that led the actual
+        # ranking. Translation must not override a constrained user query.
+        if (request.english_query_status != "derived" or _LINK.search(working) or has_notation(working)
+                or not primary or primary[0].evidence_status != "ok"
+                or not 1 <= len(primary[0].source_span_ids) <= 16):
+            return []
+        terms = {t for t in _terms(working) if t.isascii()}
+        if not 3 <= len(terms) <= 64:
+            return []
     # BM25 nominates paragraphs only. Check the source body separately so a
     # shared heading, FTS prefix, or stale preview cannot confer relevance.
     hits = lexical_search(path, " ".join(sorted(terms)), families={"source_span"}, limit=18)
@@ -370,17 +381,38 @@ def native_sections(
                   AND s.span_type='paragraph'""", tuple(h.doc_id for h in hits),
         )
         by_id = {row["doc_id"]: row for row in rows}
+        source = None
+        if translated:
+            refs = set(primary[0].source_span_ids)
+            sources = conn.execute(
+                f"SELECT source_id FROM source_spans WHERE id IN ({','.join('?' for _ in refs)})", tuple(refs),
+            ).fetchall()
+            if len(sources) != len(refs) or len({r[0] for r in sources}) != 1:
+                return []
+            source = sources[0][0]
         candidates = []
         for h in hits:
             row = by_id.get(h.doc_id)
             if not row or row["id"] != h.record_id or not _usable(row, policy, moved):
                 continue
-            overlap = len(terms & _terms(row["body"]))
-            if overlap >= 3:
+            matched = terms & _terms(row["body"])
+            overlap = len(matched)
+            if translated:
+                # A repeated title is not independent evidence. Require a
+                # third term in the live heading, absent from the paragraph.
+                extra = (terms - matched) & _terms(row["section_title"] or "")
+                if row["source_id"] == source and overlap >= 2 and extra:
+                    candidates.append((overlap + len(extra), row))
+            elif overlap >= 3:
                 # A section named for the subject is more specific than one
                 # that mentions several of the same words in passing.
                 heading = len(terms & _terms(row["section_title"] or ""))
                 candidates.append((overlap + 2 * heading, row))
+        if translated and candidates:
+            best = max(score for score, _ in candidates)
+            candidates = [(score, row) for score, row in candidates if score == best]
+            if len({(r["toc_id"], r["section_title"], r["page_number"]) for _, r in candidates}) != 1:
+                return []
         seen = {it.id for it in primary}
         result: list[EvidenceItem] = []
         sections = set()
@@ -396,7 +428,10 @@ def native_sections(
                 continue
             sections.add(key)
             hit = SearchHit(full_path=row["current_path"], docid=row["id"], full_content=row["body"])
-            group = _section(conn, hit, policy, score, moved)
+            # Heading terms can nominate a small group, never qualify a
+            # long derivation by inflating its body overlap.
+            strength = len(terms & _terms(row["body"])) if translated else score
+            group = _section(conn, hit, policy, strength, moved)
             if not group:
                 continue
             # A graph copy can establish loss or staleness that an indexed
@@ -416,7 +451,16 @@ def native_sections(
             # the provider's first twelve slots. Reserve space for other hits.
             additions = [] if hit.docid in seen else [anchor]
             additions.extend(displays)
-            if len(primary) + len(result) + len(additions) > 10:
+            # Leave a slot for other hits even when the leading passage
+            # quotes and cites a member of this independently verified group.
+            # Its support label stays intact, including an unchecked claim.
+            corroborates = (
+                not translated and not protect_display and not result
+                and primary and primary[0].evidence_status == "ok"
+                and request.english_query_status == "derived"
+                and any(it.id in primary[0].source_span_ids and it.text in primary[0].text for it in displays)
+            )
+            if len(primary) + len(result) + len(additions) > (11 if corroborates else 10):
                 continue
             result.extend(additions)
             remaining -= chars

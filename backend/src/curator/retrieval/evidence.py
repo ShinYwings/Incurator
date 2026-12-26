@@ -545,7 +545,7 @@ def _report_score(rep: dict, query_terms: set[str]) -> float:
 
 
 def _report_items(
-    db_path: Path,
+    db_path: Path, reports: list[dict],
     query: str = "",
     limit: int = _MAX_GLOBAL_REPORTS,
     *,
@@ -561,7 +561,7 @@ def _report_items(
     # A pending skeleton has nothing to cite. It must not occupy one of
     # the bounded report slots or suppress the scoped search fallback.
     all_reports = [
-        r for r in db.list_community_reports(db_path)
+        r for r in reports
         if r["summary"].strip() or r["full_content"].strip()
         or any(isinstance(f, dict) and str(f.get("summary") or "").strip() for f in r["findings"])
     ]
@@ -590,7 +590,7 @@ def _report_items(
 
 
 def _synthesis_items(
-    db_path: Path, limit: int = 6, *,
+    db_path: Path, nodes: list[dict], limit: int = 6, *,
     policy: curate_yml.CurationPolicy | None = None,
     omitted_counts: dict | None = None,
 ) -> tuple[list[EvidenceItem], list[str], list[str]]:
@@ -602,9 +602,8 @@ def _synthesis_items(
     items: list[EvidenceItem] = []
     node_ids: list[str] = []
     span_ids: set[str] = set()
-    from ..pipeline.synthesis import current_synthesis_nodes
 
-    nodes = _admitted(db_path, current_synthesis_nodes(db_path), policy, omitted_counts)
+    nodes = _admitted(db_path, nodes, policy, omitted_counts)
     for node in nodes[:limit]:
         items.append(
             EvidenceItem(
@@ -686,13 +685,16 @@ def build_evidence(
         return pack
 
     if route in ("global", "explore"):
+        from ..pipeline.synthesis import global_evidence_rows
+
+        nodes, reports = global_evidence_rows(db_path)
         # Both routes apply scope before their respective limits (§28.2).
         syn_items, syn_ids, syn_spans = _synthesis_items(
-            db_path, limit=_MAX_GLOBAL_SYNTHESIS if route == "global" else 3,
+            db_path, nodes, limit=_MAX_GLOBAL_SYNTHESIS if route == "global" else 3,
             policy=policy, omitted_counts=pack.omitted_counts,
         )
         report_items, report_ids, report_spans, report_omitted = _report_items(
-            db_path, query=q, limit=_MAX_GLOBAL_REPORTS if route == "global" else 3,
+            db_path, reports, query=q, limit=_MAX_GLOBAL_REPORTS if route == "global" else 3,
             policy=policy, omitted_counts=pack.omitted_counts,
         )
 
@@ -841,7 +843,21 @@ def build_evidence(
         # Keep that richer copy once, then the rest of the ranked prefix.
         promoted_ids = {it.id for it in direct}
         primary = direct + [it for it in scoped[:keep] if it.id not in promoted_ids]
-        extra = native_sections(db_path, request, policy, moved, primary, graph_spans)
+        # A clipped excerpt can hide the closing delimiter. Check the full
+        # ranked hit before using the extra corroboration slot.
+        protected = {it.id for it in primary}
+        displays = {it.id for it in scoped if ranked_display(records[it.id])}
+        extra = native_sections(
+            db_path, request, policy, moved, primary, graph_spans, protect_display=bool(displays - protected),
+        )
+        supplement_key = "original_language_items"
+        # A successful translation can rank only graph summaries. Use a
+        # second lexical nomination only if no primary display or stronger
+        # equation evidence would be displaced. Never rescore the candidates.
+        if (not extra and not direct and not formulas and request.english_query_status == "derived"
+                and not displays):
+            supplement_key = "translated_section_items"
+            extra = native_sections(db_path, request, policy, moved, primary, graph_spans, translated=True)
         if extra:
             from .lexical import parse_query
 
@@ -850,7 +866,7 @@ def build_evidence(
                 replace(it, text=_matched_passage(it.text, parsed, 1200)) if len(it.text) > 1200 else it
                 for it in extra
             ]
-            pack.retrieval_trace["original_language_items"] = len(extra)
+            pack.retrieval_trace[supplement_key] = len(extra)
 
     # A graph span and the same indexed L1 hit need one slot. Preserve
     # independent claims even if they cite that span. Alternate the rest so
