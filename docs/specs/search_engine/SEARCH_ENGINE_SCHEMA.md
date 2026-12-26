@@ -690,3 +690,10 @@ CPU query encoding. Complete the snapshot before waiting. If the same
 connection observes a different SQLite data version, read again before
 scoring. Retain model identity, dependency checks, vector arithmetic,
 candidate order and the post-scoring hydration boundary.
+
+Eligibility checks include the configured GGUF repository as well as the
+filename and model identity. A custom encoder repository disables parallel
+vector reads. Either custom repository disables pre-classification setup.
+If a speculative SQLite read fails with an operational error or the
+snapshot changes, the original synchronous lookup runs once after successful
+encoding. Its errors propagate. An empty successful read remains final.
