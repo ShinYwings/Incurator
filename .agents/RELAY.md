@@ -639,3 +639,14 @@ links. Local-only evidence in .cache/integrity/REPORT_KR.md and
 ANSWERS_KR.md. Original active chat, local configuration and saved and
 runtime gpt-6.3-astra restored, Knowledge on. No open tasks for this
 release. Preserve unrelated output.md and the independent lifetime worktree.
+
+### Update (2026-12-27, Knowledge utility assessment)
+Read-only product audit on master after #226. Private evidence and limits
+in .cache/integrity/KNOWLEDGE_VALUE_KR.md. Fixed-rank removal of L3/L4
+left the twelve reference expression ranks unchanged. This is an evidence
+assembly comparison only. It does not measure Knowledge off, agent answer
+quality or discovery. An L3 report omitted a condition present in its
+source because only graph descriptions and source IDs reached the model.
+No new implementation or retention decision requested. No settings,
+vault data, index or backup changes. Preserve the independent lifetime
+worktree and output.md.
