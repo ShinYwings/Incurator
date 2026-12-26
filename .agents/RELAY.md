@@ -623,3 +623,7 @@ complete rank parity, full local tests and final release checks before merge.
 Extended sends completed and settings restored. All 96 fixed-input records
 matched. Actual answer rendering caught three split table links and PDF
 label overrides. Plan 23 P4g is scoped to display and navigation.
+Installed 0.86.0. P4g corrected and all 27 rendered anchors verified.
+Both full local suites passed. Live sends, settings, original chat and
+config restoration verified. Plan 23 archived at 6db482a2. Awaiting
+release CI on fix/knowledge-integrity and merge of #226.
