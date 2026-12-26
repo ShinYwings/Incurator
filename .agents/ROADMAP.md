@@ -8,6 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **ACTIVE — v0.85.4, workspace excerpt accuracy and consultation cost.**
+  Retain the explicit subject when a question names the correct note.
+  Check whether discarded page previews add avoidable latency.
+
 - **v0.85.2 — DONE, Knowledge reliability and search.**
   2026-12-26. “deep research for improving system and audit bug and fix”.
   PR #220 merged at abf36353. Research, plan 17 and review evidence at ff350df1.
