@@ -126,6 +126,7 @@ def test_relation_promotes_only_the_current_proposition_evidence(paths):
             paths.state_db, relation_id=rid, knowledge_unit_id=uid, source_span_ids=[good],
             source_lineage_hash="h", conn=conn,
         )
+        natural._register_code_guard(conn)
         conn.create_function("collapsed", 1, lambda text: " ".join(text.split()))
         hit = SearchHit(
             "graph/" + rid, title="Offset defines Distance", record_type="graph_relation",

@@ -15,7 +15,7 @@ from ..search import SearchHit
 from ..source_identity import normalize_relpath
 from .literal import _LINK, _current
 from .models import EvidenceItem, QueryRequest
-from .notation import _REGIONS, _TAG, _tokens, has_notation
+from .notation import _register_code_guard, _REGIONS, _TAG, _tokens, has_notation
 
 # Only indexed source text can accompany a result. A missing or mismatched
 # row remains visible to the uniqueness check for an entire section.
@@ -28,7 +28,7 @@ _SPANS = """
 # record in the same section and page is not independent math evidence.
 _FIELDS = """s.id, s.section_title, s.relpath, s.content_hash, s.text_preview,
              src.relpath AS current_path, d.body,
-             json_extract(d.provenance_json, '$.span_type') IS 'code' OR EXISTS (
+             projected_code(d.provenance_json) OR EXISTS (
                  SELECT 1 FROM source_spans code
                  LEFT JOIN search_documents doc ON doc.record_type='source_span'
                    AND doc.record_id=code.id AND doc.source_id=s.source_id
@@ -244,6 +244,7 @@ def natural_equations(
     with db.connect(path) as conn:
         # A short indexed preview collapses whitespace. A longer containing
         # fence may retain the original line breaks and indentation.
+        _register_code_guard(conn)
         conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
         supported = _supported(conn, hits[:8], policy, moved)
         if supported:
@@ -296,6 +297,7 @@ def native_sections(
     if not hits:
         return []
     with db.connect(path) as conn:
+        _register_code_guard(conn)
         conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
         marks = ",".join("?" for _ in hits)
         rows = conn.execute(

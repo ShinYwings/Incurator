@@ -27,7 +27,7 @@ from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe
 from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
 from .natural import _ANNOTATION, native_sections, natural_equations
-from .notation import _REGIONS
+from .notation import _register_code_guard, _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
 
@@ -314,6 +314,7 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
     # The splitter stores no reliable offsets. Require the same source,
     # section and page, and decline ambiguity instead of using row order.
     with db.connect(db_path) as conn:
+        _register_code_guard(conn)
         rows = conn.execute(
             """
             SELECT s.id, d.title, d.body, s.content_hash, s.text_preview,
@@ -326,7 +327,7 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
              AND d.record_id = s.id AND d.source_id = s.source_id
             WHERE a.id = ? AND (a.toc_id <> '' OR a.section_title <> '')
               AND s.span_type IN ('paragraph', 'heading_section')
-              AND json_extract(d.provenance_json, '$.span_type') IS NOT 'code'
+              AND NOT projected_code(d.provenance_json)
               AND length(d.body) <= 1200
             LIMIT 65
             """, (equation.id,),

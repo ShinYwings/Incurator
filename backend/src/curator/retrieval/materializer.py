@@ -545,6 +545,7 @@ def materialize_search_documents(
             provenance={
                 "relpath": row.get("relpath"),
                 "span_type": row.get("span_type"),
+                **({"file_only": True} if "section_title" in locations.get(span_id, {}) else {}),
                 "page_number": row.get("page_number"),
                 "toc_id": row.get("toc_id"),
             },

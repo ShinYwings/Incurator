@@ -118,12 +118,36 @@ def test_relocation_follows_verified_text_even_for_indirect_citations(vault, siz
     assert item.locator.relpath == indirect.relpath == note.name
     assert item.locator.heading == indirect.heading == "Example"
     assert doc["provenance"]["relpath"] == note.name
+    from dataclasses import replace
+
+    from curator import curate_yml
+    from curator.retrieval import literal
+
+    link = "[[New#Example]]"
+    policy = replace(curate_yml.compile_curate_policy(curate_yml.CurateSpec(project="Workspace")), source_exclude=("Old.md",))
+    assert [m.span_id for m in literal.source_matches(vault.state_db, link, link, None, [])] == [sid]
+    assert not literal.source_matches(vault.state_db, link, link, policy, [])
+    (vault.root / "Old.md").write_text(note.read_text())
+    assert not literal.source_matches(vault.state_db, link, link, None, [])
     # A view of the new path is not a grant to cross a workspace boundary.
     assert evidence._span_relpaths(vault.state_db, [sid]) == {}
 
 
 @pytest.mark.parametrize("fenced", [True, False])
-def test_legacy_section_respects_current_code_fence_and_has_no_guessed_heading(vault, fenced):
+def test_legacy_section_respects_current_code_fence_and_has_no_guessed_heading(vault, fenced, monkeypatch):
+    import sqlite3
+
+    connect = sqlite3.connect
+
+    def without_json(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        conn.set_authorizer(lambda op, _, name, *_rest: (
+            sqlite3.SQLITE_DENY if op == sqlite3.SQLITE_FUNCTION and (name or "").startswith("json")
+            else sqlite3.SQLITE_OK
+        ))
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", without_json)
     from curator import context_service
     from curator.retrieval import evidence, literal
 
@@ -139,6 +163,9 @@ def test_legacy_section_respects_current_code_fence_and_has_no_guessed_heading(v
         toc_id="old-section",
     )
     _check(vault, sid, block)
+    stale = "[[Example#Old title]]"
+    assert not literal.source_matches(vault.state_db, stale, stale, None, [])
+    assert not literal.source_matches(vault.state_db, stale + " " + formula, formula, None, [])
     assert bool(literal.source_matches(vault.state_db, formula, formula, None, [])) != fenced
     item = evidence._span_items(vault.state_db, [sid])[0]
     indirect = context_service._locator_map(vault.state_db, [item])[sid]

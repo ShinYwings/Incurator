@@ -447,7 +447,10 @@ provenance, source-section packs and indirect citations. A recovered block
 without structural proof gets a file locator only. In the search projection,
 classify a former section inside a current fence as code. Never use that
 text as literal or inferred math. Never recover an old code span as prose.
-Location recovery grants no scope permissions.
+Location recovery grants no scope permissions. Apply the code guard before
+the SQL result limit even on SQLite builds without JSON functions. A file-only
+block cannot satisfy a named heading. A literal moved-note reference needs
+the same fresh path check as other local evidence.
 
 ### 10.1 Generation-Aware Materialization
 
