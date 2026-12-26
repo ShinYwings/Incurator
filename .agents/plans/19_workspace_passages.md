@@ -38,3 +38,13 @@ unqualified task queries remain a separate exploratory quality gap.
 Document, reproduce, repair, validate both ranking and cost, install,
 verify restored settings, review, run CI and merge. Preserve all private
 fixtures in the ignored audit directory.
+
+### Plan 19 review feedback, PR #222
+- “Plucker.md?”, “"Plucker.md"”, “Plucker.md 설명해줘”. Only punctuation or an unmatched topic remains. A clipped normalized filename hit loses its original terms at the excerpt step.
+- “File manual_handbook.md, text 'camera rotation' then a long gap then 'manual handbook Plücker FOUND', ask='manual_handbook.md Plucker', query=buildRetrievalQuery('camera rotation', ask).” Two selected hint terms can outvote the actual normalized question. Include NFD Korean.
+
+Three independent reproductions show that punctuation is an inadequate
+proxy for content. Use one per-page decision from actual indexed term
+frequencies for both the line scorer and the window. Prioritize a matching
+subject, then a matching selection, then the complete original terms.
+Keep the secondary hint available to the window. Re-run all paired cases.
