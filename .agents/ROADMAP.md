@@ -8,7 +8,7 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.86.0 — implemented, pending release CI and merge of PR #226.**
+- **v0.86.0 — DONE, PR #226 merged 44d82435. All six checks passed.**
   Plan 23 archived at 6db482a2. Verified P4a–g, all 96 fixed-input
   records, the 12 original questions and six extended cases. Restored
   the active and saved model with Knowledge on. All 27 note links verified.

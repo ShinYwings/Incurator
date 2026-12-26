@@ -627,3 +627,15 @@ Installed 0.86.0. P4g corrected and all 27 rendered anchors verified.
 Both full local suites passed. Live sends, settings, original chat and
 config restoration verified. Plan 23 archived at 6db482a2. Awaiting
 release CI on fix/knowledge-integrity and merge of #226.
+
+### Update (2026-12-27, Knowledge v0.86.0 complete)
+On master. PR #226 merged 44d82435 after all six checks passed on
+e08e8fef. Plan 23 archive 6db482a2. Deleted the merged release branch.
+The original twelve questions and six extended sends passed. Three
+paired completion medians improved from 33.08 s to 25.27 s. All twelve
+finished at a median of 26.00 s. The slowest extended case took 53.25 s
+including direct file lookup. Final installed renderer resolved 27/27
+links. Local-only evidence in .cache/integrity/REPORT_KR.md and
+ANSWERS_KR.md. Original active chat, local configuration and saved and
+runtime gpt-6.3-astra restored, Knowledge on. No open tasks for this
+release. Preserve unrelated output.md and the independent lifetime worktree.
