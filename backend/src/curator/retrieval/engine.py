@@ -94,15 +94,19 @@ def _minmax(values: list[float]) -> list[float]:
     return [(v - lo) / span for v in values]
 
 
-def _can_overlap(path: Path, encoder: Embedder) -> bool:
+def _can_overlap(path: Path, encoder: Embedder, config: dict) -> bool:
     # The measured cold-read cost is specific to large local indexes.
     # Never speculate on remote providers, custom models or a corpus pass.
     if type(encoder) is not LlamaCppEmbedder:
         return False
     from ..model_setup import models_cache_dir
 
+    # A different repository can install weights under the bundled name.
+    # Resolve an absent or empty override exactly as model_setup does.
+    repo = config.get("embedding_gguf_repo") or constants.DEFAULT_EMBED_GGUF_REPO
     return (
         encoder.model == constants.DEFAULT_EMBED_MODEL
+        and repo == constants.DEFAULT_EMBED_GGUF_REPO
         and encoder.dim == constants.DEFAULT_EMBED_DIM
         and Path(encoder.model_path) == models_cache_dir() / constants.DEFAULT_EMBED_GGUF_FILE
         and not encoder._metal and not encoder._default_corpus
@@ -158,7 +162,7 @@ class HybridEngine:
             return _VectorOutcome(warning="vector_failed: no embedder configured")
         scan = (
             vector._overlap_read(self.db_path, self.embedder.provider, self.embedder.model)
-            if _can_overlap(self.db_path, self.embedder) else nullcontext()
+            if _can_overlap(self.db_path, self.embedder, self.config) else nullcontext()
         )
         with scan as pending:
             try:
@@ -170,8 +174,11 @@ class HybridEngine:
                     warning=f"vector_failed: {type(exc).__name__}: {exc}"
                 )
         try:
-            if pending is not None:
-                hits = vector._rank_rows(pending.result(), vecs[0], families, _CANDIDATE_CAP)
+            # Only a successful encode can require a fresh SQL read. An
+            # empty projection is valid and must not trigger a second scan.
+            rows = pending.result() if pending is not None else None
+            if rows is not None:
+                hits = vector._rank_rows(rows, vecs[0], families, _CANDIDATE_CAP)
             else:
                 hits = vector.vector_search(
                     self.db_path, vecs[0], provider=self.embedder.provider,

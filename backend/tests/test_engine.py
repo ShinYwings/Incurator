@@ -64,7 +64,10 @@ def _seed(db_path):
     embedding.embed_corpus(db_path, _FakeEmbedder())
 
 
-@pytest.mark.parametrize("change", ["none", "commit", "replaced", "failure", "custom", "small", "no thread"])
+@pytest.mark.parametrize("change", [
+    "none", "commit", "replaced", "failure", "custom", "small", "no thread",
+    "custom repo", "early lock", "persistent lock", "lock and failure", "empty",
+])
 def test_query_embedding_overlaps_only_fresh_bundled_vectors(db_path, monkeypatch, change):
     # Keep the native model out of the fixture. Detect overlap by ordering
     # events, not by assuming how long either the CPU or SQLite will take.
@@ -91,6 +94,7 @@ def test_query_embedding_overlaps_only_fresh_bundled_vectors(db_path, monkeypatc
     caller = threading.get_ident()
     fetched = threading.Event()
     readers = []
+    encodes = []
 
     class ObservedCursor(sqlite3.Cursor):
         def fetchall(self):
@@ -102,16 +106,25 @@ def test_query_embedding_overlaps_only_fresh_bundled_vectors(db_path, monkeypatc
     class ObservedConnection(sqlite3.Connection):
         def execute(self, sql, *args):
             if sql.startswith("SELECT e.chunk_id, e.dim, e.vector"):
+                # A speculative read can encounter a writer that is gone
+                # by the time the ordinary post-encoding read would start.
+                if change == "persistent lock" or (change in ("early lock", "lock and failure") and not readers):
+                    readers.append(threading.get_ident())
+                    fetched.set()
+                    raise sqlite3.OperationalError(f"database is locked on read {len(readers)}")
+                if change == "empty":
+                    sql += " AND 0"
                 return self.cursor(factory=ObservedCursor).execute(sql, *args)
             return super().execute(sql, *args)
 
     connect = sqlite3.connect
     monkeypatch.setattr(sqlite3, "connect", lambda path: connect(path, factory=ObservedConnection))
 
-    serial = change in ("custom", "small", "no thread")
+    serial = change in ("custom", "small", "no thread", "custom repo")
 
     def encode(texts):
         assert threading.get_ident() == caller
+        encodes.append(texts)
         if not serial:
             assert fetched.wait(2), "vector scan did not overlap embedding"
         if change == "commit":
@@ -121,19 +134,26 @@ def test_query_embedding_overlaps_only_fresh_bundled_vectors(db_path, monkeypatc
                 writer.execute("UPDATE search_documents SET dependency_hash='new' WHERE record_id='ATM-1'")
                 writer.commit()
                 assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
-        if change == "failure":
+        if change in ("failure", "lock and failure"):
             raise ValueError("test encode failure")
         return _FakeEmbedder().embed(texts)
 
     monkeypatch.setattr(encoder, "embed_query", encode)
-    engine = HybridEngine(db_path, embedder=encoder)
+    config = {"embedding_gguf_repo": "other/weights"} if change == "custom repo" else {}
+    engine = HybridEngine(db_path, config, embedder=encoder)
+    if change == "persistent lock":
+        with pytest.raises(sqlite3.OperationalError, match="locked on read 2"):
+            engine.search("residual", mode="vec", rerank=False, persist=False)
+        assert len(encodes) == 1 and len(readers) == 2 and readers[1] == caller
+        return
     with monkeypatch.context() as identity:
         if change == "replaced":
             identity.setattr("os.path.samestat", lambda *_: False)
         result = engine.search("residual", mode="vec", rerank=False, persist=False)
-    assert len(readers) == (2 if change in ("commit", "replaced") else 1)
-    assert all((reader == caller) == serial for reader in readers)
-    if change == "failure":
+    assert len(encodes) == 1
+    assert (readers[0] == caller) == serial
+    assert readers[1:] == ([caller] if change in ("commit", "replaced", "early lock") else [])
+    if change in ("failure", "lock and failure"):
         assert result.fallback_mode == "lex"
         assert "vector_failed: ValueError: test encode failure" in result.warnings
         return

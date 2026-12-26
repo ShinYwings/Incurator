@@ -54,29 +54,32 @@ def _read_rows(conn: sqlite3.Connection, provider: str, model: str) -> list[sqli
 
 def _read_during_encode(
     path: Path, provider: str, model: str, encoded: Event,
-) -> list[sqlite3.Row]:
+) -> list[sqlite3.Row] | None:
     # data_version detects another connection's commit only when compared
     # on the same handle. A replacement DB has a separate counter, so verify
     # file identity as well. Exhaust the cursor BEFORE waiting: no transaction
     # or WAL snapshot spans the remaining CPU inference.
     original = path.stat()
-    with db.connect(path) as conn:
-        before = conn.execute("PRAGMA data_version").fetchone()[0]
-        rows = _read_rows(conn, provider, model)
-        encoded.wait()
-        after = conn.execute("PRAGMA data_version").fetchone()[0]
-        if before == after and os.path.samestat(original, path.stat()):
-            return rows
-    # Discard the entire projection before opening the new snapshot.
-    del rows
-    with db.connect(path) as conn:
-        return _read_rows(conn, provider, model)
+    try:
+        with db.connect(path) as conn:
+            before = conn.execute("PRAGMA data_version").fetchone()[0]
+            rows = _read_rows(conn, provider, model)
+            encoded.wait()
+            after = conn.execute("PRAGMA data_version").fetchone()[0]
+            if before == after and os.path.samestat(original, path.stat()):
+                return rows
+    except sqlite3.OperationalError:
+        # An early lock may be gone by the ordinary read boundary. Discard
+        # this attempt just like an invalidated projection. The caller's one
+        # authoritative read remains outside this handler and can fail loudly.
+        return None
+    return None
 
 
 @contextmanager
 def _overlap_read(
     path: Path, provider: str, model: str,
-) -> Iterator[Future[list[sqlite3.Row]] | None]:
+) -> Iterator[Future[list[sqlite3.Row] | None] | None]:
     # Only SQLite moves to the worker. The caller keeps ownership of its
     # native model and must release the worker even on a failed embedding.
     encoded = Event()
