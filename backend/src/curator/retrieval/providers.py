@@ -268,7 +268,9 @@ class LlamaCppEmbedder:
                 matrix = np.asarray(vectors, dtype=np.float32)  # [B, D]
                 if matrix.shape != (len(texts), self.dim):
                     raise ValueError("unexpected Qwen3 corpus embedding dimension")
-                norms = np.linalg.norm(matrix, axis=1)  # [B]
+                # Match pack_vector's 1-D reduction. A batched norm can round
+                # below float32 overflow and miss the last chance to retry.
+                norms = np.apply_along_axis(np.linalg.norm, 1, matrix)  # [B]
             if not np.all(np.isfinite(norms) & (norms > 0)):
                 raise ValueError("invalid Qwen3 corpus embedding norm")
         if vectors and len(vectors[0]) != self.dim:

@@ -282,7 +282,9 @@ Rules:
   Metal on arm64 macOS when the runtime reports GPU support. Keep query
   embeddings on CPU. Retain the 512-token cap, last-token pooling, model
   identity and float32 normalization. Require one finite 1,024-dimensional
-  vector with a finite, nonzero float32 norm per input. If device probing
+  vector with a finite, nonzero float32 norm per input. Use the same
+  one-dimensional norm as `pack_vector` for each row so rounding near
+  overflow cannot let a bad batch bypass the CPU retry. If device probing
   or loading fails, load the CPU encoder. On Metal inference or validation
   failure, release the native model and retry the entire uncommitted batch
   once on CPU. Log a device cleanup error and still attempt the CPU retry.

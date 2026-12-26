@@ -131,6 +131,25 @@ def test_retry_whole_batch_once_and_stay_on_cpu(native, failure):
     ]
 
 
+def test_retry_when_only_packing_norm_overflows(native, monkeypatch):
+    # Reproduce the observed disagreement on any BLAS build. Keep the real
+    # float32 packing norm and make only the batched reduction stay finite.
+    norm = np.linalg.norm
+
+    def finite_batch(values, *args, **kwargs):
+        if values.ndim == 2:
+            values = values.astype(np.float64)  # [B, D]
+        return norm(values, *args, **kwargs)
+
+    monkeypatch.setattr(np.linalg, "norm", finite_batch)
+    native.failure = "overflow"
+    model = providers.build_embedder(native.config, for_corpus=True)
+    texts = ["first input", "second input"]
+    rows = model.embed(texts)  # [B, D]
+    assert native.events[-1] == ("embed", 0, texts)
+    assert [embedding.pack_vector(row)[1] for row in rows] == [constants.DEFAULT_EMBED_DIM] * 2
+
+
 def test_query_on_shared_instance_always_uses_cpu(native, caplog):
     model = providers.build_embedder(native.config, for_corpus=True)
     native.failure = "cleanup"
