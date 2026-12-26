@@ -450,7 +450,9 @@ text as literal or inferred math. Never recover an old code span as prose.
 Location recovery grants no scope permissions. Apply the code guard before
 the SQL result limit even on SQLite builds without JSON functions. A file-only
 block cannot satisfy a named heading. A literal moved-note reference needs
-the same fresh path check as other local evidence.
+the same fresh path check as other local evidence. Display the file name in
+a promoted formula label when the heading is unverified. Never infer a
+shared section from a file-only definition or equation.
 
 ### 10.1 Generation-Aware Materialization
 

@@ -325,7 +325,11 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
              AND s.page_number IS a.page_number
             JOIN search_documents d ON d.record_type = 'source_span'
              AND d.record_id = s.id AND d.source_id = s.source_id
+            LEFT JOIN search_documents anchor ON anchor.record_type='source_span'
+             AND anchor.record_id=a.id AND anchor.source_id=a.source_id
             WHERE a.id = ? AND (a.toc_id <> '' OR a.section_title <> '')
+              AND NOT file_only(anchor.provenance_json)
+              AND NOT file_only(d.provenance_json)
               AND s.span_type IN ('paragraph', 'heading_section')
               AND NOT projected_code(d.provenance_json)
               AND length(d.body) <= 1200

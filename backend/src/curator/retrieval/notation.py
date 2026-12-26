@@ -33,11 +33,15 @@ _SUBSCRIPT = re.compile(r"_\s*\{\s*([a-zA-Z0-9])\s*\}")
 _MAX_MATCHES = 8
 
 
+def _file_only(raw: str) -> bool:
+    projection = _loads_obj(raw)
+    return isinstance(projection, dict) and projection.get("file_only") is True
+
+
 def _projected_heading(title: str | None, raw: str) -> str | None:
     # A verified block may have outlived its original heading. Never give
     # a file-only match the rank of an explicit heading reference.
-    projection = _loads_obj(raw)
-    return None if isinstance(projection, dict) and projection.get("file_only") else title
+    return None if _file_only(raw) else title
 
 
 def _register_code_guard(conn: sqlite3.Connection) -> None:
@@ -48,6 +52,7 @@ def _register_code_guard(conn: sqlite3.Connection) -> None:
         return isinstance(projection, dict) and projection.get("span_type") == "code"
 
     conn.create_function("projected_code", 1, projected_code, deterministic=True)
+    conn.create_function("file_only", 1, _file_only, deterministic=True)
 
 
 def _tokens(text: str) -> tuple[str, ...]:

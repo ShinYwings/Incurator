@@ -514,3 +514,22 @@ def test_long_native_input_cannot_overflow_sqlite_expression_depth(paths, monkey
     question = " ".join(chr(0xAC00 + i) + "글" for i in range(502))
     pack = evidence.build_evidence(paths, replace(NATIVE, question=question), "local")
     assert preferred in pack.source_span_ids
+
+
+@pytest.mark.parametrize("unlocated", ["formula", "definition", "neither"])
+def test_file_only_evidence_cannot_supply_a_section_or_title(paths, unlocated):
+    import json
+
+    formula = claim(paths, kind="heading_section")
+    definition = span(paths, "$d$ denotes the displacement.", kind="heading_section")
+    if unlocated != "neither":
+        sid = formula if unlocated == "formula" else definition
+        with db.connect(paths.state_db) as conn:
+            conn.execute(
+                "UPDATE search_documents SET title='A.md',provenance_json=? WHERE record_id=?",
+                (json.dumps({"file_only": True, "source_span_ids": [sid]}), sid),
+            )
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    item = next(it for it in pack.items if it.id == formula)
+    assert item.title == ("Source equation — A.md" if unlocated == "formula" else "Source equation — Model")
+    assert bool(evidence._definition(paths.state_db, item)) == (unlocated == "neither")
