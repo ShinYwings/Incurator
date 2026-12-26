@@ -568,17 +568,15 @@ Private evaluation in .cache/astra-refresh/REPORT.md. The local and remote
 release branches are pruned. The independent lifetime worktree and
 output.md remain untouched. No open task from the graph quota item.
 
-### Update (2026-12-26, Knowledge latency)
-On fix/knowledge-latency from f6929cdc. Plan 21 Arena in progress. Measure
-translation and model setup on the installed path, preserve exact evidence,
-rerun twelve fresh Knowledge questions with gpt-6-astra, then restore
-gpt-6.3-astra. Preserve global config, output.md and lifetime-dev.
+### Update (2026-12-26, Knowledge latency complete)
 
-PR #224 open for v0.85.6. Review skill required login. Independent
-reviewers confirmed thread scheduling failure 8226c40a. Plan 21 updated.
-
-PR #224, fix/knowledge-latency. v0.85.6 installed. Full local checks
-passed. Independent review fixed all three confirmed findings through
-59bf15ae. Fresh prompts, answers and links verified for all twelve questions.
-Original model and saved plugin settings match the pre-test state. Await
-full fixed-query equivalence and remote checks before merge and cleanup.
+On master. PR #224 merged 35f13e38 after six green checks. Plan 21 at
+d0134bef. Local and remote fix/knowledge-latency branches pruned.
+The installed plugin and runtime are v0.85.6. Twelve fresh Korean
+questions with Knowledge and gpt-6-astra passed. 18 links and 17 anchors
+resolved. Fixed-input native results matched all 96 records and scores.
+The original gpt-6.3-astra model is restored in the live client and
+settings. Knowledge remains on. No change to the global backend provider.
+Private timings and answers in .cache/knowledge-latency/REPORT.md and
+ANSWERS_KR.md. No open task on this release. Preserve the independent
+lifetime worktree and untracked output.md.
