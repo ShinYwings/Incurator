@@ -33,11 +33,12 @@ def _identity(config: dict) -> tuple | None:
             or search.get("embedding_dim", consts.DEFAULT_EMBED_DIM) != consts.DEFAULT_EMBED_DIM):
         return None
     stamps = []
-    for key, model, filename in (
-        ("embedding", consts.DEFAULT_EMBED_MODEL, consts.DEFAULT_EMBED_GGUF_FILE),
-        ("reranker", consts.DEFAULT_RERANK_MODEL, consts.DEFAULT_RERANK_GGUF_FILE),
+    for key, model, repo, filename in (
+        ("embedding", consts.DEFAULT_EMBED_MODEL, consts.DEFAULT_EMBED_GGUF_REPO, consts.DEFAULT_EMBED_GGUF_FILE),
+        ("reranker", consts.DEFAULT_RERANK_MODEL, consts.DEFAULT_RERANK_GGUF_REPO, consts.DEFAULT_RERANK_GGUF_FILE),
     ):
-        if search.get(key) != f"llama-cpp::{model}":
+        # Downloads from different repositories can share a cache filename.
+        if (search.get(f"{key}_gguf_repo") or repo) != repo or search.get(key) != f"llama-cpp::{model}":
             return None
         default = model_setup.models_cache_dir() / filename
         configured = search.get(f"{key}_model_path") or (

@@ -87,7 +87,10 @@ def test_cli_loads_only_weights_during_external_derivation(setup, monkeypatch, c
     assert calls == ["guard", "encoder", "ranker", "search"]
 
 
-@pytest.mark.parametrize("case", ["ordinary", "ollama", "fallback", "custom", "disabled", "platform", "missing"])
+@pytest.mark.parametrize("case", [
+    "ordinary", "ollama", "fallback", "custom", "disabled", "platform", "missing",
+    "embedding_gguf_repo", "reranker_gguf_repo",
+])
 def test_unsupported_configuration_does_not_speculate(setup, monkeypatch, case):
     from curator.retrieval import model_startup
 
@@ -97,6 +100,9 @@ def test_unsupported_configuration_does_not_speculate(setup, monkeypatch, case):
         config["llm"]["primary"] = "ollama::local"
     if case == "fallback":
         config["llm"]["fallback"] = "ollama::local"
+    if case.endswith("_gguf_repo"):
+        # A custom download can reuse the exact cache path of a bundled model.
+        config["search"][case] = "user/custom"
     if case == "custom":
         custom = paths.root / "custom.gguf"
         custom.write_bytes(b"custom")
