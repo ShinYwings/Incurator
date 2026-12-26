@@ -1,5 +1,16 @@
 # Incurator - System Behavior (v0.86.0)
 
+The v0.87 Knowledge selector applies to automatic lookups. Off remains
+independent of explicitly supplied material. Search runs local source
+and section retrieval without English derivation, model startup, vectors
+or semantic PDF suggestions. Research retains deeper translated retrieval.
+Discovery requests scoped exploration. Both deeper modes prioritize primary
+evidence alongside relevant project observations. Report missing conditions,
+conflicting sources and gaps. A Discovery hypothesis requires evidence and
+a falsifiable test. Never promote it or infer global novelty automatically.
+The CLI profile is optional. Omission preserves the existing retrieval path.
+No new storage schema or background indexing is involved.
+
 During a graph refresh, a context fetch may retry its final SQLite trace write twice on a busy writer. Reuse the trace ID and assembled evidence. Never repeat model calls or drop a failed trace silently. Propagate other errors and exhausted retries.
 
 **Repeated PDF hydration.** While a worker rematerializes search after each source, it may reuse up to eight PDF span indexes in memory. Resolve and check the current target and fingerprint its bytes before reuse. Verify the same target and contents after parsing. An unavailable or changed document cannot be hydrated from an earlier cache entry. Markdown stays uncached. Fresh sidebar processes can read one replaceable text map per PDF source in the vault’s machine-local PDF cache. Require the active reference, raw bytes, parser versions, map integrity and span hashes to match. Treat corrupt or unreadable files as misses. Write complete files atomically. This is disposable derived data.
