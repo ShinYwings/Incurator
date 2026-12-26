@@ -164,3 +164,32 @@ P4e. Preserve the original body scorer's snippet on named matches, compare
 the entire path across punctuation, retain lists of distinct names.
 Suppress projected headings on claim labels. Reject section inference when
 either side is file-only. Exercise both directions and a verified control.
+
+### P5 Korean replay failures
+- With provider derivation denied, three questions answered with a note but missed the exact equation. For two, a top-two entity cites exactly the desired display. A cross-script vocabulary mismatch prevents the current two-term overlap condition. The other has a verified equation among the same 40 reranked candidates, below the first page.
+- “native_sections returns early on raw == working, meaning the provider-fallback recovery depends on arbitrary punctuation (the same question without '?' skips it).”
+
+Separate blocked graph generation from the software release. First replay
+under configured quota fallback had twelve resolved note citations and nine
+exact equations. Keep the graph job pending until capacity or authorization.
+
+Independent proposals. Both reviewers verified a unique explicit display
+from one of the two best graph hits on the two failures. Their independent
+counterexample for a weaker proposal was a top-two hit with two displays.
+Do not treat a single title or a repeated English word as proof. The other
+proposal votes for sections by English prefix. Reject that design. Arbitrary
+stemming and a second source can reward an unrelated equation. An isolated
+probe found a simpler alternative. The existing reranker already scores the
+right verified claim on the next page and its owner matches the leading L1
+paragraph. Keep candidate scoring, returned primary page and budgets.
+
+For Korean provider fallback only, exclude explicit links, math, phrases
+and negations. Preserve normal evidence first. When primary lookup has no
+equations, allow one unambiguous singleton display explicitly referenced
+by a leading current scoped entity. Otherwise inspect at most one additional
+page from the same search, for exact verified equation support in the leading
+current Markdown paragraph's source. Never serve second-page records directly.
+Keep priority, proof, scope and code guards, distinguish a candidate from a
+proven answer, and check no hidden extra call. Retest malformed and unrelated
+claims, ambiguous entities, punctuation and same-source counterexamples.
+Complete fresh confirmation on all 12, then restore the requested selector.
