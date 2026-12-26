@@ -1,0 +1,56 @@
+# 23 · Knowledge integrity and real sidebar acceptance · v0.85.8
+2026-12-27 · fix/knowledge-integrity · integrity_arena/00_problem.md
+
+## 1. Intent
+Fix all reproduced failures in order of data integrity and provenance,
+then improve latency while preserving the ranked candidate budget and
+evaluate the installed Obsidian Send path. This patch repairs documented
+contracts. No new endpoint, policy, setting or stored format.
+
+## 2. Non-goals
+No note rewrite, migration, reindex, history purge, new inference service,
+automatic mathematical proof, evaluation fixture in application logic or
+global provider default change.
+
+## 3. Release gates
+Prove split Unicode, delayed saves, failure, cancel and late-result cases.
+Prove truth survives hydration and a lost cited span degrades the item.
+Verify direct recorded dependencies and conflicts under the existing snapshot.
+Exercise bad query and row vectors and redirects. Replay identical input for
+exact score parity. Exercise actual Send, measure DOM receipt and completion,
+confirm answers and primary citations on the original twelve plus L3/L4,
+conflicts and subsequent questions. Restore all model selections. Run all
+local gates, isolated testbed smoke, review and remote checks.
+
+## 4. Consensus
+Accept the three proposals subject to critiques and defenses. Commit the
+captured send, isolate revisions and cancel owned work. Keep separate UTF-8
+stream states. Prove all cited sources using bulk lookups. Preserve direct
+and derived labels through hydration. Limit verification to recorded links
+and eligible identities. Show scope in verification and distinguish source
+support from consistency. Keep the full search and expansion paths. Mark
+initial and fitted prompt subsets as partial. Restrict prior-question hints
+to referential, unambiguous same-conversation follow-ups. Benchmark exact
+matrix assembly avoiding new persistent caches. Resolve canonical aliases
+for lookup only. A fixed score change, unbounded memory or a weaker snapshot
+rejects a speed optimization.
+
+## 5. Exclusions and stops
+Preserve user files and unpublished work. Stop on a destructive need, user
+intervention during a test, or an unresolved capability trade. Do not strip
+context, skip reranking or reduce recall for a latency target.
+
+## 6. Evidence ledger
+Current master 05170b6a, v0.85.7, schema 14. Local read-only audit found
+the payload and Send defects. The old evaluation used a separate answer
+process and never exercised L4. Baseline real Send sample 1, 6, 12 before
+backend edits. Private results and backups under ignored .cache/integrity.
+Keep output.md and the separate lifetime worktree. Revert by code and
+bundle only. Back up and restore settings, retain existing chats.
+
+## 7. Execution
+P0 collect baseline and proposals. P1 English docs then Korean and specs.
+P2 failing cases, transport and provenance fixes. P3 vector and alias tests,
+prompt coverage and follow-up fixes. P4 review, verify native ranking,
+testbed and full CI. P5 install, run live Korean acceptance, correct any
+regressions and verify restoration. Archive plan in Git before release.

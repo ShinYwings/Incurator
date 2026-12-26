@@ -606,3 +606,11 @@ in .cache/answer-time/SYSTEM_AUDIT_KR.md. No fixes shipped in this audit.
 Verified Knowledge on and gpt-6.3-astra unchanged. No edits to product
 code, settings, notes or index. Preserve unrelated output.md and the
 independent lifetime worktree.
+
+### Update (2026-12-27, Knowledge integrity and live Send)
+On fix/knowledge-integrity from 05170b6a. User authorized fixes to all
+audit findings, accuracy-preserving speed improvements and real Obsidian
+Send verification with Knowledge, gpt-6-astra, the original twelve questions,
+L3/L4, conflict and follow-ups. Restore gpt-6.3-astra. Keep live data,
+independent worktree and output.md intact. Planning in progress.
+Plan 23 accepted after three independent proposals and cross-critiques. Real Send baseline started.
