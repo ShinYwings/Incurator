@@ -787,3 +787,109 @@ def test_translated_section_trace_does_not_credit_original_language(paths, monke
     assert display in pack.source_span_ids
     assert "original_language_items" not in pack.retrieval_trace
     assert pack.retrieval_trace["translated_section_items"] == 2
+
+
+def test_search_cli_no_startup_even_for_empty_invalid_or_forbidden(paths, monkeypatch):
+    import json
+    from unittest.mock import Mock
+
+    from typer.testing import CliRunner
+
+    from curator import cli, llm, query
+    from curator.retrieval import model_startup, providers
+
+    # Even a rejected or empty call cannot silently trigger a hybrid retry.
+    forbidden = Mock(side_effect=AssertionError("unexpected expensive operation"))
+    for mod, name in (
+        (llm, "build_client"), (model_startup, "begin"), (query, "derive_search_query"),
+        (providers, "build_embedder"), (providers, "build_reranker"), (evidence, "_entity_evidence"),
+    ):
+        monkeypatch.setattr(mod, name, forbidden)
+    monkeypatch.setattr(cli, "_plugin_paths", lambda _: paths)
+    runner = CliRunner()
+
+    def fetch(question, mode="search"):
+        result = runner.invoke(cli.app, [
+            "plugin", "context", "fetch", "--query", question, "--knowledge-mode", mode,
+        ])
+        assert result.stdout, result.output
+        forbidden.assert_not_called()
+        return json.loads(result.stdout)
+
+    policy, digest = curate_yml.resolve_curate_policy(None)
+    policy = replace(policy, source_exclude=("B.md",))
+    monkeypatch.setattr(curate_yml, "resolve_curate_policy", lambda _: (policy, digest))
+    sid = span(paths, "Residual learning skips layers.", kind="paragraph")
+    denied = span(paths, "Residual learning.", source=2, kind="paragraph")
+    graph_hit(paths, [sid], description="Residual learning.")
+    pack = fetch("residual learning")
+    assert pack["ok"] and pack["route"] == "local"
+    assert [i["record_id"] for i in pack["items"]] == [sid]
+    assert denied not in str(pack)
+    trace = db.get_query_trace(paths.state_db, pack["trace_id"])["retrieval_trace"]["context_service"]
+    assert trace["knowledge_mode"] == "search" and trace["derivation"]["status"] == "unset"
+    assert fetch("xyzzy")["items"] == []
+    assert not fetch("residual", "off")["ok"]
+    policy = replace(policy, allowed_routes=frozenset({"global"}))
+    rejected = fetch("residual")
+    assert not rejected["ok"] and "local" in rejected["error"]
+
+
+def test_search_recovers_korean_section_without_faking_translation(paths):
+    from curator.retrieval.natural import native_sections
+
+    span(paths, "공간 직선과 평면의 관계", kind="paragraph")
+    display = span(paths, "$$d=x+y$$")
+    req = QueryRequest(question=NATIVE.question, knowledge_mode="search")
+    assert display in {i.id for i in native_sections(paths.state_db, req, None, {}, [], {})}
+    pack = ContextService(paths).context_fetch(req)
+    assert display in pack["source_span_ids"]
+    assert not any("entity seeding" in w for w in pack["warnings"])
+
+
+@pytest.mark.parametrize("mode, intent, route", [
+    ("research", "lookup", "local"), ("research", "synthesis", "global"),
+    ("discovery", "lookup", "explore"),
+])
+def test_deep_mode_reserves_ranked_originals_and_keeps_derived_evidence(paths, monkeypatch, mode, intent, route):
+    from contextlib import nullcontext
+
+    from curator import llm, plugin_api, query
+    from curator.retrieval.models import DerivedQuery
+
+    # The report cites a distracting source first. A graph citation alone
+    # is insufficient. The ranked passage must contain the original text.
+    first = span(paths, "A separate observation.", kind="paragraph")
+    text = "Signed displacement retains direction."
+    sid = span(paths, text, kind="paragraph", source=2, page=17)
+    graph_hit(paths, [first, sid], relation=True)
+    report = db.upsert_community_report(
+        paths.state_db, community_key="group", title="Signed displacement", full_content="Interpretation.",
+        source_span_ids=[first, sid],
+    )
+    monkeypatch.setattr(llm, "build_client", lambda _: nullcontext(object()))
+    monkeypatch.setattr(query, "derive_search_query", lambda *args: DerivedQuery("signed displacement", True, intent))
+    pack = plugin_api.fetch_context(paths, query_text=QUERY.question, knowledge_mode=mode, max_items=2)
+    assert pack["ok"] and pack["route"] == route
+    original, derived = pack["items"]
+    assert original["record_id"] == sid and original["text"] == text
+    assert original["source_span_ids"] == [sid] and original["locator"]["relpath"] == "B.md"
+    assert original["locator"]["page_number"] == 17
+    assert original["record_id"] != derived["record_id"]
+    if route != "local":
+        assert report in pack["community_report_ids"]
+
+
+def test_discovery_honors_policy_and_discloses_missing_support(paths, monkeypatch):
+    secret = span(paths, "Signed displacement.", source=2, kind="paragraph")
+    graph_hit(paths, [secret], relation=True)
+    policy, digest = curate_yml.resolve_curate_policy(None)
+    policy = replace(policy, source_exclude=("B.md",), exploration_enabled=False)
+    monkeypatch.setattr(curate_yml, "resolve_curate_policy", lambda _: (policy, digest))
+    req = replace(QUERY, mode="auto", intent="discovery", knowledge_mode="discovery")
+    pack = ContextService(paths).context_fetch(req)
+    assert pack["route"] == "local" and secret not in str(pack)
+    assert any("explor" in w for w in pack["warnings"])
+    assert any("primary" in w for w in pack["warnings"])
+    policy = replace(policy, allowed_routes=frozenset({"explore"}))
+    assert not ContextService(paths).context_fetch(req)["ok"]
