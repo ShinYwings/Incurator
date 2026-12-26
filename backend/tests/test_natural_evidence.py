@@ -533,3 +533,95 @@ def test_file_only_evidence_cannot_supply_a_section_or_title(paths, unlocated):
     item = next(it for it in pack.items if it.id == formula)
     assert item.title == ("Source equation — A.md" if unlocated == "formula" else "Source equation — Model")
     assert bool(evidence._definition(paths.state_db, item)) == (unlocated == "neither")
+
+
+def _fallback_request():
+    return QueryRequest(
+        question="두 물체의 상대적인 변위는 어떻게 정하나요?",
+        english_query="두 물체의 상대적인 변위는 어떻게 정하나요",
+        english_query_status="fallback", mode="local",
+    )
+
+
+@pytest.mark.parametrize("fault", ["", "conflict", "multiple", "drift", "negated", "quoted", "translated"])
+def test_cross_language_graph_nomination_requires_one_current_display(paths, monkeypatch, fault):
+    from curator import search
+
+    request = _fallback_request()
+    sid = span(paths, "$$d=x-y$$")
+    other = span(paths, "$$a=x+y$$")
+    graph_hit(paths, [sid, other] if fault == "multiple" else [sid])
+    ranked = search.query(paths, QUERY.working_query, mode="hybrid", persist=False, hydrate=True)
+    lead = next(h for h in ranked if h.record_type == "graph_entity")
+    if fault == "conflict":
+        second = db.upsert_graph_entity(
+            paths.state_db, canonical_name="Second", entity_type="concept",
+            description="Another relation.", source_span_ids=[other],
+        )
+        ranked.hits = [lead, replace(lead, title="Second", docid=second, full_path="graph/" + second,
+                                     full_content="Another relation.", source_span_ids=[other])]
+    else:
+        ranked.hits = [lead]
+    if fault == "drift":
+        lead.full_content += " old"
+    if fault in ("negated", "quoted"):
+        request = replace(request, question=request.question + (' "거리"' if fault == "quoted" else " -거리"))
+    if fault == "translated":
+        request = replace(request, english_query_status="derived")
+    monkeypatch.setattr(search, "query", lambda *a, **kw: ranked)
+    pack = evidence.build_evidence(paths, request, "local")
+    assert (sid in [item.id for item in pack.items]) == (not fault)
+
+
+@pytest.mark.parametrize("fault", ["", "different", "mixed", "replaced", "inline", "stale", "code", "lex"])
+def test_second_page_only_supplies_proven_same_note_formulas(paths, monkeypatch, fault):
+    from curator import search
+
+    body = "A paragraph on signed displacement."
+    first = span(paths, body, kind="code" if fault == "code" else "paragraph",
+                 source=2 if fault == "different" else 1)
+    extra = span(paths, "A different owner.", kind="paragraph", source=2) if fault == "mixed" else None
+    sid = claim(paths, extra=extra)
+    ranked = search.query(paths, QUERY.working_query, mode="hybrid", persist=False, hydrate=True)
+    ku = next(h for h in ranked if h.record_type == "knowledge_unit")
+    with db.connect(paths.state_db) as conn:
+        if fault == "inline":
+            conn.execute("UPDATE knowledge_units SET unit_type='claim'")
+        if fault == "replaced":
+            conn.execute("UPDATE knowledge_units SET statement='another claim'")
+        if fault == "stale":
+            conn.execute("UPDATE source_spans SET content_hash='stale', text_preview='new' WHERE id=?", (first,))
+    first_hit = search.SearchHit("L1", docid=first, title="Model", record_type="source_span",
+                                 full_content=body, source_span_ids=[first])
+    # The tail also shares a path with a visible hit. It must not rename
+    # that hit, take a primary slot or escape into trace diagnostics.
+    filler = [search.SearchHit("page" + str(i), docid="id" + str(i), full_content="Other.") for i in range(7)]
+    ku.full_path = filler[0].full_path
+    limits = []
+
+    def once(*args, **kwargs):
+        limits.append(kwargs["limit"])
+        return search.SearchResults(
+            hits=([first_hit, *filler, ku])[:limits[-1]],
+            fallback_mode="lex" if fault == "lex" else "",
+            retrieval_trace={"fused": [{"doc_id": "id" + str(i)} for i in range(limits[-1])]},
+        )
+
+    monkeypatch.setattr(search, "query", once)
+    pack = evidence.build_evidence(paths, _fallback_request(), "local")
+    items = [i.id for i in pack.items]
+    assert (sid in items) == (not fault)
+    assert items[0] == first and "page0" in items and ku.docid not in items
+    assert len(items) == (8 if fault else 9)
+    assert limits == [16] and len(pack.retrieval_trace["fused"]) == 8
+
+
+def test_native_fallback_is_independent_of_question_mark(paths):
+    from curator.retrieval.natural import native_sections
+
+    span(paths, "공간 직선과 평면의 관계", kind="paragraph")
+    display = span(paths, "$$d=x+y$$")
+    for ending in ("", "?"):
+        req = replace(NATIVE, question=NATIVE.question + ending, english_query=NATIVE.question,
+                      english_query_status="fallback")
+        assert display in {i.id for i in native_sections(paths.state_db, req, None, {}, [], {})}

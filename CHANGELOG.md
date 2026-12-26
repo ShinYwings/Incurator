@@ -6,6 +6,8 @@ All notable changes to Incurator are documented here.
 
 ### Fixed
 
+- Recover a directly cited or verified source equation when the Korean
+  query translation provider is unavailable. Reuse the existing ranking.
 - Rank unambiguous Markdown filenames and paths from the question ahead
   of body-only mentions within the active workspace. Keep matched snippets.
 - Carry verified note locations through citations and exclude fenced samples

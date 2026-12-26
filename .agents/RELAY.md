@@ -505,3 +505,12 @@ clean. 44 exact reuses and 17 new reports saved. Configured provider
 returned individual quota with 113h43m to reset on one post-cooldown retry.
 No further attempts until reset. Asked user about per-job fallback. The
 first corpus pass continues. Restore gpt-6.3-astra after testing.
+
+P5. v0.85.3 built and installed, Knowledge active. After first pass, the
+fresh graph projection and CLI reindex verified current normalized vectors
+for every indexed chunk. Registered sources and span rows preserved. L3
+provider still blocked, L4 absent. The initial replay completed under
+query-derivation fallback. Twelve resolved primary note citations but only
+nine exact target spans. P5 tests cover single-entity citations, same-source
+reserve evidence, path collisions, scope, ambiguity and punctuation. New
+independent verification in progress. Keep the selected model restoration.

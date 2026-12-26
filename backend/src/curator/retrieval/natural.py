@@ -67,7 +67,7 @@ def _expressions(text: str, *, symbols: bool = False) -> dict[tuple[str, ...], s
 
 def _supported(
     conn: sqlite3.Connection, hits: list[SearchHit], policy: CurationPolicy | None,
-    moved: dict[str, EvidenceItem],
+    moved: dict[str, EvidenceItem], *, displays_only: bool = False,
 ) -> list[EvidenceItem]:
     claims = {
         h.docid: h for h in hits if h.record_type == "knowledge_unit"
@@ -79,6 +79,7 @@ def _supported(
     # A contextual support can describe unrelated math. Recheck the actual
     # primary/formula edge and authoritative generation before trusting it.
     marks = ",".join("?" for _ in claims)
+    constraint = "AND k.unit_type='equation' AND s.span_type='equation'" if displays_only else ""
     rows = conn.execute(
         f"""SELECT {_FIELDS}, k.id AS unit, k.statement, k.source_span_ids
             {_SPANS}
@@ -88,7 +89,7 @@ def _supported(
             WHERE k.id IN ({marks}) AND g.status='authoritative' AND k.retired_at IS NULL
               AND k.support_status='verified' AND k.formula_status='preserved_in_text'
               AND c.support_status='verified' AND c.support_role IN ('primary','formula')
-              AND s.span_type <> 'code' ORDER BY s.id LIMIT 128""", tuple(claims),
+              AND s.span_type <> 'code' {constraint} ORDER BY s.id LIMIT 128""", tuple(claims),
     )
     found: dict[str, EvidenceItem] = {}
     for row in rows:
@@ -99,7 +100,10 @@ def _supported(
             continue
         cited = _expressions(hit.full_content)
         proof = moved.get(row["id"])
-        for tokens, text in _expressions(proof.text if proof else row["body"]).items():
+        body = proof.text if proof else row["body"]
+        if displays_only and (not body.startswith("$$") or not _REGIONS.fullmatch(body)):
+            continue
+        for tokens, text in _expressions(body).items():
             if len(tokens) >= 3 and tokens in cited and len(text) <= _MAX_CHARS:
                 found.setdefault(hit.docid, _item(row, text, "Source equation"))
                 break
@@ -234,9 +238,50 @@ def _section(
     return items if sum(len(item.text) for item in items) <= _MAX_CHARS else []
 
 
+def plain_korean_fallback(request: QueryRequest) -> bool:
+    """Reserve evidence only when translation failed on an unconstrained question."""
+    from .lexical import parse_query
+
+    if request.english_query_status != "fallback":
+        return False
+    raw = request.question[-8192:]
+    parsed = parse_query(raw)
+    return bool(re.search("[가-힣]", raw) and not (
+        parsed.phrases or parsed.excludes or _LINK.search(raw) or has_notation(raw)
+    ))
+
+
+def _reserve_equation(
+    conn: sqlite3.Connection, first: SearchHit, reserve: list[SearchHit],
+    policy: CurationPolicy | None, moved: dict[str, EvidenceItem],
+) -> list[EvidenceItem]:
+    # A generic graph label cannot authorize another source's equation.
+    # Require an actual unchanged L1 paragraph as the first result.
+    if (not reserve or first.record_type != "source_span" or first.source_span_ids != [first.docid]):
+        return []
+    rows = conn.execute(
+        f"""SELECT {_FIELDS}, s.source_id {_SPANS}
+            WHERE s.id=? AND s.span_type='paragraph' AND src.file_type='md'""", (first.docid,),
+    ).fetchall()
+    if len(rows) != 1 or rows[0]["body"] != first.full_content or not _usable(rows[0], policy, moved):
+        return []
+    # At most eight candidates with sixteen references each. Check every
+    # backing span before consulting the existing exact claim verifier.
+    units = [h for h in reserve if h.record_type == "knowledge_unit" and 0 < len(h.source_span_ids) <= 16]
+    refs = sorted({sid for h in units for sid in h.source_span_ids})
+    if not refs:
+        return []
+    same_note = {r[0] for r in conn.execute(
+        f"""SELECT id FROM source_spans WHERE source_id=? AND id IN ({','.join('?' for _ in refs)})""",
+        (rows[0]["source_id"], *refs),
+    )}
+    candidates = [h for h in units if same_note.issuperset(h.source_span_ids)]
+    return _supported(conn, candidates, policy, moved, displays_only=True)[:1]
+
+
 def natural_equations(
     path: Path, request: QueryRequest, hits: list[SearchHit], policy: CurationPolicy | None,
-    moved: dict[str, EvidenceItem],
+    moved: dict[str, EvidenceItem], reserve: list[SearchHit] | None = None,
 ) -> tuple[str, list[EvidenceItem]]:
     """Expand scoped hits once, without changing literal or semantic ranking."""
     raw = request.question[-8192:]
@@ -274,6 +319,19 @@ def natural_equations(
                 return "graph", cited
         if section:
             return "section", section
+        if plain_korean_fallback(request):
+            # Cross-script retrieval can rank an English entity highly
+            # without any lexical overlap. The entity can only nominate
+            # a single directly cited display. Never break conflicting ties.
+            cited_by_id: dict[str, EvidenceItem] = {}
+            for hit in hits[:2]:
+                if hit.record_type == "graph_entity":
+                    for item in _graph(conn, hit, policy, moved):
+                        cited_by_id[item.id] = item
+            if len(cited_by_id) == 1:
+                return "graph", list(cited_by_id.values())
+            if not cited_by_id and (extra := _reserve_equation(conn, hits[0], reserve or [], policy, moved)):
+                return "supported", extra
     return "", []
 
 
@@ -286,7 +344,7 @@ def native_sections(
 
     raw = request.question[-8192:]
     working = request.working_query[-8192:]
-    if raw == working or _LINK.search(raw) or has_notation(raw):
+    if (raw == working and request.english_query_status != "fallback") or _LINK.search(raw) or has_notation(raw):
         return []
     parsed = parse_query(raw + " " + working)
     terms = {t for t in _terms(raw) if "가" <= t[0] <= "힣"}

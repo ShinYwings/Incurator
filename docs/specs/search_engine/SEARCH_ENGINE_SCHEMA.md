@@ -454,6 +454,17 @@ the same fresh path check as other local evidence. Display the file name in
 a promoted formula label when the heading is unverified. Never infer a
 shared section from a file-only definition or equation.
 
+**Korean derivation fallback.** Preserve literal, quoted and negative
+constraints. On a plain local question, use the original primary evidence
+first. Without a primary equation, the top two entities can nominate a
+single unambiguous directly cited display under the same current-section
+and scope checks. For a leading verified Markdown paragraph, inspect up to
+eight more candidates already scored by the same hybrid search. Accept
+only a current verified equation from its own source, never an inline
+claim or a secondary page of ordinary hits. Preserve path collision handling,
+candidate budget and the provider warning. Punctuation alone must not decide
+whether Korean section recovery runs on fallback.
+
 ### 10.1 Generation-Aware Materialization
 
 - Search materialization derived from Plan-B-owned compiled records (knowledge

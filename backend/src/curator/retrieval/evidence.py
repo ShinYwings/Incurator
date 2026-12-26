@@ -26,7 +26,7 @@ from ..pipeline.claim_support import _formula_tokens
 from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
 from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
-from .natural import _ANNOTATION, native_sections, natural_equations
+from .natural import _ANNOTATION, native_sections, natural_equations, plain_korean_fallback
 from .notation import _register_code_guard, _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
@@ -238,6 +238,7 @@ def _search_hits(
     literal_question: str | None = None,
     policy: curate_yml.CurationPolicy | None = None,
     records: dict[str, SearchHit] | None = None,
+    reserve: list[SearchHit] | None = None,
     families: set[str] | None = None,
 ) -> tuple[list[EvidenceItem], dict]:
     """DB-native hybrid search hits."""
@@ -248,8 +249,11 @@ def _search_hits(
 
         # min_score=0 — native RRF/rerank scores are not on a fixed 0–1 scale, so the
         # engine ranks and caps by `limit` rather than hard-thresholding.
+        # The reranker already scores the entire fused list. Inspect one
+        # more page from the same call only on translation failure.
+        depth = limit + min(limit, 8) if reserve is not None else limit
         results = search.query(
-            paths, query, mode="hybrid", limit=limit, min_score=0.0,
+            paths, query, mode="hybrid", limit=depth, min_score=0.0,
             hydrate=True, rerank=True, persist=False,
             literal_question=literal_question, policy=policy, families=families,
         )
@@ -259,8 +263,15 @@ def _search_hits(
     warnings.extend(results.warnings if hasattr(results, "warnings") else [])
     items: list[EvidenceItem] = []
     parsed = parse_query(query)
-    path_counts = Counter(hit.full_path for hit in results.hits)
-    for hit in results.hits:
+    visible = results.hits
+    if reserve is not None:
+        if not results.fallback_mode:
+            reserve.extend(visible[limit:depth])
+        visible = visible[:limit]
+        if "fused" in results.retrieval_trace:
+            results.retrieval_trace["fused"] = results.retrieval_trace["fused"][:limit]
+    path_counts = Counter(hit.full_path for hit in visible)
+    for hit in visible:
         # Re-projecting a literal match with the English terms would lose it.
         text = hit.passage or search._matched_passage(hit.full_content or hit.snippet or "", parsed, 1200)
         # A search hit over a report or synthesis node IS L3/L4 evidence. The
@@ -756,8 +767,10 @@ def build_evidence(
     # alongside the English query through the same scoped retrieval.
     ent_items, span_ids = _entity_evidence(db_path, q)
     records: dict[str, SearchHit] = {}
+    reserve: list[SearchHit] | None = [] if plain_korean_fallback(request) else None
     hits, pack.retrieval_trace = _search_hits(
         paths, q, limit, warnings, literal_question=request.question, policy=policy, records=records,
+        reserve=reserve,
     )
     pack.items = ent_items + _span_items(db_path, span_ids) + hits
     # Search already removed restricted candidates. Count them once before
@@ -799,6 +812,7 @@ def build_evidence(
     if not direct and not formulas and scoped:
         kind, equations = natural_equations(
             db_path, request, [records[it.id] for it in scoped if it.evidence_status == "ok"], policy, moved,
+            reserve=reserve,
         )
         if equations and all(
             eq.id not in graph_spans or (graph_spans[eq.id].evidence_status == "ok"

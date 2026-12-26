@@ -645,6 +645,12 @@ recovered block without a verified heading links to the file, and text
 inside a code fence stays out of exact equation results. Reindexing leaves
 your Markdown files intact.
 
+If Korean query translation fails, local search can surface one equation
+directly cited by a leading graph result. When the first result is a
+Markdown paragraph, it can also retrieve a verified equation from that
+note among the next already ranked candidates. These are source candidates.
+Check their assumptions before applying them. The translation warning remains.
+
 When no usable graph summary is available, global search honors the original
 note or equation reference and the workspace source filters. If sources
 change while you inspect a result, refetch the evidence before expanding
