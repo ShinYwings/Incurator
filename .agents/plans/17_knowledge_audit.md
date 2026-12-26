@@ -82,3 +82,13 @@ An old pack lacking the digest can only request a refetch on epoch drift.
 No raw workspace, question or source path goes into this additional diagnostic.
 No schema or public payload shape changes. Test round-trip rebase. For SQLite
 without JSON1 use one deterministic connection-local provenance predicate.
+
+### PR #220 review, Plan 17 P4 replica revival
+- “If ALL same-key replicas are retired, rebuild prefers matching hash but upsert prefers lowest id. In-memory fixture retired REP-z with correct hash, retired REP-a with stale hash and 'OLD FACT'. Rebuild revived REP-a with CURRENT hash and 'OLD FACT', leaving correct REP-z retired.” Include a future peer revision.
+
+Graph and retrieval reviewers independently reproduced the failure. Prefer
+the exact dependency even among retired siblings because it preserves valid
+grounding. A stable id resolves ties. Use one selector for validation and
+upsert. Preserve live row priority and advance a revived report's revision
+past both observed peer clocks. Reproduce before coding, test both the exact
+match and a changed dependency, then repeat all backend gates.

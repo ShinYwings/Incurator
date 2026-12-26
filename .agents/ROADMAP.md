@@ -12,7 +12,7 @@ phase, order is free; across phases it is not.
   2026-12-26. “deep research for improving system and audit bug and fix”.
   Audit retrieval, indexing, graph and plugin reliability on fix/fast-knowledge.
   Active plan 17_knowledge_audit.md. Keep schema 14 and existing contracts.
-  P4 review covers stale FTS results, conflicting replicas and trace finalization.
+  P4 review covers stale FTS results, conflicting replicas, revival and trace finalization.
   Track the paused production refresh separately from code validation.
   그럼 전체 벡터 재색인이랑 L3·L4 해설 재생성도 진행해줘. 그리고 검색에만 24초 걸리는 건 너무 느린데 정확도 유지하면서 검색 속도도 개선해줘
 
