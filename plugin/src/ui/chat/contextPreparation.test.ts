@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
+const notice = vi.hoisted(() => vi.fn());
 vi.mock("obsidian", () => ({
   ItemView: class {}, WorkspaceLeaf: class {}, MarkdownView: class {},
   Modal: class {}, SuggestModal: class {}, FuzzySuggestModal: class {},
   TFile: class {}, FileSystemAdapter: class {}, Plugin: class {},
   PluginSettingTab: class {}, Component: class {}, MarkdownRenderChild: class {},
-  Notice: class {}, Menu: class {}, Setting: class {},
+  Notice: class { constructor(message: string) { notice(message); } }, Menu: class {}, Setting: class {},
   setIcon: vi.fn(), moment: (value: string) => ({ format: () => value }),
 }));
 vi.mock("../externalPdfView", () => ({
@@ -16,6 +17,7 @@ vi.mock("../externalPdfRegistry", () => ({ registerExternalPdf: vi.fn() }));
 vi.mock("../../context/pdfReferenceContext", () => ({ resolveSelectionReferencesBlockAsync: vi.fn(async () => "explicit reference") }));
 
 import { ChatSidebarView } from "./ChatSidebarView";
+import { renderCuratorQueryTrace } from "../incuratorQueryTrace";
 import { IncuratorClient } from "../../agent/incuratorClient";
 import { LLMClient } from "../../agent/llmClient";
 import { inputBudget } from "../../context/fullContext";
@@ -47,6 +49,144 @@ function harness(tabs: any[] = []) {
   });
   return { view, fetchContext, getPdfContext };
 }
+
+describe("Sources & Trace actions through the real client", () => {
+  function panel() {
+    notice.mockClear();
+    const {view} = harness();
+    const root = {ok: true, pack_id: "PACK-1", trace_id: "QTR-1", snapshot: {snapshot_id: "SNAP-1"}};
+    const item = {kind: "source_span", record_id: "A", expansion_handle: "EXP-A", verification_handle: "VER-A"};
+    const next = {item_id: "B", handle: "EXP-B", snapshot_id: "SNAP-1"};
+    const pack = {...root, items: [{...item, claim: "old"}], next: [next]};
+    const backend = vi.fn<(args: string[]) => Promise<any>>();
+    const client = new IncuratorClient(view.plugin.settings, "0.85.1", backend, {getCache: () => null});
+    view.getIncuratorClient = () => client;
+    view.lastQueryTrace = {question: "Q?", context_pack: pack, source_span_ids: ["A"]};
+    view.lastLookup = {result: view.lastQueryTrace, workspacePath: "/captured", query: "selection Q?"};
+    view.renderMessages = vi.fn();
+    const event = (handle: string) => ({
+      stopPropagation: vi.fn(), detail: {pack_id: root.pack_id, snapshot_id: "SNAP-1", handle},
+    });
+    const action = (name: "verify" | "expand") => view.handleContextTraceAction(
+      "context:" + name, event(name === "verify" ? "VER-A" : "EXP-B"));
+    const expanded = {...root, operation: "context_expand", root_pack_id: root.pack_id, pack_id: "PACK-child",
+      items: [{kind: "source_span", record_id: "B", expansion_handle: "EXP-B"}],
+      budget: {used_tokens: 80, limit_tokens: 100}, expansion_refused: []};
+    return {view, root, item, pack, next, backend, action, expanded, event};
+  }
+
+  it("renders Expand for the omitted record and Verify for the displayed record only", () => {
+    const {view} = panel();
+    const events: CustomEvent[] = [];
+    const clicks: (() => void)[] = [];
+    // Exercise the actual DOM callbacks. Only Obsidian's element factory is replaced.
+    const el = (): any => ({
+      style: {}, createDiv: el, createSpan: el, setText() {}, setAttribute() {}, querySelector() {},
+      addEventListener() {}, dispatchEvent: (event: CustomEvent) => events.push(event),
+      createEl: (tag: string, opts: any) => ({...el(), addEventListener: (_: string, fn: () => void) => {
+        if (tag === "button" && /Expand|Verify/.test(opts.text)) clicks.push(fn);
+      }}),
+    });
+    renderCuratorQueryTrace(el(), view.lastQueryTrace, view.app, {interactive: false});
+    expect(clicks).toHaveLength(0);
+    renderCuratorQueryTrace(el(), view.lastQueryTrace, view.app);
+    clicks.forEach(click => click());
+    expect(events.map(e => e.detail.handle).sort()).toEqual(["EXP-B", "VER-A"]);
+  });
+
+  it("replaces a verified record and checks its heading without mutating the wire locator", async () => {
+    const {backend, root, item, pack, action} = panel();
+    const locator = {source_kind: "vault_markdown", relpath: "Geometry.md", heading: "Missing", locator_status: "exact"};
+    backend.mockResolvedValue({...root, operation: "context_verify", item: {...item, summary: "verified", locator}});
+    await action("verify");
+    expect(pack.items[0]).toMatchObject({summary: "verified", locator: {heading: null, locator_status: "fallback_file"}});
+    expect(pack.items[0]).not.toHaveProperty("claim");
+    expect(locator.heading).toBe("Missing");
+    expect(notice).toHaveBeenCalledWith("Context evidence verified.");
+  });
+
+  it("retains refused handles, then admits the matching expansion child without changing answer citations", async () => {
+    const {backend, action, expanded, pack, next, view} = panel();
+    backend.mockResolvedValueOnce({...expanded, items: [], expansion_refused: [{...next, reason: "budget_exhausted"}]});
+    await action("expand");
+    expect.soft(pack.next).toEqual([next]);
+    expect.soft(notice).toHaveBeenCalledWith(expect.stringMatching(/budget/i));
+    backend.mockResolvedValueOnce(expanded);
+    await action("expand");
+    expect(pack.items.map(i => i.record_id)).toEqual(["A", "B"]);
+    expect(pack.next).toHaveLength(0);
+    expect(pack).toMatchObject({pack_id: "PACK-1", budget: {used_tokens: 80}});
+    expect(view.lastQueryTrace.source_span_ids).toEqual(["A"]);
+    expect(backend.mock.calls[1][0]).toContain("/captured");
+  });
+
+  it.each(["verify", "expand"] as const)("rejects unrelated or empty %s replies", async name => {
+    const {backend, action, expanded, pack, item, root, next} = panel();
+    const reply = name === "expand" ? expanded : {...root, operation: "context_verify", item};
+    const wrong = name === "expand"
+      ? [{root_pack_id: "other"}, {pack_id: root.pack_id}, {items: []}, {items: [item]},
+        {items: [{...expanded.items[0], record_id: "C"}]}]
+      : [{pack_id: "other"}, {item: null}, {item: {...item, verification_handle: "wrong"}},
+        {item: {...item, kind: "entity"}}, {item: {...item, record_id: "C"}}];
+    for (const mismatch of [...wrong, {trace_id: "other"}, {snapshot: {snapshot_id: "old"}}]) {
+      backend.mockResolvedValueOnce({...reply, ...mismatch});
+      await action(name);
+    }
+    expect(pack.items).toEqual([{...item, claim: "old"}]);
+    expect(pack.next).toEqual([next]);
+    expect(notice).not.toHaveBeenCalledWith(expect.stringMatching(/evidence (expanded|verified)/));
+  });
+
+  it("rejects stale handles before calling the backend and binds feedback to the actual row", async () => {
+    const {backend, view, event, root, pack} = panel();
+    const old = event("VER-A");
+    old.detail.snapshot_id = "old";
+    await view.handleContextTraceAction("context:verify", old);
+    await view.handleContextTraceAction("context:expand", event("EXP-A"));
+    expect(backend).not.toHaveBeenCalled();
+    Object.assign(pack.items[0], {source_span_ids: ["A"]});
+    const feedback = {...event(""), detail: {...event("").detail, item_id: "A", trace_id: "QTR-1",
+      feedback_type: "relevant", reviewed_span_ids: ["other"]}};
+    const ack = {...root, operation: "context_feedback", target: {item_id: "A"}, feedback_type: "relevant"};
+    backend.mockResolvedValueOnce({...ack, pack_id: "other"}).mockResolvedValueOnce(ack);
+    await view.handleContextTraceFeedback(feedback);
+    expect(notice).not.toHaveBeenCalledWith("Feedback recorded.");
+    await view.handleContextTraceFeedback(feedback);
+    expect(notice).toHaveBeenCalledWith("Feedback recorded.");
+    expect(backend.mock.calls[0][0]).toContain("/captured");
+    expect(backend.mock.calls[0][0]).not.toContain("other");
+  });
+
+  it("keeps the old pack when a refresh lacks an identity or returns another operation", async () => {
+    const {backend, view, pack, root, event} = panel();
+    for (const reply of [{ok: true}, {...root, operation: "context_verify"}]) {
+      backend.mockResolvedValueOnce(reply);
+      await view.handleContextTraceRefetch(event(""));
+      expect(view.lastQueryTrace.context_pack).toBe(pack);
+    }
+  });
+
+  it("keeps root identity on conflict and rejects stale clicks and out-of-order refreshes", async () => {
+    const {backend, view, action, root, event} = panel();
+    backend.mockResolvedValueOnce({ok: false, error_type: "snapshot_conflict", expected_snapshot_id: "SNAP-1",
+      current_snapshot_id: "SNAP-2", resolution: "refetch_or_rebase"});
+    await action("verify");
+    expect.soft(view.lastQueryTrace.context_pack).toMatchObject({...root, ok: false, current_snapshot_id: "SNAP-2"});
+    const refetch = () => view.handleContextTraceRefetch(event(""));
+    const first = deferred<any>();
+    backend.mockReturnValueOnce(first.promise).mockResolvedValueOnce({...root, operation: "context_fetch", pack_id: "fresh"});
+    const slow = refetch();
+    await refetch();
+    first.resolve({...root, operation: "context_fetch", pack_id: "late"});
+    await slow;
+    expect.soft(view.lastQueryTrace.context_pack.pack_id).toBe("fresh");
+    backend.mockResolvedValue({ok: false});
+    await refetch();
+    await view.handleContextTraceFeedback({...event(""), detail: {...event("").detail, item_id: "A",
+      trace_id: "QTR-1", feedback_type: "relevant"}});
+    expect(backend).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe("sidechat preparation scheduling", () => {
   it("preserves the Knowledge lens, source citations and complete equations in a fresh CLI question", async () => {
@@ -120,7 +260,9 @@ describe("sidechat preparation scheduling", () => {
     const wait = deferred<any>();
     const request = vi.fn(() => wait.promise);
     view.getIncuratorClient = () => ({available: true, expandContext: request, verifyContext: request});
-    view.lastQueryTrace = {context_pack: {pack_id: "A"}};
+    view.lastQueryTrace = {context_pack: {ok: true, pack_id: "A", trace_id: "QTR-A", snapshot: {snapshot_id: "1"},
+      items: [{verification_handle: "same", record_id: "A", kind: "source_span"}],
+      next: [{handle: "same", item_id: "B", snapshot_id: "1"}]}};
     view.lastLookup = {result: view.lastQueryTrace, workspacePath: "/captured"};
     view.renderMessages = vi.fn();
     const pending = view.handleContextTraceAction("context:" + action, {
@@ -177,7 +319,8 @@ describe("sidechat preparation scheduling", () => {
     const {view, fetchContext} = harness([{isActive: true, viewType: "markdown", selectedText: "incidental"}]);
     const question = "이게 뭐야? 내가 쓴 관련 노트가 있어?";
     const ref = {type: "line-range", label: "Note:L4", content: "Gaussian Splatting", isPinned: true};
-    fetchContext.mockResolvedValue({ok: true, trace_id: "QTR-test"} as any);
+    fetchContext.mockResolvedValue({ok: true, operation: "context_fetch", trace_id: "QTR-test",
+      pack_id: "PACK-test", snapshot: {snapshot_id: "SNAP-test"}} as any);
     const pack = await view.buildIncuratorProviderContext({}, question, [
       {...ref, content: "SECRET", includeInPrompt: false}, ref,
     ]);
@@ -189,12 +332,12 @@ describe("sidechat preparation scheduling", () => {
     expect(view.lastQueryTrace.trace).toBeUndefined();
     view.contextWorkspacePath = () => "/other";
     view.renderMessages = vi.fn();
-    await view.handleContextTraceRefetch({stopPropagation: vi.fn()});
+    await view.handleContextTraceRefetch({stopPropagation: vi.fn(), detail: {pack_id: "PACK-test"}});
     expect(fetchContext.mock.calls[1]).toEqual(fetchContext.mock.calls[0]);
     expect(view.lastQueryTrace.trace).toBeUndefined();
     const stale = deferred<any>();
     fetchContext.mockReturnValueOnce(stale.promise);
-    const refreshing = view.handleContextTraceRefetch({stopPropagation: vi.fn()});
+    const refreshing = view.handleContextTraceRefetch({stopPropagation: vi.fn(), detail: {pack_id: "PACK-test"}});
     view.lastQueryTrace = {question: "새 질문"};
     stale.resolve({ok: true, trace_id: "OLD"});
     await refreshing;
