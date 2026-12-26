@@ -52,3 +52,21 @@ untracked. Revert code by commit. Keep private fixtures out of Git.
 - **P5 — Testbed Smoke**. ResNet scenario, reference mode, full local gates,
   independent review, patch release and remote CI. Recheck source fingerprints
   for the frozen lexical harness without consuming the holdout.
+
+## P4 review revision for PR #220
+
+The inbox review items below extend P4 before release. Independent graph
+and retrieval reviewers agreed that purging rows only at the end of a rebuild
+leaves stale FTS results visible through lengthy inference and interruptions.
+Compare the ranked report or synthesis with its current projection in one
+snapshot. Retain only validated graph diagnostics and persist once after
+filtering. Reuse the layer check at projection and status boundaries.
+For duplicate keys, prefer a matching live report and retire only live
+siblings whose dependency conflicts with the deterministic build. Keep
+matching duplicates and historical data. Advance the sync revision on
+synthesis finalization only. Reproduce failures before implementing. Run
+focused tests, both full suites and provider-free testbed validation.
+### PR #220 review, Plan 17 P4
+- “current_synthesis_nodes returns [] but global fallback returns BOTH old report and SYN text via _search_hits.” Check the lookup between graph changes and index refresh, including empty skeletons, interrupted inference, persisted fused identities and hydrate=False.
+- “After edit and rebuild two live reports: one empty with current dep, one obsolete dep with 'oldprose'. _report_items returns only the stale replica!” Include a matching first row and a conflicting peer.
+- “In-memory two-peer test pushed an initial 2020 QTR, finalized via _update_context_trace_after_synthesis with ['PTR-A'], then _lw_upsert returned 'skipped' and peer retained [].” Preserve ordinary feedback creation time and advance synthesis finalization.

@@ -455,3 +455,5 @@ Existing private snapshot available. Respect the existing refresh pause.
 Keep production, output.md and the independent lifetime worktree untouched.
 
 Plan 17_knowledge_audit.md approved after independent proposals and critiques.
+
+PR #220 opened on fix/fast-knowledge. Focused tests green. Claude review CLI unauthenticated. Recorded review substitution active. No live vault changes.
