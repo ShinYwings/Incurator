@@ -398,11 +398,15 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
                     # PDF. Use only a proof from this indexed source revision.
                     proof = _loads_obj(row["provenance_json"])
                     page = proof.get("page_number") if isinstance(proof, dict) else None
+                    file_only = isinstance(proof, dict) and proof.get("file_only") is True
                     if type(page) is not int or proof.get("pdf_page_revision") != pdf_page_revision(
-                        span, row["source_hash"], page,
+                        span, row["source_hash"], page, file_only=file_only,
                     ):
                         page = None
-                    span = evidence_mod._pdf_locator_span(span, row["current_path"], page)
+                    target = evidence_mod._pdf_locator_span(span, row["current_path"], page, file_only=file_only)
+                    if target is None:
+                        continue
+                    span = target
                 spans.append(span)
                 if row["source_id"] not in sources:
                     sources[row["source_id"]] = {**span, "id": row["source_id"], "relpath": row["current_path"]}
@@ -450,8 +454,12 @@ def _item_locator(
     # A direct locator can carry a proven moved path. Keep it only when
     # a cited span still belongs to that registered source.
     if item.locator and any(
-        locators_by_span[sid].source_id == item.locator.source_id
-        for sid in item.source_span_ids if sid in locators_by_span
+        (current := locators_by_span.get(sid)) is not None and current.source_id == item.locator.source_id
+        and (item.locator.source_kind != "vault_pdf" or (
+            normalize_relpath(item.locator.relpath or "") == normalize_relpath(current.relpath or "")
+            and item.locator.external_uri == current.external_uri
+        ))
+        for sid in item.source_span_ids
     ):
         return item.locator
     for span_id in item.source_span_ids:

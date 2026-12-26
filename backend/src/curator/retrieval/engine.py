@@ -23,8 +23,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .. import constants, db
+from . import embedding as embedding_mod
 from . import expansion as expansion_mod
-from . import fusion, lexical
+from . import fusion, lexical, vector
 from .providers import Embedder, LlamaCppEmbedder, Reranker
 
 __all__ = ["EngineHit", "EngineResult", "HybridEngine"]
@@ -161,10 +162,7 @@ class HybridEngine:
         self, text: str, families: set[str] | None, diagnostics: list[str] | None = None,
     ) -> _VectorOutcome:
         """Return vector candidates or an explicit provider-failure warning."""
-        # Each sidebar fetch starts a fresh interpreter. A lexical lookup
-        # has no vector work and should not pay for importing NumPy.
-        from . import embedding as embedding_mod
-        from . import model_startup, vector
+        from . import model_startup
 
         # Consume the permission even on a serial first probe. A growing
         # database must not trigger a first warm-up during query expansion.

@@ -24,7 +24,7 @@ def test_physical_registration_covers_front_matter_and_continuations_once(tmp_pa
         ("Abstract", 1), ("Opening", 2), ("Actual proof", 4), ("End", 5),
     ]
     assert records[0].toc_id is None
-    assert records[2].section_title in {"Methods", "Setup"}
+    assert all(r.section_title is None and r.toc_id is None for r in records[1:3])
     assert records[3].section_title == "Results"
     monkeypatch.setattr(compiler.parsers, "parse", lambda _: parsed)
     _, compiled = compiler._source_records(config.WikiPaths(tmp_path), path.name)
@@ -72,3 +72,37 @@ def test_cached_hydration_verifies_physical_page_or_clears_old_locator(tmp_path,
     missing = {}
     assert compiler.hydrate_spans(paths.state_db, ids, missing) == {}
     assert missing == {span_id: {"page_number": None} for span_id in ids}
+
+
+def test_inferred_headings_must_identify_the_same_physical_paragraph(tmp_path, monkeypatch):
+    path = tmp_path / "article.pdf"
+    path.write_bytes(b"pdf")
+    parsed = document(path, [
+        "Introduction.\n\n1. Methods\n\nFirst.\n\nCommon.\n\n2. Results\n\nFinal.\n\nCommon.",
+    ], [])
+    sections = ingest_raw._extract_structural_sections(parsed)
+    records = source_spans.spans_from_parsed(parsed, sections)
+    spans = {r.text: r for r in records}
+    assert spans["First."].section_title == "1. Methods"
+    assert spans["Final."].section_title == "2. Results"
+    assert spans["Common."].section_title is None
+    assert spans["Common."].toc_id is None
+    paths = config.WikiPaths(tmp_path)
+    paths.config_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.config_file.write_text("version: 2")
+    db.init_db(paths.state_db)
+    with db.connect(paths.state_db) as conn:
+        conn.execute(
+            "INSERT INTO sources (relpath, content_hash, file_type, bytes, added_at) "
+            "VALUES ('article.pdf', 'hash', 'pdf', 1, datetime('now'))"
+        )
+    # Recreate a stale historical title with the correct page and hash.
+    spans["Final."].section_title = "1. Methods"
+    ids = source_spans.store_source_spans(paths.state_db, 1, path.name, [spans["First."], spans["Final."]])
+    monkeypatch.setattr(compiler.parsers, "parse", lambda _: parsed)
+    for _ in range(2):
+        compiler._pdf_span_index.cache_clear()
+        locations = {}
+        compiler.hydrate_spans(paths.state_db, ids, locations)
+        assert locations[ids[0]] == {"page_number": 1}
+        assert locations[ids[1]] == {"page_number": 1, "file_only": True}

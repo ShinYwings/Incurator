@@ -662,10 +662,19 @@ passage to the parsed page. During materialization check even short PDF
 passages. Keep the page and its source and span revision in disposable
 search provenance so indirect citations can resolve without opening a PDF.
 The historical section start in a registered span is insufficient proof.
-If the page differs, omit the old heading and TOC anchor. Without a
-verified page, link to the file only. Directly hydrated evidence uses its
-fresh verification. Rebuilding a locator alone leaves the stored span,
-search text, chunk identity and embedding dependencies unchanged.
+Omit the heading and TOC anchor if the page differs or the passage cannot
+be assigned uniquely to the registered section on that page. Preserve
+the verified physical page in both direct and indirect citations. For a
+PDF, `file_only` suppresses heading-based lookup and section expansion
+independently of the page. Bind that decision and the section metadata
+to the page proof. Without a verified page, link to the file only.
+Directly hydrated evidence uses its fresh verification. Rebuilding a
+locator alone leaves the stored span, ranking title, search text, chunk
+identity and embedding dependencies unchanged.
+When serving a shorter indexed excerpt contained in a verified PDF span,
+keep the span's fresh locator, including a file-only fallback. If a PDF
+has moved, a fallback can use only its current canonical vault path.
+Omit navigation when the current path is unsafe or absent.
 
 Plan F navigation (vault link, PDF jump, external URI) reads `item.locator` and
 MUST NOT fabricate its own locator from item metadata.  Rendering a non-`exact`
@@ -776,7 +785,7 @@ budget, expansion handles and verification path serve all profiles.
   Require permission for local retrieval. Search indexed L1 source spans
   with lexical matching, literal references and native section recovery.
   Skip entity seeding, vectors, neural reranking and query generation even
-  on a miss. Defer NumPy and embedding imports to vector retrieval.
+  on a miss.
   Native section nominations use an inner join on ranked document IDs.
   Keep the outer join for section verification so missing evidence
   still prevents false uniqueness. Derivation remains unset.

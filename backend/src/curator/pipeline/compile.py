@@ -233,6 +233,7 @@ class _SpanTextIndex(dict[str, str]):
     def __init__(self, texts: dict[str, str], pages: dict[str, int]) -> None:
         super().__init__(texts)
         self.pages = pages
+        self.anchors: dict[str, list[str | None]] = {}
 
 
 def _span_text_index(target: Path) -> _SpanTextIndex:
@@ -249,6 +250,7 @@ def _span_text_index(target: Path) -> _SpanTextIndex:
         for record in records:
             if record.page_number:
                 index.pages.setdefault(record.content_hash, record.page_number)
+                index.anchors.setdefault(record.content_hash, [record.section_title, record.toc_id])
         # Earlier releases split at inferred headings or joined whole pages
         # under a bookmark. Recover their exact text hashes for old citations
         # without treating a chapter start as the location of a passage.
@@ -287,7 +289,7 @@ def _pdf_cache_identity(target: Path, digest: bytes) -> str:
     except (ImportError, OSError, KeyError, ValueError):
         return ""
     # Bump the segmentation revision if the parser or span boundaries change.
-    key = json.dumps(["pdf-spans-v3", *versions, str(target), digest.hex()])
+    key = json.dumps(["pdf-spans-v4", *versions, str(target), digest.hex()])
     return hashlib.sha256(key.encode()).hexdigest()
 
 
@@ -307,7 +309,16 @@ def _read_pdf_map(cache: Path, identity: str) -> _SpanTextIndex | None:
         ) and all(
             key in index and type(page) is int and page > 0 for key, page in pages.items()
         ):
-            return _SpanTextIndex(index, pages)
+            anchors = data.get("anchors")
+            if not isinstance(anchors, dict) or anchors.keys() != pages.keys() or not all(
+                isinstance(pair, list) and len(pair) == 2
+                and all(x is None or isinstance(x, str) for x in pair)
+                for pair in anchors.values()
+            ):
+                return None
+            result = _SpanTextIndex(index, pages)
+            result.anchors = anchors
+            return result
     except (OSError, ValueError, RecursionError):
         return None
     return None
@@ -329,7 +340,10 @@ def _pdf_span_index(
     if _pdf_digest(target) != digest:
         raise SpanTextUnavailable("PDF changed during hydration")
     if cache:
-        body = json.dumps({"texts": index, "pages": index.pages}, ensure_ascii=False, separators=(",", ":"))
+        body = json.dumps(
+            {"texts": index, "pages": index.pages, "anchors": index.anchors},
+            ensure_ascii=False, separators=(",", ":"),
+        )
         checksum = hashlib.sha256((identity + body).encode()).hexdigest()
         try:
             durable_io.atomic_write_text(cache, checksum + "\n" + body, mode=0o600)
@@ -457,7 +471,8 @@ def hydrate_spans(
             rows.extend(
                 conn.execute(
                     "SELECT s.id, s.relpath, s.content_hash, s.text_preview, s.span_type, "
-                    "s.source_id, s.metadata, src.relpath AS current_path, src.file_type, "
+                    "s.source_id, s.metadata, s.section_title, s.toc_id, "
+                    "src.relpath AS current_path, src.file_type, "
                     "src.is_reference, src.content_hash AS source_hash FROM source_spans s "
                     f"LEFT JOIN sources src ON src.id=s.source_id WHERE s.id IN ({placeholders})",
                     tuple(chunk),
@@ -471,6 +486,9 @@ def hydrate_spans(
         # it even when the file is missing, inaccessible or has drifted.
         if row["file_type"] == "pdf":
             locations[row["id"]] = {"page_number": None}
+            if (not row["current_path"]
+                    or normalize_relpath(row["relpath"]) != normalize_relpath(row["current_path"])):
+                continue
         # Do not reparse a reassigned old path, even if the same paragraph
         # exists there. A move needs the same proof as a local query.
         if (row["current_path"] and row["file_type"] == "md"
@@ -510,7 +528,13 @@ def hydrate_spans(
             if text is not None:
                 out[row["id"]] = text
                 if row["file_type"] == "pdf":
-                    locations[row["id"]]["page_number"] = index.pages.get(row["content_hash"])
+                    location = locations[row["id"]]
+                    location["page_number"] = index.pages.get(row["content_hash"])
+                    # An exact page can still contain several sections. Do
+                    # not grant the historical heading a stronger proof.
+                    if (location["page_number"] and (row["section_title"] or row["toc_id"])
+                            and index.anchors.get(row["content_hash"]) != [row["section_title"], row["toc_id"]]):
+                        location["file_only"] = True
     return out
 
 

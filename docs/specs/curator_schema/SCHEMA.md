@@ -1473,6 +1473,12 @@ Rules:
   An older heading-based passage can still hydrate by exact hash. If it cannot
   be placed on a physical page, the page override is null. Stored ids, graph
   citations and span metadata survive this check.
+- A matched code fence can continue across consecutive physical pages.
+  Keep each page's fragment as code, including apparent formulas, then
+  resume ordinary prose after the closing fence. An unmatched opener
+  affects only its own page. Keep partial display equations as literal
+  text on each page without inventing delimiters or claiming either
+  fragment is a complete equation.
 - L1 still preserves source recall and math blocks (§3). Spans do not replace the
   inline/on-demand source text policy; they index it.
 
@@ -3037,3 +3043,15 @@ docs/specs/system_behavior/context_service_fixtures/
 They define the minimum wire shape for `context_manifest`, `context_fetch`,
 successful `context_expand`, `context_expand` snapshot conflict responses,
 `context_verify`, and `context_feedback`.
+
+
+### PDF heading resolution during page-local extraction
+
+On inferred layouts, multiple headings can start on the same page. Resolve
+a physical paragraph to the unique section that supplied its hash on that
+page. If the paragraph crosses a boundary or occurs under more than one
+heading, omit the section link. Multiple explicit bookmarks at the same
+start page do not identify which paragraph belongs to which bookmark.
+Withhold the heading through their shared range. On hydration validate
+the stored heading and TOC ID against the physical occurrence without
+editing the historical record.

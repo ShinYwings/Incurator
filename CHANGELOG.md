@@ -10,7 +10,7 @@ All notable changes to Incurator are documented here.
   preamble or repeats a page. Verify page links against the source, retain
   older passage IDs and omit unverified jump targets. A full text index
   refresh also clears obsolete postings in both lexical indexes.
-- Skip vector imports and unnecessary section scans for lexical lookup.
+- Skip unnecessary section scans for lexical lookup.
   Focus long workspace excerpts on nearby terms across table rows.
   Defer standalone bibliography entries for method questions while
   keeping explicit citation requests and fallback evidence available.

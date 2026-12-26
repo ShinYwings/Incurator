@@ -835,22 +835,6 @@ def test_search_cli_no_startup_even_for_empty_invalid_or_forbidden(paths, monkey
     assert not rejected["ok"] and "local" in rejected["error"]
 
 
-def test_cold_lexical_search_does_not_load_numeric_runtime(paths):
-    import subprocess
-    import sys
-
-    # A clean interpreter catches eager imports even when earlier vector
-    # tests in this process have already loaded the optional search stack.
-    result = subprocess.run([sys.executable, "-c", """
-import sys
-from pathlib import Path
-from curator.retrieval.engine import HybridEngine
-HybridEngine(Path(sys.argv[1]), {}).search("kernel", mode="lex", persist=False)
-assert "numpy" not in sys.modules
-""", str(paths.state_db)], capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-
-
 def test_search_recovers_korean_section_without_faking_translation(paths):
     from curator.retrieval.natural import native_sections
 
@@ -1012,6 +996,15 @@ def test_search_identifier_guard_keeps_constraint_and_unknown_suffixes(paths, mo
     ("비교 실험의 참고문헌은?", False),
     ("How does [[A]] explain the method?", False),
     ("What was published in 2020?", False),
+    ("이 방법을 소개한 논문 제목과 출판 연도는?", False),
+    ("이 기법의 발표 학회는?", False),
+    ("알고리즘 논문의 게재 연도는?", False),
+    ("What is the paper title for this algorithm?", False),
+    ("What year was this method published?", False),
+    ("Which venue introduced this method?", False),
+    ("Which method is described in [12, 13–15]?", False),
+    ("[ 12 - 14 ]의 기법을 비교해 줘", False),
+    ("Compare this year's experiments with last year's results.", True),
 ])
 def test_deep_methods_prefer_body_and_keep_reference_queries(paths, question, prefer_body):
     from curator.retrieval.models import EvidenceItem, EvidencePack

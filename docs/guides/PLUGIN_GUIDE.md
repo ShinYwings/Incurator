@@ -2388,6 +2388,8 @@ passage or when Discovery falls back to local lookup.
 For questions about methods, Research and Discovery prefer passages that
 explain the work over standalone bibliography entries. A reference lookup
 keeps the original ranking, as does a result with only bibliography entries.
+Asking for a method's paper title, publication year or venue counts as a
+reference lookup. This also applies to grouped citations such as `[12, 13–15]`.
 A report is a lead. Check the underlying passage before relying on its
 assumptions. Discovery results stay in the conversation until you choose
 to act. They are neither validated experiments nor claims of publication

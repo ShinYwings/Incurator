@@ -66,6 +66,89 @@ def test_direct_and_indirect_pages_agree_without_reopening_indexed_pdfs(paper, m
     assert context_service._item_payload(report, indirect)["title"] == "Report"
 
 
+@pytest.mark.parametrize("uncertain", [0, 1])
+def test_same_page_ambiguity_clears_only_section_proof(paper, monkeypatch, uncertain):
+    from curator.retrieval.natural import interrupted_column
+
+    path, _, pages, bodies = paper
+    prefix = "During the last stage of the calibration process, we re"
+    rows = source_spans.spans_from_sections([{
+        "id": "s2", "page": 5, "title": "Methods",
+        "text": prefix + "-\nFigure 1. " + "Caption. " * 25 + "\n\n" + prefix + "quire observations.",
+    }])
+    ids = source_spans.store_source_spans(path, 1, "Paper.pdf", rows)
+    pages.update(dict.fromkeys(ids, 5))
+    bodies.update({sid: row.text for sid, row in zip(ids, rows)})
+    materializer.materialize_search_documents(path)
+    anchor, _ = evidence._span_items(path, ids)
+    assert interrupted_column(path, anchor, None).id == ids[1]
+    with db.connect(path) as conn:
+        chunks = list(map(tuple, conn.execute("SELECT * FROM search_chunks ORDER BY chunk_id")))
+
+    sid = ids[uncertain]
+    hydrate = compiler.hydrate_spans
+
+    def ambiguous(db_path, selected, locations):
+        result = hydrate(db_path, selected, locations)
+        locations[sid]["file_only"] = True
+        return result
+
+    monkeypatch.setattr(compiler, "hydrate_spans", ambiguous)
+    materializer.materialize_search_documents(path)
+    direct = evidence._span_items(path, ids)
+    indirect = context_service._locator_map(path, direct)
+    locator = direct[uncertain].locator
+    assert locator == indirect[sid]
+    assert locator.page_number == 5 and locator.locator_status == "exact"
+    assert locator.heading is None and locator.toc_id is None
+    assert indirect[ids[1-uncertain]].heading == "Methods"
+    assert interrupted_column(path, direct[0], None) is None
+    doc = db.get_search_document(path, f"DOC-source_span-{sid}")
+    assert doc["title"] == "Methods" and doc["provenance"]["file_only"]
+    with db.connect(path) as conn:
+        assert list(map(tuple, conn.execute("SELECT * FROM search_chunks ORDER BY chunk_id"))) == chunks
+        damaged = {**doc["provenance"], "file_only": False}
+        conn.execute("UPDATE search_documents SET provenance_json=? WHERE record_id=?", (json.dumps(damaged), sid))
+    assert context_service._locator_map(path, direct)[sid].heading is None
+
+
+@pytest.mark.parametrize("current", ["New.pdf", "../Private.pdf", "/Other.pdf", ""])
+def test_reassigned_old_path_is_never_a_pdf_fallback(paper, current):
+    path, ids, _, _ = paper
+    sid = ids[0]
+    materializer.materialize_search_documents(path)
+    before, = evidence._span_items(path, [sid])
+    with db.connect(path) as conn:
+        conn.execute("UPDATE sources SET relpath=?, sync_key=? WHERE id=1", (current, "vault:" + current))
+        conn.execute("INSERT INTO sources (relpath,content_hash,file_type,bytes,added_at) "
+                     "VALUES ('Paper.pdf','other','pdf',1,'now')")
+    item, = evidence._span_items(path, [sid])
+    indirect = context_service._locator_map(path, [item])
+    assert item.locator == indirect.get(sid)
+    if current == "New.pdf":
+        assert item.locator.relpath == current
+        assert item.locator.locator_status == "fallback_file"
+        assert context_service._item_locator(before, indirect) == item.locator
+    else:
+        assert item.locator is None
+        assert context_service._item_locator(before, indirect).locator_status == "unavailable"
+
+
+@pytest.mark.parametrize("page", [4, None])
+def test_long_verified_pdf_slice_keeps_its_fresh_locator(paper, page):
+    path, ids, pages, bodies = paper
+    sid = ids[0]
+    bodies[sid] = "Detailed paragraph. " * 80
+    stale, = evidence._span_items(path, [sid])
+    pages[sid] = page
+    fresh, = evidence._span_items(path, [sid])
+    hit = EvidenceItem(sid, "search_hit", "Old heading", fresh.text[:1200],
+                       source_span_ids=[sid], locator=stale.locator)
+    focused = evidence._prefer_passage(hit, {sid: fresh})
+    assert focused.text == hit.text and focused.locator == fresh.locator
+    assert focused.locator.page_number == page and focused.locator.heading is None
+
+
 @pytest.mark.parametrize("missing", [False, True])
 def test_unverified_page_opens_only_the_file_and_keeps_chunk_identity(paper, missing):
     path, ids, pages, bodies = paper

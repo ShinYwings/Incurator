@@ -278,6 +278,69 @@ def spans_from_sections(sections: list[dict]) -> list[SpanRecord]:
     return out
 
 
+def _pdf_page_spans(pages: list[dict]) -> list[SpanRecord]:
+    """Match blocks across page breaks but never join their evidence text."""
+    from bisect import bisect_right
+
+    texts = [str(p.get("text") or "").strip() for p in pages]
+    if sum("$$" in t or "```" in t or "~~~" in t for t in texts) < 2:
+        return spans_from_sections(pages)
+
+    # Scan delimiter pairs once in document order. A closing fence consumes
+    # only its first newline. An unfinished one runs to the end of BOTH
+    # trailing newlines, so it must stay within its original page.
+    starts = [0]
+    for text in texts:
+        starts.append(starts[-1] + len(text) + 2)
+    joined = "\n\n".join(texts) + "\n\n"
+    fragments: dict[int, list[tuple[int, int, str]]] = {}
+    for start, end, kind in markdown_blocks(joined):
+        first = bisect_right(starts, start) - 1
+        last = bisect_right(starts, end - 1) - 1
+        if first == last or end == len(joined):
+            continue
+        if any(not pages[i]["page"] or pages[i]["page"] + 1 != pages[i + 1]["page"]
+               for i in range(first, last)):
+            continue
+        # Prefer intact blocks on the later page. An unmatched opener
+        # must not repurpose their opening delimiter as its own closer.
+        if kind == "code":
+            from .authored_topology import _fenced_region_end
+
+            ending = texts[last] + "\n\n"
+            line = ending.rfind("\n", 0, end - starts[last] - 1) + 1
+            close = _fenced_region_end(ending, line)
+            if close is not None and close < len(ending):
+                continue
+        else:
+            if texts[last].count("$$") % 2 == 0:
+                continue
+            # Each partial display remains literal prose.
+            kind = "paragraph"
+        for i in range(first, last + 1):
+            left = max(0, start - starts[i])
+            right = min(len(texts[i]), end - starts[i])
+            fragments.setdefault(i, []).append((left, right, kind))
+
+    # Preserve ordinary page segmentation outside the clipped ranges.
+    # Never feed a closing fence back to the parser as a new opener.
+    out = []
+    for i, page in enumerate(pages):
+        if i not in fragments:
+            out.extend(spans_from_sections([page]))
+            continue
+        number, title, toc = page["page"], page.get("title"), page.get("id")
+        cursor = 0
+        for left, right, kind in fragments[i]:
+            out.extend(_block_spans(texts[i][cursor:left], page=number, title=title, toc_id=toc))
+            piece = texts[i][left:right].strip()
+            if piece:
+                out.append(SpanRecord(kind, piece, _hash(piece), number, title, toc, classify_span_loss(piece)))
+            cursor = right
+        out.extend(_block_spans(texts[i][cursor:], page=number, title=title, toc_id=toc))
+    return out
+
+
 def spans_from_parsed(parsed: ParsedDocument, sections: list[dict]) -> list[SpanRecord]:
     """Build evidence from the physical pages behind a PDF navigation outline."""
     pages = parsed.metadata.get("pdf_pages") if parsed.file_type == "pdf" else None
@@ -287,23 +350,40 @@ def spans_from_parsed(parsed: ParsedDocument, sections: list[dict]) -> list[Span
     # An outline may skip front matter, repeat a start page or cover many
     # pages. Use it for context only. Splitting the actual pages once keeps
     # every paragraph, even when an inferred heading cuts through one.
-    starts: dict[int, dict] = {}
-    for section in sections:
-        number = int(section.get("page") or 0)
-        if number > 0:
-            starts.setdefault(number, section)
-    physical = []
-    context: dict = {}
-    for page in pages:
-        number = int(page.get("page") or page.get("page_number") or 0)
-        context = starts.get(number, context)
-        physical.append({
-            "page": number if number > 0 else None,
-            "text": page.get("text"),
-            "title": context.get("title") or (f"Page {number}" if number > 0 else None),
-            "id": context.get("id"),
-        })
-    return spans_from_sections(physical)
+    physical = [
+        {"page": int(p.get("page") or p.get("page_number") or 0) or None, "text": p.get("text")}
+        for p in pages
+    ]
+    records = _pdf_page_spans(physical)
+    if parsed.metadata.get("pdf_toc"):
+        # Bookmarks identify page ranges only. Two starting on one page
+        # cannot distinguish their paragraphs, even on continuation pages.
+        starts: dict[int, list[dict]] = {}
+        for section in sections:
+            starts.setdefault(int(section.get("page") or 0), []).append(section)
+        from bisect import bisect_right
+
+        numbers = sorted(starts)
+        for record in records:
+            pos = bisect_right(numbers, record.page_number or 0)
+            if not pos:
+                record.section_title = f"Page {record.page_number}" if record.page_number else None
+            elif len(group := starts[numbers[pos - 1]]) == 1:
+                record.section_title = group[0].get("title")
+                record.toc_id = group[0].get("id")
+    else:
+        # Layout inference partitions each page at line offsets. Only a
+        # hash that belongs to one such interval proves a section. A
+        # physical paragraph bridging two intervals keeps just the page.
+        anchors: dict[tuple[int | None, str], set[tuple[str | None, str | None]]] = {}
+        for candidate in spans_from_sections(sections):
+            key = (candidate.page_number, candidate.content_hash)
+            anchors.setdefault(key, set()).add((candidate.section_title, candidate.toc_id))
+        for record in records:
+            matches = anchors.get((record.page_number, record.content_hash))
+            if matches and len(matches) == 1:
+                record.section_title, record.toc_id = next(iter(matches))
+    return records
 
 
 def store_source_spans(

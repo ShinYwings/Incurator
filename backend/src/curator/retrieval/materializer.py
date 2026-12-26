@@ -45,12 +45,12 @@ def _json_hash(payload: Any) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def pdf_page_revision(span: dict, source_hash: str, page: int) -> str:
+def pdf_page_revision(span: dict, source_hash: str, page: int, *, file_only: bool) -> str:
     # Page-only repairs must invalidate navigation independently of vectors.
     # Bind the exact physical page to this occurrence and registered revision,
     # so an old projection or a reassigned document cannot authorize a jump.
-    return _json_hash([span["source_id"], span["id"], span["relpath"],
-                       source_hash, span["content_hash"], page])
+    return _json_hash([span["source_id"], span["id"], span["relpath"], source_hash,
+                       span["content_hash"], page, span["section_title"], span["toc_id"], file_only])
 
 
 def _loads_list(raw: Any) -> list:
@@ -533,10 +533,17 @@ def materialize_search_documents(
             page = location.get("page_number")
             if (type(page) is int and page > 0 and row["id"] in span_full_text
                     and normalize_relpath(row["relpath"]) == normalize_relpath(source["relpath"])):
-                navigation["pdf_page_revision"] = pdf_page_revision(row, source["content_hash"], page)
+                # A unique physical page can still have several bookmarks.
+                # Bind the heading decision to the page proof independently
+                # of the document title used for ranking and embedding.
+                file_only = location.get("file_only") is True or page != row["page_number"]
+                navigation["pdf_page_revision"] = pdf_page_revision(
+                    row, source["content_hash"], page, file_only=file_only,
+                )
             else:
                 page = None
-            if page is None or page != row["page_number"]:
+                file_only = True
+            if file_only:
                 navigation.update(file_only=True, toc_id=None)
             navigation["page_number"] = page
         row = {**row, **location}
