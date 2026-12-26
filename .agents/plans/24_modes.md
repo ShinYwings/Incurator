@@ -49,3 +49,7 @@ English then Korean. P2 rehearse existing settings and anonymous CLI calls.
 P3 test-first backend and client. P4 workspace and answer integration,
 review, full gates, installed Obsidian and scoped testbed. P5 independent
 answer review, release CI, merge and verify restoration.
+
+## 8. Approved P4 review follow-up
+See modes_arena/04_review.md for triaged reproduction, alternatives and
+specific acceptance gates, from USER_REPORT.md at c6fa54f1.
