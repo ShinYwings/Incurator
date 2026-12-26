@@ -586,3 +586,4 @@ On fix/knowledge-answer-time from b6888de7. Arena 22 active. Improve
 whole-turn timing while retaining source and answer quality. Verify 12
 fresh Korean questions with Knowledge and gpt-6-astra. Restore gpt-6.3-astra.
 Preserve the separate lifetime work, global provider, output.md and notes.
+Plan 22 approved. Bounded vector read and direct answer style, then sequential live testing.
