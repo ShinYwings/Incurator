@@ -274,12 +274,14 @@ def test_stamped_synthesis_cannot_survive_changed_grounding(paths):
         paths.state_db, title="topic", statement="old statement", community_report_ids=[rep],
         dependency_hash=layer_dependency_hash(digest, 1),
     )
-    assert evidence._synthesis_items(paths.state_db)[1] == [syn]
+    assert [item.id for item in evidence.build_evidence(paths, QueryRequest(question="topic"), "global").items
+            if item.kind == "synthesis"] == [syn]
     materializer.materialize_search_documents(paths.state_db)
     assert db.fts_search(paths.state_db, "statement")
     db.upsert_community_report(paths.state_db, community_key="ready", full_content="changed")
     materializer.materialize_search_documents(paths.state_db)
-    assert evidence._synthesis_items(paths.state_db)[1] == []
+    assert [item.id for item in evidence.build_evidence(paths, QueryRequest(question="topic"), "global").items
+            if item.kind == "synthesis"] == []
     assert not db.fts_search(paths.state_db, "statement")
     assert db.get_synthesis_node(paths.state_db, syn)
 
@@ -455,3 +457,28 @@ def test_scoped_large_report_resolves_all_locators_with_sqlite_legacy_limit(path
     assert pack.source_span_ids == ids
     assert set(context_service._locator_map(paths.state_db, pack.items)) == set(ids)
     assert len(db.get_source_spans_by_ids(paths.state_db, [*ids, ids[0]])) == len(ids)
+
+
+@pytest.mark.parametrize("route", ["global", "explore"])
+def test_synthesis_and_reports_share_one_supported_snapshot(paths, monkeypatch, route):
+    from curator.pipeline import synthesis
+    from curator.retrieval import evidence
+
+    rep = db.upsert_community_report(paths.state_db, community_key="ready", full_content="graph")
+    digest = synthesis.corpus_dependency_hash(db.list_community_reports(paths.state_db))
+    syn = db.upsert_synthesis_node(
+        paths.state_db, title="overview", statement="graph summary", community_report_ids=[rep],
+        dependency_hash=synthesis.layer_dependency_hash(digest, 1),
+    )
+    reads = []
+    original = db.list_community_reports
+
+    def observed(path, *, conn=None):
+        reads.append(bool(conn and conn.in_transaction))
+        return original(path, conn=conn)
+
+    monkeypatch.setattr(db, "list_community_reports", observed)
+    monkeypatch.setattr(evidence, "_search_hits", lambda *a, **kw: ([], {}))
+    pack = evidence.build_evidence(paths, QueryRequest(question="graph"), route)
+    assert reads == [True]
+    assert {rep, syn} <= {item.id for item in pack.items}

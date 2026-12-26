@@ -104,13 +104,28 @@ def current_synthesis_nodes(
             reader.execute("BEGIN")
         nodes = db.list_synthesis_nodes(path, conn=reader)
         if any(_LAYER_CARDINALITY_SEP in n["dependency_hash"] for n in nodes):
-            reports = [
-                r for r in db.list_community_reports(path, conn=reader)
-                if str(r.get("full_content") or "").strip()
-            ]
-            if not reports or not layer_is_current(nodes, corpus_dependency_hash(reports)):
-                return []
+            return _validated_layer(nodes, db.list_community_reports(path, conn=reader))
         return nodes
+
+
+def _validated_layer(nodes: list[dict], reports: list[dict]) -> list[dict]:
+    # A corpus stamp covers all ready inputs, including reports outside the
+    # requested workspace. Validate it before narrowing either evidence list.
+    ready = [r for r in reports if str(r.get("full_content") or "").strip()]
+    if not ready or not layer_is_current(nodes, corpus_dependency_hash(ready)):
+        return []
+    return nodes
+
+
+def global_evidence_rows(path: Path) -> tuple[list[dict], list[dict]]:
+    """Read L4 and its supporting reports from the same graph generation."""
+    with db.connect(path) as reader:
+        reader.execute("BEGIN")
+        nodes = db.list_synthesis_nodes(path, conn=reader)
+        reports = db.list_community_reports(path, conn=reader)
+    if any(_LAYER_CARDINALITY_SEP in n["dependency_hash"] for n in nodes):
+        nodes = _validated_layer(nodes, reports)
+    return nodes, reports
 
 
 def _reports_block(reports: list[dict]) -> str:
