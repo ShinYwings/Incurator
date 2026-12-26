@@ -1,10 +1,10 @@
-# 23 · Knowledge integrity and real sidebar acceptance · v0.85.8
+# 23 · Knowledge integrity and real sidebar acceptance · v0.86.0
 2026-12-27 · fix/knowledge-integrity · integrity_arena/00_problem.md
 
 ## 1. Intent
 Fix all reproduced failures in order of data integrity and provenance,
 then improve latency while preserving the ranked candidate budget and
-evaluate the installed Obsidian Send path. This patch repairs documented
+evaluate the installed Obsidian Send path. This minor release repairs documented
 contracts. No new endpoint, policy, setting or stored format.
 
 ## 2. Non-goals
@@ -54,3 +54,17 @@ P2 failing cases, transport and provenance fixes. P3 vector and alias tests,
 prompt coverage and follow-up fixes. P4 review, verify native ranking,
 testbed and full CI. P5 install, run live Korean acceptance, correct any
 regressions and verify restoration. Archive plan in Git before release.
+
+### Revision after baseline and second cross-review
+The full prompt subset needs matching backend accounting. The integration
+proposal to limit initial item admission received two objections. Older
+backends cannot interpret a new flag and truncating the pack destroys
+scope and expansion. Accept a single opt-in additive CLI option
+`--max-items` only on a matching build. Keep defaults and normal MCP intact.
+Bind the cap to fetch admission after policy and ranking. Keep every
+remaining payload on the trace, ordered and eligible for normal expansion
+and verification, preserving token limits. Update version to v0.86.0.
+No persistent schema change. Profile the large real session store and
+eliminate the redundant parse of an already validated JSON object while
+retaining the atomic process-time recheck. Check that status messages
+are excluded from time to first answer text.

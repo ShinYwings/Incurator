@@ -614,3 +614,4 @@ Send verification with Knowledge, gpt-6-astra, the original twelve questions,
 L3/L4, conflict and follow-ups. Restore gpt-6.3-astra. Keep live data,
 independent worktree and output.md intact. Planning in progress.
 Plan 23 accepted after three independent proposals and cross-critiques. Real Send baseline started.
+Plan 23 revision. Two reviewers checked initial item admission and version compatibility. Additive CLI option requires v0.86.0.
