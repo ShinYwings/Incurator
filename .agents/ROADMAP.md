@@ -8,12 +8,16 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **ACTIVE v0.85.2 — rebuild graph prose and accelerate Knowledge.**
+- **v0.85.2 — verified locally, Knowledge reliability and search.**
   2026-12-26. “deep research for improving system and audit bug and fix”.
-  Audit retrieval, indexing, graph and plugin reliability on fix/fast-knowledge.
-  Active plan 17_knowledge_audit.md. Keep schema 14 and existing contracts.
-  P4 review covers stale FTS results, conflicting replicas, revival and trace finalization.
-  Track the paused production refresh separately from code validation.
+  PR #220. Research, plan 17 and review evidence archived at ff350df1.
+  Fix scoped retrieval, stale vectors and graph evidence, overlapping
+  context actions, cross-device finalization and sidebar verification.
+  Keep schema 14. Retain the full hybrid candidate budget and ranking policy.
+
+- **PAUSED — production vector refresh, L3/L4 prose and Knowledge timing.**
+  Preserve the operational pause. The offline audit does not establish
+  production answer parity or a change in total sidebar latency.
   그럼 전체 벡터 재색인이랑 L3·L4 해설 재생성도 진행해줘. 그리고 검색에만 24초 걸리는 건 너무 느린데 정확도 유지하면서 검색 속도도 개선해줘
 
 - **v0.85.1 — DONE, scoped graph retry and Knowledge grounding.**
