@@ -3309,6 +3309,17 @@ reported precisely that behaviour.
   none. A prompt that *requires* an insight per turn produces filler, which is
   the failure mode opposite to the one being fixed.
 
+- **Direct Knowledge answers (v0.85.7).** When automatic Knowledge is on,
+  the sidebar asks for the result first. For a direct question, show the key
+  equation once when relevant, explain why the result holds, state essential
+  assumptions and cite the exact supplied links that support the answer.
+  Two to four sentences usually suffice. The reader's requested depth and
+  format take precedence. Give full detail for proofs, complex cases and
+  conflicting evidence as needed. This guidance appears once in the sidebar
+  role and imposes no output cap. Preserve the selected model, reasoning
+  effort, tools, evidence and edit workflow. Keep Knowledge-off and Quick
+  Query instructions unchanged.
+
 - **A duty sentence MUST NOT cancel itself.** "Surface the reader's notes, but
   avoid…" instructs nothing. Where a genuine limit applies, it belongs in its
   own sentence, so the duty and the limit can each be read on their own.

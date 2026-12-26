@@ -6,12 +6,22 @@ export interface BaseSystemPromptOptions {
   automaticKnowledge?: boolean;
 }
 
+const READING_ROLE = "Read alongside the user in Obsidian, including distant pages and figures. ";
+
+// Let the model judge the depth a direct question needs from the request
+// and evidence. A short question can still require a proof or several sources.
+const KNOWLEDGE_ROLE =
+  "Recall their own notes when relevant and connect them to the current document. " +
+  "Lead with the result. Add an implication, a tension, or a connection only when useful. ";
+const DIRECT_QUESTION_GUIDANCE =
+  "\nFor a direct question, show the key equation once when relevant. Explain why the result holds, " +
+  "state essential assumptions and cite exact supporting links when available. Usually 2–4 sentences suffice. " +
+  "Follow the requested depth and format. Give full detail as needed for proofs, conflicting evidence and complex cases.";
+
 // Reading questions need the write boundary, but only edit-likely turns need
 // the full example. Keep a syntax hint for requests the heuristic misses.
 const BASE_INSTRUCTIONS =
-  "Read alongside the user in Obsidian, including distant pages and figures. " +
-  "Answer first, then add a real implication, a tension, or a connection. A manufactured insight is worse than none.\n" +
-  "Use Markdown. Put all math in $...$ inline or $$...$$ display, never backticks or backslash delimiters. " +
+  "A manufactured insight is worse than none.\nUse Markdown. Put all math in $...$ inline or $$...$$ display, never backticks or backslash delimiters. " +
   "Cite exact supplied vault paths as [[vault/relative/path|label]]. Copy supplied vault_link_target values exactly. " +
   "Omit .md only, keep anchors (#^block before #heading). Never invent a vault path. Use plain text when uncertain.\n" +
   "Suggest edits or settings only on request. Never write files directly. Propose scoped edits in fenced " +
@@ -27,8 +37,11 @@ const KNOWLEDGE_OFF_ADDENDUM =
   "Search the vault or use retrieval only when the user explicitly asks.";
 
 export function buildBaseSystemPrompt(opts: BaseSystemPromptOptions): string {
-  if (opts.automaticKnowledge === false) return BASE_INSTRUCTIONS + KNOWLEDGE_OFF_ADDENDUM;
-  let text = BASE_INSTRUCTIONS + "\nRecall their own notes when relevant and connect them to the current document.";
+  if (opts.automaticKnowledge === false) {
+    return READING_ROLE + "Answer first, then add a real implication, a tension, or a connection. " +
+      BASE_INSTRUCTIONS + KNOWLEDGE_OFF_ADDENDUM;
+  }
+  let text = READING_ROLE + KNOWLEDGE_ROLE + BASE_INSTRUCTIONS + DIRECT_QUESTION_GUIDANCE;
   if (opts.hasExternalIncuratorMcp) text += EXTERNAL_INCURATOR_MCP_ADDENDUM;
   return text;
 }
