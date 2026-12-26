@@ -924,6 +924,10 @@ Rules:
   vault for prompt candidates or regex-rewrite arbitrary answer prose after
   generation. Hidden Curator links, PDF page/section links, and explicit block
   locators retain their existing scoped handlers.
+  Sidebar and Quick Query display Markdown MUST protect unescaped alias
+  separators in table wikilinks without modifying stored answers or code.
+  Resolved Markdown note titles and aliases MUST NOT trigger PDF page or
+  section inference. Explicit block locators keep their own navigation.
   From v0.61.0 it also returns `state=attachment_file_denied` when the file is
   present and the backend is not permitted to open it. This is distinct from
   `attachment_file_missing` and must not be presented as a missing file; the

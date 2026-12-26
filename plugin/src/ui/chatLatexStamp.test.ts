@@ -22,7 +22,7 @@ describe("chat-sidebar LaTeX source stamping wiring (ChatSidebarView.ts)", () =>
     // Must stamp AFTER MarkdownRenderer.render resolves (the .math spans exist
     // then) and with the SAME source string that was rendered.
     expect(src).toMatch(
-      /renderAssistantMarkdown\(source: string, wrapper: HTMLElement\)[\s\S]*?MarkdownRenderer\.render\(this\.app, source, wrapper, "", this\)\.then\(\(\) =>[\s\S]*?stampMathSourceData\(wrapper, source\)/
+      /renderAssistantMarkdown\(source: string, wrapper: HTMLElement\)[\s\S]*?const display = escapeTableWikilinkAliases\(source\);[\s\S]*?MarkdownRenderer\.render\(this\.app, display, wrapper, "", this\)\.then\(\(\) =>[\s\S]*?stampMathSourceData\(wrapper, display\)/
     );
   });
 

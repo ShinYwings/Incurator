@@ -324,7 +324,11 @@ describe("quick query: latex normalization (item 17)", () => {
   it("stamps rendered math source before installing the popover copy handler", async () => {
     expect(source).toContain("stampMathSourceData");
     const renderStart = source.indexOf("await MarkdownRenderer.render(");
-    const stamp = source.indexOf("stampMathSourceData(answerEl, finalText)", renderStart);
+    const display = source.indexOf("const display = escapeTableWikilinkAliases(finalText)");
+    const stamp = source.indexOf("stampMathSourceData(answerEl, display)", renderStart);
+    expect(display).toBeGreaterThanOrEqual(0);
+    expect(display).toBeLessThan(renderStart);
+    expect(source.slice(renderStart, stamp)).toMatch(/this\.plugin\.app,\s+display,\s+answerEl,/);
     const attach = source.indexOf("attachLatexCopyHandler(answerEl, htmlToMarkdown)", renderStart);
     expect(renderStart).toBeGreaterThanOrEqual(0);
     expect(stamp).toBeGreaterThan(renderStart);

@@ -825,6 +825,12 @@ navigation.
 
 ### Assistant Vault-Page Wikilinks
 
+The sidebar and Quick Query keep aliased citations together inside Markdown
+tables. This display adjustment leaves the saved answer intact. In the
+sidebar, a heading or label such as `P11` or `§44` on a resolved Markdown
+note keeps its native note destination. PDF navigation and explicit block
+links still work.
+
 When the Sidechat provider has an exact vault-relative path from the context you
 included, a usable Incurator evidence locator, or a tool result, it can cite that
 page as an Obsidian wikilink such as

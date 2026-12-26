@@ -88,7 +88,7 @@ import {
   buildOpenTabContextKey,
   shouldIncludeOpenTab,
 } from "../../context/openTabContext";
-import { parseAnswerLinkTarget, type AnswerLinkTarget } from "../../context/answerLinkNavigation";
+import { escapeTableWikilinkAliases, parseAnswerLinkTarget, type AnswerLinkTarget } from "../../context/answerLinkNavigation";
 import {
   resolveSelectionReferencesBlockAsync,
 } from "../../context/pdfReferenceContext";
@@ -3410,9 +3410,11 @@ export class ChatSidebarView extends ItemView {
    * stamp only applies on an exact count match (never a wrong source).
    */
   private renderAssistantMarkdown(source: string, wrapper: HTMLElement): void {
-    void MarkdownRenderer.render(this.app, source, wrapper, "", this).then(() =>
-      stampMathSourceData(wrapper, source)
-    );
+    const display = escapeTableWikilinkAliases(source);
+    void MarkdownRenderer.render(this.app, display, wrapper, "", this).then(() => {
+      stampMathSourceData(wrapper, display);
+      this.attachAssistantAnswerLinkNavigation(wrapper);
+    });
   }
 
   private renderAssistantMessageContent(msg: ChatMessage, contentEl: HTMLElement): void {
@@ -3524,7 +3526,6 @@ export class ChatSidebarView extends ItemView {
         this.attachContextTraceActionHandlers(panelEl);
       }
     }
-    window.setTimeout(() => this.attachAssistantAnswerLinkNavigation(contentEl), 0);
     attachLatexCopyHandler(contentEl, htmlToMarkdown);
 
     // v0.24.0: answer still cut off by the output-token cap after auto-continue
@@ -3836,8 +3837,12 @@ export class ChatSidebarView extends ItemView {
   private attachAssistantAnswerLinkNavigation(container: HTMLElement): void {
     const links = Array.from(container.querySelectorAll<HTMLAnchorElement>("a"));
     for (const link of links) {
+      if (link.dataset.curatorTarget) continue;
       const href = link.getAttribute("data-href") ?? link.getAttribute("href");
-      const target = parseAnswerLinkTarget(href, link.textContent || "");
+      const path = href?.split("#", 1)[0];
+      const note = !!path && link.classList.contains("internal-link")
+        && this.app.metadataCache.getFirstLinkpathDest(path, "")?.extension === "md";
+      const target = parseAnswerLinkTarget(href, link.textContent || "", note);
       if (!target) continue;
       link.addClass("ai-agent-answer-target-link");
       link.addEventListener("click", (event) => {

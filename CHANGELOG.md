@@ -23,6 +23,8 @@ All notable changes to Incurator are documented here.
   conversation when sync removes the active chat during a save.
 - Reduce vector memory duplication, reject invalid vectors and resolve
   merged entity names to their surviving records.
+- Keep aliased citations in their table cells and preserve note links
+  whose headings or labels resemble PDF page or section references.
 
 ## [0.85.7] - 2026-12-26
 

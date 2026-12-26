@@ -735,6 +735,11 @@ navigation으로 열립니다.
 
 ### Assistant Vault 페이지 위키링크
 
+사이드바와 Quick Query는 Markdown 표 안에서 별칭이 있는 인용 링크를 한 셀에
+표시합니다. 저장된 답변은 그대로 유지됩니다. 사이드바에서 Markdown 노트로
+확인된 링크는 제목이나 별칭에 `P11` 또는 `§44`가 있어도 Obsidian의 기본
+노트 탐색을 유지합니다. PDF 이동과 명시적 블록 링크도 계속 동작합니다.
+
 Sidechat provider가 사용자가 포함한 context, 사용 가능한 Incurator evidence
 locator, 또는 tool 결과에서 정확한 vault-relative path를 확보한 경우
 `[[02_Wiki/Optimization/Auto Calibration|Auto Calibration]]` 같은 Obsidian

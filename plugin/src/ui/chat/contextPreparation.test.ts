@@ -1315,3 +1315,22 @@ it("distinguishes a previously supplied report from a fresh selection or a fabri
   view.messages[1] = {...previous};
   expect(await ask("왜?")).not.toContain("previously_supplied_ids");
 });
+
+it("leaves note headings and aliases to Obsidian even when they look like PDF destinations", () => {
+  const { view } = harness();
+  view.app.metadataCache = {
+    getFirstLinkpathDest: (path: string) => path === "노트" ? {extension: "md"} : null,
+  };
+  const anchor = (href: string, textContent: string) => ({
+    getAttribute: (key: string) => key === "data-href" ? href : null,
+    classList: { contains: (cls: string) => cls === "internal-link" },
+    addClass: vi.fn(), addEventListener: vi.fn(), textContent, dataset: {},
+  });
+  const links = [
+    anchor("노트#Heading", "Alias §19.2–19.4"), anchor("노트", "Alias §44"),
+    anchor("노트#P11. Heading", "P11"), anchor("노트#^abc", "Block"),
+    anchor("paper.pdf#page=41", "p.41"), anchor("#section=12", "§12"),
+  ];
+  view.attachAssistantAnswerLinkNavigation({querySelectorAll: () => links});
+  expect(links.map(link => link.addEventListener.mock.calls.length)).toEqual([0, 0, 0, 1, 1, 1]);
+});
