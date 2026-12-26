@@ -4211,6 +4211,21 @@ retrieval trace's `candidate_count` conserves the full candidate set (§30.2).
 When `source_include` is empty and `source_exclude` is empty (the default open
 policy), every record is in scope and behavior is unchanged.
 
+For restricted source policies, global and explore check L3 and L4 membership
+before taking their respective limits. Each record needs at least one cited
+span and every declared span must resolve to its current, permitted source.
+For L4, the list of all report inputs describes the generation dependency.
+The node's own declared spans determine citation scope. This rule leaves the
+existing local handling of entities without spans unchanged. Explore checks
+the supporting spans of seed entities before traversal and of memory paths
+before recording them. The pack has no path IDs if none qualify.
+
+When no eligible L3 or L4 text remains, global searches the underlying
+records with the original references and the same source policy. Previously
+rejected reports and syntheses cannot re-enter through their indexed copies.
+Each rejected record contributes once to `policy_excluded`. Only eligible
+reports beyond the cap count towards `global_reports`.
+
 **Oracle**: `test_f3_oracle_build_evidence_filters_out_of_scope_sources` (F3, Plan A
 P3) — seeds an in-scope source, an out-of-scope source, and a **mixed** report
 backed by both, then asserts the out-of-scope source *and the mixed report* are

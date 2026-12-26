@@ -313,3 +313,145 @@ def test_rebuild_window_rejects_indexed_old_prose_and_stale_trace_ids(paths):
     db.upsert_community_report(paths.state_db, community_key="ready", full_content="oldreporttoken")
     assert not search.query(paths, query, mode="lex", persist_empty=False).hits
     assert len(db.list_query_traces(paths.state_db)) == 1
+
+
+@pytest.mark.parametrize("route", ["global", "explore"])
+def test_scoped_graph_admission_precedes_both_limits(paths, route):
+    from curator.retrieval import evidence
+
+    visible = add(paths, body="visible")
+    hidden = add(paths, OTHER, body="hidden")
+    # Occupy every slot with higher-ranked mixed reports and syntheses.
+    # The one allowed L4 shares generation inputs but only cites the open span.
+    reports = [
+        db.upsert_community_report(
+            paths.state_db, community_key=f"mixed-{i}", summary="camera model",
+            source_span_ids=[visible, hidden], rank=1.0,
+        )
+        for i in range(10)
+    ]
+    allowed = db.upsert_community_report(
+        paths.state_db, community_key="eligible", summary="camera model", source_span_ids=[visible],
+    )
+    for i in range(6):
+        db.upsert_synthesis_node(
+            paths.state_db, title=f"hidden-{i}", statement="hidden", source_span_ids=[hidden],
+            confidence=1.0, dependency_hash="legacy",
+        )
+    node = db.upsert_synthesis_node(
+        paths.state_db, title="eligible", statement="visible", source_span_ids=[visible],
+        community_report_ids=[allowed, *reports], dependency_hash="legacy",
+    )
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=("03_Notes/**",))
+    pack = evidence.build_evidence(paths, QueryRequest(question="camera model"), route, policy=policy)
+    assert [item.id for item in pack.items] == [node, allowed]
+    assert pack.source_span_ids == [visible]
+    assert pack.omitted_counts == {"policy_excluded": 16}
+
+
+def test_scoped_empty_graph_falls_back_once_without_recounting_indexed_graph(paths):
+    from curator.retrieval import evidence, materializer
+
+    target = add(paths, body="visible")
+    hidden = add(paths, OTHER, body="blocked")
+    report = db.upsert_community_report(
+        paths.state_db, community_key="private", summary="blocked", source_span_ids=[hidden],
+    )
+    orphan = db.upsert_community_report(paths.state_db, community_key="unknown", summary="blocked")
+    node = db.upsert_synthesis_node(paths.state_db, title="blocked", statement="blocked", dependency_hash="legacy")
+    materializer.materialize_search_documents(paths.state_db)
+    request = QueryRequest(question=f"[[{NOTE}]]", english_query="blocked")
+    unrestricted = evidence.build_evidence(paths, request, "global")
+    assert {it.id for it in unrestricted.items} == {report, orphan, node}
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("02_Wiki/**",))
+    pack = evidence.build_evidence(paths, request, "global", policy=policy)
+    assert [it.id for it in pack.items] == [target]
+    # Three excluded graph records plus one native source, counted once.
+    assert pack.omitted_counts == {"policy_excluded": 4}
+    assert pack.source_span_ids == [target]
+    assert not pack.community_report_ids and not pack.synthesis_node_ids
+    assert all(key not in str(pack.retrieval_trace) for key in (hidden, report, orphan, node))
+
+
+@pytest.mark.parametrize("keep_one", [False, True])
+def test_explore_records_only_admitted_memory_paths(paths, monkeypatch, keep_one):
+    from curator.pipeline import memory_paths as mp
+    from curator.retrieval import evidence
+
+    visible, hidden = add(paths), add(paths, OTHER)
+    candidates = [mp.MemoryPath("ENT-1", source_span_ids=[visible, hidden]), mp.MemoryPath("ENT-2")]
+    if keep_one:
+        candidates.append(mp.MemoryPath("ENT-3", source_span_ids=[visible]))
+    monkeypatch.setattr(mp, "build_memory_paths", lambda *args, **kwargs: candidates)
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=("03_Notes/**",))
+    request = QueryRequest(question="camera")
+    pack = evidence.build_evidence(paths, request, "explore", policy=policy)
+    stored = db.list_memory_paths(paths.state_db, mp.query_hash(request.question))
+    assert [row["source_span_ids"] for row in stored] == ([[visible]] if keep_one else [])
+    assert pack.memory_path_ids == [row["id"] for row in stored]
+    assert pack.omitted_counts == {"policy_excluded": 2}
+
+
+@pytest.mark.parametrize("ungrounded", [False, True])
+def test_scoped_explore_rejects_seed_before_walking_an_allowed_edge(paths, ungrounded):
+    from curator.pipeline import memory_paths as mp
+    from curator.retrieval import evidence
+
+    visible, hidden = add(paths), add(paths, OTHER)
+    seed = db.upsert_graph_entity(
+        paths.state_db, canonical_name="camera", entity_type="concept",
+        source_span_ids=[] if ungrounded else [hidden],
+    )
+    dest = db.upsert_graph_entity(
+        paths.state_db, canonical_name="projection", entity_type="concept", source_span_ids=[visible],
+    )
+    db.upsert_graph_relation(
+        paths.state_db, source_entity_id=seed, target_entity_id=dest, relation_type="related",
+        source_span_ids=[visible], assertion_source="system_infers", lifecycle_status="active",
+    )
+    request = QueryRequest(question="camera")
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=("03_Notes/**",))
+    pack = evidence.build_evidence(paths, request, "explore", policy=policy)
+    assert not db.list_memory_paths(paths.state_db, mp.query_hash(request.question))
+    assert not pack.items and not pack.memory_path_ids
+    assert pack.omitted_counts == {"policy_excluded": 1}
+
+
+def test_scoped_large_report_resolves_all_locators_with_sqlite_legacy_limit(paths, monkeypatch):
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
+    from curator import context_service
+    from curator.db import _entities
+    from curator.retrieval import evidence
+
+    # Keep one source and many citations, as in a large technical document.
+    add(paths)
+    ids = [f"SPAN-{i:08d}" for i in range(1001)]
+    with db.connect(paths.state_db) as conn:
+        conn.executemany(
+            "INSERT INTO source_spans(id, source_id, relpath, span_type, content_hash, created_at) "
+            "VALUES (?, 1, ?, 'paragraph', ?, datetime('now'))",
+            [(sid, NOTE, sid) for sid in ids],
+        )
+    db.upsert_community_report(paths.state_db, community_key="large", summary="camera", source_span_ids=ids)
+    connect = db.connect
+
+    @contextmanager
+    def limited_connect(path):
+        with connect(path) as conn:
+            # Python 3.10 lacks Connection.setlimit. Exercise the actual SQL
+            # and check every parameter list on all supported runtimes.
+            def execute(sql, args=()):
+                assert len(args) <= 999
+                return conn.execute(sql, args)
+
+            yield Mock(wraps=conn, execute=execute)
+
+    monkeypatch.setattr(db, "connect", limited_connect)
+    monkeypatch.setattr(_entities, "connect", limited_connect)
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=("03_Notes/**",))
+    pack = evidence.build_evidence(paths, QueryRequest(question="camera"), "global", policy=policy)
+    assert pack.source_span_ids == ids
+    assert set(context_service._locator_map(paths.state_db, pack.items)) == set(ids)
+    assert len(db.get_source_spans_by_ids(paths.state_db, [*ids, ids[0]])) == len(ids)
