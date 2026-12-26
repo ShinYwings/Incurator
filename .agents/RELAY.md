@@ -652,9 +652,9 @@ vault data, index or backup changes. Preserve the independent lifetime
 worktree and output.md.
 
 ### Update (2026-12-27, Knowledge modes)
-Plan 24, PR 227, feature/knowledge-modes. Installed v0.87.0 with Search
-default. First paired series complete and previous settings verified.
-Final checks on the separately installed attribution and column fixes
-are running. Let the runner restore model, chat and tab. No reload or
-concurrent Obsidian CLI until it finishes. Preserve original vault, index,
-output.md and the independent lifetime worktree.
+Master 19d38ad7, PR #227 merged. v0.87.0 installed. All six checks green.
+15 comparisons plus 6 repeats completed. Original model, note, session,
+scroll settings and config verified restored. Knowledge enabled on Search.
+Review CLI required login. Existing waiver and independent review applied.
+No vault refresh. New PDF parsing does not backfill historical gaps.
+No active release task. Preserve output.md and the separate lifetime tree.
