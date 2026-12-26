@@ -199,6 +199,14 @@ Rules:
 The lexical index is internal FTS5. The primary table uses `unicode61`; the
 trigram table is a fallback for Korean/CJK and substring/code-identifier search.
 
+During full materialization clear the rows, then issue the FTS5 rebuild command
+on the empty content of each table before refilling it in the same transaction.
+Deleting rows alone can leave stale inverted terms if a previous posting list
+already disagrees with the stored text. Row counts and SQLite quick checks alone
+cannot establish full-text integrity. A maintenance audit can issue the FTS5
+integrity-check command separately for each table. Neither operation runs on
+ordinary lookups.
+
 ```sql
 CREATE VIRTUAL TABLE IF NOT EXISTS search_documents_fts USING fts5(
     title,

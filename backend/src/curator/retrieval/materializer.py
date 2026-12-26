@@ -225,8 +225,14 @@ def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
         else:
             conn.execute("DELETE FROM search_documents")
 
-        conn.execute("DELETE FROM search_documents_fts")
-        conn.execute("DELETE FROM search_documents_fts_tri")
+        # DELETE subtracts terms derived from the old content. If a posting
+        # already diverged, subtraction can leave stale terms for a reused
+        # rowid. Reset the empty inverted index before tokenizing the new rows
+        # once, in this same transaction. Never do this on a query.
+        tables = ("search_documents_fts", "search_documents_fts_tri")
+        for tbl in tables:
+            conn.execute(f"DELETE FROM {tbl}")
+            conn.execute(f"INSERT INTO {tbl}({tbl}) VALUES('rebuild')")
         fts_rows = [
             (
                 doc["title"],
@@ -238,7 +244,7 @@ def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
             for doc in docs
         ]
         if fts_rows:
-            for tbl in ("search_documents_fts", "search_documents_fts_tri"):
+            for tbl in tables:
                 conn.executemany(
                     f"INSERT INTO {tbl} (title, body, record_type, record_id, doc_id) "
                     "VALUES (?, ?, ?, ?, ?)",
