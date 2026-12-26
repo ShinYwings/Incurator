@@ -8,6 +8,7 @@ is incomplete, evidence degrades with a warning.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -284,6 +285,13 @@ def _search_hits(
                 formula_status=hit.formula_status,
                 truth_status=hit.truth_status,
                 artifact_id=hit.docid,
+                # Authenticate the same revision we ranked, before the
+                # provider window clips the displayed passage further.
+                artifact_body_hash=(
+                    hashlib.sha256(hit.full_content.encode()).hexdigest()
+                    if record_type in {"knowledge_unit", "graph_entity", "graph_relation",
+                                       "community_report", "synthesis_node"} else ""
+                ),
                 community_report_id=(
                     hit.docid if record_type == "community_report" else ""
                 ),
@@ -546,6 +554,12 @@ def _report_score(rep: dict, query_terms: set[str]) -> float:
     return overlap / len(query_terms) + rep.get("rank", 0.0) * 0.01
 
 
+def _report_body(rep: dict) -> str:
+    # Verification and direct global fetch must project the same prose.
+    findings = "; ".join(f.get("summary", "") for f in rep.get("findings", []) if isinstance(f, dict))
+    return f'{rep.get("summary","")}\n{findings}'.strip() or rep["full_content"]
+
+
 def _report_items(
     db_path: Path, reports: list[dict],
     query: str = "",
@@ -577,11 +591,10 @@ def _report_items(
     report_ids: list[str] = []
     span_ids: set[str] = set()
     for rep in selected:
-        findings = "; ".join(f.get("summary", "") for f in rep.get("findings", []) if isinstance(f, dict))
         items.append(
             EvidenceItem(
                 id=rep["id"], kind="community_report", title=rep.get("title", ""),
-                text=f'{rep.get("summary","")}\n{findings}'.strip() or rep["full_content"],
+                text=_report_body(rep),
                 source_span_ids=rep.get("source_span_ids", []),
                 community_report_id=rep["id"], score=rep.get("rank", 0.0),
             )
@@ -589,6 +602,10 @@ def _report_items(
         report_ids.append(rep["id"])
         span_ids.update(rep.get("source_span_ids") or [])
     return items, report_ids, sorted(span_ids), omitted
+
+
+def _synthesis_body(node: dict) -> str:
+    return f'{node.get("statement","")}\n{node.get("full_content","")}'.strip()
 
 
 def _synthesis_items(
@@ -610,7 +627,7 @@ def _synthesis_items(
         items.append(
             EvidenceItem(
                 id=node["id"], kind="synthesis", title=node.get("title", ""),
-                text=f'{node.get("statement","")}\n{node.get("full_content","")}'.strip(),
+                text=_synthesis_body(node),
                 source_span_ids=node.get("source_span_ids", []),
                 synthesis_node_id=node["id"], score=node.get("confidence", 0.0),
             )

@@ -171,6 +171,9 @@ class EvidenceItem:
     truth_status: str = ""
     # A projected page may stand for more than one typed artifact.
     artifact_id: str = ""
+    # A preview can omit a changed prefix or suffix. Keep the complete
+    # search body's fingerprint only in internal trace diagnostics.
+    artifact_body_hash: str = ""
 
 
 @dataclass

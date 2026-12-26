@@ -534,6 +534,19 @@ def _recorded_links(
     artifacts = context.get("artifact_ids", {})
     key = item["record_id"]
     artifact = artifacts.get(key, key)
+    indexed = item["kind"] == "search_hit"
+
+    def same_projection(title: str, body: str) -> bool:
+        # Direct graph rows carry the complete display. Search previews
+        # may be clipped inside an equation or omit a changed negation.
+        # Compare their pre-clipping digest to the *authoritative* text,
+        # since the index itself can still hold the previous revision.
+        if not indexed:
+            return item["title"] == title and item["detail"] == body
+        digest = context.get("artifact_body_hashes", {}).get(key)
+        return (item["title"] == (title.strip() or artifact)
+                and digest == hashlib.sha256(body.strip().encode()).hexdigest())
+
     # A raw source span is its own evidence, never its own dependency.
     dependencies = set(item.get("source_span_ids", [])) - {artifact}
     dependencies.update(row[0] for row in conn.execute(
@@ -545,25 +558,37 @@ def _recorded_links(
     spans = item.get("source_span_ids", [])
     if item.get("synthesis_node_id"):
         from .pipeline.synthesis import current_synthesis_nodes
+        from .retrieval.materializer import synthesis_document
 
         node = next((n for n in current_synthesis_nodes(path, conn=conn) if n["id"] == artifact), None)
         if not node or node["source_span_ids"] != spans:
             return None
+        body = synthesis_document(node, {})["body"] if indexed else evidence_mod._synthesis_body(node)
+        if not same_projection(node["title"], body):
+            return None
         dependencies.update(node["community_report_ids"])
     elif item.get("community_report_id"):
         from .db._entities import _supported_reports
+        from .retrieval.materializer import report_document
 
         reports = _supported_reports(conn, conn.execute("SELECT * FROM community_reports WHERE id=?", (artifact,)))
         if not reports or reports[0]["source_span_ids"] != spans:
+            return None
+        body = report_document(reports[0], {})["body"] if indexed else evidence_mod._report_body(reports[0])
+        if not same_projection(reports[0]["title"], body):
             return None
         dependencies.update(reports[0]["entity_ids"])
         dependencies.update(reports[0]["relation_ids"])
     elif item["kind"] == "entity" or artifact.startswith("ENT-"):
         entity = conn.execute(
-            "SELECT source_span_ids, knowledge_unit_ids FROM graph_entities "
+            "SELECT source_span_ids,knowledge_unit_ids,canonical_name,entity_type,description FROM graph_entities "
             "WHERE id=? AND resolution_state='canonical'", (artifact,),
         ).fetchone()
         if not entity or ids(entity["source_span_ids"]) != set(spans):
+            return None
+        name = entity["canonical_name"]
+        title = name if indexed else f'{name} ({entity["entity_type"]})'
+        if not same_projection(title, entity["description"]):
             return None
         dependencies.update(ids(entity["knowledge_unit_ids"]))
     elif artifact.startswith("REL-"):
@@ -571,10 +596,19 @@ def _recorded_links(
 
         supports, _ = _graph_supports(conn, [artifact], serving=True)
         rows = conn.execute(
-            "SELECT * FROM graph_relations WHERE id=? AND lifecycle_status='active'", (artifact,),
+            "SELECT r.*,a.canonical_name AS lhs,b.canonical_name AS rhs FROM graph_relations r "
+            "JOIN graph_entities a ON a.id=r.source_entity_id AND a.resolution_state='canonical' "
+            "JOIN graph_entities b ON b.id=r.target_entity_id AND b.resolution_state='canonical' "
+            "WHERE r.id=? AND r.lifecycle_status='active'", (artifact,),
         )
         relations = _supported_relations(conn, [dict(row) for row in rows], supports)
         if not relations or ids(relations[0]["source_span_ids"]) != set(spans):
+            return None
+        # Match the materializer after serving-time evidence can remove
+        # stale descriptions and fall back to the proposition itself.
+        relation = relations[0]
+        title = f'{relation["lhs"]} {relation["relation_type"]} {relation["rhs"]}'.strip()
+        if not same_projection(title, relation["description"] or title):
             return None
         dependencies.update(row["knowledge_unit_id"] for row in supports.get(artifact, []))
 
@@ -588,12 +622,12 @@ def _recorded_links(
     )}
     if artifact.startswith("KNU-"):
         unit = conn.execute(
-            "SELECT k.truth_status,k.support_status,k.formula_status,k.statement,k.source_span_ids,a.contradicts "
+            "SELECT k.canonical_name,k.truth_status,k.support_status,k.formula_status,k.statement,k.source_span_ids,a.contradicts "
             "FROM knowledge_units k JOIN compiler_generations g ON g.id=k.generation_id AND g.source_id=k.source_id "
             "LEFT JOIN atoms a ON a.id=k.atom_node_id "
             "WHERE k.id=? AND k.retired_at IS NULL AND g.status='authoritative'", (artifact,),
         ).fetchone()
-        if (not unit or item["detail"] not in unit["statement"]
+        if (not unit or not same_projection(unit["canonical_name"], unit["statement"])
                 or ids(unit["source_span_ids"]) != set(spans)
                 or item["support_state"] != unit["support_status"]
                 or item.get("formula_state", unit["formula_status"]) != unit["formula_status"]
@@ -1046,6 +1080,7 @@ class ContextService:
             # Paths are presentation IDs. Keep the exact typed IDs for
             # later verification without guessing from filenames or spans.
             "artifact_ids": {it.id: it.artifact_id for it in pack.items if it.artifact_id and it.artifact_id != it.id},
+            "artifact_body_hashes": {it.id: it.artifact_body_hash for it in pack.items if it.artifact_body_hash},
             "source_restricted": bool(policy.source_include or policy.source_exclude),
             "route_admission": route_admission,
             "derivation": derivation,

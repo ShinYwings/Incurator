@@ -57,7 +57,7 @@ def test_claim_keeps_its_own_truth_and_artifact_behind_the_projection(vault, tru
         )
     db.publish_compiler_generation(path, gen)
     db.upsert_search_document(
-        path, record_type="knowledge_unit", record_id=uid, body="Rotation by an angle",
+        path, record_type="knowledge_unit", record_id=uid, title="Rotation", body="Rotation by an angle",
         projection_path="02_Atoms/ATM-a.md", content_hash="hash", dependency_hash="d",
         provenance={"source_span_ids": [sid], "support_status": "verified", "truth_status": truth},
     )
@@ -170,11 +170,11 @@ def test_verification_uses_the_same_live_relation_evidence_as_search(vault):
     a, b = [db.upsert_graph_entity(path, canonical_name=name, entity_type="concept") for name in ("A", "B")]
     rid = db.upsert_graph_relation(
         path, source_entity_id=a, target_entity_id=b, relation_type="contradicts",
-        source_span_ids=[sid], lifecycle_status="active",
+        description="Contrasting claims", source_span_ids=[sid], lifecycle_status="active",
     )
     support_existing(path, rid, [sid])
     db.upsert_search_document(
-        path, record_type="graph_relation", record_id=rid, body="Contrasting claims",
+        path, record_type="graph_relation", record_id=rid, title="A contradicts B", body="Contrasting claims",
         content_hash="hash", dependency_hash="d",
         provenance={"source_span_ids": [sid], "relation_type": "contradicts"},
     )
@@ -185,7 +185,93 @@ def test_verification_uses_the_same_live_relation_evidence_as_search(vault):
     reply = verify(service, pack, item)
     assert reply["contradictions"] == [rid]
     with db.connect(path) as conn:
+        conn.execute("UPDATE graph_relations SET description='Replacement'")
+    assert verify(service, pack, item)["error_type"] == "snapshot_conflict"
+    with db.connect(path) as conn:
+        conn.execute("UPDATE graph_relations SET description='Contrasting claims'")
         uid = conn.execute("SELECT id FROM knowledge_units").fetchone()[0]
         conn.execute("UPDATE claim_supports SET support_status='failed'")
     assert reply["dependencies"] == sorted([uid, sid])
     assert verify(service, pack, item)["error_type"] == "snapshot_conflict"
+
+
+def test_same_span_revisions_cannot_rebind_dependencies(vault):
+    paths, sid = vault
+    service = ContextService(paths)
+    path = paths.state_db
+    entity = db.upsert_graph_entity(
+        path, canonical_name="Rotation", entity_type="concept", description="Old", source_span_ids=[sid],
+    )
+    report = db.upsert_community_report(
+        path, community_key="group", title="Report", summary="Old", full_content="Body",
+        findings=[{"summary": "Finding"}], source_span_ids=[sid],
+    )
+    digest = synthesis.corpus_dependency_hash(db.list_community_reports(path))
+    db.upsert_synthesis_node(
+        path, title="Theme", statement="A theme", full_content="Explanation",
+        dependency_hash=synthesis.layer_dependency_hash(digest, 1), community_report_ids=[report], source_span_ids=[sid],
+    )
+    local = service.context_fetch(QueryRequest(question="rotation", mode="local"))
+    direct = next(i for i in local["items"] if i["record_id"] == entity)
+    broad = service.context_fetch(QueryRequest(question="themes", mode="global"))
+    l4, l3 = broad["items"]
+    assert verify(service, local, direct)["ok"]
+    assert verify(service, broad, l3)["ok"] and verify(service, broad, l4)["ok"]
+    # In-place prose and input edits leave the source epoch unchanged.
+    with db.connect(path) as conn:
+        conn.execute("UPDATE synthesis_nodes SET statement='Replaced'")
+    assert verify(service, broad, l4)["error_type"] == "snapshot_conflict"
+    db.upsert_community_report(
+        path, community_key="group", title="Report", summary="New", entity_ids=[entity],
+    )
+    db.upsert_graph_entity(
+        path, canonical_name="Rotation", entity_type="concept", description="New", knowledge_unit_ids=["KNU-2"],
+    )
+    assert verify(service, broad, l3)["error_type"] == "snapshot_conflict"
+    assert verify(service, local, direct)["error_type"] == "snapshot_conflict"
+
+
+def test_full_projection_survives_clipping_but_not_a_changed_prefix(vault):
+    from curator.retrieval.materializer import materialize_search_documents
+
+    paths, sid = vault
+    path = paths.state_db
+    body = "before " * 220 + "rotation " + "after " * 280
+    db.upsert_graph_entity(
+        path, canonical_name="Example", entity_type="concept", description=body, source_span_ids=[sid],
+    )
+    report = db.upsert_community_report(
+        path, community_key="group", title="Report", summary="Overview", full_content=body, source_span_ids=[sid],
+    )
+    digest = synthesis.corpus_dependency_hash(db.list_community_reports(path))
+    db.upsert_synthesis_node(
+        path, title="Theme", statement="Summary", full_content=body,
+        dependency_hash=synthesis.layer_dependency_hash(digest, 1), community_report_ids=[report], source_span_ids=[sid],
+    )
+    db.upsert_knowledge_unit(
+        path, unit_type="claim", canonical_name="Statement", statement=body,
+        source_span_ids=[sid], source_id=1, atom_node_id="ATM-a", truth_status="derived_insight",
+    )
+    gen = db.create_compiler_generation(path, source_id=1, prompt_contract_version="test")
+    with db.connect(path) as conn:
+        conn.execute("UPDATE knowledge_units SET support_status='verified', generation_id=?", (gen,))
+    db.publish_compiler_generation(path, gen)
+    materialize_search_documents(path)
+    service = ContextService(paths)
+    pack = service.context_fetch(QueryRequest(question="rotation", mode="local"))
+    by_title = {i["title"]: i for i in pack["items"]}
+    assert set(by_title) == {"Statement", "Report", "Theme", "Example"}
+    for item in pack["items"]:
+        assert len(item["detail"]) == 1200 and verify(service, pack, item)["ok"]
+    # Do not rebuild the index. Verification must read the authoritative rows.
+    trace = db.get_query_trace(path, pack["trace_id"])
+    with db.connect(path) as conn:
+        conn.execute("UPDATE knowledge_units SET statement='No longer true: ' || statement")
+        conn.execute("UPDATE graph_entities SET canonical_name='Renamed'")
+        conn.execute("UPDATE synthesis_nodes SET full_content='Changed' || full_content")
+    for title in ("Statement", "Example", "Theme"):
+        assert verify(service, pack, by_title[title])["error_type"] == "snapshot_conflict"
+    with db.connect(path) as conn:
+        conn.execute("UPDATE community_reports SET full_content='Changed' || full_content")
+    assert verify(service, pack, by_title["Report"])["error_type"] == "snapshot_conflict"
+    assert db.get_query_trace(path, pack["trace_id"]) == trace

@@ -4710,6 +4710,12 @@ derived items, recorded artifact links, entity and relation inputs, report
 members and the reports behind a synthesis. Recheck the owning claim or
 graph record before joining those links. A retired claim, redirected entity
 or expired synthesis can require a refetch even with unchanged source hashes.
+The same rule applies to a rewritten claim, graph description, report or
+synthesis whose ID and citations were preserved. Match the direct evidence
+projection or the original complete search body and title against current
+authoritative content. Keep only a digest of the complete search body in
+trace diagnostics so a clipped excerpt cannot authenticate a replacement
+that retains those words. A mismatch adds no verification action.
 Check linked atom contradictions, unit flags and live graph conflicts.
 Restrict link IDs to the admitted pack under a source filter. Return
 deterministically sorted IDs and describe the checked scope in `warnings`.

@@ -461,6 +461,10 @@ derived. If any citation fails to resolve, the item becomes
 Compare conflicting values against the original passage. Verification
 handles check recorded dependencies and conflicts within the permitted
 scope. An empty list does not prove that the sources agree.
+Refetch after a claim or graph item changes, even if it cites exactly the
+same passages. For a clipped search excerpt, verification compares the
+complete indexed text with the current record before joining its links.
+A snapshot conflict leaves the original trace intact.
 
 If the global route falls back to search, original references and workspace
 filters still apply. Concurrent pack actions share one cumulative budget and
