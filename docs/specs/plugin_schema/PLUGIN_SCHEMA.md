@@ -1,4 +1,4 @@
-# Incurator Plugin Schema & API Contract (v0.86.0)
+# Incurator Plugin Schema & API Contract (v0.87.0)
 
 For Knowledge Markdown citations, check an exact heading against Obsidian metadata for the same file. Fall back to the file when the heading cannot be verified. Keep block and PDF targets. Never mutate the backend trace. Use the exact path and heading spelling verified by Obsidian, including the NFC path when the raw spelling failed.
 

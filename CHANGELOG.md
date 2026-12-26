@@ -2,6 +2,21 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.87.0] - 2026-12-27
+
+### Added
+
+- Select Search, Research, Discovery or Off in the Knowledge control.
+  Search uses lightweight native source and section lookup. Research
+  compares project observations and primary evidence. Discovery asks
+  for an evidence-backed hypothesis, an alternative and a test that
+  could reject it. Earlier Off settings remain disabled.
+- The optional `wiki plugin context fetch --knowledge-mode` selects
+  a retrieval strategy. Earlier callers keep their existing behavior.
+- Deeper sidebar modes consider relevant dated project notes while
+  keeping named files and explicit dates in scope. Project excerpts
+  stay separate from the shared index.
+
 ## [0.86.0] - 2026-12-27
 
 ### Added

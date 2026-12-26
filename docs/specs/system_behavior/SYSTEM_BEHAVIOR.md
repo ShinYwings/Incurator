@@ -1,4 +1,4 @@
-# Incurator - System Behavior (v0.86.0)
+# Incurator - System Behavior (v0.87.0)
 
 The v0.87 Knowledge selector applies to automatic lookups. Off remains
 independent of explicitly supplied material. Search runs local source

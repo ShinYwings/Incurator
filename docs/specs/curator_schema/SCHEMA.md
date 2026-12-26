@@ -1,4 +1,4 @@
-# Incurator - Schema & Operating Conventions (v0.86.0)
+# Incurator - Schema & Operating Conventions (v0.87.0)
 
 **v0.85.0 publication clarification.** The global integrity audit continues
 to report every dangling support. A missing span owned solely by a
