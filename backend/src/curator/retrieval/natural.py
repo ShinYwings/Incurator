@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import db
 from ..curate_yml import CurationPolicy
-from ..db._entities import _loads_list
+from ..db._entities import _loads_list, _supported_relations
 from ..pipeline.claim_support import _is_formula_subsequence
 from ..search import SearchHit
 from ..source_identity import normalize_relpath
@@ -129,18 +129,25 @@ def _graph(
     if not 0 < len(refs) <= 8 or len(set(refs)) != len(refs):
         return []
     if hit.record_type == "graph_entity":
-        sql = """SELECT canonical_name, description, source_span_ids FROM graph_entities
+        sql = """SELECT canonical_name AS title, description, source_span_ids FROM graph_entities
                  WHERE id=? AND resolution_state='canonical'
                    AND entity_type NOT IN ('vault_note','vault_asset','tag')"""
     else:
-        sql = """SELECT a.canonical_name || ' ' || r.relation_type || ' ' || b.canonical_name,
-                        r.description, r.source_span_ids FROM graph_relations r
+        sql = """SELECT a.canonical_name || ' ' || r.relation_type || ' ' || b.canonical_name AS title,
+                        r.id, r.edge_class, r.description, r.source_span_ids FROM graph_relations r
                  JOIN graph_entities a ON a.id=r.source_entity_id AND a.resolution_state='canonical'
                  JOIN graph_entities b ON b.id=r.target_entity_id AND b.resolution_state='canonical'
                  WHERE r.id=? AND r.lifecycle_status='active' AND r.edge_class='extracted'"""
-    owner = conn.execute(sql, (hit.docid,)).fetchone()
-    if (not owner or owner[0].strip() != hit.title or owner[1].strip() != hit.full_content
-            or _loads_list(owner[2]) != refs):
+    row = conn.execute(sql, (hit.docid,)).fetchone()
+    if not row:
+        return []
+    owner = dict(row)
+    if hit.record_type == "graph_relation":
+        # Match the materializer's supported proposition and fallback title.
+        owner = _supported_relations(conn, [owner])[0]
+        owner["description"] = owner["description"] or owner["title"]
+    if (owner["title"].strip() != hit.title or owner["description"].strip() != hit.full_content
+            or _loads_list(owner["source_span_ids"]) != refs):
         return []
 
     # A merged entity may cite many different notes. Require its entire

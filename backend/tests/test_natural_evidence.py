@@ -108,6 +108,30 @@ def test_graph_hit_promotes_only_explicitly_cited_displays(paths, relation):
     assert pack.retrieval_trace["natural_equations"] == {"graph": 2}
 
 
+def test_relation_promotes_only_the_current_proposition_evidence(paths):
+    from curator.retrieval import natural
+    from curator.search import SearchHit
+
+    good = claim(paths)
+    bad = span(paths, "$$z=x+y$$")
+    graph_hit(paths, [bad], relation=True)
+    with db.connect(paths.state_db) as conn:
+        rid = conn.execute("SELECT id FROM graph_relations").fetchone()[0]
+        uid = conn.execute("SELECT id FROM knowledge_units").fetchone()[0]
+        db.upsert_graph_relation_support(
+            paths.state_db, relation_id=rid, knowledge_unit_id=uid, source_span_ids=[good],
+            source_lineage_hash="h", conn=conn,
+        )
+        conn.create_function("collapsed", 1, lambda text: " ".join(text.split()))
+        hit = SearchHit(
+            "graph/" + rid, title="Offset defines Distance", record_type="graph_relation",
+            full_content="Signed displacement along an axis.", docid=rid, source_span_ids=[bad],
+        )
+        assert natural._graph(conn, hit, None, {}) == []
+        current = replace(hit, full_content=hit.title, source_span_ids=[good])
+        assert [row.id for row in natural._graph(conn, current, None, {})] == [good]
+
+
 @pytest.mark.parametrize("relation", [False, True])
 def test_duplicate_index_row_cannot_stand_in_for_a_filtered_graph_citation(paths, relation):
     code = span(paths, "~~~text\nexample\n~~~", kind="code")

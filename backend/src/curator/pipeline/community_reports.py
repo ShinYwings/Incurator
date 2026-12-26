@@ -19,6 +19,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from .. import db, prompting
+from ..db._entities import _supported_relations
 from ..db.schema import _chunked
 
 __all__ = [
@@ -152,7 +153,8 @@ def _graph_rows(conn: sqlite3.Connection, table: str, ids: list[str]) -> list[di
         placeholders = ",".join("?" for _ in chunk)
         for row in conn.execute(f"SELECT * FROM {table} WHERE id IN ({placeholders})", chunk):
             rows[row["id"]] = dict(row)
-    return [rows[key] for key in ids if key in rows]
+    ordered = [rows[key] for key in ids if key in rows]
+    return _supported_relations(conn, ordered) if table == "graph_relations" else ordered
 
 
 def _relations_block(rels: list[dict]) -> str:

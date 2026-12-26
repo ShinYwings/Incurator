@@ -175,13 +175,16 @@ def list_source_spans(db_path: Path, source_id: int) -> list[dict]:
 def get_source_spans_by_ids(db_path: Path, span_ids: list[str]) -> list[dict]:
     if not span_ids:
         return []
+    # A single L4 node can cite more spans than SQLite permits in one IN
+    # clause. Preserve one snapshot and the old one-row-per-ID semantics.
     with connect(db_path) as conn:
-        placeholders = ",".join("?" for _ in span_ids)
-        rows = conn.execute(
-            f"SELECT * FROM source_spans WHERE id IN ({placeholders})",
-            tuple(span_ids),
-        ).fetchall()
-        return [_decode_span_row(row) for row in rows]
+        conn.execute("BEGIN")
+        spans: list[dict] = []
+        for chunk in _chunked(list(dict.fromkeys(span_ids))):
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(f"SELECT * FROM source_spans WHERE id IN ({placeholders})", chunk)
+            spans.extend(_decode_span_row(row) for row in rows)
+        return spans
 
 
 def sources_for_spans(db_path: Path, span_ids: list[str]) -> list[dict]:
@@ -1169,8 +1172,14 @@ def upsert_graph_relation_support(
     # proposition (upsert_graph_relation dedups on src/tgt/type), so the spans are
     # what distinguish two supports of one relation.
     support_hash = _sha16(["relation_support", relation_id, spans])
-    now = _now_iso()
     with _maybe_conn(db_path, conn) as conn:
+        # Reassertion must outrank a stale revision imported from a faster peer.
+        prior = conn.execute(
+            "SELECT updated_at FROM graph_relation_supports WHERE relation_id=? "
+            "AND knowledge_unit_id=? AND support_hash=?",
+            (relation_id, knowledge_unit_id, support_hash),
+        ).fetchone()
+        now = strict_successor_timestamp(prior[0]) if prior else _now_iso()
         conn.execute(
             """
             INSERT INTO graph_relation_supports
@@ -2095,6 +2104,91 @@ def graph_config_hash() -> str:
     return _sha16(_GRAPH_FALLBACK_CONFIG)
 
 
+def _invalid_graph_supports(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Find contradicted assertions without modifying peer or audit history."""
+    # A relation can outlive one of its asserting units. Check the exact
+    # (unit, span) pair, including evidence content and source ownership.
+    # Bulk reads avoid a query per citation and work without SQLite JSON1.
+    fresh: dict[str, set[str]] = defaultdict(set)
+    for uid, sid in conn.execute(
+        "SELECT c.knowledge_unit_id, c.source_span_id FROM claim_supports c "
+        "JOIN source_spans p ON p.id=c.source_span_id AND p.content_hash=c.evidence_hash "
+        "JOIN knowledge_units k ON k.id=c.knowledge_unit_id AND k.source_id=p.source_id "
+        "JOIN compiler_generations g ON g.id=k.generation_id AND g.source_id=k.source_id "
+        "WHERE c.support_status='verified' AND g.status='authoritative' AND k.retired_at IS NULL"
+    ):
+        fresh[uid].add(sid)
+
+    invalid = []
+    # A peer can deliver a support before its owner. Missing ownership alone
+    # cannot justify issuing a newer stale revision to every other replica.
+    for row in conn.execute(
+        "SELECT r.relation_id, r.knowledge_unit_id, r.support_hash, r.updated_at, "
+        "r.source_span_ids, r.source_lineage_hash, k.source_span_ids AS unit_spans, "
+        "k.retired_at, k.support_status, k.source_id, g.source_id AS generation_source, "
+        "g.status, s.content_hash FROM graph_relation_supports r "
+        "JOIN knowledge_units k ON k.id=r.knowledge_unit_id "
+        "LEFT JOIN compiler_generations g ON g.id=k.generation_id "
+        "LEFT JOIN sources s ON s.id=k.source_id WHERE r.support_status='verified'"
+    ):
+        if row["retired_at"] is not None or row["status"] == "discarded":
+            invalid.append(row)
+            continue
+        if row["status"] != "authoritative" or row["content_hash"] is None:
+            continue
+        spans = _loads_list(row["source_span_ids"])
+        unit_spans = _loads_list(row["unit_spans"])
+        if (
+            row["source_id"] != row["generation_source"]
+            or row["support_status"] != "verified"
+            or row["source_lineage_hash"] != row["content_hash"]
+            or not spans
+            or any(not isinstance(sid, str) or not sid for sid in spans)
+            or not set(spans).issubset(fresh[row["knowledge_unit_id"]])
+            or any(sid not in unit_spans for sid in spans)
+        ):
+            invalid.append(row)
+    return invalid
+
+
+def _supported_relations(
+    conn: sqlite3.Connection, rows: list[dict],
+    supports: dict[str, list[sqlite3.Row]] | None = None,
+) -> list[dict]:
+    """Keep a supported proposition without borrowing evidence for stale prose."""
+    # Reassertion replaces the relation's cached description and citations.
+    # Only the proposition is common to its independent supporting claims.
+    # The original row remains available for inspection and future revival.
+    if supports is None:
+        supports = defaultdict(list)
+        ids = [r["id"] for r in rows if r["edge_class"] == "extracted"]
+        for chunk in _chunked(ids):
+            marks = ",".join("?" for _ in chunk)
+            for proof in conn.execute(
+                "SELECT relation_id, source_span_ids, assertion_source, confidence "
+                "FROM graph_relation_supports WHERE support_status='verified' "
+                f"AND relation_id IN ({marks}) "
+                "ORDER BY relation_id, source_lineage_hash, support_hash, knowledge_unit_id",
+                chunk,
+            ):
+                supports[proof["relation_id"]].append(proof)
+    projected = []
+    for row in rows:
+        evidence = supports.get(row["id"])
+        if evidence and row["edge_class"] == "extracted":
+            verified = {sid for s in evidence for sid in _loads_list(s["source_span_ids"])}
+            cited = _loads_list(row["source_span_ids"])
+            if not cited or any(sid not in verified for sid in cited):
+                row = {
+                    **row, "description": "", "prompt_run_id": None,
+                    "source_span_ids": json.dumps(sorted(verified)),
+                    "assertion_source": evidence[0]["assertion_source"],
+                    "confidence": evidence[0]["confidence"],
+                }
+        projected.append(row)
+    return projected
+
+
 def rebuild_graph_generation(
     db_path: Path,
     *,
@@ -2132,6 +2226,19 @@ def rebuild_graph_generation(
     """
     cfg_hash = config_hash if config_hash is not None else graph_config_hash()
     with _maybe_conn(db_path, conn) as conn:
+        # Protect the proof snapshot through lifecycle and report publication.
+        # Invalidate only the contradictory assertion, never its siblings.
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        invalid = _invalid_graph_supports(conn)
+        if invalid:
+            revision = strict_successor_timestamp(now, *(s["updated_at"] for s in invalid))
+            conn.executemany(
+                "UPDATE graph_relation_supports SET support_status='stale', updated_at=? "
+                "WHERE relation_id=? AND knowledge_unit_id=? AND support_hash=?",
+                [(revision, s["relation_id"], s["knowledge_unit_id"], s["support_hash"])
+                 for s in invalid],
+            )
         # (1) compile lifecycle for all non-retired relations with one bridge pass.
         bridge_ids = set(detect_bridge_risk_relations(db_path, conn=conn))
         for r in conn.execute(
@@ -2159,23 +2266,24 @@ def rebuild_graph_generation(
             for m in members_set:
                 comp_of[str(m)] = idx
 
-        comp_rels: dict[int, list[sqlite3.Row]] = defaultdict(list)
+        comp_rels: dict[int, list[dict]] = defaultdict(list)
         for r in conn.execute(
             "SELECT id, source_entity_id, target_entity_id, relation_type, "
-            "description, edge_class "
+            "description, edge_class, source_span_ids "
             "FROM graph_relations WHERE lifecycle_status = 'active' "
             "AND source_entity_id != target_entity_id ORDER BY id"
         ).fetchall():
             si = comp_of.get(str(r["source_entity_id"]))
             ti = comp_of.get(str(r["target_entity_id"]))
             if si is not None and si == ti:  # active edges always join one community
-                comp_rels[si].append(r)
+                comp_rels[si].append(dict(r))
 
         supports_by_rel: dict[str, list[sqlite3.Row]] = defaultdict(list)
         for s in conn.execute(
-            "SELECT relation_id, support_hash, source_lineage_hash, source_span_ids "
+            "SELECT relation_id, support_hash, source_lineage_hash, source_span_ids, "
+            "assertion_source, confidence "
             "FROM graph_relation_supports WHERE support_status = 'verified' "
-            "ORDER BY relation_id, source_lineage_hash, support_hash"
+            "ORDER BY relation_id, source_lineage_hash, support_hash, knowledge_unit_id"
         ).fetchall():
             supports_by_rel[str(s["relation_id"])].append(s)
 
@@ -2189,7 +2297,7 @@ def rebuild_graph_generation(
         current_keys: dict[str, str] = {}
         for idx, members_set in enumerate(components):
             members = sorted(members_set)
-            rel_rows = comp_rels.get(idx, [])  # pre-ordered by id from the bulk query
+            rel_rows = _supported_relations(conn, comp_rels.get(idx, []), supports_by_rel)
             topology_rel_ids = [str(r["id"]) for r in rel_rows]
             factual_rel_rows = [
                 relation
@@ -2457,7 +2565,7 @@ def reconcile_source_change(
 
 # Frozen graph-audit violation codes (the schema-level §21.8 invariants this phase
 # enforces). The broader §27.6 invariants that depend on GQ07 relation-quality
-# labels (homonym false merges, mixed claim generations) remain benchmark-later and
+# labels (homonym false merges) remain benchmark-later and
 # are NOT asserted here yet — adding speculative untested checks would risk false
 # positives (§21.9).
 GRAPH_AUDIT_CODES = frozenset(
@@ -2494,8 +2602,8 @@ def graph_audit(
        its reason code and/or re-eval trigger (§27.3: quarantine is never an opaque
        discard pile).
     4. ``report_finding_without_active_support`` — a served (non-retired) community
-       report that cites a relation (top-level or per-finding) that is not
-       ``active`` (§27.6 report freshness).
+       report that cites an ineligible relation or spans whose supporting
+       assertions have lost their proof (§27.6 report freshness).
     """
     violations: list[dict] = []
     with _maybe_conn(db_path, conn) as conn:
@@ -2506,14 +2614,20 @@ def graph_audit(
                 "FROM graph_entities"
             ).fetchall()
         }
-        verified_lineages = {
-            str(r["relation_id"]): int(r["n"])
-            for r in conn.execute(
-                "SELECT relation_id, COUNT(DISTINCT source_lineage_hash) AS n "
-                "FROM graph_relation_supports WHERE support_status = 'verified' "
-                "GROUP BY relation_id"
-            ).fetchall()
+        # Use the rebuild's proof rules even before its first repair pass.
+        invalid = {
+            (s["relation_id"], s["knowledge_unit_id"], s["support_hash"])
+            for s in _invalid_graph_supports(conn)
         }
+        verified_lineages: dict[str, set[str]] = defaultdict(set)
+        eligible_spans: dict[str, set[str]] = defaultdict(set)
+        for r in conn.execute(
+            "SELECT relation_id, knowledge_unit_id, support_hash, source_lineage_hash, source_span_ids "
+            "FROM graph_relation_supports WHERE support_status='verified'"
+        ):
+            if tuple(r[:3]) not in invalid:
+                verified_lineages[r["relation_id"]].add(r["source_lineage_hash"])
+                eligible_spans[r["relation_id"]].update(_loads_list(r["source_span_ids"]))
         current_authored_generations = {
             str(r["id"]): (
                 _portable_graph_source_key(r["relpath"]),
@@ -2563,7 +2677,7 @@ def graph_audit(
                             ),
                         })
                 else:
-                    lineages = verified_lineages.get(rid, 0)
+                    lineages = len(verified_lineages[rid])
                     if lineages < _RELATION_CORROBORATION_THRESHOLD:
                         violations.append({
                             "code": "active_relation_insufficient_support",
@@ -2620,7 +2734,7 @@ def graph_audit(
                     })
 
         for rep in conn.execute(
-            "SELECT id, relation_ids, finding_json FROM community_reports "
+            "SELECT id, relation_ids, finding_json, source_span_ids FROM community_reports "
             "WHERE retired_at IS NULL ORDER BY id"
         ).fetchall():
             cited: set[str] = {str(x) for x in _loads_list(rep["relation_ids"])}
@@ -2642,6 +2756,16 @@ def graph_audit(
                     "subject_id": str(rep["id"]),
                     "detail": f"cites non-active relations: {stale}",
                 })
+            elif cited:
+                # One surviving lineage keeps the relation active but cannot
+                # authorize a report to keep citing a different, stale source.
+                available = {sid for rid in cited for sid in eligible_spans[rid]}
+                if not set(_loads_list(rep["source_span_ids"])).issubset(available):
+                    violations.append({
+                        "code": "report_finding_without_active_support",
+                        "subject_id": str(rep["id"]),
+                        "detail": "cites spans outside eligible relation support",
+                    })
 
     violations.sort(key=lambda v: (v["code"], v["subject_id"]))
     return violations

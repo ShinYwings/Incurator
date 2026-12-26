@@ -13,7 +13,7 @@ from typing import Any, Iterable
 
 from .. import constants as consts
 from .. import db
-from ..db._entities import _CURRENT_EMBEDDING_SQL, _register_chunk_check
+from ..db._entities import _CURRENT_EMBEDDING_SQL, _register_chunk_check, _supported_relations
 
 __all__ = ["MaterializeResult", "materialize_search_documents"]
 
@@ -373,13 +373,13 @@ def materialize_search_documents(
                 "ORDER BY e.id"
             ).fetchall()
         ]
-        relations = [
+        relations = _supported_relations(conn, [
             dict(row)
             for row in conn.execute(
                 "SELECT * FROM graph_relations "
                 "WHERE lifecycle_status = 'active' ORDER BY id"
             ).fetchall()
-        ]
+        ])
         all_relation_entity_ids = {
             str(value)
             for row in conn.execute(

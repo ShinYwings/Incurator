@@ -2627,6 +2627,21 @@ Rules:
   `retired_at IS NULL`, §20.1 eligibility) and its cited spans are fresh.
 - Only supports derived from the **authoritative** B claim generation (§20.3)
   may be `verified`. Mixed-generation supports are a stop condition.
+- The deterministic rebuild checks each assertion against the available
+  owning unit, generation, source lineage and claim evidence. A retired or
+  unverified owner, discarded generation, conflicting source or lineage,
+  or citation outside the unit's fresh claim evidence invalidates that
+  assertion. Mark the exact composite key `stale` at a revision newer than
+  its previous value. A later verified reassertion must also advance that
+  revision. A missing peer owner alone is insufficient evidence for writing
+  a permanent invalidation. Audit checks evidence without modifying it.
+- An active proposition can retain eligible evidence after its latest
+  description loses support. Preserve the original relation row for
+  inspection. Report inputs, their dependency hashes, indexed documents
+  and natural question lookup use the endpoints and predicate with the
+  surviving verified citations. Omit the unsupported description and its
+  prompt attribution from that view. Authored edges retain their separate
+  structural proof.
 
 ### 21.6 `graph_relations` Additive Columns (Lifecycle, Edge Class, Topology)
 

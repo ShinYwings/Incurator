@@ -29,6 +29,8 @@ from curator import db
 from curator import lint as lint_mod
 from curator.llm import ChatMessage
 from curator.pipeline import compile as compile_mod
+from curator.pipeline import community_reports
+from curator.retrieval import materializer
 
 # Two textually-identical sources with DISTINCT content hashes: the fake LLM
 # extracts the SAME proposition from each, so they corroborate one relation while
@@ -229,3 +231,101 @@ def test_wiki_lint_surfaces_graph_quality_violation(vault) -> None:
         "lint Graph Quality must surface the graph_audit violation"
     )
     assert any(i.check == lint_mod.CheckId.GRAPH_QUALITY for i in issues)
+
+
+@pytest.mark.parametrize("break_evidence", [
+    "UPDATE knowledge_units SET retired_at='yesterday'",
+    "UPDATE knowledge_units SET support_status='stale'",
+    "UPDATE compiler_generations SET status='discarded'",
+    "UPDATE sources SET content_hash='edited'",
+    "UPDATE graph_relation_supports SET source_lineage_hash='older'",
+    "UPDATE knowledge_units SET source_span_ids='[]'",
+    "UPDATE claim_supports SET support_status='failed'",
+    "UPDATE source_spans SET content_hash='edited-' || id",
+    "DELETE FROM source_spans",
+])
+def test_rebuild_quarantines_contradicted_proof_and_preserves_history(vault, break_evidence):
+    _seed_source(vault, "04_Resources/a.md", SOURCE_A, "hash-a", "CTX-aaaa1111")
+    path = vault.state_db
+    compile_mod.compile_source_l2(vault, GraphFakeClient(), 1)
+    db.rebuild_graph_generation(path)
+    before, = db.list_community_reports(path)
+    future = "2099-01-01T00:00:00.000000Z"
+    with db.connect(path) as conn:
+        conn.execute("UPDATE graph_relation_supports SET updated_at=?", (future,))
+        conn.execute(break_evidence)
+    assert any(issue["code"] == "active_relation_insufficient_support" for issue in db.graph_audit(path))
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT support_status FROM graph_relation_supports").fetchone()[0] == "verified"
+        conn.execute("BEGIN IMMEDIATE")
+        assert db.rebuild_graph_generation(path, conn=conn)["retired"] == 1
+        conn.rollback()
+    assert db.list_community_reports(path) == [before]
+    assert db.rebuild_graph_generation(path)["retired"] == 1
+    assert db.rebuild_graph_generation(path)["retired"] == 0
+    assert db.graph_audit(path) == []
+    with db.connect(path) as conn:
+        state = conn.execute("SELECT lifecycle_status,quarantine_reason FROM graph_relations").fetchone()
+        assert tuple(state) == ("quarantined", "unsupported")
+        support = conn.execute("SELECT * FROM graph_relation_supports").fetchone()
+        assert support["support_status"] == "stale" and support["updated_at"] > future
+
+
+def test_rebuild_preserves_sibling_without_reassigning_stale_prose(vault):
+    path = vault.state_db
+    for index, label in enumerate(("a", "b"), 1):
+        _seed_source(vault, f"04_Resources/{label}.md", SOURCE_A, f"hash-{label}", f"CTX-{label}aaa1111")
+        compile_mod.compile_source_l2(vault, GraphFakeClient(), index)
+    with db.connect(path) as conn:
+        conn.execute("UPDATE graph_relations SET description='invalid latest explanation'")
+        first, second = conn.execute("SELECT * FROM graph_relation_supports ORDER BY source_lineage_hash")
+    db.rebuild_graph_generation(path)
+    materializer.materialize_search_documents(path)
+    doc_id = f"DOC-graph_relation-{first['relation_id']}"
+    old = db.get_search_document(path, doc_id)
+    assert old["body"] == "invalid latest explanation"
+    with db.connect(path) as conn:
+        conn.execute("UPDATE graph_relation_supports SET updated_at='2099-01-01T00:00:00.000000Z'")
+        conn.execute("UPDATE sources SET content_hash='hash-new' WHERE id=2")
+    assert any(issue["code"] == "report_finding_without_active_support" for issue in db.graph_audit(path))
+    db.rebuild_graph_generation(path)
+    report, = db.list_community_reports(path)
+    assert report["source_span_ids"] == json.loads(first["source_span_ids"])
+    assert db.graph_audit(path) == []
+
+    class InspectPrompt(GraphFakeClient):
+        def chat(self, messages, **kwargs):
+            assert all("invalid latest explanation" not in m.content for m in messages)
+            return super().chat(messages, **kwargs)
+
+    assert community_reports.generate_report_prose(path, InspectPrompt(), report) == report["id"]
+    materializer.materialize_search_documents(path)
+    document = db.get_search_document(path, doc_id)
+    assert document["body"] == document["title"]
+    assert document["provenance"]["source_span_ids"] == report["source_span_ids"]
+    assert document["dependency_hash"] != old["dependency_hash"]
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT description FROM graph_relations").fetchone()[0] == "invalid latest explanation"
+        stale = conn.execute("SELECT updated_at FROM graph_relation_supports WHERE support_status='stale'").fetchone()[0]
+        conn.execute("UPDATE sources SET content_hash='hash-b' WHERE id=2")
+    db.upsert_graph_relation_support(
+        path, relation_id=second["relation_id"], knowledge_unit_id=second["knowledge_unit_id"],
+        source_span_ids=json.loads(second["source_span_ids"]), source_lineage_hash="hash-b",
+    )
+    with db.connect(path) as conn:
+        revived = conn.execute("SELECT * FROM graph_relation_supports WHERE source_lineage_hash='hash-b'").fetchone()
+        assert revived["support_status"] == "verified" and revived["updated_at"] > stale
+    db.rebuild_graph_generation(path)
+    assert len(db.list_community_reports(path)[0]["source_span_ids"]) == 2
+
+
+def test_partial_peer_owner_is_not_tombstoned(vault):
+    _seed_source(vault, "04_Resources/a.md", SOURCE_A, "hash-a", "CTX-aaaa1111")
+    path = vault.state_db
+    compile_mod.compile_source_l2(vault, GraphFakeClient(), 1)
+    with db.connect(path) as conn:
+        conn.execute("UPDATE knowledge_units SET generation_id='GEN-pending-peer'")
+        support = conn.execute("SELECT * FROM graph_relation_supports").fetchone()
+    db.rebuild_graph_generation(path)
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT * FROM graph_relation_supports").fetchone() == support
