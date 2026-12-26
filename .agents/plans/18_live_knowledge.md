@@ -85,3 +85,23 @@ a unique whole block with the same hash and preview in a local unchanged
 Markdown source. Keep reference documents out. Never emit guessed headings,
 change persisted identity, reassign a source or index a matching prefix.
 Exercise changed, repeated, stale-owner and redirected files.
+
+### Plan 18, PR #221 review
+- “Synthetic New.md with 600-char registered current paragraph and matching span stored under missing Old.md produced evidence_status='ok', locator Old.md#Example, locator_status='exact', correct full New.md text.” Preserve the verified current locator through source-section, search index, global fallback and context verification. Never reassign a source or widen a workspace.
+- “UPDATE compiler_generations SET status='staged' (or UPDATE knowledge_units SET generation_id='GEN-pending-peer'). Rebuild publishes 1 report, generate_report_prose succeeds, audit [], and materializer indexes graph_relation + community_report while omitting the staged unit. Same outcome if the unit is also explicitly failed and generation pending.” Keep incomplete peer evidence distinct from evidence disproved by an authoritative record. Avoid premature permanent rejection of pending claims.
+- Two-peer partial sync without claim_supports caused the receiving rebuild to advance a stale revision. Importing the missing evidence could not recover that row and a reverse sync propagated the invalidation to the healthy source.
+- “Put 390 chars of prose ending with $$gradient = alpha + beta$$ inside a text fence, separated by blank lines. Seed its old heading_section hash + preview (matching unchanged full source).” An exact text match cannot promote a code sample to a live formula. Carry the verified heading or cite file only.
+- A mocked accelerated float32 vector at the overflow boundary passed the batched norm operation and failed the one-dimensional writer check, skipping the CPU retry.
+
+
+P4 review extension. Independent peer simulations establish that incomplete
+evidence must be deferred locally without a new stale revision. Exclude
+pending evidence from local eligibility in every consumer, retain valid
+siblings and resume after complete sync. Disprove only explicit mismatches.
+The production rehearsal found no missing claims without a contradicting
+membership. Recheck all counts. Keep the text and verified locator coupled
+across hydration, indexing and context. Match prose only outside fenced
+regions and code only inside its type. Avoid an exact heading claim on a
+recovered block without verified structure. Use the actual packing norm
+for accelerator preflight. Cover every case in a separate regression and
+check all affected consumers. No schema change.
