@@ -562,3 +562,10 @@ complete the 189 reports, L4, vector refresh, fresh Korean questions
 and speed work. Restore gpt-6.3-astra at end. Full backup and private
 evidence in .cache/astra-refresh. No change to global Codex settings,
 original source notes, output.md or the independent lifetime worktree.
+
+### Update (2026-12-26, PR #223)
+On fix/hybrid-latency. Review and Plan 20 archived in fc007ac4. Graph
+and index verified, 12 matched questions passed in live Knowledge. The
+code-review CLI required login and alternate review verified all findings.
+Wait for CI and independent final fresh replay. Restore gpt-6.3-astra
+before returning. Unrelated worktree and output.md remain untouched.

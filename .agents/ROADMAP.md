@@ -8,14 +8,15 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **ACTIVE — complete graph refresh and accelerate hybrid search.**
+- **v0.85.5 — verified locally, PR #223 awaiting CI.**
   User authorized gpt-6-astra for pending graph, index and 12 Korean questions.
   Preserve the full candidate set, source proof and settings. Restore
   gpt-6.3-astra in Obsidian. Continue from the eligible partial graph.
   PR #223 review ab08c93a extends the same support check to linked legacy inputs in L4 and global reads.
   Follow-up review d4e7b0d5 covers translated evidence, section capacity and malformed Unicode.
   Review e1cf08a9 and c28fc1d8 cover display priority and internal trace attribution.
-  Plan 20_hybrid_latency.md approved for v0.85.5 on fix/hybrid-latency.
+  Plan 20 archived at fc007ac4. Graph, current vectors and twelve matched
+  Knowledge prompts verified. Preserve the full read budget.
 
 - **v0.85.4 — DONE, PR #222 merged 33c2c0af.**
   Plan 19 and review in 3d5cb564. Named-note topics preserved and
