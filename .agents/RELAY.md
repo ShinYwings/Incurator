@@ -661,3 +661,11 @@ The installed v0.87.0 selector defaults to Search with the existing enabled
 flag. Commits 354f0cdd, 10d95905 and 7b23a7a0 cover dated evidence, both
 plugin entry points and backend dispatch. Fresh chats under test. Restore
 the original settings and tab after measurement. Do not reload while active.
+
+### Update (2026-12-27, PR 227)
+Installed v0.87.0 from 66040522. Provider and sidebar verified. Active
+CAGL comparison under temporary gpt-6-astra. No reload or concurrent
+Obsidian CLI while .cache/modes/run.py is active. The runner restores
+the model, chat, tab and configuration on exit. Reconfirm before closing.
+No user note writes or index rebuild. Independent PR review covered five
+lenses after unauthenticated code-review invocation. P4a-c cases corrected.
