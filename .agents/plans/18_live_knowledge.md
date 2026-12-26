@@ -204,3 +204,7 @@ on both parts, count policy omissions on the primary part only. Expose no
 secondary IDs or rejected reports. Use tolerant typed list decoding for
 unusable live claims. Exercise the engine boundary instead of stubbing the
 projection that owns filtering. No new user-facing parameters or behavior.
+
+### P5 priority
+- “Minimal limit=2 fixture [paragraph, indexed L1 $$a=b+c$$, same-note verified KU $$d=x-y$$] returns [paragraph, $$d=x-y$$, $$a=b+c$$].”
+Keep the direct primary page in place when it already contains a display. Both reviewers independently reproduced this. Test the first-page ordering.
