@@ -790,3 +790,15 @@ a substantial contiguous phrase, an extended word and a sentence ending
 in a unique current paragraph. Reject missing or stale proof, restricted
 content, code and ambiguity. Forward at most one separate verbatim span
 under normal admission limits. Never join text or infer reading order.
+
+### Page coverage for inferred PDF layouts
+
+Use layout inference only for a PDF without a usable explicit outline.
+Split at the detected line and physical page boundaries. Retain each
+nonempty prefix and continuation, preserve the heading and body spelling,
+skip empty slices and disregard four-digit years as numbered headings.
+The existing fallback handles fewer than two credible headings.
+Read hydration can reproduce earlier inferred sections from the same
+parsed document, by exact content hash only. Never write legacy sections
+as new evidence. Use a new segmentation revision for local PDF span maps.
+No automatic source rewrite, index rebuild or schema migration occurs.

@@ -1773,3 +1773,18 @@ In Research and Discovery, a PDF column break can interrupt a sentence.
 If a second verified paragraph on that same page and in that section
 matches the interrupted phrase unambiguously, the answer model can
 receive it as a separate citation. The original text stays unchanged.
+
+### PDF coverage when the outline is missing
+
+New imports of PDFs without a table of contents keep the text before
+the first detected heading, including opening pages, and separate
+sections at physical page boundaries. If two headings share a page,
+each keeps its text. A bibliography line beginning with a four-digit
+year does not count as a numbered heading. Explicit PDF outlines keep
+their existing behavior.
+
+This change leaves registered sources and their citations intact. A
+paper indexed earlier can still lack sections. Rebuilding vectors uses
+existing passages and cannot fill those gaps. Restoring missing passages
+requires a separate source refresh. Existing citations can still retrieve
+matching text under the earlier section boundaries.
