@@ -72,3 +72,12 @@ performance, restoration, cleanup and relay.
 6. Evidence. Initial live replay found ten exact source displays and two
    misses after derivation. Rerun against all twelve fixed derived queries
    and repeat live Knowledge generation for all changed prompts.
+
+## Acceptance guard from USER_REPORT.md at e1cf08a9 and c28fc1d8
+Preserve every existing ranking rule. The retrieval reviewer reproduced
+the new slot pushing a directly ranked display beyond the prompt. Graph
+review countered the broad prefix alternative because it can drop a
+previously admitted group. Disable only the new exception when a ranked
+display has no protected position. Prove with short and clipped displays.
+Count original-language supplements only for their actual route. Check
+attribution with a translated-only fixture. No change to ranking or storage.
