@@ -72,3 +72,17 @@ discarding abort or launcher guards. On a disabled backend disclose a
 requested unavailable lookup without breaking Off, supplied context,
 editing or skipping intentional bypasses. Tests for mismatch, disabled
 and recovery precede both fixes. See 04_review.md, section P4c.
+
+## 11. P4d interrupted columns
+See 04_review.md from 3058ce01. Three proposals independently reject
+row order or stitching inferred words. Control suggested verified page
+siblings, Project emphasized ambiguity and preserving identifiers, Light
+found that more than one word can break on a page. Require a substantial
+exact preceding phrase plus a continued alphabetic prefix and complete
+sentence. Apply uniqueness to each phrase. A short stem can be safe with
+long exact context. Only current readable PDFs in the same source, page,
+section and scope qualify. No query or prompt tuning. Preserve the ranked
+passages and add at most one separate original ahead of bulk graph context.
+Exercise collision, stale text, excluded and code-only cases. Stage tests
+off the editable runtime until the original experiment ends. Preserve
+results and re-evaluate affected questions separately.
