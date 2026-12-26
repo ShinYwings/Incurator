@@ -208,3 +208,23 @@ projection that owns filtering. No new user-facing parameters or behavior.
 ### P5 priority
 - “Minimal limit=2 fixture [paragraph, indexed L1 $$a=b+c$$, same-note verified KU $$d=x-y$$] returns [paragraph, $$d=x-y$$, $$a=b+c$$].”
 Keep the direct primary page in place when it already contains a display. Both reviewers independently reproduced this. Test the first-page ordering.
+
+### P5 boundary and native failure
+- “Using the Korean fixture 공간에서 직선과 평면의 관계를 알려줘 with working query equal to raw, primary [A plain paragraph, B $$ratio=n/d$$], and independent lexical C 공간 직선과 평면의 관계 + D $$x=y+z$$ in another section. In-memory build_evidence returned [A,B,…] for unset and [A,C,D,B,…] for fallback.”
+- During a fresh live confirmation one worker died in ctypes Pointer_subscript. The installed binding uses the hidden embedding dimension for a pooled rank buffer whose contract is the classifier output dimension. Do not call the generic embedding path on a rank output.
+
+P5b. Preserve primary ranked displays ahead of the Korean lexical
+supplement. Extend the existing guard to that insertion point too.
+
+Two independent native reviews inspected the installed binding, the
+sequence batch API and the decoder. A generic generation eval call has
+different KV semantics and token output flags. A global driver override
+affects unrelated embeddings. Neither is appropriate. Use the binding's
+one-sequence, all-token embedding decode flow with explicit rank pooling.
+Check the actual pool, reject empty token batches, copy one scalar while
+the output is live, clean up on all exits and preserve full-list failure
+semantics. The crash trace is consistent with the bad width, not proof of
+the precise call. Test with a scalar-only object rejecting all slicing,
+absent output, decode failure, truncation and device selection. Validate
+on the installed model over a complete set of fresh questions. No dependency
+changes, parallel ranking, persisted schema or user-facing changes.
