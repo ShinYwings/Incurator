@@ -649,6 +649,28 @@ def _resolve_source_id(db_path: Path, source_key: str) -> int | None:
     return int(row["id"]) if row else None
 
 
+def _native_lookup(query: str) -> str:
+    """Give both FTS tokenizers the bare identifier alongside its inflected form."""
+    from .lexical import parse_query
+    from .notation import has_notation
+
+    # Match only a whole Latin identifier plus a known particle. Stripping
+    # endings from ordinary Korean words could change the subject entirely.
+    if not re.search(r"[A-Za-z0-9][가-힣]", query) or "[[" in query or has_notation(query):
+        return query
+    parsed = parse_query(query)
+    if parsed.phrases or parsed.excludes:
+        return query
+    extra = []
+    for term in parsed.terms:
+        match = re.fullmatch(
+            r"([A-Za-z0-9][A-Za-z0-9_.-]*[A-Za-z0-9])(?:에서|으로|이란|란|[은는이가을를와과의에])", term,
+        )
+        if match and re.search("[A-Za-z]", match[1]) and match[1] not in parsed.terms:
+            extra.append(match[1])
+    return " ".join([query, *dict.fromkeys(extra)])
+
+
 def _reserve_originals(
     paths: cfg.WikiPaths, request: QueryRequest, pack: EvidencePack,
     policy: curate_yml.CurationPolicy | None, *, ranked: list[EvidenceItem] | None = None,
@@ -692,8 +714,25 @@ def _reserve_originals(
     if not prefix:
         return
     promoted = {item.id for item in prefix}
-    pack.items = prefix + [item for item in pack.items if item.id not in promoted]
     pack.source_span_ids = sorted(set(pack.source_span_ids) | promoted)
+    if request.knowledge_mode == "discovery" and pack.route == "explore":
+        # Repeated hop labels can occupy the whole initial window. Keep the
+        # first original, then the first related report in its ranked order.
+        # A generic primer gets no preference merely for being L3 or L4.
+        terms = {t.lower() for t in seed_terms(request.working_query)}
+        layers: dict[str, EvidenceItem] = {}
+        for item in pack.items:
+            if item.kind not in ("community_report", "synthesis") or item.kind in layers:
+                continue
+            words = re.findall(r"[a-z][a-z0-9+\-]*", (item.title + " " + item.text).lower())
+            if promoted.intersection(item.source_span_ids) or terms.intersection(words):
+                layers[item.kind] = item
+        if "community_report" in layers:
+            prefix.insert(1, layers["community_report"])
+        if "synthesis" in layers:
+            prefix.insert(len(prefix) if "community_report" in layers else 1, layers["synthesis"])
+        promoted.update(item.id for item in layers.values())
+    pack.items = prefix + [item for item in pack.items if item.id not in promoted]
 
 
 def build_evidence(
@@ -711,10 +750,10 @@ def build_evidence(
     workspace-specific constraints) for backward compatibility.
     """
     db_path = paths.state_db
-    q = request.working_query
+    lightweight = request.knowledge_mode == "search"
+    q = _native_lookup(request.working_query) if lightweight else request.working_query
     warnings: list[str] = []
     pack = EvidencePack(route=route, warnings=warnings)
-    lightweight = request.knowledge_mode == "search"
 
     # `seed_terms`' docstring has promised since v0.47.0 that "context_fetch
     # warns about it rather than quietly returning nothing" when a non-English
