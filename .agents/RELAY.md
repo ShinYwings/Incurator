@@ -514,3 +514,16 @@ query-derivation fallback. Twelve resolved primary note citations but only
 nine exact target spans. P5 tests cover single-entity citations, same-source
 reserve evidence, path collisions, scope, ambiguity and punctuation. New
 independent verification in progress. Keep the selected model restoration.
+
+### Update (2026-12-26, release candidate)
+
+fix/knowledge-throughput, PR #221. Release patch 0.85.3 running in Obsidian,
+Knowledge enabled. User-selected gpt-6.3-astra restored in the live client
+and saved configuration after testing gpt-6-astra. Original model rejected
+by account. All 12 answer contexts contained the designated full equation,
+all 20 wikilinks and 17 heading targets verified. Provider term derivation
+degraded. Validated complete current vectors, L3 prose 61/250 and 189 left.
+L4 awaits provider capacity. No graph provider substitution authorized.
+Check current eligibility and runtime before resumption. Private evaluation
+in .cache/live-dec26. No edits to primary notes. Local gates passed.
+Plan 18 and alternate reviews archived in d1f2511c. Check remote CI.
