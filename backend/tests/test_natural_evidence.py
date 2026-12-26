@@ -1027,3 +1027,45 @@ def test_search_keeps_readable_prose_around_unreadable_images(paths):
     assert item["text"].startswith("Signed displacement ") and item["text"].endswith(" remains negative.")
     assert "unreadable region" in item["text"] and "intentionally omitted" not in item["text"]
     assert "no primary source passage in selected evidence" not in pack["warnings"]
+
+
+@pytest.mark.parametrize("fault", [
+    "", "ordinary_wrap", "compound", "duplicate", "stale", "anchor_stale",
+    "other_page", "other_section", "other_source", "excluded", "code", "not_pdf", "cutoff",
+])
+def test_interrupted_pdf_column_uses_a_separate_verbatim_span(paths, fault):
+    # The next capitalized line belongs to another column. A separate
+    # registered paragraph can supply the condition without joining prose.
+    start = "During the final phase of our calibration procedure we re"
+    body = start + "-\nFigure 8 shows the effect of noise."
+    if fault == "ordinary_wrap":
+        body = start + "-\nquire simultaneous observations."
+    complete = start + ("-enter the loop." if fault == "compound" else "quire simultaneous observations.")
+    with db.connect(paths.state_db) as conn:
+        if fault != "not_pdf":
+            conn.execute("UPDATE sources SET file_type='pdf' WHERE id=1")
+    anchor = span(paths, body, kind="paragraph")
+    match = span(paths, complete + ("." * 1201 if fault == "cutoff" else ""),
+                 page=2 if fault == "other_page" else 1,
+                 section="other" if fault == "other_section" else "s",
+                 source=2 if fault == "other_source" else 1, kind="code" if fault == "code" else "paragraph")
+    if fault == "duplicate":
+        span(paths, start + "quire no observations.", kind="paragraph")
+    if fault in {"stale", "anchor_stale"}:
+        with db.connect(paths.state_db) as conn:
+            conn.execute("UPDATE source_spans SET content_hash='old',text_preview='old' WHERE id=?",
+                         (match if fault == "stale" else anchor,))
+    policy, _ = curate_yml.resolve_curate_policy(None)
+    if fault == "excluded":
+        policy = replace(policy, source_exclude=("A.md",))
+    hit = evidence.EvidenceItem(id=anchor, kind="search_hit", title="Model", text=body, source_span_ids=[anchor])
+    pack = evidence.EvidencePack(route="local", items=[hit])
+    req = QueryRequest(question="What is the condition on calibration?", knowledge_mode="research")
+    evidence._reserve_originals(paths, req, pack, policy, ranked=[hit])
+    assert pack.items[0] is hit and hit.text == body
+    if fault:
+        assert len(pack.items) == 1
+    else:
+        assert [item.id for item in pack.items] == [anchor, match]
+        assert pack.items[1].text == complete
+        assert pack.items[1].source_span_ids == [match] and match in pack.source_span_ids

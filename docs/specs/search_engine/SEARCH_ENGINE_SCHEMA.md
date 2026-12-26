@@ -782,3 +782,11 @@ budget, expansion handles and verification path serve all profiles.
   supplement a deep lookup, reserving originals and checking the final
   budgeted window for a missing primary passage.
   Keep readable surrounding text when the placeholder is inline.
+
+For Research and Discovery, a lower-case word fragment interrupted by a
+new capitalized line in a ranked PDF passage can indicate interleaved
+columns. Check only the same registered source, page and section. Require
+a substantial contiguous phrase, an extended word and a sentence ending
+in a unique current paragraph. Reject missing or stale proof, restricted
+content, code and ambiguity. Forward at most one separate verbatim span
+under normal admission limits. Never join text or infer reading order.

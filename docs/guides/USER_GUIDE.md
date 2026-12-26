@@ -1768,3 +1768,8 @@ If a PDF region was stored only as an image, the result explains how to
 read it. Research and Discovery still look for a readable original and
 warn when the selected evidence contains none.
 Readable text around an image stays in the passage.
+
+In Research and Discovery, a PDF column break can interrupt a sentence.
+If a second verified paragraph on that same page and in that section
+matches the interrupted phrase unambiguously, the answer model can
+receive it as a separate citation. The original text stays unchanged.
