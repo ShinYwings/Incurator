@@ -657,3 +657,7 @@ and Discovery with an actual Knowledge-off comparison. Preserve source
 files, history, independent worktree and output.md. Verify restored
 settings after trials. Private fixtures under .cache/modes only.
 Plan 24 approved after three proposals, three cross-critiques and revisions. v0.87.0, implementation active.
+The installed v0.87.0 selector defaults to Search with the existing enabled
+flag. Commits 354f0cdd, 10d95905 and 7b23a7a0 cover dated evidence, both
+plugin entry points and backend dispatch. Fresh chats under test. Restore
+the original settings and tab after measurement. Do not reload while active.
