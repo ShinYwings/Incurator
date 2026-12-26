@@ -199,6 +199,28 @@ describe("Sources & Trace actions through the real client", () => {
 });
 
 describe("sidechat preparation scheduling", () => {
+  it.each([[false, "research", "off"], [true, undefined, "search"], [true, "invalid", "search"],
+    [true, "research", "research"], [true, "discovery", "discovery"]])(
+    "renders the effective mode for enabled=%s and saved profile=%s", (enabled, mode, expected) => {
+      const {view} = harness();
+      view.knowledgeToggleEl = {};
+      Object.assign(view.plugin.settings, {sidechatKnowledgeEnabled: enabled, sidechatKnowledgeMode: mode});
+      view.syncKnowledgeToggle();
+      expect(view.knowledgeToggleEl.value).toBe(expected);
+    });
+
+  it.each(["search", "research", "discovery"])("keeps explicit PDF pages but gates automatic semantic hits for %s", async mode => {
+    const {view, fetchContext, getPdfContext} = harness([
+      {label: "paper", isActive: true, viewType: "pdf", filePath: "paper.pdf", pdfPage: {pageNum: 1}},
+    ]);
+    view.plugin.settings.sidechatKnowledgeMode = mode;
+    getPdfContext.mockResolvedValue({sourceTracked: true, pages: [{pageNum: 1, text: "PRIMARY"}], outline: []} as any);
+    const getPdfRagHits = vi.fn(async () => []);
+    view.getIncuratorClient = () => ({available: true, fetchContext, getPdfContext, getPdfRagHits});
+    expect(await view.buildIncuratorProviderContext({}, "Explain geometry")).toContain("PRIMARY");
+    expect(getPdfRagHits).toHaveBeenCalledTimes(mode === "search" ? 0 : 1);
+  });
+
   it("uses the previous question only for an unambiguous follow-up with Knowledge", async () => {
     const {view, fetchContext} = harness();
     const q = "평면의 교선은 어떻게 구해?";
@@ -254,7 +276,8 @@ describe("sidechat preparation scheduling", () => {
     Object.assign(view, {
       messages: [{role: "user", content: question}, {role: "assistant", content: "", isStreaming: true}],
       pendingContextRefs: [], loadCursorStyleRules: () => "", workspaceNotesFor: async () => "",
-      getIncuratorClient: () => new IncuratorClient(settings, "0.85.1", backend),
+      getIncuratorClient: () => new IncuratorClient(settings, "0.87.0", async args =>
+        args[1] === "version" ? {build: {backend_version: "0.87.0"}} : backend()),
     });
     const messages = await view.buildLLMMessages({openTabs: []});
     const prompt = Object.create(LLMClient.prototype).messagesToCliPrompt(messages);
@@ -365,11 +388,12 @@ describe("sidechat preparation scheduling", () => {
     ]);
     const search = ref.content + "\n\n" + question;
     expect(fetchContext).toHaveBeenCalledWith(search, expect.objectContaining({workspacePath: "/vault/01_Workspaces/Lab"}));
-    expect(view.workspaceNotesFor).toHaveBeenCalledWith(search, expect.any(String), question);
+    expect(view.workspaceNotesFor).toHaveBeenCalledWith(search, expect.any(String), question, "search");
     expect(pack).toContain('query="' + question + '"');
     expect(view.lastQueryTrace.question).toBe(question);
     expect(view.lastQueryTrace.trace).toBeUndefined();
     view.contextWorkspacePath = () => "/other";
+    view.plugin.settings.sidechatKnowledgeMode = "research";
     view.renderMessages = vi.fn();
     await view.handleContextTraceRefetch({stopPropagation: vi.fn(), detail: {pack_id: "PACK-test"}});
     expect(fetchContext.mock.calls[1]).toEqual(fetchContext.mock.calls[0]);
@@ -432,7 +456,8 @@ describe("sidechat preparation scheduling", () => {
     const settings = view.plugin.settings;
     const backend = vi.fn(async () => ({ok: false, error: "SECRET", warnings: ["PRIVATE"],
       items: [{summary: "STALE"}]}));
-    view.getIncuratorClient = () => new IncuratorClient(settings, "0.85.1", backend);
+    view.getIncuratorClient = () => new IncuratorClient(settings, "0.87.0", async args =>
+      args[1] === "version" ? {build: {backend_version: "0.87.0"}} : backend());
     const prepare = (question = "이 수식을 설명해줘") => view.buildIncuratorProviderContext({}, question);
     const text = await prepare();
     expect(text).toContain("<incurator_lookup_status>");
@@ -485,7 +510,7 @@ describe("sidechat preparation scheduling", () => {
     expect(fetchContext).toHaveBeenCalledWith("Explain geometry", expect.objectContaining({
       workspacePath: "/vault/01_Workspaces/Original",
     }));
-    expect(view.workspaceNotesFor).toHaveBeenCalledWith("Explain geometry", "01_Workspaces/Original", "Explain geometry");
+    expect(view.workspaceNotesFor).toHaveBeenCalledWith("Explain geometry", "01_Workspaces/Original", "Explain geometry", "search");
   });
 
   it("observes failed optional reads while document work is pending", async () => {
@@ -1077,6 +1102,35 @@ describe("durable, interruptible sidebar Send", () => {
     return {view, fetchContext, session, save: view.plugin.saveSessionData, question};
   }
 
+  it.each(["search", "research", "discovery"])("freezes %s before waiting on the plugin bundle", async mode => {
+    const {view, fetchContext, question} = sender();
+    view.plugin.settings.sidechatKnowledgeMode = mode;
+    view.plugin.assertActivePluginBundle = async () => {
+      view.plugin.settings.sidechatKnowledgeEnabled = false;
+      view.plugin.settings.sidechatKnowledgeMode = mode === "research" ? "search" : "research";
+    };
+    await view.handleSend();
+    expect(fetchContext).toHaveBeenCalledWith(question, expect.objectContaining({knowledgeMode: mode}));
+    expect(view.workspaceNotesFor).toHaveBeenCalledWith(question, expect.any(String), question, mode);
+    const [messages] = view.streamAssistantWithContinuation.mock.calls[0];
+    expect(messages[0].content).toMatch(new RegExp(mode + " mode", "i"));
+  });
+
+  it("keeps a captured Off turn private when the next message changes to Discovery", async () => {
+    const {view, fetchContext} = sender();
+    view.plugin.settings.sidechatKnowledgeEnabled = false;
+    view.plugin.assertActivePluginBundle = async () => {
+      view.plugin.settings.sidechatKnowledgeEnabled = true;
+      view.plugin.settings.sidechatKnowledgeMode = "discovery";
+    };
+    await view.handleSend();
+    expect(fetchContext).not.toHaveBeenCalled();
+    expect(view.workspaceNotesFor).not.toHaveBeenCalled();
+    const [messages] = view.streamAssistantWithContinuation.mock.calls[0];
+    expect(messages[0].content).toContain("Automatic prior-knowledge lookup is off");
+    expect(messages[0].content).not.toContain("Discovery mode");
+  });
+
   it.each(["다음 질문", "열린 탭 뭐 있어?"])("leaves the newer draft intact after saving %s", async question => {
     const {view} = sender(question);
     view.plugin.assertActivePluginBundle = async () => { view.inputEl.value = "새 초안"; };
@@ -1272,7 +1326,8 @@ describe("durable, interruptible sidebar Send", () => {
         started.resolve(signal!);
         return late.promise;
       }).mockResolvedValueOnce({ok: true, trace_id: "fresh", items: []});
-    const client = new IncuratorClient(view.plugin.settings, "0.85.1", backend);
+    const client = new IncuratorClient(view.plugin.settings, "0.87.0", async (...args) =>
+      args[0][1] === "version" ? {build: {backend_version: "0.87.0"}} : backend(...args));
     view.getIncuratorClient = () => client;
     const send = view.handleSend();
     const signal = await started.promise;

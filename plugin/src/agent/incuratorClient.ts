@@ -18,6 +18,7 @@ import type {
   PdfOutlineItem,
   PdfRagHit,
   PdfWindowPage,
+  KnowledgeMode,
   PluginSettings,
   PromoteAnswerResult,
 } from "../types";
@@ -207,6 +208,7 @@ export class IncuratorClient {
   // The sidebar client can outlive a change of launcher. A build check
   // cannot attest a new command, even if its predecessor replies later.
   private checkedLauncher?: string;
+  private pendingVersion?: { launcher: string; promise: Promise<void> };
 
   private launcherIdentity(): string {
     const {incuratorBackendCommand, incuratorBackendArgs, incuratorRepoPath} = this.settings;
@@ -215,7 +217,20 @@ export class IncuratorClient {
 
   async checkBackendVersion(): Promise<void> {
     if (!this.available) return;
-    const launcherKey = this.launcherIdentity();
+    // A cold sidebar starts this check for the update banner. A first Send
+    // can safely share it only if it targets the very same launcher.
+    const launcher = this.launcherIdentity();
+    if (this.pendingVersion?.launcher === launcher) return this.pendingVersion.promise;
+    const check = {launcher, promise: this.readBackendVersion(launcher)};
+    this.pendingVersion = check;
+    try {
+      await check.promise;
+    } finally {
+      if (this.pendingVersion === check) this.pendingVersion = undefined;
+    }
+  }
+
+  private async readBackendVersion(launcherKey: string): Promise<void> {
     this.checkedLauncher = undefined;
     const result = await this.callBackendJson(["plugin", "version"]);
     if (launcherKey !== this.launcherIdentity()) return;
@@ -678,6 +693,7 @@ export class IncuratorClient {
     query: string,
     opts: {
       signal?: AbortSignal;
+      knowledgeMode?: KnowledgeMode;
       workspacePath?: string;
       limitTokens?: number;
     } = {}
@@ -689,11 +705,25 @@ export class IncuratorClient {
     };
     if (!query.trim() || this.settings.incuratorEnabled === false) return empty;
 
+    // A legacy fetch may silently run the full pipeline. A named mode must
+    // never fall back to that path, even if the launcher changes mid-check.
+    if (opts.knowledgeMode) {
+      opts.signal?.throwIfAborted();
+      const launcher = this.launcherIdentity();
+      if (this.checkedLauncher !== launcher) await this.checkBackendVersion();
+      opts.signal?.throwIfAborted();
+      if (!this.available || launcher !== this.launcherIdentity() ||
+          this.checkedLauncher !== launcher || this.backendVersion !== this.pluginVersion) {
+        return {...empty, error: "Knowledge modes require a matching Incurator backend."};
+      }
+    }
+
     const result = await this.callBackendJson([
       "plugin", "context", "fetch",
       "--query", query,
       ...(opts.workspacePath ? ["--workspace-path", opts.workspacePath] : []),
       ...(opts.limitTokens ? ["--limit-tokens", String(opts.limitTokens)] : []),
+      ...(opts.knowledgeMode ? ["--knowledge-mode", opts.knowledgeMode] : []),
       // Older launchers reject unknown options. Retain their original
       // fetch and project locally until a matching version is confirmed.
       ...(this.backendVersion === this.pluginVersion && this.checkedLauncher === this.launcherIdentity()

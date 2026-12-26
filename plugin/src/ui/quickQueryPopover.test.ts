@@ -562,7 +562,7 @@ describe("popup Knowledge switch", () => {
     popup.vaultWorkspacePath = () => "/vault";
     await popup.vaultEvidenceFor("이 부분 다시 써줘");
     expect(fetchContext).not.toHaveBeenCalled();
-    popup.vaultEvidenceCache = "previous";
+    popup.vaultEvidenceCache = {mode: "search", pending: Promise.resolve("previous")};
     expect(await popup.vaultEvidenceFor("Rewrite this")).toBeUndefined();
   });
 
@@ -575,7 +575,7 @@ describe("popup Knowledge switch", () => {
     popup.vaultWorkspacePath = () => undefined;
     await expect(popup.vaultEvidenceFor("What is this?")).resolves.toBeUndefined();
     expect(fetchContext).not.toHaveBeenCalled();
-    popup.vaultEvidenceCache = "stored evidence";
+    popup.vaultEvidenceCache = {mode: "search", pending: Promise.resolve("stored evidence")};
     settings.sidechatKnowledgeEnabled = true;
     await expect(popup.vaultEvidenceFor("What is this?")).resolves.toBe("stored evidence");
     settings.sidechatKnowledgeEnabled = false;

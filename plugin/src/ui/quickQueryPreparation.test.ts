@@ -16,6 +16,24 @@ function deferred<T>() {
 }
 
 describe("popover evidence preparation", () => {
+  it("keeps a late deep lookup out of the new Search cache", async () => {
+    const old = deferred<any>();
+    const fetchContext = vi.fn().mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce({ok: true, items: [{detail: "NEW_SEARCH"}]});
+    const popover: any = Object.create(QuickQueryPopover.prototype);
+    const settings = {sidechatKnowledgeMode: "research"};
+    Object.assign(popover, {capturedSelection: "passage", vaultWorkspacePath: () => "/vault",
+      plugin: {settings, incuratorClient: {available: true, fetchContext}}});
+    const first = popover.vaultEvidenceFor("What is this?");
+    settings.sidechatKnowledgeMode = "search";
+    const second = popover.vaultEvidenceFor("Explain this");
+    old.resolve({ok: true, items: [{detail: "OLD_RESEARCH"}]});
+    expect(await first).toMatchObject({text: expect.stringContaining("OLD_RESEARCH")});
+    expect(await second).toMatchObject({text: expect.stringContaining("NEW_SEARCH")});
+    expect(await popover.vaultEvidenceFor("More details?")).toEqual(await second);
+    expect(fetchContext.mock.calls.map(([, opts]) => opts.knowledgeMode)).toEqual(["research", "search"]);
+  });
+
   it("keeps evidence ready after the deadline, without enriching a gated follow-up", async () => {
     vi.useFakeTimers();
     const references = deferred<any>();
@@ -36,12 +54,15 @@ describe("popover evidence preparation", () => {
       },
     });
     const answerEl = { empty: vi.fn(), createSpan: vi.fn() };
+    popover.plugin.settings.sidechatKnowledgeMode = "discovery";
     const pending = popover.runQuery("Explain this", answerEl, {}, {});
+    popover.plugin.settings.sidechatKnowledgeMode = "search";
     await vi.advanceTimersByTimeAsync(5000);
     evidence.resolve({ ok: true, items: [{ detail: "READY_EVIDENCE" }] });
     await vi.advanceTimersByTimeAsync(5000);
     references.resolve({ block: "explicit reference" });
     await pending;
+    expect(vi.mocked(buildQuickQueryMessages).mock.lastCall?.[0].knowledgeMode).toBe("discovery");
     expect(vi.mocked(buildQuickQueryMessages).mock.lastCall?.[0].vaultEvidenceBlock)
       .toMatchObject({text: expect.stringContaining("READY_EVIDENCE")});
     await popover.runQuery("again", answerEl, {}, {});

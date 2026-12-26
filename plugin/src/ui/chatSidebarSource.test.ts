@@ -575,13 +575,13 @@ describe("chat sidebar context chip source contract", () => {
       tryIdx
     );
     const buildIdx = source.indexOf(
-      "const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole);",
+      "const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole, knowledgeMode);",
       tryIdx
     );
     expect(materializeIdx).toBeGreaterThan(tryIdx);
     expect(buildIdx).toBeGreaterThan(materializeIdx);
     // The old pre-try call site must not exist.
-    expect(source).not.toContain("const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole);\n    this.prepareStatusText");
+    expect(source).not.toContain("const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole, knowledgeMode);\n    this.prepareStatusText");
   });
 
   it("G14-2: renderAssistantMessage targets message by data-msg-id, not always the last bubble", () => {
