@@ -105,3 +105,14 @@ regions and code only inside its type. Avoid an exact heading claim on a
 recovered block without verified structure. Use the actual packing norm
 for accelerator preflight. Cover every case in a separate regression and
 check all affected consumers. No schema change.
+
+### Plan 18 eligibility follow-up
+- “Additional missing table graph_relation_supports yields no proof rows, yet active imported relation/report survive pre-rebuild reads via legacy zero-proof fallback.”
+- “Additional mixed case: imported report citing both a valid and pending sibling remains eligible before rebuild despite pending citation.”
+
+P4b. Per schema §§21.5–6, preserve provisional diagnostic access while
+admitting only supported extracted edges and L3 rows whose citations
+are covered by their eligible relations. Exercise absent support tables,
+a mixed complete and incomplete report before rebuild and eventual
+recovery. Authentic fixtures must prove extracted edges. Keep authored
+topology independent. No schema or permission changes.

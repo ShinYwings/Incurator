@@ -498,3 +498,10 @@ Arena complete. Plan 18_live_knowledge.md active for v0.85.3.
 gpt-6.3-astra selector was rejected by the account. Use tested gpt-6-astra
 for the replay, then RESTORE gpt-6.3-astra per user. Private snapshots
 in .cache/live-dec26. Initial CPU reindex interrupted under contention.
+
+On fix/knowledge-throughput, PR #221. P4b under review. Production graph
+repair after isolated rehearsal covers all 40 published L2 sources, audit
+clean. 44 exact reuses and 17 new reports saved. Configured provider
+returned individual quota with 113h43m to reset on one post-cooldown retry.
+No further attempts until reset. Asked user about per-job fallback. The
+first corpus pass continues. Restore gpt-6.3-astra after testing.
