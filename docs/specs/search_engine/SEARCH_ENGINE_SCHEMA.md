@@ -697,3 +697,29 @@ vector reads. Either custom repository disables pre-classification setup.
 If a speculative SQLite read fails with an operational error or the
 snapshot changes, the original synchronous lookup runs once after successful
 encoding. Its errors propagate. An empty successful read remains final.
+
+### Bounded read-ahead on admitted Knowledge queries
+
+The one-shot plugin command can request one OS cache warm-up after a
+positive classification, successful validation of the prepared model pair
+and admission to the parallel CPU vector read. Only the first such scan
+can consume the request, including when it fails. The worker skips the
+hint if encoding has finished. No extra reads on expansion or retry.
+
+For regular state databases from 64 through 512 MiB on the root volume
+with an absolute canonical path, the worker may ask a separate system
+process to read at most the observed file size to the null device. A
+one-second timeout bounds the wait for the child. Keeping its descriptor
+out of the SQLite process protects process-owned locks. No data from this
+read is parsed or returned. Only SQLite supplies rows. Keep the same
+SQL predicates, snapshot checks, retry semantics and exact ranking on
+success, launch error, timeout and nonzero exit.
+
+An unavailable classifier leaves the Knowledge verdict unknown. Its
+scraped terms can still trigger normal retrieval with the prepared pair.
+Neither a true nor a false guess authorizes additional file read-ahead.
+
+A serial initial probe consumes the same permission even if a later
+probe would qualify. If encoding finishes before the optional read-ahead
+worker can start SQL, leave the lookup to the caller. A valid vector
+requires one authoritative read. A failed encoding requires none.

@@ -1704,3 +1704,11 @@ their normal order. For larger indexes, the CPU query encoder can overlap
 the vector read after retrieval starts. A concurrent commit causes a fresh
 read. Neither optimization saves an answer or translation, skips validation
 or reduces the number of passages scored.
+
+After Knowledge accepts a question and reuses both prepared models, the
+first parallel vector lookup may also warm the operating system's file
+cache. This applies to regular local state databases from 64 to 512 MiB on
+the startup volume. A separate system process reads sequentially, discards
+the output and has a one-second timeout. This can increase disk traffic
+but reduce time spent waiting for scattered pages. SQLite still reads and
+validates the current data even if the warm-up fails.

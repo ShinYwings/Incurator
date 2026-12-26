@@ -140,3 +140,52 @@ def test_unavailable_worker_preserves_classification_and_setup(setup, monkeypatc
         result = plugin_api.fetch_context(paths, query_text="기하학")
     assert result["ok"], result
     assert calls == ["verdict"] + (["guard", "encoder", "ranker", "search"] if admitted else [])
+
+
+def test_only_validated_pair_permits_one_initial_read(setup, monkeypatch):
+    from curator.retrieval import model_startup
+
+    _, config, _, ready = setup
+    monkeypatch.setattr(model_startup, "_apple_silicon", lambda: True)
+    assert not model_startup.claim_read_ahead()
+    with model_startup.plugin_command():
+        model_startup.begin(config)
+        assert ready.wait(2)
+        # A ready worker is not admission. A veto never consumes the pair.
+        assert not model_startup.claim_read_ahead()
+        model_startup.confirm_knowledge()
+        assert not model_startup.claim_read_ahead()
+        assert model_startup.take(config) is not None
+        assert model_startup.claim_read_ahead()
+        assert not model_startup.claim_read_ahead()
+    with model_startup.plugin_command():
+        model_startup.begin(config)
+        model_startup.confirm_knowledge()
+        config["search"]["rerank"] = False
+        assert model_startup.take(config) is None
+        assert not model_startup.claim_read_ahead()
+
+
+@pytest.mark.parametrize("status, verdict, expected", [
+    ("derived", True, [True]), ("derived", False, []),
+    ("fallback", True, [False]), ("fallback", False, [False]),
+])
+def test_only_confirmed_question_arms_hint(setup, monkeypatch, status, verdict, expected):
+    from curator.retrieval import model_startup
+
+    paths, _, calls, _ = setup
+    monkeypatch.setattr(model_startup, "_apple_silicon", lambda: True)
+    derived = DerivedQuery("geometry" if verdict else "", verdict, "lookup", "", status=status)
+    monkeypatch.setattr(query, "derive_search_query", lambda *a: derived)
+    permissions = []
+
+    def inspect(*args, **kwargs):
+        permissions.append(model_startup.claim_read_ahead())
+        return EngineResult()
+
+    monkeypatch.setattr(HybridEngine, "search", inspect)
+    with model_startup.plugin_command():
+        result = plugin_api.fetch_context(paths, query_text="기하학")
+    assert result["ok"]
+    assert permissions == expected
+    assert calls == ["encoder", "ranker"]

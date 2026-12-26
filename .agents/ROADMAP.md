@@ -8,6 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **v0.85.7 — PR #225 in verification.** Plan 22 at 870c8a0e. Local checks
+  passed. All four review cases fixed through bcc2b793. Require full
+  sequential answer review, identical-input ranking and CI before merge.
+
 - **v0.85.6 — DONE, PR #224 merged 35f13e38.** Plan 21 archived at d0134bef.
   Fixed issues recorded in 8226c40a and d8218ca6. All six checks passed.
   Twelve fresh Korean answers and primary notes verified. All 96 ranked

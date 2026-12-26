@@ -3,6 +3,21 @@ import { describe, it, expect } from "vitest";
 import { buildBaseSystemPrompt, editableSelectionInstruction, getEditLoopContract, wrapLatestUserMessageForLanguageBridge } from "./systemPrompt";
 
 describe("buildBaseSystemPrompt", () => {
+  it.each([false, true])("keeps direct Knowledge answers concise without capping detail (MCP %s)", (hasExternalIncuratorMcp) => {
+    const text = buildBaseSystemPrompt({ hasExternalIncuratorMcp, automaticKnowledge: true });
+    expect(text).toContain("Lead with the result");
+    expect(text).toContain("For a direct question");
+    expect(text).toContain("key equation once when relevant");
+    expect(text).toContain("essential assumptions");
+    expect(text).toContain("exact supporting links when available");
+    expect(text).toContain("Usually 2–4 sentences suffice");
+    expect(text).toContain("requested depth and format");
+    expect(text).toMatch(/full detail.*proofs.*conflicting evidence.*complex/i);
+    expect(text).toContain("a connection only when useful");
+    expect(text).toContain("A manufactured insight is worse than none");
+    expect(text.includes("curator_fetch_context")).toBe(hasExternalIncuratorMcp);
+  });
+
   it("always includes the base Obsidian assistant instructions and edit-block format", () => {
     const text = buildBaseSystemPrompt({ hasExternalIncuratorMcp: false });
     expect(text).toContain("Obsidian");
@@ -48,6 +63,8 @@ describe("buildBaseSystemPrompt", () => {
     expect(text).not.toContain("curator_check_workspace");
     expect(text).toContain("Automatic prior-knowledge lookup is off");
     expect(text).not.toContain("Recall their own notes");
+    expect(text).toContain("Answer first, then add a real implication");
+    expect(text).not.toMatch(/For a direct question|2–4 sentences/);
     expect(buildBaseSystemPrompt({ hasExternalIncuratorMcp: false })).toContain("Recall their own notes");
     expect(text).toContain("explicitly asks");
   });

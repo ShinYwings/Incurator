@@ -784,6 +784,14 @@ a concise answer in the question's language. It describes pinned sources,
 earlier popup questions and vault evidence only when supplied. Short labels
 on citations, linked notes and project drafts preserve their source text.
 
+**Direct questions with Knowledge on.** The sidebar gives the result first,
+shows the key equation once when relevant and explains the essential reasoning
+and assumptions. It cites supporting notes using the exact links supplied.
+Two to four sentences usually suffice. Ask for a full derivation or a specific
+format whenever you need one. The assistant can also go into more detail when
+the problem is complex or sources disagree. This guidance sets no length cap
+and leaves your model, reasoning effort, tools and Quick Query unchanged.
+
 **Localized focus in long sessions (v0.19.0):** In a long chat — especially after
 earlier whole-document edits — a freshly added `Cmd+Shift+L` selection used to be
 ignored, with the agent reverting to modifying the whole file. The plugin now

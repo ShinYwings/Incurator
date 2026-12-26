@@ -158,10 +158,15 @@ class HybridEngine:
         self, text: str, families: set[str] | None
     ) -> _VectorOutcome:
         """Return vector candidates or an explicit provider-failure warning."""
+        from . import model_startup
+
+        # Consume the permission even on a serial first probe. A growing
+        # database must not trigger a first warm-up during query expansion.
+        read_ahead = model_startup.claim_read_ahead()
         if not self.embedder:
             return _VectorOutcome(warning="vector_failed: no embedder configured")
         scan = (
-            vector._overlap_read(self.db_path, self.embedder.provider, self.embedder.model)
+            vector._overlap_read(self.db_path, self.embedder.provider, self.embedder.model, read_ahead)
             if _can_overlap(self.db_path, self.embedder, self.config) else nullcontext()
         )
         with scan as pending:

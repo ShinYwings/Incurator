@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import stat
+import subprocess
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -20,7 +22,7 @@ from threading import Event
 
 import numpy as np
 
-from .. import db
+from .. import constants, db
 from ..db._entities import _CURRENT_EMBEDDING_SQL, _register_chunk_check
 
 __all__ = ["VectorCompatibilityError", "VectorHit", "vector_search"]
@@ -52,14 +54,43 @@ def _read_rows(conn: sqlite3.Connection, provider: str, model: str) -> list[sqli
     ).fetchall()
 
 
+def _read_ahead(path: Path, info: os.stat_result) -> None:
+    # The scattered overflow pages of a large vector index cost more to
+    # fault individually than a sequential pass during CPU encoding. Keep
+    # this bounded to regular local state files on the startup volume.
+    if (not path.is_absolute() or path.name != constants.STATE_DB
+            or not stat.S_ISREG(info.st_mode) or not (64 << 20) <= info.st_size <= (512 << 20)):
+        return
+    try:
+        if info.st_dev != Path("/").stat().st_dev or path.resolve(strict=True) != path:
+            return
+        # Closing a second descriptor in this process can drop SQLite's
+        # POSIX locks. Isolate the read and discard every byte. Only the
+        # normal SQLite query below supplies evidence, including WAL rows.
+        subprocess.run(
+            ["/usr/bin/head", "-c", str(info.st_size), str(path)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={}, timeout=1, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return  # A failed hint leaves the authoritative read unchanged.
+
+
 def _read_during_encode(
-    path: Path, provider: str, model: str, encoded: Event,
+    path: Path, provider: str, model: str, encoded: Event, read_ahead: bool,
 ) -> list[sqlite3.Row] | None:
     # data_version detects another connection's commit only when compared
     # on the same handle. A replacement DB has a separate counter, so verify
     # file identity as well. Exhaust the cursor BEFORE waiting: no transaction
     # or WAL snapshot spans the remaining CPU inference.
     original = path.stat()
+    if read_ahead:
+        if not encoded.is_set():
+            _read_ahead(path, original)
+        # The hint can outlast the encoder. Let the caller read once for
+        # a valid vector, or avoid scanning at all if encoding failed.
+        if encoded.is_set():
+            return None
     try:
         with db.connect(path) as conn:
             before = conn.execute("PRAGMA data_version").fetchone()[0]
@@ -78,14 +109,14 @@ def _read_during_encode(
 
 @contextmanager
 def _overlap_read(
-    path: Path, provider: str, model: str,
+    path: Path, provider: str, model: str, read_ahead: bool,
 ) -> Iterator[Future[list[sqlite3.Row] | None] | None]:
-    # Only SQLite moves to the worker. The caller keeps ownership of its
+    # Only index reads move to the worker. The caller keeps ownership of its
     # native model and must release the worker even on a failed embedding.
     encoded = Event()
     with ThreadPoolExecutor(max_workers=1) as pool:
         try:
-            pending = pool.submit(_read_during_encode, path, provider, model, encoded)
+            pending = pool.submit(_read_during_encode, path, provider, model, encoded, read_ahead)
         except RuntimeError:  # Thread startup unavailable: retain synchronous retrieval.
             pending = None
         try:

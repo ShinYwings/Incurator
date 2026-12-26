@@ -221,6 +221,7 @@ describe("sidechat preparation scheduling", () => {
     const messages = await view.buildLLMMessages({openTabs: []});
     const prompt = Object.create(LLMClient.prototype).messagesToCliPrompt(messages);
     expect(backend).toHaveBeenCalledTimes(1);
+    expect(prompt.match(/Usually 2–4 sentences suffice/g)).toHaveLength(1);
     for (const part of [question, "Geometry research", "Verification: proof", "researcher", "workspace Lab",
       "source_include=Lab/**", "exploration_enabled=false", "max_explore_followups=0", "lens_excluded: explore",
       "keep_distinct (requested, not enforced): A != B", "id: search_hit SPAN-0", "id: source_span SPAN-1",
@@ -542,7 +543,7 @@ describe("assembled Knowledge-off chat", () => {
     for (const word of ["DraftBody0", "DraftBody1", "PriorAnswer", "First question"]) {
       expect(text.split(word)).toHaveLength(2);
     }
-    expect(text).not.toMatch(/Hidden|DraftBody2|private-state|edit_review_loop|workspace_notes/);
+    expect(text).not.toMatch(/Hidden|DraftBody2|private-state|edit_review_loop|workspace_notes|2–4 sentences/);
     expect(text.length).toBeLessThan(3500);
     expect(view.messages[1].content).toContain("private-state");
     expect(fetchContext).not.toHaveBeenCalled();
