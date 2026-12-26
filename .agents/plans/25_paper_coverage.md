@@ -51,3 +51,7 @@ The navigation pass must use the current registered source for a file-only fallb
 - Local CI found a frozen evaluation hash on retrieval/engine.py. Keep the frozen engine and its recorded evaluation unchanged.
 
 The verified source must own the slice locator. Red test the crossover and retain graph proof even on file-only fallback. Reject import changes to evaluated code. Keep the indexed inner join and measure it again without changing ranking.
+
+- PR #228 review. Method in a request for paper title, venue, year or grouped numeric references does not justify demoting citations. Cover both Korean and English.
+
+Prioritize explicit reference intent over method cues. Reproduce in both languages, preserve fallback and verify with the existing method suite.
