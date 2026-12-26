@@ -3298,8 +3298,10 @@ def _decode_search_document(row: sqlite3.Row) -> dict:
     return data
 
 
-def get_search_document(db_path: Path, doc_id: str) -> dict | None:
-    with connect(db_path) as conn:
+def get_search_document(
+    db_path: Path, doc_id: str, *, conn: sqlite3.Connection | None = None,
+) -> dict | None:
+    with _maybe_conn(db_path, conn) as conn:
         row = conn.execute(
             "SELECT * FROM search_documents WHERE doc_id = ?", (doc_id,)
         ).fetchone()
@@ -3393,16 +3395,20 @@ def _decode_search_chunk(row: sqlite3.Row) -> dict:
     return data
 
 
-def list_search_chunks_for_doc(db_path: Path, doc_id: str) -> list[dict]:
-    with connect(db_path) as conn:
+def list_search_chunks_for_doc(
+    db_path: Path, doc_id: str, *, conn: sqlite3.Connection | None = None,
+) -> list[dict]:
+    with _maybe_conn(db_path, conn) as conn:
         rows = conn.execute(
             "SELECT * FROM search_chunks WHERE doc_id = ? ORDER BY chunk_index", (doc_id,)
         ).fetchall()
         return [_decode_search_chunk(r) for r in rows]
 
 
-def get_search_chunk(db_path: Path, chunk_id: str) -> dict | None:
-    with connect(db_path) as conn:
+def get_search_chunk(
+    db_path: Path, chunk_id: str, *, conn: sqlite3.Connection | None = None,
+) -> dict | None:
+    with _maybe_conn(db_path, conn) as conn:
         row = conn.execute(
             "SELECT * FROM search_chunks WHERE chunk_id = ?", (chunk_id,)
         ).fetchone()
