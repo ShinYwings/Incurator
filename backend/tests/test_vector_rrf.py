@@ -7,7 +7,9 @@ local stub, so no live model is required.
 from __future__ import annotations
 
 import tempfile
+import warnings
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -15,6 +17,7 @@ import pytest
 from curator import db
 from curator.retrieval import expansion, fusion, vector
 from curator.retrieval.embedding import pack_vector
+from curator.retrieval.engine import HybridEngine
 
 
 @pytest.fixture()
@@ -104,6 +107,41 @@ def test_unusable_row_cannot_hide_valid_tied_neighbors(db_path, invalid):
         conn.execute("UPDATE search_embeddings SET vector=?", (blob,))
     with pytest.raises(vector.VectorCompatibilityError, match="invalid"):
         vector.vector_search(db_path, [1, 0], provider="ollama", model="bge-m3")
+
+
+def test_invalid_vector_accounting_respects_family_and_retains_partial_matches(db_path):
+    _embed_doc(db_path, "A", "ENT-good", [1, 0], "graph_entity")
+    _embed_doc(db_path, "B", "KNU-bad", [1, 0], "knowledge_unit")
+    with db.connect(db_path) as conn:
+        conn.execute("UPDATE search_embeddings SET vector=zeroblob(8) WHERE chunk_id='CHK-B'")
+
+    # The engine must report omitted rows in the JSON trace even when
+    # stdout is the client's only channel. Keep the valid candidate.
+    encoder = SimpleNamespace(provider="ollama", model="bge-m3", embed=lambda _: [[1, 0]])
+    engine = HybridEngine(db_path, embedder=encoder)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        partial = engine.search("test", mode="vec")
+        assert [hit.doc_id for hit in partial.hits] == ["A"]
+        assert not partial.fallback_mode
+        assert len(partial.warnings) == 1 and partial.warnings[0].startswith("vector_partial:")
+        assert db.get_query_trace(db_path, partial.trace_id)["warnings"] == partial.warnings
+        failed = engine.search("test", mode="vec", families={"knowledge_unit"})
+        assert not failed.hits and failed.fallback_mode == "lex"
+        assert failed.warnings[0].startswith("vector_failed:")
+        for family, expected in [("graph_entity", ["A"]), ("synthesis_node", [])]:
+            clean = engine.search("test", mode="vec", families={family})
+            assert [hit.doc_id for hit in clean.hits] == expected
+            assert not clean.warnings and not clean.fallback_mode
+
+
+def test_raw_search_rejects_invalid_family_even_with_valid_out_of_scope_vector(db_path):
+    _embed_doc(db_path, "A", "ENT-good", [1, 0], "graph_entity")
+    _embed_doc(db_path, "B", "KNU-bad", [1, 0], "knowledge_unit")
+    with db.connect(db_path) as conn:
+        conn.execute("UPDATE search_embeddings SET vector=zeroblob(8) WHERE chunk_id='CHK-B'")
+    with pytest.raises(vector.VectorCompatibilityError, match="invalid"):
+        vector.vector_search(db_path, [1, 0], provider="ollama", model="bge-m3", families={"knowledge_unit"})
 
 
 def test_projection_uses_one_buffer_and_preserves_exact_cosines(db_path):

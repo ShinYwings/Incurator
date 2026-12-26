@@ -1722,3 +1722,11 @@ reports recorded links and conflicts within scope. Inspect the primary evidence
 before treating a derived interpretation as fact. Alias lookup follows valid
 merges to the surviving entity. Invalid query or stored vectors are reported
 instead of silently producing an arbitrary similarity ranking.
+
+For a filtered search, only invalid numeric rows in the requested families
+count against coverage. `vector_partial` means valid matches still
+participated in ranking. `vector_failed` means every eligible stored row
+was unusable or the vector stage failed. A family with no candidates is
+an ordinary empty result. Metal corpus indexing checks the normalized
+length before accepting the batch so a failed check can still trigger
+the single CPU retry.

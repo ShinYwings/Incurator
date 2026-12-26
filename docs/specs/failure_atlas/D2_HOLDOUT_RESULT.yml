@@ -722,6 +722,7 @@ evaluated_code:
     prior_entities_sha256: 013d12c3d0cf75271b75fd0f4be1f91d91895fbd043cd7b61b8111ba057608a8
     reason: >-
       Engine hydration now exposes truth and formula metadata after selection.
+      Invalid vector diagnostics affect only vector and hybrid queries.
       These fields do not enter BM25, ordering or the scored document/span pairs.
       The lexical holdout invokes neither vector encoding nor graph name lookup.
       Its chunk materialization is unchanged. Preserve the consumed result and
@@ -729,7 +730,7 @@ evaluated_code:
   file_sha256:
     backend/scripts/failure_atlas_holdout.py: c6afe0307dd3f68fa9902387bb0dc269db6ff9d6b73ad2f3ac1cc6ecc883297a
     backend/src/curator/retrieval/evaluation.py: 0cc9e655142c725dd4bbbabfd2b44d6bf0355265bb2510fbb78cbd47d7d43c17
-    backend/src/curator/retrieval/engine.py: b668e0fc92c71a6a4b3023a2286c8bf3099f67601a2343fd4c81fe98456fa58e
+    backend/src/curator/retrieval/engine.py: d9c22051b364b63415b5c114331bd45a4a2626cdfb09c7223334cf0a7b78987b
     backend/src/curator/retrieval/lexical.py: eb1633f384be1a1d5484fc112f4e92bb800b9726cad5d64acddacd0a2cb7f62f
     backend/src/curator/retrieval/fusion.py: bbaf138a2903019733722915c8b2ff1e21e53157e4cb53360f7fb5de0a219ad2
     backend/src/curator/retrieval/embedding.py: 806cf6e32d74552c210f34fa708b3987536a7eda32bf45123f6ca9d96a293bc0

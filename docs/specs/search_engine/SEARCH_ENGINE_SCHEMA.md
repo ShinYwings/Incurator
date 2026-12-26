@@ -264,8 +264,12 @@ Rules:
   near float32 underflow. Reject a bad corpus batch before any of it is written. An
   invalid query takes the existing `vector_failed` path. If stored numeric
   data is unusable, warn and exclude those rows before the per-document
-  maximum. Fail the vector stage if no valid row remains. Malformed widths
-  and mixed dimensions remain compatibility errors.
+  maximum. Count invalid numeric rows only in requested families. Report
+  `vector_partial` in engine results and traces when eligible rows survive.
+  If eligible rows exist but none are valid, fail the vector stage. An empty
+  family remains a normal empty result. Malformed widths and mixed dimensions
+  remain compatibility errors. For Metal corpus indexing apply the same
+  normalized-length check before returning from the single CPU retry boundary.
 - `provider` and `model` are part of the primary key because different vector
   spaces cannot be compared.
 - A vector can serve only when its status is `ready`, its `input_hash` matches

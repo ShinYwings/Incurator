@@ -172,6 +172,7 @@ def vector_search(
 
 def _rank_rows(
     projection: _Projection, query_vec, families: set[str] | None, limit: int,
+    *, diagnostics: list[str] | None = None,
 ) -> list[VectorHit]:
     # Compute exactly the same float32 cosine on both paths. The engine's
     # embedding validator already rejects an empty query before scoring.
@@ -212,21 +213,31 @@ def _rank_rows(
         norms = np.sqrt(np.einsum("ij,ij->i", mat, mat))  # [N, D] x [N, D] -> [N]
         sims = mat @ q  # [N, D] @ [D] -> [N]
     valid = (np.abs(norms - 1) <= 1e-3) & np.isfinite(sims)  # [N]
-    invalid = len(rows) - int(np.count_nonzero(valid))
-    if invalid == len(rows):
-        raise VectorCompatibilityError("all stored vectors have invalid norms or scores")
-    if invalid:
-        warnings.warn(f"skipping {invalid} invalid stored vectors", RuntimeWarning, stacklevel=2)
-
-    # collapse to the single best chunk per document
+    # Count only eligible numerical failures. A valid row in an unrelated
+    # family cannot turn a failed lookup into an apparently clean miss.
+    invalid = 0
     best: dict[str, tuple[float, str, str]] = {}
     for i, (chunk, _, _, doc_id, record_type) in enumerate(rows):
-        if not valid[i] or (families and record_type not in families):
+        if families and record_type not in families:
+            continue
+        if not valid[i]:
+            invalid += 1
             continue
         score = float(sims[i])
         current = best.get(doc_id)
         if current is None or score > current[0]:
             best[doc_id] = (score, chunk, record_type)
+
+    if invalid and not best:
+        raise VectorCompatibilityError("all eligible stored vectors have invalid norms or scores")
+    if invalid:
+        # Expansion can visit the same rows multiple times. Keep one
+        # nonfatal warning per count without discarding usable neighbors.
+        message = f"vector_partial: skipping {invalid} invalid stored vectors"
+        if diagnostics is None:
+            warnings.warn(message, RuntimeWarning, stacklevel=2)
+        elif message not in diagnostics:
+            diagnostics.append(message)
 
     ranked = sorted(best.items(), key=lambda kv: kv[1][0], reverse=True)[:limit]
     return [

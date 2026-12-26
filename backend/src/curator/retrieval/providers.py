@@ -273,6 +273,14 @@ class LlamaCppEmbedder:
                 norms = np.apply_along_axis(np.linalg.norm, 1, matrix)  # [B]
             if not np.all(np.isfinite(norms) & (norms > 0)):
                 raise ValueError("invalid Qwen3 corpus embedding norm")
+            # A subnormal squared length can leave a non-unit direction
+            # despite a finite, nonzero divisor. Match pack_vector before
+            # leaving the Metal retry boundary. The original rows still
+            # enter the writer, so a valid vector is normalized only once.
+            normalized = matrix / norms[:, None]  # [B, D] / [B, 1] -> [B, D]
+            lengths = np.apply_along_axis(np.linalg.norm, 1, normalized)  # [B]
+            if not np.all(np.abs(lengths - 1) <= 1e-3):
+                raise ValueError("invalid normalized Qwen3 corpus embedding")
         if vectors and len(vectors[0]) != self.dim:
             self.dim = len(vectors[0])
         return vectors
