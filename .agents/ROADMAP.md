@@ -8,11 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **ACTIVE — reduce translation and retrieval time.** Plan 21_knowledge_latency.md approved for v0.85.6
-  on fix/knowledge-latency. Preserve grounding and all twelve Korean
-  questions with Knowledge on. Restore the original model.
-  PR #224 review 8226c40a covers unavailable worker threads.
-  Review d8218ca6 covers custom repositories and failed early vector reads.
+- **v0.85.6 — PR #224 in verification.** Plan 21 archived at d0134bef.
+  Fixed issues recorded in 8226c40a and d8218ca6. All twelve fresh Korean
+  answers and their primary notes passed. Saved model and Knowledge restored.
+  Gate merge on fixed-query parity and remote checks.
 
 - **v0.85.5 — DONE, PR #223 merged bab09919.**
   User authorized gpt-6-astra for pending graph, index and 12 Korean questions.

@@ -576,3 +576,9 @@ gpt-6.3-astra. Preserve global config, output.md and lifetime-dev.
 
 PR #224 open for v0.85.6. Review skill required login. Independent
 reviewers confirmed thread scheduling failure 8226c40a. Plan 21 updated.
+
+PR #224, fix/knowledge-latency. v0.85.6 installed. Full local checks
+passed. Independent review fixed all three confirmed findings through
+59bf15ae. Fresh prompts, answers and links verified for all twelve questions.
+Original model and saved plugin settings match the pre-test state. Await
+full fixed-query equivalence and remote checks before merge and cleanup.
