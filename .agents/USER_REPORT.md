@@ -9,5 +9,3 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
-
-- PR #228 review. On path mismatch a locator can retain a former PDF path now occupied by another source. Never use that stale path as fallback.

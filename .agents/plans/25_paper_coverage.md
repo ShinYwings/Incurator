@@ -42,3 +42,7 @@ A page-faithful reference extraction finds missed paragraphs, misplaced section 
 5. Stop propagation at an unmatched boundary. Exclude speculative transcriptions.
 6. Reproducers above plus direct, indirect and rejected locator fixtures.
 7. Amend specs, reproduce in tests, implement, check and repeat review.
+
+- PR #228 review. On path mismatch a locator can retain a former PDF path now occupied by another source. Never use that stale path as fallback.
+
+The navigation pass must use the current registered source for a file-only fallback and omit all unproved locators. Cover this via a real path-mismatch assertion.
