@@ -580,3 +580,9 @@ settings. Knowledge remains on. No change to the global backend provider.
 Private timings and answers in .cache/knowledge-latency/REPORT.md and
 ANSWERS_KR.md. No open task on this release. Preserve the independent
 lifetime worktree and untracked output.md.
+
+### Update (2026-12-26, answer and retrieval time)
+On fix/knowledge-answer-time from b6888de7. Arena 22 active. Improve
+whole-turn timing while retaining source and answer quality. Verify 12
+fresh Korean questions with Knowledge and gpt-6-astra. Restore gpt-6.3-astra.
+Preserve the separate lifetime work, global provider, output.md and notes.

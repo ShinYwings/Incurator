@@ -1,0 +1,1 @@
+32 seconds is still too slow. Improve answer generation and retrieval speed without losing accuracy, then retest all 12 Korean questions with Knowledge enabled using gpt-6-astra. Restore gpt-6.3-astra after testing.

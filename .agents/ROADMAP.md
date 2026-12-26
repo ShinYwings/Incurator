@@ -8,6 +8,8 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **ACTIVE — v0.85.7 Knowledge answer and retrieval time.** Arena 22 on fix/knowledge-answer-time. All 12 fresh Korean questions must pass with gpt-6-astra. Restore gpt-6.3-astra.
+
 - **v0.85.6 — DONE, PR #224 merged 35f13e38.** Plan 21 archived at d0134bef.
   Fixed issues recorded in 8226c40a and d8218ca6. All six checks passed.
   Twelve fresh Korean answers and primary notes verified. All 96 ranked
