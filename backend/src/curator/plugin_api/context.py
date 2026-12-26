@@ -54,9 +54,10 @@ def fetch_context(
     try:
         from ..context_service import ContextService
         from ..query import derive_search_query
-        from ..retrieval import QueryRequest
+        from ..retrieval import QueryRequest, model_startup
 
         with llm.build_client(config) as client:
+            model_startup.begin(config)
             derived = derive_search_query(paths.state_db, client, query_text)
             english_query, is_knowledge, reason = (
                 derived.search_query, derived.is_knowledge_question, derived.reason
