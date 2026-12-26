@@ -669,3 +669,7 @@ Obsidian CLI while .cache/modes/run.py is active. The runner restores
 the model, chat, tab and configuration on exit. Reconfirm before closing.
 No user note writes or index rebuild. Independent PR review covered five
 lenses after unauthenticated code-review invocation. P4a-c cases corrected.
+Original 15 comparisons finished and model, tab and session verified
+restored. The separately registered six checks on the amended build are
+running under .cache/modes/retest. PR review P4d–f closed in 749cf679.
+Legacy PDF data remains unchanged. No project-specific text in fixtures.

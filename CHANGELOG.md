@@ -17,6 +17,20 @@ All notable changes to Incurator are documented here.
   keeping named files and explicit dates in scope. Project excerpts
   stay separate from the shared index.
 
+### Fixed
+
+- Match bare identifiers followed by common Korean particles in Search.
+  Keep related reports visible alongside original passages under tight
+  Discovery limits. Respect workspace restrictions on every route.
+- Identify supported Zotero PDF excerpts by reference label and indexed
+  page. Corroborate interrupted columns with a separate verified passage
+  where possible. Treat unreadable regions as missing evidence.
+- Preserve leading pages, same-page headings and protected blocks on
+  new PDF layout inference. Keep prior citations readable by hash.
+  Existing source indexes are unchanged.
+- Recover after a backend update, disclose unavailable retrieval, and
+  wrap controls in narrow sidebars.
+
 ## [0.86.0] - 2026-12-27
 
 ### Added
