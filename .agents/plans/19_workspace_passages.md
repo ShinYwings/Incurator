@@ -56,3 +56,20 @@ Keep the secondary hint available to the window. Re-run all paired cases.
 Preserve the established final paragraph rotation in both questions.
 Subtract absent named scores from available preview slots before slicing.
 Both fixtures fail on the first implementation. No separate scoring rule.
+
+## Verification
+The /code-review:code-review 222 command was attempted on the open PR
+and repeated at 4aedfac2. Authentication was unavailable. Applied the
+standing alternate review authorization in RELAY.md. Independent reviewers
+checked project rules, concrete regressions, history, PR #221 guidance and
+comment consistency. Fixed clipping on unmatched and punctuation-only
+remainders, separate question versus hint priority, final paragraph priority
+and vacant named slots. Reruns passed 14 targeted cases and 471 synthetic
+comparisons including cache lifecycle, exclusions and PDF scores.
+No unresolved high-confidence finding. All 75 paired local file orders and
+scores were identical. The subject of 27 named questions was present in
+27 excerpts, up from 22. These measurements concern the named subject,
+not task classification. No test data or private paths published.
+
+Backend 2,478 passed, six skipped, four expected failures. Plugin 1,757
+passed, three skipped. Ruff, mypy, TypeScript and production build passed.
