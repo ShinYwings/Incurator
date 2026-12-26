@@ -768,3 +768,11 @@ budget, expansion handles and verification path serve all profiles.
   necessary. Graph routes retrieve scoped primary passages explicitly.
   Carry genuine span IDs through locator resolution. A summary citing a
   span cannot serve as its text. Missing primary evidence stays visible.
+* Search can add a bare Latin identifier alongside a term with an attached
+  Korean particle in the same FTS query. Keep the literal question, skip
+  constrained queries, and preserve both unicode61 and trigram lookup.
+* For Discovery exploration only, keep the strongest ranked original first.
+  Reserve a second slot for a relevant report or synthesis and admit up to
+  one of each ahead of repetitive paths. Eligibility requires a shared
+  primary span ID or subject term. Keep the original order within each
+  layer, preserve support labels and retain the remaining expansion handles.

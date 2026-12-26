@@ -1753,3 +1753,13 @@ does not alter existing indexes or install additional models.
 A cited graph edge or report can guide inspection, but only the referenced
 passage tells you what the paper actually says. Check the path and page
 when supplied. If the original is missing, leave the interpretation open.
+
+For a plain Korean Search, a Latin identifier followed by a common
+particle, such as `RANSAC에서`, also matches the identifier `RANSAC`.
+Quoted phrases, exclusions, wikilinks and mathematical references retain
+their original constraints.
+
+In Discovery, a source passage comes first when available. A related
+community report or synthesis can appear next even in a two-item window.
+Relevant representatives of both layers take precedence over repeated
+graph paths. Open additional results using Expand.

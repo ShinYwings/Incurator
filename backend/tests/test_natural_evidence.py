@@ -893,3 +893,88 @@ def test_discovery_honors_policy_and_discloses_missing_support(paths, monkeypatc
     assert any("primary" in w for w in pack["warnings"])
     policy = replace(policy, allowed_routes=frozenset({"explore"}))
     assert not ContextService(paths).context_fetch(req)["ok"]
+
+
+def test_discovery_two_slots_pair_a_passage_with_a_relevant_report(paths):
+    from curator.pipeline import synthesis
+
+    unrelated = span(paths, "Unrelated note.", kind="paragraph")
+    sid = span(paths, "Signed displacement retains direction.", kind="paragraph", source=2, page=17)
+    second = span(paths, "Signed displacement measures an offset.", kind="paragraph", source=2, page=18)
+    graph_hit(paths, [unrelated], relation=True)
+    report = db.upsert_community_report(
+        paths.state_db, community_key="group", title="Signed displacement", full_content="Interpretation.",
+        source_span_ids=[sid, second],
+    )
+    digest = synthesis.corpus_dependency_hash(db.list_community_reports(paths.state_db))
+    generic = db.upsert_synthesis_node(
+        paths.state_db, title="Unrelated", statement="Other topic",
+        dependency_hash=synthesis.layer_dependency_hash(digest, 1),
+        community_report_ids=[report], source_span_ids=[unrelated],
+    )
+    req = replace(QUERY, mode="auto", knowledge_mode="discovery")
+    pack = ContextService(paths).context_fetch(req, max_items=2)
+    first, connection = pack["items"]
+    assert first["record_id"] in {sid, second}
+    assert connection["record_id"] == report
+    assert {generic, sid, second} - {first["record_id"]} <= {it["item_id"] for it in pack["next"]}
+
+
+@pytest.mark.parametrize("trigram", [True, False])
+@pytest.mark.parametrize("word", ["RANSAC에서", "RANSAC란?", "3DGS의"])
+def test_search_particle_preserves_raw_query_under_either_tokenizer(paths, monkeypatch, trigram, word):
+    identifier = "3DGS" if word.startswith("3DGS") else "RANSAC"
+    sid = span(paths, f"The {identifier} algorithm.", kind="paragraph")
+    fts = db.fts_search
+    seen = []
+
+    def one_table(path, match, **kw):
+        if kw["trigram"] != trigram:
+            return []
+        seen.append(match)
+        return fts(path, match, **kw)
+
+    monkeypatch.setattr(db, "fts_search", one_table)
+    pack = evidence.build_evidence(paths, QueryRequest(question=word, knowledge_mode="search"), "local")
+    # Check actual MATCH terms, since an unbounded substring scan on a miss
+    # could otherwise conceal a failure on one of the two tokenizers.
+    assert len(seen) == 1 and word.strip("?") in seen[0] and seen[0].count(identifier) == 2
+    assert pack.source_span_ids == [sid]
+
+
+@pytest.mark.parametrize("question", [
+    '"RANSAC란"', "RANSAC에서 -bias", "-RANSAC란", "[[Note]] RANSAC에서", "$x+y$ RANSAC에서",
+    "RANSAC그래프", "공간에서", "X는",
+])
+def test_search_identifier_guard_keeps_constraint_and_unknown_suffixes(paths, monkeypatch, question):
+    from curator import search
+
+    calls = []
+
+    def lookup(paths, q, **kw):
+        calls.append((q, kw["literal_question"]))
+        return search.SearchResults(hits=[])
+
+    monkeypatch.setattr(search, "query", lookup)
+    evidence.build_evidence(paths, QueryRequest(question=question, knowledge_mode="search"), "local")
+    assert calls == [(question, question)]
+
+
+@pytest.mark.parametrize("related", [True, False])
+def test_discovery_twelve_slots_reserve_only_relevant_layers(paths, monkeypatch, related):
+    from curator.retrieval.models import EvidenceItem, EvidencePack
+
+    ids = [span(paths, f"Signed displacement {i}.", kind="paragraph") for i in range(3)]
+    sources = [EvidenceItem(s, "search_hit", "Measurement", "Direct passage", source_span_ids=[s]) for s in ids]
+    walks = [EvidenceItem(f"path{i}", "memory_path", "associative path", "defines") for i in range(12)]
+    unrelated = EvidenceItem("generic", "community_report", "Weather", "Forecast")
+    report = EvidenceItem("report", "community_report", "Signed displacement" if related else "Other", "Report")
+    synthesis = EvidenceItem("node", "synthesis", "Observation", "Synthesis", source_span_ids=ids[:1] if related else [])
+    pack = EvidencePack("explore", items=[*walks, synthesis, unrelated, report])
+    monkeypatch.setattr(evidence, "_search_hits", lambda *a, **kw: (sources, {}))
+    evidence._reserve_originals(paths, replace(QUERY, knowledge_mode="discovery"), pack, None)
+    visible = [item.id for item in pack.items[:12]]
+    assert visible[0] == ids[0] and set(ids).issubset(visible)
+    assert "generic" not in visible
+    assert ("report" in visible) == ("node" in visible) == related
+    assert len(pack.items) == len({item.id for item in pack.items}) == 18
