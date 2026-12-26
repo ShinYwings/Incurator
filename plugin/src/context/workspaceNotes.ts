@@ -192,6 +192,42 @@ function bodyTerms(query: string): string {
   });
 }
 
+/** A table can split the requested labels across rows. Keep the tightest
+ * concentration of distinct question words in a single source excerpt.
+ * Repeating a label cannot inflate the score. Match on the original text
+ * so Unicode normalization never changes the offsets used to cut a quote. */
+function nearbyTerms(text: string, question: string, line: string): string {
+  if (text.length <= SNIPPET_LIMIT) return "";
+  const tokens = /[\p{L}\p{N}\p{M}]{2,}/gu;
+  const stem = (word: string) => withoutKoreanParticle(word.normalize("NFC").toLowerCase());
+  // The date can identify a note while matching unrelated log metadata.
+  // Focus on the question before trailing instructions about citations.
+  const topic = question.split(/[?？]/, 1)[0].replace(/\d{4}년|\d{1,2}월\s*\d{1,2}일|\d{4}-\d{2}-\d{2}/gu, " ");
+  const terms = new Set((topic.match(tokens) ?? []).slice(0, 64).map(stem));
+  if (terms.size < 3) return "";
+  const recent = new Map<string, number>();
+  let best = "";
+  let score = Math.max(2, new Set((line.match(tokens) ?? []).map(stem).filter(w => terms.has(w))).size);
+  for (const match of text.matchAll(tokens)) {
+    const term = stem(match[0]);
+    if (!terms.has(term)) continue;
+    const end = match.index! + match[0].length;
+    // Insertion order now gives the oldest last occurrence first.
+    recent.delete(term);
+    recent.set(term, match.index!);
+    let start = end;
+    for (const [word, position] of recent) {
+      if (end - position > 360) recent.delete(word);
+      else { start = position; break; }
+    }
+    if (recent.size > score || (recent.size === score && end - start < best.length)) {
+      score = recent.size;
+      best = text.slice(start, end);
+    }
+  }
+  return best;
+}
+
 /** A dated experiment may rank just below several copies of a popular
  * method. Promote user-requested dates among actual content hits. Otherwise
  * protect the leader and pair a recent run with an undated reference only
@@ -283,7 +319,9 @@ export async function searchWorkspaceNotes(
       // possibly unrelated prefix. NFKD offsets cannot index the source.
       const text = service.getPage(workspaceRelpath, hit.pageNum)?.text;
       const focusTerms = hit.snippetQuery ?? terms;
-      let anchor = hit.snippet;
+      // Explicit filenames already have their own topic and hint priority.
+      const cluster = mode && text && !named.includes(hit.pageNum) ? nearbyTerms(text, subject, hit.snippet) : "";
+      let anchor = cluster || hit.snippet;
       let lineStart: number | undefined;
       if (text && anchor.endsWith("...") && !text.includes(anchor)) {
         const prefix = anchor.slice(0, -3);

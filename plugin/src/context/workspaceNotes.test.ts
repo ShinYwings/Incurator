@@ -295,6 +295,33 @@ describe("searchWorkspaceNotes", () => {
     expect(vault.read).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["search", "research", "discovery"] as const)(
+    "keeps co-occurring measurements across nearby lines in %s", async mode => {
+      const table = "| Device | Room | Time |\n|---|---|---|\n| AX50 | Loft | 23 ms |\n| ZB20 | Loft | 14 ms |";
+      const vault = vaultWith({
+        [WS + "/log.md"]: "Synchronization\n" + "메모\n".repeat(160) + "Benchmark 실험 기록 측정\n"
+          + "메모\n".repeat(900) + table + "\nend ".repeat(900),
+      });
+      const q = "Synchronization Benchmark 실험 기록 Room Loft에서 Device AX50과 ZB20 측정 시간 비교";
+      const [hit] = await searchWorkspaceNotes(vault, WS, q, 4, q, mode);
+      expect(hit.snippet).toContain(table);
+      expect(hit.snippet.length).toBeLessThanOrEqual(1200);
+    }
+  );
+
+  it("finds a measured result even when the subject is on the preceding line", async () => {
+    const result = "## LM 관측값\n\n수락: 18회. CG가 25회 모두 실행됐다.";
+    const vault = vaultWith({
+      [WS + "/log.md"]: "Synchronization\n" + "메모\n".repeat(160) + "Benchmark 검증 기록 3월 15일\n"
+        + "초안 ".repeat(900) + "\n" + result + "\nend ".repeat(900)
+        + "\n인용할 선행 연구 목록\n출처 표기 방법과 데이터",
+    });
+    const q = "Synchronization Benchmark 검증 기록 3월 15일 LM 수락 횟수와 CG가 25회 모두 실행된 이유?"
+      + "\n인용할 선행 연구 목록, 출처 표기 방법과 데이터.";
+    const [hit] = await searchWorkspaceNotes(vault, WS, q, 4, q, "search");
+    expect(hit.snippet).toContain(result);
+  });
+
   it("keeps the current question searchable after a long selection", async () => {
     const selected = Array.from({ length: 20 }, (_, i) => "token" + i).join(" ");
     const vault = vaultWith({ [WS + "/loss.md"]: "draft ".repeat(2500) + "손실함수 unique proof" });

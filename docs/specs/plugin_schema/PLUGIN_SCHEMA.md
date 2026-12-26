@@ -937,8 +937,8 @@ Rules:
   `vault_pdf` locator, a registered source, a positive PDF page, a canonical
   Zotero attachment target and a safe Markdown stub under `04_Resources/`.
   Emit only the escaped leaf name without `.md` as `reference_label` and
-  the registered page as `indexed_page_number`. Older inferred sections
-  may point to a section's first page. Keep this metadata in the item budget.
+  the verified physical page as `indexed_page_number`. A section marker
+  alone cannot verify a page. Keep this metadata in the item budget.
   The label identifies the reference and makes no claim about the formal
   publication title. Never forward the URI, key, folders or a fabricated
   link. Preserve the original locator for Sources & Trace.
@@ -3317,6 +3317,10 @@ mechanisms MUST NOT be conflated.
   Korean questions in these two modes retain exact and particle-stripped
   terms for preview line matching. Return the original lines. This leaves
   indexed text, Search rankings and PDF previews unchanged.
+  For long workspace notes in any Knowledge mode, prefer a compact passage
+  containing several distinct question terms across nearby lines. Keep
+  the existing window when the evidence is sparse. Preserve original text,
+  named-note focus, per-note allowance and BM25 scores.
   Retrieved project notes stay out of backend search queries.
 
 - **The block says whose words these are.** `<workspace_notes>` carries a note

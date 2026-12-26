@@ -657,6 +657,16 @@ Every `EvidenceItem` backed by at least one `source_span_id` MUST carry a
 Items without a backing span (standalone community reports, synthesis nodes with
 `source_span_ids=[]`) carry `locator=None`.
 
+For PDF citations use a 1-based physical page verified by matching the
+passage to the parsed page. During materialization check even short PDF
+passages. Keep the page and its source and span revision in disposable
+search provenance so indirect citations can resolve without opening a PDF.
+The historical section start in a registered span is insufficient proof.
+If the page differs, omit the old heading and TOC anchor. Without a
+verified page, link to the file only. Directly hydrated evidence uses its
+fresh verification. Rebuilding a locator alone leaves the stored span,
+search text, chunk identity and embedding dependencies unchanged.
+
 Plan F navigation (vault link, PDF jump, external URI) reads `item.locator` and
 MUST NOT fabricate its own locator from item metadata.  Rendering a non-`exact`
 or non-`fallback_file` locator as a clickable link is a Plan F release-blocking
@@ -766,7 +776,10 @@ budget, expansion handles and verification path serve all profiles.
   Require permission for local retrieval. Search indexed L1 source spans
   with lexical matching, literal references and native section recovery.
   Skip entity seeding, vectors, neural reranking and query generation even
-  on a miss. Derivation remains unset.
+  on a miss. Defer NumPy and embedding imports to vector retrieval.
+  Native section nominations use an inner join on ranked document IDs.
+  Keep the outer join for section verification so missing evidence
+  still prevents false uniqueness. Derivation remains unset.
 * Research keeps intent-based hybrid and graph routing. Discovery requests
   exploration only with enabled, permitted graph traversal and available
   relations. Report an unavailable exploration route, and only fall back
@@ -779,7 +792,11 @@ budget, expansion handles and verification path serve all profiles.
 * Search can add a bare Latin identifier alongside a term with an attached
   Korean particle in the same FTS query. Keep the literal question, skip
   constrained queries, and preserve both unicode61 and trigram lookup.
-* For Discovery exploration only, keep the strongest ranked original first.
+* On method questions, defer unambiguous standalone bibliography entries
+  when reserving deep primary slots. Use the passage text, since a heading
+  may label both bibliography and method text. Keep the original scores,
+  reference lookups, literal requests and bibliography-only order.
+* For Discovery exploration only, keep the strongest preferred original first.
   Reserve a second slot for a relevant report or synthesis and admit up to
   one of each ahead of repetitive paths. Eligibility requires a shared
   primary span ID or subject term. Keep the original order within each

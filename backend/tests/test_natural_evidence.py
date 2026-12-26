@@ -835,6 +835,22 @@ def test_search_cli_no_startup_even_for_empty_invalid_or_forbidden(paths, monkey
     assert not rejected["ok"] and "local" in rejected["error"]
 
 
+def test_cold_lexical_search_does_not_load_numeric_runtime(paths):
+    import subprocess
+    import sys
+
+    # A clean interpreter catches eager imports even when earlier vector
+    # tests in this process have already loaded the optional search stack.
+    result = subprocess.run([sys.executable, "-c", """
+import sys
+from pathlib import Path
+from curator.retrieval.engine import HybridEngine
+HybridEngine(Path(sys.argv[1]), {}).search("kernel", mode="lex", persist=False)
+assert "numpy" not in sys.modules
+""", str(paths.state_db)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
 def test_search_recovers_korean_section_without_faking_translation(paths):
     from curator.retrieval.natural import native_sections
 
@@ -845,6 +861,35 @@ def test_search_recovers_korean_section_without_faking_translation(paths):
     pack = ContextService(paths).context_fetch(req)
     assert display in pack["source_span_ids"]
     assert not any("entity seeding" in w for w in pack["warnings"])
+
+
+def test_native_nomination_does_not_scan_every_span(paths, monkeypatch):
+    from contextlib import contextmanager
+
+    from curator.retrieval.natural import native_sections
+
+    span(paths, "공간 직선과 평면의 관계", kind="paragraph")
+    span(paths, "직선과 평면의 관계", kind="paragraph")
+    display = span(paths, "$$d=x+y$$")
+    connect = db.connect
+    queries = []
+
+    @contextmanager
+    def traced(path):
+        with connect(path) as conn:
+            conn.set_trace_callback(queries.append)
+            yield conn
+
+    monkeypatch.setattr(db, "connect", traced)
+    assert display in {i.id for i in native_sections(paths.state_db, NATIVE, None, {}, [], {})}
+    nomination, = [sql for sql in queries if "WHERE d.doc_id IN" in sql]
+    with connect(paths.state_db) as conn:
+        from curator.retrieval.notation import _register_code_guard
+
+        _register_code_guard(conn)
+        conn.create_function("collapsed", 1, str)
+        plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + nomination)]
+    assert "SCAN s" not in plan
 
 
 @pytest.mark.parametrize("mode, intent, route", [
@@ -958,6 +1003,35 @@ def test_search_identifier_guard_keeps_constraint_and_unknown_suffixes(paths, mo
     monkeypatch.setattr(search, "query", lookup)
     evidence.build_evidence(paths, QueryRequest(question=question, knowledge_mode="search"), "local")
     assert calls == [(question, question)]
+
+
+@pytest.mark.parametrize("question,prefer_body", [
+    ("어떤 가설을 실험할 수 있나?", True),
+    ("How does the method work?", True),
+    ("Which references describe this method?", False),
+    ("비교 실험의 참고문헌은?", False),
+    ("How does [[A]] explain the method?", False),
+    ("What was published in 2020?", False),
+])
+def test_deep_methods_prefer_body_and_keep_reference_queries(paths, question, prefer_body):
+    from curator.retrieval.models import EvidenceItem, EvidencePack
+
+    texts = [
+        "- [2] A. Miller, K. Yu, and G. Chen, “Alignment,” in _Proceedings_, 2020, pp. 1–9.",
+        "- Lee Diaz, May Hu, and Anil Grey. 2021. Correspondences. _Journal of Methods_ (2021).",
+        "- [7] We compare 2020 measurements with a baseline from the same year.",
+        "We recover the translation by aligning the observations.",
+    ]
+    items = []
+    for i, text in enumerate(texts):
+        sid = span(paths, text, kind="paragraph", source=2 if i == 0 else 1)
+        items.append(EvidenceItem(sid, "search_hit", "References", text, score=1-i/10, source_span_ids=[sid]))
+    req = QueryRequest(question=question, knowledge_mode="research")
+    for candidates in [items, items[:2]]:
+        pack = EvidencePack("local", items=list(candidates))
+        evidence._reserve_originals(paths, req, pack, None, ranked=candidates)
+        expected = items[2:] + items[:2] if prefer_body and len(candidates) == 4 else candidates
+        assert pack.items == expected
 
 
 @pytest.mark.parametrize("related", [True, False])
