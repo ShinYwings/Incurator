@@ -193,3 +193,14 @@ Keep priority, proof, scope and code guards, distinguish a candidate from a
 proven answer, and check no hidden extra call. Retest malformed and unrelated
 claims, ambiguous entities, punctuation and same-source counterexamples.
 Complete fresh confirmation on all 12, then restore the requested selector.
+
+### P5 review
+- “Fixture limit=1, rank one denied B.md (or stale report), rank two ordinary A.md paragraph: old _search_hits(reserve=None) returns []; P5 reserve=[] promotes rank two paragraph into ordinary evidence.”
+- “In-memory eligible same-note claim plus valid first paragraph, update live KU source_span_ids to 'not-json' while ranked snapshot retains prior verified ids. Without reserve natural_equations returns no candidate, with reserve it throws JSONDecodeError.”
+
+Both reviewers independently reproduced a post-filter boundary shift.
+Split the raw engine page before any filtering. Keep evidence access checks
+on both parts, count policy omissions on the primary part only. Expose no
+secondary IDs or rejected reports. Use tolerant typed list decoding for
+unusable live claims. Exercise the engine boundary instead of stubbing the
+projection that owns filtering. No new user-facing parameters or behavior.
