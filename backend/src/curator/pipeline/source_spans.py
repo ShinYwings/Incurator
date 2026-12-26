@@ -305,12 +305,12 @@ def _pdf_page_spans(pages: list[dict]) -> list[SpanRecord]:
         # Prefer intact blocks on the later page. An unmatched opener
         # must not repurpose their opening delimiter as its own closer.
         if kind == "code":
-            from .authored_topology import _fenced_region_end
-
+            # If removing this marker leaves a previously paired local
+            # fence unclosed, preserve that local pair instead.
             ending = texts[last] + "\n\n"
-            line = ending.rfind("\n", 0, end - starts[last] - 1) + 1
-            close = _fenced_region_end(ending, line)
-            if close is not None and close < len(ending):
+            suffix = ending[end - starts[last]:]
+            if (any(b == len(suffix) and k == "code" for _, b, k in markdown_blocks(suffix))
+                    and not any(b == len(ending) and k == "code" for _, b, k in markdown_blocks(ending))):
                 continue
         else:
             if texts[last].count("$$") % 2 == 0:
