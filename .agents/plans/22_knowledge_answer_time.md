@@ -62,3 +62,19 @@ Archive verification, merge once green, and clean the completed branch.
 6. Exact review findings at the two inbox commits above.
 7. Specify the distinction, reproduce with stubbed provider events and
    synthetic file metadata, implement, re-review and run gates.
+
+## PR #225 first-probe and completion edge cases, inbox 3e945b18
+
+1. Consume the permission on the first vector probe even when serial.
+   Do not start a speculative scan after encoding finished during the hint.
+2. No ranking, projection order or non-hint behavior changes.
+3. Test database growth between initial and expanded requests. Verify
+   skipped and interrupted hints, one authoritative read after a valid
+   encoding and no read after failure.
+4. Both reviewers support claiming before the overlap eligibility check.
+   Use the existing invalidation sentinel, never an empty list. Check the
+   event even when the worker starts late. Keep the original retry path.
+5. Reject any duplicate or abandoned read and rerun the score comparison.
+6. See the original edge cases at 3e945b18. Only the lexical D2 engine
+   fingerprint needs rearming. Do not rerun the consumed holdout.
+7. Specify, test red and green, review, run release gates.
