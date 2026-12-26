@@ -350,7 +350,10 @@ def native_sections(
 
     raw = request.question[-8192:]
     working = request.working_query[-8192:]
-    if (raw == working and request.english_query_status != "fallback") or _LINK.search(raw) or has_notation(raw):
+    # An explicit native lookup also needs section displays. Derivation was
+    # never attempted there, so its trace must still say "unset".
+    if ((raw == working and request.english_query_status != "fallback" and request.knowledge_mode != "search")
+            or _LINK.search(raw) or has_notation(raw)):
         return []
     parsed = parse_query(raw + " " + working)
     terms = {t for t in _terms(raw) if "가" <= t[0] <= "힣"}

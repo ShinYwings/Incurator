@@ -180,6 +180,8 @@ def _snapshot_scope(paths: cfg.WikiPaths, policy_hash: str, request: QueryReques
         },
         "tokenizer": "conservative",
     }
+    if request.knowledge_mode:
+        closure["request"]["knowledge_mode"] = request.knowledge_mode
     return _digest(closure)
 
 
@@ -935,6 +937,7 @@ class ContextService:
         # worth paying for.
         if (
             self.client is not None
+            and request.knowledge_mode != "search"
             and request.english_query_status == "unset"
             # A caller may supply an english_query WITHOUT a status --
             # `plugin_api/query_api.py` does exactly that, from the plugin's
@@ -974,9 +977,27 @@ class ContextService:
                 ),
             )
 
-        status = router.graph_status(self.paths.state_db)
-        route, reason = router.choose_route(request, policy, status)
+        # A literal lookup never needs a graph census. Discovery can
+        # override a lookup intent, but cannot override exploration policy.
+        if request.knowledge_mode == "search":
+            route, reason = "local", "Search: local source lookup"
+        else:
+            status = router.graph_status(self.paths.state_db)
+            if request.knowledge_mode == "discovery":
+                if policy.exploration_enabled and "explore" in policy.allowed_routes and status.has_relations:
+                    route, reason = "explore", "Discovery: scoped exploration"
+                else:
+                    route, reason = "local", "Discovery: exploration unavailable under current policy or graph → local"
+            else:
+                route, reason = router.choose_route(request, policy, status)
         route, reason, downgraded_from = _admit_route(route, reason, self.disabled_routes)
+        # A rollback to the safe local baseline still needs permission.
+        # Never substitute a different, potentially expensive route for Search.
+        if request.knowledge_mode and (route not in policy.allowed_routes or route == "source-section"):
+            return {
+                "ok": False, "operation": "context_fetch",
+                "error": f"{request.knowledge_mode} cannot use route '{route}' under current workspace policy",
+            }
         # What the derivation produced, recorded because it was measured wrong
         # twice (ROADMAP A7). Two single-run observations of one question showed
         # an empty derived search query, and a routing design was built on the
@@ -1039,6 +1060,8 @@ class ContextService:
             )
         else:
             pack = evidence_mod.build_evidence(self.paths, request, route, policy=policy)
+        if request.knowledge_mode == "discovery" and route != "explore":
+            pack.warnings.append(reason)
         selected_items, budget_omitted_items, budget = _apply_budget(
             pack.items,
             limit_tokens=limit_tokens,
@@ -1061,6 +1084,13 @@ class ContextService:
         selected_payloads = [
             _item_payload(item, locators_by_span) for item in selected_items
         ]
+        # Assess what the chat provider can actually read. A derived item
+        # citing a span, or an original omitted for budget, is insufficient.
+        if request.knowledge_mode in ("research", "discovery") and not any(
+            item["source_span_ids"] == [item["record_id"]] and item["text"].strip()
+            and item["freshness_state"] == "ok" for item in selected_payloads
+        ):
+            pack.warnings.append("no primary source passage in selected evidence")
         omitted_payloads = [
             _item_payload(item, locators_by_span) for item in budget_omitted_items
         ]
@@ -1113,6 +1143,8 @@ class ContextService:
             "selected_items": selected_payloads,
             "omitted_items": omitted_payloads,
         }
+        if request.knowledge_mode:
+            retrieval_trace["context_service"]["knowledge_mode"] = request.knowledge_mode
         # A concurrent graph projection may hold SQLite's writer longer
         # than one busy timeout. Keep the same trace identity and pack for
         # each attempt. Repeating retrieval could mix two graph generations.

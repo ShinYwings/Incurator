@@ -241,8 +241,9 @@ def _search_hits(
     records: dict[str, SearchHit] | None = None,
     reserve: list[SearchHit] | None = None,
     families: set[str] | None = None,
+    lexical: bool = False,
 ) -> tuple[list[EvidenceItem], dict]:
-    """DB-native hybrid search hits."""
+    """DB-native ranked hits. Lexical requests never initialize a model."""
     from .lexical import parse_query
 
     try:
@@ -251,8 +252,8 @@ def _search_hits(
         # min_score=0 — native RRF/rerank scores are not on a fixed 0–1 scale, so the
         # engine ranks and caps by `limit` rather than hard-thresholding.
         results = search.query(
-            paths, query, mode="hybrid", limit=limit, min_score=0.0,
-            hydrate=True, rerank=True, persist=False,
+            paths, query, mode="lex" if lexical else "hybrid", limit=limit, min_score=0.0,
+            hydrate=True, rerank=not lexical, persist=False,
             literal_question=literal_question, policy=policy, families=families,
             _equation_reserve=reserve,
         )
@@ -648,6 +649,53 @@ def _resolve_source_id(db_path: Path, source_key: str) -> int | None:
     return int(row["id"]) if row else None
 
 
+def _reserve_originals(
+    paths: cfg.WikiPaths, request: QueryRequest, pack: EvidencePack,
+    policy: curate_yml.CurationPolicy | None, *, ranked: list[EvidenceItem] | None = None,
+) -> None:
+    """Reserve ranked passages for deep modes before the caller applies its budget."""
+    if request.knowledge_mode not in ("research", "discovery"):
+        return
+
+    # Graph routes have no primary ranking. For a hybrid lookup, reuse that
+    # ranking first, supplementing lexically only when every hit was derived.
+    # Never promote a graph component's first citation as a query match.
+    candidates = [it for it in ranked or [] if it.source_span_ids == [it.id]]
+    if not candidates:
+        candidates, trace = _search_hits(
+            paths, request.working_query, 8, pack.warnings, literal_question=request.question,
+            policy=policy, families={"source_span"}, lexical=ranked is not None,
+        )
+        if ranked is None:
+            pack.retrieval_trace = trace
+        else:
+            pack.retrieval_trace["primary_lexical"] = trace
+        if excluded := trace.get("policy_excluded"):
+            pack.omitted_counts["policy_excluded"] = pack.omitted_counts.get("policy_excluded", 0) + excluded
+
+    # Two passages in one paper can be complementary, but prefer independent
+    # sources when available. Preserve richer promoted equations, stale
+    # markers and unique expansion handles for any coincident span IDs.
+    indexed = {it.id: it for it in pack.items}
+    locations = _span_relpaths(paths.state_db, [it.id for it in candidates])
+    originals: dict[str, EvidenceItem] = {}
+    for candidate in candidates:
+        item = indexed.get(candidate.id, candidate)
+        if (item.source_span_ids == [item.id] and item.evidence_status == "ok"
+                and item.text.strip() and item.id in locations):
+            originals.setdefault(item.id, item)
+    distinct: dict[str, EvidenceItem] = {}
+    for item in originals.values():
+        distinct.setdefault(locations[item.id], item)
+    prioritized = {it.id: it for it in [*distinct.values(), *originals.values()]}
+    prefix = list(prioritized.values())[:3]
+    if not prefix:
+        return
+    promoted = {item.id for item in prefix}
+    pack.items = prefix + [item for item in pack.items if item.id not in promoted]
+    pack.source_span_ids = sorted(set(pack.source_span_ids) | promoted)
+
+
 def build_evidence(
     paths: cfg.WikiPaths,
     request: QueryRequest,
@@ -666,6 +714,7 @@ def build_evidence(
     q = request.working_query
     warnings: list[str] = []
     pack = EvidencePack(route=route, warnings=warnings)
+    lightweight = request.knowledge_mode == "search"
 
     # `seed_terms`' docstring has promised since v0.47.0 that "context_fetch
     # warns about it rather than quietly returning nothing" when a non-English
@@ -678,7 +727,7 @@ def build_evidence(
     # which `intent` routes to `global`, and `global` does not seed entities —
     # warning there would fire on a path working exactly as designed, and a
     # warning that fires when nothing is wrong is one the user learns to skip.
-    if request.english_query_status in ("unset", "fallback") and q and not seed_terms(q):
+    if not lightweight and request.english_query_status in ("unset", "fallback") and q and not seed_terms(q):
         cause = (
             "the derivation failed and terms were scraped from the raw message"
             if request.english_query_status == "fallback"
@@ -741,6 +790,7 @@ def build_evidence(
             pack.omitted_counts["global_reports"] = report_omitted
         pack.synthesis_node_ids = syn_ids
         pack.community_report_ids = report_ids
+        _reserve_originals(paths, request, pack, policy, ranked=None if items else pack.items)
         _apply_policy_scope(db_path, pack, policy)
         return pack
 
@@ -772,17 +822,18 @@ def build_evidence(
         pack.synthesis_node_ids = syn_ids
         pack.community_report_ids = report_ids
         pack.source_span_ids = sorted(set(span_ids) | set(report_spans) | set(syn_spans))
+        _reserve_originals(paths, request, pack, policy)
         _apply_policy_scope(db_path, pack, policy)
         return pack
 
     # Language derivation can lose an equation. Carry the original reference
     # alongside the English query through the same scoped retrieval.
-    ent_items, span_ids = _entity_evidence(db_path, q)
+    ent_items, span_ids = ([], []) if lightweight else _entity_evidence(db_path, q)
     records: dict[str, SearchHit] = {}
     reserve: list[SearchHit] | None = [] if plain_korean_fallback(request) else None
     hits, pack.retrieval_trace = _search_hits(
         paths, q, limit, warnings, literal_question=request.question, policy=policy, records=records,
-        reserve=reserve,
+        reserve=reserve, families={"source_span"} if lightweight else None, lexical=lightweight,
     )
     pack.items = ent_items + _span_items(db_path, span_ids) + hits
     # Search already removed restricted candidates. Count them once before
@@ -899,4 +950,5 @@ def build_evidence(
         if item.source_span_ids and (proof := moved.get(item.source_span_ids[0])):
             item.locator = proof.locator
     pack.source_span_ids = sorted({sid for item in pack.items for sid in item.source_span_ids})
+    _reserve_originals(paths, request, pack, policy, ranked=direct + ranked)
     return pack
