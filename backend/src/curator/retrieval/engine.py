@@ -15,20 +15,23 @@ from __future__ import annotations
 
 import hashlib
 import math
+import platform
 import sqlite3
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .. import db
+from .. import constants, db
 from . import embedding as embedding_mod
 from . import expansion as expansion_mod
 from . import fusion, lexical, vector
-from .providers import Embedder, Reranker
+from .providers import Embedder, LlamaCppEmbedder, Reranker
 
 __all__ = ["EngineHit", "EngineResult", "HybridEngine"]
 
 _CANDIDATE_CAP = 100
+_OVERLAP_MIN_BYTES = 64 * 1024 * 1024
 _RERANK_ALPHA = 0.7  # cross-encoder-led blend; RRF retained as a stabilizer
 
 
@@ -91,6 +94,23 @@ def _minmax(values: list[float]) -> list[float]:
     return [(v - lo) / span for v in values]
 
 
+def _can_overlap(path: Path, encoder: Embedder) -> bool:
+    # The measured cold-read cost is specific to large local indexes.
+    # Never speculate on remote providers, custom models or a corpus pass.
+    if type(encoder) is not LlamaCppEmbedder:
+        return False
+    from ..model_setup import models_cache_dir
+
+    return (
+        encoder.model == constants.DEFAULT_EMBED_MODEL
+        and encoder.dim == constants.DEFAULT_EMBED_DIM
+        and Path(encoder.model_path) == models_cache_dir() / constants.DEFAULT_EMBED_GGUF_FILE
+        and not encoder._metal and not encoder._default_corpus
+        and platform.system() == "Darwin" and platform.machine() == "arm64"
+        and path.stat().st_size >= _OVERLAP_MIN_BYTES
+    )
+
+
 class HybridEngine:
     def __init__(
         self,
@@ -136,19 +156,27 @@ class HybridEngine:
         """Return vector candidates or an explicit provider-failure warning."""
         if not self.embedder:
             return _VectorOutcome(warning="vector_failed: no embedder configured")
+        scan = (
+            vector._overlap_read(self.db_path, self.embedder.provider, self.embedder.model)
+            if _can_overlap(self.db_path, self.embedder) else nullcontext()
+        )
+        with scan as pending:
+            try:
+                embed_query = getattr(self.embedder, "embed_query", None)
+                raw = embed_query([text]) if callable(embed_query) else self.embedder.embed([text])
+                vecs, _ = embedding_mod._validate_embedding_output(raw, expected=1)  # [1, D]
+            except Exception as exc:
+                return _VectorOutcome(
+                    warning=f"vector_failed: {type(exc).__name__}: {exc}"
+                )
         try:
-            embed_query = getattr(self.embedder, "embed_query", None)
-            raw = embed_query([text]) if callable(embed_query) else self.embedder.embed([text])
-            vecs, _ = embedding_mod._validate_embedding_output(raw, expected=1)
-        except Exception as exc:
-            return _VectorOutcome(
-                warning=f"vector_failed: {type(exc).__name__}: {exc}"
-            )
-        try:
-            hits = vector.vector_search(
-                self.db_path, vecs[0], provider=self.embedder.provider,
-                model=self.embedder.model, families=families, limit=_CANDIDATE_CAP,
-            )
+            if pending is not None:
+                hits = vector._rank_rows(pending.result(), vecs[0], families, _CANDIDATE_CAP)
+            else:
+                hits = vector.vector_search(
+                    self.db_path, vecs[0], provider=self.embedder.provider,
+                    model=self.embedder.model, families=families, limit=_CANDIDATE_CAP,
+                )
         except vector.VectorCompatibilityError as exc:
             return _VectorOutcome(warning=f"vector_failed: {exc}")
         top_score = hits[0].score if hits else None
