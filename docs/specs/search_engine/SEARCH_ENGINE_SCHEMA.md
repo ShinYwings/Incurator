@@ -4,6 +4,16 @@
 
 On Apple Silicon the bundled Qwen3 0.6B reranker may use Metal when llama.cpp reports GPU support. Retry CPU initialization if offload is unavailable. Keep candidate count, score interpretation and embedding identity unchanged.
 
+Lexical queries skip model setup and Ollama eviction. Only hybrid reranking
+loads the ranker. For the bundled Qwen3 embedding model, bound native context
+allocation to the existing 512-token evaluation batch. Preserve the instruction,
+input truncation, pooling and vector space. Evaluate each rank pair independently
+and reject an absent logit. A global search fallback uses the same original
+question, workspace scope and exclusion accounting as local search.
+Recheck indexed report and synthesis content, dependency identity and cited
+spans against the current graph before returning hits or recording them in
+diagnostics, including while a rebuild has yet to refresh the search index.
+
 **Natural language mathematical evidence (v0.85.0).** For local
 questions with no explicit source anchor, use existing support edges to
 reach indexed equations. Verify claim identity and source scope before
@@ -252,8 +262,22 @@ Rules:
 - Stored vectors should be L2-normalized so cosine search can use dot product.
 - `provider` and `model` are part of the primary key because different vector
   spaces cannot be compared.
-- `status='ready'` means the row is usable for vector search. Other statuses must
-  be treated as unavailable and traced as degraded state.
+- A vector can serve only when its status is `ready`, its `input_hash` matches
+  the current chunk and its `dependency_hash` matches the current document.
+  A dependency recorded in chunk provenance must agree with the document.
+  The chunk provenance must be a JSON object. If the dependency field is
+  absent, use the document's dependency. If present, it must be a string.
+  Malformed provenance is ineligible until the chunk is rebuilt. A local
+  predicate checks this on each search connection, so lexical indexing and
+  vector search both work on SQLite builds without JSON1.
+- Search, readiness, coverage, preserved-vector counts and reuse during
+  reindex apply the same checks. With no eligible vectors, hybrid search
+  degrades to lexical retrieval and records the unavailable vector stage.
+- Run inference outside the write transaction. Publish each validated batch
+  in one transaction and recheck its chunk identities, input and document
+  dependencies when writing. Discard superseded results, count them as
+  failures and warn that a refresh is needed. Other current rows in the
+  batch remain usable.
 - `search_index_meta` stores lightweight engine metadata such as chunking profile
   fingerprints, model fingerprints, and rebuild timestamps when needed.
 

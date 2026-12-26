@@ -149,6 +149,14 @@ wiki update
 > eligible community reports exist, the L4 pass ends as `skipped` instead of
 > leaving sources pending.
 
+When the evidence behind a community changes, `wiki build` discards its
+outdated prose. A reply that arrives after its report changed or retired
+cannot restore that prose. L4 can still run on the completed reports if
+another L3 report fails. The error message identifies each failed layer,
+and the search index refreshes from the committed results before the build
+reports the failure. A failed L4 database write preserves the previous
+layer and its citations. Retry the build to process the remaining work.
+
 ### 4-2. Advanced Workspace Curation
 
 ```bash

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import numpy as np
 import pytest
 
 from curator import db
-from curator.retrieval import chunking, embedding, providers
+from curator.retrieval import chunking, embedding, materializer, providers, vector
 
 
 @pytest.fixture()
@@ -132,6 +133,131 @@ def test_current_embedding_coverage_rejects_stale_input_hash(db_path: Path):
 
     assert total == len(chunks)
     assert ready == 0
+
+
+def test_index_and_vector_lifecycle_without_sqlite_json1(db_path: Path, monkeypatch):
+    # Exercise the actual connections, including the preserved-vector count
+    # on a purely lexical rebuild, on hosts that cannot call SQL JSON functions.
+    connect = sqlite3.connect
+
+    def authorize(action, arg1, arg2, database, trigger):
+        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower().startswith("json"):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def without_json(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        conn.set_authorizer(authorize)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", without_json)
+    db.upsert_community_report(db_path, community_key="example", title="Topic", full_content="example")
+    assert materializer.materialize_search_documents(db_path).embeddings == 0
+    assert db.fts_search(db_path, "example")
+    model = _FakeEmbedder()
+    assert embedding.embed_corpus(db_path, model).embedded == 1
+    assert materializer.materialize_search_documents(db_path).embeddings == 1
+    assert embedding.embed_corpus(db_path, model).skipped == 1
+    assert db.has_search_embeddings(db_path, model.provider, model.model)
+    assert embedding.current_embedding_coverage(db_path, model.provider, model.model) == (1, 1)
+    assert vector.vector_search(db_path, [1, 0, 0, 0], provider=model.provider, model=model.model)
+
+
+@pytest.mark.parametrize("change", ["input", "dependency", "provenance", "invalid", "null", "array", "number"])
+def test_only_current_vectors_serve_and_count(db_path: Path, change: str):
+    _doc(db_path, "ATM-1", "t", "alpha beta gamma delta.")
+    embedding.materialize_chunks(db_path)
+    model = _FakeEmbedder()
+    assert embedding.embed_corpus(db_path, model).embedded == 1
+    with db.connect(db_path) as conn:
+        if change == "input":
+            conn.execute("UPDATE search_embeddings SET input_hash = 'old'")
+        elif change == "dependency":
+            conn.execute("UPDATE search_documents SET dependency_hash = 'new'")
+        else:
+            value = {"invalid": "{", "null": '{"dependency_hash":null}',
+                     "array": "[]", "number": '{"dependency_hash":123}',
+                     "provenance": '{"dependency_hash":"old"}'}[change]
+            conn.execute("UPDATE search_chunks SET provenance_json = ?", (value,))
+
+    def check(ready: int) -> None:
+        assert embedding.current_embedding_coverage(db_path, model.provider, model.model) == (1, ready)
+        assert db.has_search_embeddings(db_path, model.provider, model.model) is bool(ready)
+        assert materializer._current_embedding_count(db_path) == ready
+        hits = vector.vector_search(db_path, [1, 0, 0, 0], provider=model.provider, model=model.model)
+        assert len(hits) == ready
+
+    check(0)
+    if change != "input":
+        # Rematerializing the document and its chunks are separate commits.
+        # Never label an old chunk with a new document's dependency.
+        blocked = embedding.embed_corpus(db_path, model)
+        assert blocked.embedded == blocked.skipped == 0
+        assert blocked.failures == 1 and blocked.warning
+        embedding.materialize_chunks(db_path)
+        if change == "dependency":
+            # Unchanged chunk text alone cannot validate old dependencies.
+            check(0)
+        else:
+            check(1)
+            return
+    assert embedding.embed_corpus(db_path, model).embedded == 1
+    check(1)
+
+
+@pytest.mark.parametrize("change", ["input", "dependency", "deleted", "newer"])
+def test_batch_publish_rechecks_chunks_after_inference(db_path: Path, change: str):
+    target = _doc(db_path, "ATM-1", "t", "older text.")
+    _doc(db_path, "ATM-2", "t", "still current.")
+    embedding.materialize_chunks(db_path)
+
+    class _Writer(_FakeEmbedder):
+        def embed(self, texts):
+            assert len(texts) == 2
+            # A second writer must be able to commit during inference.
+            with db.connect(db_path) as conn:
+                if change == "input":
+                    conn.execute("UPDATE search_chunks SET input_hash='new' WHERE doc_id=?", (target,))
+                elif change == "dependency":
+                    conn.execute("UPDATE search_documents SET dependency_hash='new' WHERE doc_id=?", (target,))
+                elif change == "newer":
+                    conn.execute("UPDATE search_documents SET dependency_hash='new' WHERE doc_id=?", (target,))
+                    conn.execute(
+                        """UPDATE search_chunks SET provenance_json='{"dependency_hash":"new"}'
+                           WHERE doc_id=?""", (target,),
+                    )
+                    # A second indexer already published this revision. An
+                    # older result must not displace its same-id vector.
+                    conn.execute(
+                        """INSERT INTO search_embeddings
+                           (chunk_id, provider, model, dim, vector, input_hash, dependency_hash, updated_at)
+                           SELECT chunk_id, ?, ?, 4, ?, input_hash, 'new', 'now'
+                           FROM search_chunks WHERE doc_id=?""",
+                        (self.provider, self.model, embedding.pack_vector([1, 0, 0, 0])[0], target),
+                    )
+                else:
+                    conn.execute("DELETE FROM search_documents WHERE doc_id=?", (target,))
+            return super().embed(texts)
+
+    result = embedding.embed_corpus(db_path, _Writer())
+    assert result.embedded == 1 and result.failures == 1 and result.warning
+    stored = db.get_search_embeddings(db_path, "ollama", "bge-m3")
+    expected = ["ATM-2", "new"] if change == "newer" else ["ATM-2"]
+    assert sorted(r["dependency_hash"] for r in stored) == expected
+
+
+def test_provider_batch_rolls_back_on_database_error(db_path: Path):
+    _doc(db_path, "ATM-1", "t", "first.")
+    _doc(db_path, "ATM-2", "t", "second.")
+    embedding.materialize_chunks(db_path)
+    with db.connect(db_path) as conn:
+        conn.execute("""
+            CREATE TRIGGER fail_second BEFORE INSERT ON search_embeddings
+            WHEN NEW.dependency_hash='ATM-2' BEGIN SELECT RAISE(ABORT, 'batch failed'); END
+        """)
+    with pytest.raises(sqlite3.IntegrityError, match="batch failed"):
+        embedding.embed_corpus(db_path, _FakeEmbedder())
+    assert not db.get_search_embeddings(db_path, "ollama", "bge-m3")
 
 
 def test_materialize_chunks_removes_stale_chunk_embeddings(db_path: Path):

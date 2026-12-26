@@ -620,6 +620,8 @@ export interface CuratorContextPack {
   operation?: "context_fetch" | "context_expand" | "context_verify" | string;
   contract_version?: string;
   pack_id?: string;
+  root_pack_id?: string;
+  expansion_refused?: Array<Record<string, unknown>>;
   trace_id?: string;
   retrieval_execution_id?: string;
   route?: "local" | "global" | "explore" | "source-section" | string;
@@ -662,6 +664,10 @@ export type CuratorFeedbackType =
 export interface CuratorContextFeedbackResult {
   ok: boolean;
   operation?: "context_feedback" | string;
+  pack_id?: string;
+  trace_id?: string;
+  snapshot?: Record<string, unknown>;
+  target?: Record<string, unknown>;
   feedback_id?: string;
   feedback_type?: CuratorFeedbackType | string;
   review_status?: string;

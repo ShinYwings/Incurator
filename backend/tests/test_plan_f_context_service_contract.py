@@ -1470,3 +1470,93 @@ def test_final_trace_contention_is_bounded_and_never_restarts_retrieval(
             service.context_fetch(request)
     assert len(ids) == attempts and len(set(ids)) == 1
     assert search.call_count == 1
+
+
+@pytest.mark.parametrize("operation", ["expand", "verify"])
+def test_prior_snapshot_rejected_after_span_change(tmp_path, operation):
+    from curator.context_service import ContextService
+
+    paths = _seed_budget_vault(tmp_path)
+    service = ContextService(paths)
+    pack = service.context_fetch(QueryRequest(question="context budget evidence"), limit_tokens=20)
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE source_spans SET content_hash='changed' WHERE content_hash='span-hash'")
+    kw = dict(pack_id=pack["pack_id"], expected_snapshot_id=pack["snapshot"]["snapshot_id"])
+    if operation == "expand":
+        result = service.context_expand(**kw, handles=[pack["next"][0]["handle"]])
+    else:
+        result = service.context_verify(**kw, verification_handle=pack["items"][0]["verification_handle"])
+    assert result["error_type"] == "snapshot_conflict"
+    assert result["current_snapshot_id"] != kw["expected_snapshot_id"]
+    rebased = service.context_fetch(
+        QueryRequest(question="context budget evidence"), expected_snapshot_id=result["current_snapshot_id"],
+    )
+    assert rebased["ok"] and rebased["snapshot"]["snapshot_id"] == result["current_snapshot_id"]
+    trace = db.get_query_trace(paths.state_db, pack["trace_id"])
+    assert trace["retrieval_trace"]["context_service"]["actions"] == pack["actions"]
+
+
+def test_feedback_rollback_does_not_leave_unacknowledged_candidate(tmp_path, monkeypatch):
+    from curator.context_service import ContextService
+
+    paths, _ = _seed_context_vault(tmp_path)
+    service = ContextService(paths)
+    pack = service.context_fetch(QueryRequest(question="residual connection"))
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("interrupted append")
+
+    monkeypatch.setattr(service, "_append_context_action", fail)
+    with pytest.raises(RuntimeError, match="interrupted append"):
+        service.context_feedback(trace_id=pack["trace_id"], pack_id=pack["pack_id"],
+                                 feedback_type="new_insight", statement="an idea")
+    assert not db.list_insight_candidates(paths.state_db)
+
+
+@pytest.mark.parametrize("action", ["feedback", "expand", "verify"])
+def test_concurrent_pack_actions_read_the_latest_committed_root(tmp_path, monkeypatch, action):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from curator.context_service import ContextService
+
+    paths = _seed_budget_vault(tmp_path)
+    service = ContextService(paths)
+    pack = service.context_fetch(QueryRequest(question="context budget evidence"), limit_tokens=20)
+    # Hold the first append while a second connection reads the same root.
+    # A correct writer owns the lock *before* reading. Only legacy unlocked
+    # reads rendezvous at this barrier, reproducing the lost update exactly.
+    gate = Barrier(2, timeout=5)
+    original = service._append_context_action
+
+    def append(*args, **kwargs):
+        conn = kwargs.get("conn")
+        if conn is None or not conn.in_transaction:
+            gate.wait()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_append_context_action", append)
+    start = Barrier(2, timeout=5)
+
+    def worker(i):
+        start.wait()
+        ids = dict(pack_id=pack["pack_id"], expected_snapshot_id=pack["snapshot"]["snapshot_id"])
+        if action == "expand":
+            return service.context_expand(**ids, handles=[pack["next"][0]["handle"]], limit_tokens=400)
+        if action == "verify":
+            return service.context_verify(**ids, verification_handle=pack["items"][0]["verification_handle"])
+        return service.context_feedback(trace_id=pack["trace_id"], pack_id=pack["pack_id"],
+                                        feedback_type="relevant", statement=f"Feedback {i}")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(worker, range(2)))
+    assert all(r["ok"] for r in results)
+    trace = db.get_query_trace(paths.state_db, pack["trace_id"])
+    actions = trace["retrieval_trace"]["context_service"]["actions"][len(pack["actions"]):]
+    if action == "expand":
+        assert sum(len(r["items"]) for r in results) == 1
+        assert len(actions) == 1
+    else:
+        assert [a["order"] for a in actions] == [4, 5]
+        if action == "feedback":
+            assert {a["child_id"] for a in actions} == {r["feedback_id"] for r in results}

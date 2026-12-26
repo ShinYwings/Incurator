@@ -247,15 +247,21 @@ def query(
 
     config = cfg.load_config(paths)
     search_config = config.get("search", {})
-    _free_ollama_vram_before_llama_cpp(config, search_config, include_reranker=rerank)
+    # Lexical lookups must leave other local workloads alone. Only an
+    # actual hybrid rank pass needs the second GGUF and its VRAM reservation.
+    want_hyde = mode == "hybrid" and rerank
+    if mode in ("hybrid", "vec"):
+        _free_ollama_vram_before_llama_cpp(config, search_config, include_reranker=want_hyde)
     ollama_host = (config.get("llm", {}).get("ollama", {}) or {}).get("host")
-    embedder = providers.build_embedder(search_config, ollama_host=ollama_host)
-    reranker = providers.build_reranker(search_config)
+    embedder = (
+        providers.build_embedder(search_config, ollama_host=ollama_host)
+        if mode in ("hybrid", "vec") else None
+    )
+    reranker = providers.build_reranker(search_config) if want_hyde else None
 
     # Tier-2 LLM query expansion (lex/vec/hyde) only on the answer path, where one
     # extra LLM call is acceptable alongside synthesis. Fail-safe → Tier-1 only.
     expander = None
-    want_hyde = mode == "hybrid" and rerank
     if want_hyde:
         from .retrieval.query_expander import build_query_expander
         expander = build_query_expander(config, want_hyde=True)
@@ -274,8 +280,8 @@ def query(
     direct = []
     if mode in ("lex", "hybrid") and limit > 0 and (not families or "source_span" in families):
         direct = source_matches(paths.state_db, raw, question, policy, warnings)[:limit]
-    # ContextService owns its root trace. In a standalone composite request
-    # persist only after merging, so the trace and public output agree.
+    # An indexed report can become stale while ranking. Only the final,
+    # checked result can be persisted. ContextService owns its own root.
     scoped = bool(policy and (policy.source_include or policy.source_exclude))
     composite = bool(direct or warnings or scoped or not persist_empty)
     result = engine.search(
@@ -287,7 +293,7 @@ def query(
         rerank=rerank,
         want_hyde=want_hyde,
         workspace_id=workspace_id,
-        persist=persist and not composite,
+        persist=False,
     )
     warnings.extend(result.warnings)
     native = result.hits
@@ -304,6 +310,20 @@ def query(
         result.retrieval_trace.pop("fused", None)
         if len(native) < len(result.hits):
             result.retrieval_trace["policy_excluded"] = len(result.hits) - len(native)
+
+    current = _current_graph_hits(paths, native)
+    if len(current) != len(native):
+        warnings.append("stale graph evidence omitted during index refresh")
+        native = current
+    if "fused" in result.retrieval_trace:
+        # Pre-rerank diagnostics can name documents that never made the final
+        # cut. Do not expose an unchecked graph identity through this path.
+        checked = {hit.doc_id for hit in native}
+        result.retrieval_trace["fused"] = [
+            row for row in result.retrieval_trace["fused"]
+            if row["doc_id"] in checked
+            or not row["doc_id"].startswith(("DOC-community_report-", "DOC-synthesis_node-"))
+        ]
 
     # Two distinct spans can share a CTX page. Only an identical typed
     # record is a duplicate. Keep all remaining native alternatives in order.
@@ -332,25 +352,69 @@ def query(
             support_status=h.support_status, formula_status=labels.get(h.doc_id, ""),
         ) for h in native
     )
+    trace = result.retrieval_trace
     if composite:
-        trace = result.retrieval_trace
         trace["literal"] = {"formula": sum(bool(m.focus) for m in direct),
                             "note": sum(not m.focus for m in direct)}
         trace["latency_ms"] = int((time.monotonic() - started) * 1000)
-        if persist and (hits or persist_empty):
-            ids = [m.doc_id for m in direct] + [h.doc_id for h in native]
-            result.trace_id = db.insert_query_trace(
-                paths.state_db, route="local", route_reason="scoped_hybrid_search",
-                workspace_id=workspace_id, question_hash=hashlib.sha256(question.encode()).hexdigest(),
-                evidence=[{"doc_id": key, "record_id": h.docid, "score": h.score}
-                          for key, h in zip(ids, hits)],
-                source_span_ids=list(dict.fromkeys(s for h in hits for s in h.source_span_ids)),
-                retrieval_trace=trace, warnings=warnings, latency_ms=trace["latency_ms"],
-            )
+    if persist and (hits or persist_empty):
+        ids = [m.doc_id for m in direct] + [h.doc_id for h in native]
+        spans = list(dict.fromkeys(s for h in hits for s in h.source_span_ids))
+        result.trace_id = db.insert_query_trace(
+            paths.state_db, route="local",
+            route_reason="scoped_hybrid_search" if composite else "hybrid_engine",
+            workspace_id=workspace_id, question_hash=hashlib.sha256(question.encode()).hexdigest(),
+            evidence=[{"doc_id": key, "record_id": h.docid, "score": h.score}
+                      for key, h in zip(ids, hits)],
+            source_span_ids=spans if composite else sorted(spans),
+            retrieval_trace=trace, warnings=warnings, latency_ms=trace.get("latency_ms"),
+        )
     return SearchResults(
         hits=hits, fallback_mode=result.fallback_mode, warnings=warnings,
         trace_id=result.trace_id, retrieval_trace=result.retrieval_trace,
     )
+
+
+def _current_graph_hits(paths: cfg.WikiPaths, hits: list[EngineHit]) -> list[EngineHit]:
+    """Reject obsolete report and synthesis rows even before FTS is rebuilt."""
+    from .pipeline.synthesis import current_synthesis_nodes
+    from .retrieval.materializer import report_document, synthesis_document
+
+    graph = [h for h in hits if h.record_type in ("community_report", "synthesis_node")]
+    if not graph:
+        return hits
+    # Reuse the writer's projection for identical dependency serialization.
+    # Check the actual ranked body and references too, since a new document
+    # with the same id could have replaced the indexed row during ranking.
+    path = paths.state_db
+    accepted = set()
+    with db.connect(path) as conn:
+        conn.execute("BEGIN")
+        nodes = (
+            {n["id"]: n for n in current_synthesis_nodes(path, conn=conn)}
+            if any(h.record_type == "synthesis_node" for h in graph) else {}
+        )
+        for hit in graph:
+            if hit.record_type == "community_report":
+                row = db.get_community_report(path, hit.record_id, conn=conn)
+                if not row or row["retired_at"] is not None:
+                    continue
+                doc = report_document(row, {})
+            else:
+                row = nodes.get(hit.record_id)
+                if not row:
+                    continue
+                doc = synthesis_document(row, {})
+            if (doc["doc_id"] == hit.doc_id and doc["body"] == hit.full_content
+                    and (doc["title"] or hit.record_id) == hit.title
+                    and row["source_span_ids"] == hit.source_span_ids
+                    and conn.execute(
+                        "SELECT 1 FROM search_documents WHERE doc_id=? AND dependency_hash=?",
+                        (hit.doc_id, doc["dependency_hash"]),
+                    ).fetchone()):
+                accepted.add(hit.doc_id)
+    return [h for h in hits if h.record_type not in ("community_report", "synthesis_node")
+            or h.doc_id in accepted]
 
 
 def _formula_labels(paths: cfg.WikiPaths, hits: list[EngineHit]) -> dict[str, str]:

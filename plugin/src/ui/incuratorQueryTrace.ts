@@ -237,12 +237,15 @@ function renderContextPack(
   }
 
   const items = pack.items || [];
+  // Newly admitted evidence follows the original items in selection order.
+  // Keep it reachable even when the original pack filled the history preview.
+  const actionable = interactive && !degraded;
   if (items.length) {
     const itemList = box.createDiv("incurator-trace-pack-items");
-    for (const item of items.slice(0, 10)) {
-      renderContextPackItem(itemList, item, app, pack, interactive);
+    for (const item of interactive ? items : items.slice(0, 10)) {
+      renderContextPackItem(itemList, item, app, pack, actionable);
     }
-    if (items.length > 10) {
+    if (!interactive && items.length > 10) {
       itemList.createDiv({
         text: `${items.length - 10} more pack items omitted from panel`,
         cls: "incurator-trace-pack-more",
@@ -253,14 +256,21 @@ function renderContextPack(
   if (pack.next?.length) {
     const next = box.createDiv("incurator-trace-pack-next");
     next.createSpan({ text: `Omitted expansion handles (${pack.next.length}): `, cls: "incurator-trace-label" });
-    next.createSpan({
-      text: pack.next
-        .slice(0, 8)
-        .map((entry) => String(entry.handle || ""))
-        .filter(Boolean)
-        .join(", "),
-      cls: "incurator-trace-ids",
-    });
+    // Selected records also carry expansion handles, but the backend
+    // admits only records omitted by the original or cumulative budget.
+    for (const entry of actionable ? pack.next : pack.next.slice(0, 8)) {
+      const handle = entry?.handle;
+      if (typeof handle !== "string" || !handle) continue;
+      const row = next.createDiv("incurator-trace-pack-handles");
+      row.createSpan({ text: handle, cls: "incurator-trace-ids" });
+      if (!actionable || entry.snapshot_id !== snapshotId || !entry.item_id) continue;
+      const expand = row.createEl("button", {
+        text: "Expand",
+        cls: "incurator-trace-pack-expand-btn",
+        attr: { "aria-label": `Expand ${entry.item_id}` },
+      });
+      expand.addEventListener("click", () => dispatchContextAction(row, "context:expand", pack, handle));
+    }
   }
 }
 
@@ -306,26 +316,15 @@ function renderContextPackItem(
     }
   }
 
-  if (interactive && (item.expansion_handle || item.verification_handle)) {
+  if (interactive && item.verification_handle) {
     const handleRow = row.createDiv("incurator-trace-pack-handles");
-    if (item.expansion_handle) {
-      const expand = handleRow.createEl("button", {
-        text: "Expand",
-        cls: "incurator-trace-pack-expand-btn",
-      });
-      expand.addEventListener("click", () => {
-        dispatchContextAction(handleRow, "context:expand", pack, item.expansion_handle!);
-      });
-    }
-    if (item.verification_handle) {
-      const verify = handleRow.createEl("button", {
-        text: "Verify",
-        cls: "incurator-trace-pack-verify-btn",
-      });
-      verify.addEventListener("click", () => {
-        dispatchContextAction(handleRow, "context:verify", pack, item.verification_handle!);
-      });
-    }
+    const verify = handleRow.createEl("button", {
+      text: "Verify",
+      cls: "incurator-trace-pack-verify-btn",
+    });
+    verify.addEventListener("click", () => {
+      dispatchContextAction(handleRow, "context:verify", pack, item.verification_handle!);
+    });
   }
 
   if (interactive) {

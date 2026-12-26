@@ -1111,6 +1111,8 @@ export class IncuratorClient {
       operation: typeof r.operation === "string" ? r.operation : undefined,
       contract_version: typeof r.contract_version === "string" ? r.contract_version : undefined,
       pack_id: typeof r.pack_id === "string" ? r.pack_id : undefined,
+      root_pack_id: typeof r.root_pack_id === "string" ? r.root_pack_id : undefined,
+      expansion_refused: Array.isArray(r.expansion_refused) ? r.expansion_refused : undefined,
       trace_id: typeof r.trace_id === "string" ? r.trace_id : undefined,
       retrieval_execution_id:
         typeof r.retrieval_execution_id === "string" ? r.retrieval_execution_id : undefined,
@@ -1132,6 +1134,10 @@ export class IncuratorClient {
           ? (r.coverage as Record<string, unknown>)
           : undefined,
       actions: Array.isArray(r.actions) ? (r.actions as Array<Record<string, unknown>>) : undefined,
+      // Verify returns one record. Apply the same Obsidian locator check as
+      // fetch so a refresh cannot restore an unverified heading.
+      item: r.item && typeof r.item === "object" && !Array.isArray(r.item)
+        ? this.withVerifiedHeading(r.item as NonNullable<CuratorContextPack["item"]>) : undefined,
       items: Array.isArray(r.items)
         ? (r.items as NonNullable<CuratorContextPack["items"]>).map(item => this.withVerifiedHeading(item))
         : undefined,

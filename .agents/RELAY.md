@@ -443,3 +443,24 @@ and note citations verified. Fifteen native link targets resolved, 14 heading
 and one file. Private local-only report .cache/retry/LLM-Wiki-Astra-KR.md.
 Pre-run backup stays private. Existing output.md and independent lifetime
 worktree remain untouched. Continue independent lifetime work in its own checkout.
+
+### Update (2026-12-21, Codex search speed and graph prose)
+
+Original branch fix/fast-knowledge from 233165a1. Full vector reindex and L3/L4 refresh explicitly authorized. Preserve 12/12 original equations, source notes, independent worktree and output.md. Snapshot and Arena started.
+
+### Update (2026-12-26, Codex system audit)
+
+On fix/fast-knowledge from 233165a1. Knowledge audit Arena active.
+Existing private snapshot available. Respect the existing refresh pause.
+Keep production, output.md and the independent lifetime worktree untouched.
+
+Plan 17_knowledge_audit.md approved after independent proposals and critiques.
+
+PR #220 opened on fix/fast-knowledge. Focused tests green. Claude review CLI unauthenticated. Recorded review substitution active. No live vault changes.
+
+Code complete at 620a177a. All review findings reproduced and corrected,
+including all-retired replica selection. Independent verification passed.
+Backend 2375 passed, plugin 1713 passed, lint, types, build, ResNet testbed
+and reference tests passed. Review CLI required login again. No production
+reindex, deployment, prompt submission or change to the pause marker.
+Next action is final PR #220 CI, merge and branch cleanup.

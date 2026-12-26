@@ -299,6 +299,27 @@ def test_dependency_hash_tracks_active_support_closure(vault: Path) -> None:
     )
 
 
+def test_same_key_rebuild_invalidates_old_prose(vault):
+    a, b = _seed_entity(vault, "A"), _seed_entity(vault, "B")
+    _make_active_edge(vault, a, b, tag="ab")
+    db.rebuild_graph_generation(vault)
+    first = _serving_reports(vault)[0]
+    db.upsert_community_report(
+        vault, community_key=first["community_key"], title="old", summary="old",
+        full_content="old", findings=[{"summary": "old"}], rank=0.8, prompt_run_id="old",
+    )
+    db.rebuild_graph_generation(vault)
+    assert _serving_reports(vault)[0]["full_content"] == "old"
+    db.upsert_graph_entity(vault, canonical_name="A", entity_type="concept", description="edited")
+    db.rebuild_graph_generation(vault)
+    updated = _serving_reports(vault)[0]
+    assert updated["id"] == first["id"]
+    assert updated["dependency_hash"] != first["dependency_hash"]
+    assert not any(updated[k] for k in (
+        "title", "summary", "full_content", "rank", "findings", "prompt_run_id",
+    ))
+
+
 # --------------------------------------------------------------------------- #
 # Precise source edit/delete reconciliation closure (§27.8)
 # --------------------------------------------------------------------------- #
@@ -473,3 +494,51 @@ def test_reconcile_handles_more_removed_spans_than_var_limit(vault: Path) -> Non
         "the real removed span must be staled even past the chunk boundary"
     )
     assert statuses["KNU-2"] == "verified", "an unrelated span must be untouched"
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_conflicting_replica_cannot_keep_old_prose(vault, changed):
+    a, b = _seed_entity(vault, "A"), _seed_entity(vault, "B")
+    _make_active_edge(vault, a, b, tag="ab")
+    db.rebuild_graph_generation(vault)
+    report = _serving_reports(vault)[0]
+    with db.connect(vault) as conn:
+        fields = [row["name"] for row in conn.execute("PRAGMA table_info(community_reports)")]
+        conn.execute("INSERT INTO community_reports SELECT 'REP-peer', "
+                     + ",".join(fields[1:]) + " FROM community_reports")
+        conn.execute("UPDATE community_reports SET dependency_hash='obsolete', full_content='oldprose' "
+                     "WHERE id='REP-peer'")
+    if changed:
+        db.upsert_graph_entity(vault, canonical_name="A", entity_type="concept", description="edited")
+    db.rebuild_graph_generation(vault)
+    live = _serving_reports(vault)
+    assert len(live) == 1 and not live[0]["full_content"]
+    assert len(db.list_community_reports(vault, include_retired=True)) == 2
+    if not changed:
+        assert live[0]["id"] == report["id"]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_revival_checks_the_same_retired_replica_it_publishes(vault, changed):
+    # A peer with a fast clock retired two versions of one community. Only
+    # the higher id originally matched the evidence. Updating the lower id
+    # after inspecting the higher one would bless obsolete text as current.
+    a, b = _seed_entity(vault, "A"), _seed_entity(vault, "B")
+    _make_active_edge(vault, a, b, tag="ab")
+    db.rebuild_graph_generation(vault)
+    future = "2099-01-01T00:00:00.000000Z"
+    with db.connect(vault) as conn:
+        conn.execute("UPDATE community_reports SET id='REP-z', full_content='current'")
+        fields = [row["name"] for row in conn.execute("PRAGMA table_info(community_reports)")]
+        conn.execute("INSERT INTO community_reports SELECT 'REP-a', "
+                     + ",".join(fields[1:]) + " FROM community_reports")
+        conn.execute("UPDATE community_reports SET dependency_hash='obsolete', full_content='stale' "
+                     "WHERE id='REP-a'")
+        conn.execute("UPDATE community_reports SET retired_at=?, updated_at=?", (future, future))
+    if changed:
+        db.upsert_graph_entity(vault, canonical_name="A", entity_type="concept", description="edited")
+    db.rebuild_graph_generation(vault)
+    [active] = _serving_reports(vault)
+    assert active["full_content"] == ("" if changed else "current")
+    assert active["id"] == ("REP-a" if changed else "REP-z")
+    assert active["updated_at"] > future

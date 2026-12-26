@@ -140,7 +140,8 @@ class SearchIndexFallbackTests(unittest.TestCase):
         search.update_index(self.paths, embed=False)
         with db.connect(self.paths.state_db) as conn:
             chunks = conn.execute(
-                "SELECT chunk_id, input_hash FROM search_chunks"
+                "SELECT c.chunk_id, c.input_hash, d.dependency_hash FROM search_chunks c "
+                "JOIN search_documents d ON d.doc_id=c.doc_id"
             ).fetchall()
         self.assertTrue(chunks)
         for row in chunks:
@@ -152,7 +153,7 @@ class SearchIndexFallbackTests(unittest.TestCase):
                 dim=2,
                 vector=b"00000000",
                 input_hash=row["input_hash"],
-                dependency_hash="",
+                dependency_hash=row["dependency_hash"],
             )
 
         with patch.object(cfg, "load_config", return_value=config):

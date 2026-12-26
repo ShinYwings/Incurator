@@ -2123,6 +2123,13 @@ offers **Refetch**; refetch runs `wiki plugin context fetch` for the original
 question and replaces the displayed pack instead of merging evidence across
 snapshots. A backend synthesized answer is not injected by default.
 
+Use **Verify** on a displayed item and **Expand** beside an omitted item.
+An expansion adds evidence to the panel and leaves the original answer's
+citations intact. If no item is added, the panel keeps the handle available.
+If the item exceeds the budget, retry after increasing the available context
+or fetch a fresh pack. For a stale pack, use **Refetch** before acting on
+the evidence. A late response cannot change another chat or a refreshed pack.
+
 Each evidence item in Sources & Trace carries a feedback affordance: 👍
 (relevant) / 👎 (irrelevant) plus a **Report…** menu for incorrect, stale,
 insufficient, or duplicate. Choosing one appends an event through

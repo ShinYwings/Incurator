@@ -1279,7 +1279,7 @@ def compile_global_l3(
     paths.concepts.mkdir(parents=True, exist_ok=True)
     l3_errors: list[str] = []
     l4_errors: list[str] = []
-    # (2) Prose pass over each SERVED (non-retired) report, merge-upserted by key.
+    # (2) Prose pass over each served report, guarded by exact revision.
     # rebuild_graph_generation already recorded the report's precise artifact
     # dependencies (report->relation, report->span), so the prose pass adds no
     # broad dependency rows.
@@ -1291,7 +1291,7 @@ def compile_global_l3(
             if not rep_id:
                 continue
             full = db.get_community_report(paths.state_db, rep_id)
-            if not full:
+            if not full or full["retired_at"] is not None:
                 continue
             concept_id = _concept_id_for_report(full)
             full["atom_ids"] = _atom_ids_for_report(paths, full)
@@ -1302,7 +1302,7 @@ def compile_global_l3(
         except Exception as e:
             # KEEP broad: per-report prose is best-effort — collect the error and
             # continue so one bad report does not abort the whole L3 pass; the
-            # aggregated errors gate the synthesis step below.
+            # synthesis below can still consume the completed reports.
             logger.warning("Community report prose failed: %s", e)
             l3_errors.append(str(e))
 
@@ -1356,12 +1356,7 @@ def compile_global_l3(
     # had succeeded, and the L4 message claimed "synthesis not attempted" in the
     # one case where it demonstrably had been attempted and had thrown.
     l3_error_msg = "; ".join(l3_errors) if l3_errors else None
-    if l3_errors:
-        l4_error_msg = "L3 prerequisite failed; synthesis not attempted"
-    elif l4_errors:
-        l4_error_msg = "; ".join(l4_errors)
-    else:
-        l4_error_msg = None
+    l4_error_msg = "; ".join(l4_errors) if l4_errors else None
     error_msg = "; ".join(
         part
         for part in (
@@ -1391,7 +1386,7 @@ def compile_global_l3(
     # `l4_status='done'` in the same round it was marked `l3_status='error'`.
     synthesis_report_ids = {
         report_id
-        for node in db.list_synthesis_nodes(paths.state_db)
+        for node in synthesis.current_synthesis_nodes(paths.state_db)
         for report_id in (node.get("community_report_ids") or [])
     }
     synthesis_span_ids = {
@@ -1432,10 +1427,12 @@ def compile_global_l3(
             paths.state_db, sid, "l4", source_l4_status, error=db.UNSET
         )
 
+    # L3 commits per report. Even if other reports failed, publish the
+    # committed subset and drop invalidated search rows before reporting it.
+    materializer.materialize_search_documents(paths.state_db)
     if l3_errors or l4_errors:
         raise RuntimeError(f"L3 global clustering encountered errors: {error_msg}")
 
-    materializer.materialize_search_documents(paths.state_db)
     return concept_ids
 
 
@@ -1475,7 +1472,7 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
     }
     synthesis_span_ids = {
         span_id
-        for node in db.list_synthesis_nodes(paths.state_db)
+        for node in synthesis.current_synthesis_nodes(paths.state_db)
         for report_id in (node.get("community_report_ids") or [])
         for report in live_reports
         if report.get("id") == report_id
@@ -1502,10 +1499,6 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
             report_source_ids = _source_ids_for_span_ids(conn, report_span_ids)
         if synthesis_span_ids:
             synthesis_source_ids = _source_ids_for_span_ids(conn, synthesis_span_ids)
-        has_synthesis = (
-            conn.execute("SELECT 1 FROM synthesis_nodes LIMIT 1").fetchone()
-            is not None
-        )
         completed_rows = conn.execute(
             "SELECT id, l2_status, l3_status, l4_status, layer_error FROM sources "
             "WHERE l2_status IN ('done', 'skipped')"
@@ -1539,7 +1532,7 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
         else:
             desired_l4 = (
                 "done"
-                if desired_l2 == "done" and has_synthesis and source_id in synthesis_source_ids
+                if desired_l2 == "done" and source_id in synthesis_source_ids
                 else "skipped"
             )
         if row["l4_status"] != desired_l4:
@@ -1592,7 +1585,7 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
         report_concept_ids[report["id"]] = concept_id
         n_concepts += 1
 
-    synthesis_nodes = db.list_synthesis_nodes(paths.state_db)
+    synthesis_nodes = synthesis.current_synthesis_nodes(paths.state_db)
     with db.connect(paths.state_db) as conn:
         for node in synthesis_nodes:
             concept_ids = sorted(

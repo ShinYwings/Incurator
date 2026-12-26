@@ -193,6 +193,7 @@ export class ChatSidebarView extends ItemView {
   // Refetch must repeat the lookup that produced this exact result. Keep
   // the transient selection out of both the displayed question and history.
   private lastLookup?: { result: CuratorQueryResult; query: string; workspacePath: string };
+  private latestRefetch?: symbol;
   // Bug 2 (v0.14.1): serialize diff-review opens so a second pill click cannot
   // re-point the singleton DiffViewer mid-open (file-switch race).
   private reviewInFlight = false;
@@ -3471,9 +3472,9 @@ export class ChatSidebarView extends ItemView {
     const detail = (event.detail || {}) as {
       trace_id?: string;
       pack_id?: string;
+      snapshot_id?: string;
       feedback_type?: CuratorFeedbackType;
       item_id?: string;
-      reviewed_span_ids?: string[];
     };
     if (!detail.trace_id || !detail.pack_id || !detail.feedback_type) {
       new Notice("Feedback is missing trace, pack, or type metadata.");
@@ -3487,6 +3488,10 @@ export class ChatSidebarView extends ItemView {
     }
 
     const result = this.lastQueryTrace;
+    const pack = result?.context_pack;
+    const item = pack?.items?.find(entry => entry.record_id === detail.item_id);
+    if (!pack?.ok || !item || pack.pack_id !== detail.pack_id || pack.trace_id !== detail.trace_id ||
+        !detail.snapshot_id || pack.snapshot?.snapshot_id !== detail.snapshot_id) return;
     const workspacePath = this.lastLookup?.result === result
       ? this.lastLookup.workspacePath : this.contextWorkspacePath();
     const recorded = await client.feedbackContext({
@@ -3498,11 +3503,17 @@ export class ChatSidebarView extends ItemView {
       purpose: "ground",
       targetItemId: detail.item_id,
       targetRecordId: detail.item_id,
-      reviewedSpanIds: detail.reviewed_span_ids,
+      reviewedSpanIds: item.source_span_ids,
       workspacePath,
     });
+    if (this.lastQueryTrace?.context_pack !== pack) return;
+    // Acknowledgements must name the same target the reader reviewed.
+    const acknowledged = recorded.ok && recorded.operation === "context_feedback" &&
+      recorded.pack_id === pack.pack_id && recorded.trace_id === pack.trace_id &&
+      recorded.snapshot?.snapshot_id === detail.snapshot_id &&
+      recorded.target?.item_id === item.record_id && recorded.feedback_type === detail.feedback_type;
     new Notice(
-      recorded.ok
+      acknowledged
         ? "Feedback recorded."
         : recorded.error || "Recording feedback failed."
     );
@@ -3533,12 +3544,14 @@ export class ChatSidebarView extends ItemView {
     const workspacePath = this.lastLookup?.result === result
       ? this.lastLookup.workspacePath : this.contextWorkspacePath();
     const pack = result?.context_pack;
-    if (!pack || pack.pack_id !== detail.pack_id) return;
+    if (!pack?.ok || !pack.trace_id || pack.pack_id !== detail.pack_id ||
+        pack.snapshot?.snapshot_id !== detail.snapshot_id) return;
     const packLimit = Math.max(
       1000,
       Math.min(16000, Math.floor((this.plugin.settings.maxContextLength || 128000) * 0.18))
     );
     if (action === "context:expand") {
+      if (!pack.next?.some(entry => entry?.handle === detail.handle && entry.snapshot_id === detail.snapshot_id)) return;
       const expanded = await client.expandContext({
         packId: detail.pack_id,
         handles: [detail.handle],
@@ -3547,10 +3560,20 @@ export class ChatSidebarView extends ItemView {
         limitTokens: packLimit,
       });
       if (this.lastQueryTrace?.context_pack !== pack) return;
-      this.mergeContextExpansion(expanded, detail.handle);
-      this.markContextSnapshotConflict(expanded);
-      new Notice(expanded.ok ? "Context evidence expanded." : this.contextActionError(expanded, "Context expansion failed."));
+      if (expanded.ok) {
+        if (!this.mergeContextExpansion(expanded, detail.handle)) {
+          const refused = expanded.expansion_refused?.some(entry =>
+            entry?.handle === detail.handle && entry.reason === "budget_exhausted");
+          new Notice(refused ? "Evidence exceeds the context budget. Increase the limit or refetch." : "No matching evidence added.");
+          return;
+        }
+        new Notice("Context evidence expanded.");
+      } else {
+        this.markContextSnapshotConflict(expanded);
+        new Notice(this.contextActionError(expanded, "Context expansion failed."));
+      }
     } else {
+      if (!pack.items?.some(item => item.verification_handle === detail.handle)) return;
       const verified = await client.verifyContext({
         packId: detail.pack_id,
         verificationHandle: detail.handle,
@@ -3558,9 +3581,16 @@ export class ChatSidebarView extends ItemView {
         workspacePath,
       });
       if (this.lastQueryTrace?.context_pack !== pack) return;
-      this.mergeContextVerification(verified, detail.handle);
-      this.markContextSnapshotConflict(verified);
-      new Notice(verified.ok ? "Context evidence verified." : this.contextActionError(verified, "Context verification failed."));
+      if (verified.ok) {
+        if (!this.mergeContextVerification(verified, detail.handle)) {
+          new Notice("Verification did not return the requested evidence.");
+          return;
+        }
+        new Notice("Context evidence verified.");
+      } else {
+        this.markContextSnapshotConflict(verified);
+        new Notice(this.contextActionError(verified, "Context verification failed."));
+      }
     }
     this.renderMessages(false);
   }
@@ -3568,6 +3598,8 @@ export class ChatSidebarView extends ItemView {
   private async handleContextTraceRefetch(event: CustomEvent): Promise<void> {
     event.stopPropagation();
     const result = this.lastQueryTrace;
+    const pack = result?.context_pack;
+    if (!pack?.pack_id || event.detail?.pack_id !== pack.pack_id) return;
     const lookup = this.lastLookup?.result === result ? this.lastLookup : undefined;
     const query = lookup?.query ?? result?.question ?? "";
     if (!query.trim()) {
@@ -3584,12 +3616,17 @@ export class ChatSidebarView extends ItemView {
       1000,
       Math.min(16000, Math.floor((this.plugin.settings.maxContextLength || 128000) * 0.18))
     );
+    // Refetch replaces the pack on the same result object. Compare both
+    // the old pack and request ownership when two clicks overlap.
+    const request = Symbol();
+    this.latestRefetch = request;
     const refreshed = await client.fetchContext(query, {
       workspacePath,
       limitTokens: packLimit,
     });
-    if (this.lastQueryTrace !== result) return;
-    if (!refreshed.ok) {
+    if (this.latestRefetch !== request || this.lastQueryTrace?.context_pack !== pack) return;
+    if (!refreshed.ok || refreshed.operation !== "context_fetch" || !refreshed.pack_id ||
+        !refreshed.trace_id || !refreshed.snapshot?.snapshot_id) {
       new Notice(refreshed.error || "Context refetch failed.");
       return;
     }
@@ -3598,27 +3635,39 @@ export class ChatSidebarView extends ItemView {
     this.renderMessages(false);
   }
 
-  private mergeContextExpansion(expanded: Awaited<ReturnType<IncuratorClient["expandContext"]>>, handle: string): void {
+  private mergeContextExpansion(expanded: Awaited<ReturnType<IncuratorClient["expandContext"]>>, handle: string): boolean {
     const pack = this.lastQueryTrace?.context_pack;
-    if (!pack || !expanded.ok) return;
-    const existing = new Set((pack.items || []).map((item) => item.record_id));
-    pack.items = [
-      ...(pack.items || []),
-      ...((expanded.items || []).filter((item) => !existing.has(item.record_id))),
-    ];
+    const entry = pack?.next?.find(candidate => candidate?.handle === handle);
+    const item = expanded.items?.[0];
+    // Expansion has a child id. The parent, trace and snapshot bind this
+    // single-handle request. A budget refusal is an ok reply with no item.
+    if (!pack || !entry || expanded.operation !== "context_expand" || !expanded.pack_id ||
+        expanded.pack_id === pack.pack_id || expanded.root_pack_id !== pack.pack_id || expanded.trace_id !== pack.trace_id ||
+        expanded.snapshot?.snapshot_id !== pack.snapshot?.snapshot_id ||
+        !item?.record_id || expanded.items?.length !== 1 || expanded.expansion_refused?.length ||
+        item.expansion_handle !== handle || item.record_id !== entry.item_id ||
+        pack.items?.some(existing => existing.record_id === item.record_id)) return false;
+    pack.items = [...(pack.items || []), item];
     pack.next = (pack.next || []).filter((entry) => entry.handle !== handle);
     pack.warnings = [...(pack.warnings || []), ...(expanded.warnings || [])];
+    // Other expansions may have completed in a different transport order.
+    // Cumulative usage never decreases within the same root pack.
+    if (expanded.budget && Number(expanded.budget.used_tokens) >= Number(pack.budget?.used_tokens ?? 0)) {
+      pack.budget = expanded.budget;
+    }
+    return true;
   }
 
-  private mergeContextVerification(verified: Awaited<ReturnType<IncuratorClient["verifyContext"]>>, handle: string): void {
+  private mergeContextVerification(verified: Awaited<ReturnType<IncuratorClient["verifyContext"]>>, handle: string): boolean {
     const pack = this.lastQueryTrace?.context_pack;
-    if (!pack || !verified.ok || !verified.item) return;
-    pack.items = (pack.items || []).map((item) => {
-      if (item.verification_handle === handle) {
-        return { ...item, ...verified.item };
-      }
-      return item;
-    });
+    const item = verified.item;
+    if (!pack?.items || verified.operation !== "context_verify" || verified.pack_id !== pack.pack_id ||
+        verified.trace_id !== pack.trace_id || verified.snapshot?.snapshot_id !== pack.snapshot?.snapshot_id ||
+        !item?.record_id || item.verification_handle !== handle) return false;
+    const matches = pack.items.filter(row => row.verification_handle === handle);
+    if (matches.length !== 1 || matches[0].record_id !== item.record_id || matches[0].kind !== item.kind) return false;
+    pack.items = pack.items.map(row => row === matches[0] ? item : row);
+    return true;
   }
 
   private contextActionError(pack: Awaited<ReturnType<IncuratorClient["expandContext"]>>, fallback: string): string {
@@ -3631,17 +3680,15 @@ export class ChatSidebarView extends ItemView {
   private markContextSnapshotConflict(pack: Awaited<ReturnType<IncuratorClient["expandContext"]>>): void {
     if (pack.error_type !== "snapshot_conflict" && pack.operation !== "snapshot_conflict") return;
     const current = this.lastQueryTrace?.context_pack;
-    if (!current || !this.lastQueryTrace) return;
+    if (!current || !this.lastQueryTrace || pack.expected_snapshot_id !== current.snapshot?.snapshot_id) return;
     this.lastQueryTrace.context_pack = {
       ...current,
-      ...pack,
       ok: false,
       operation: "snapshot_conflict",
-      pack_id: current.pack_id,
-      snapshot: current.snapshot,
-      budget: current.budget,
-      items: current.items,
-      next: current.next,
+      error_type: "snapshot_conflict",
+      expected_snapshot_id: pack.expected_snapshot_id,
+      current_snapshot_id: pack.current_snapshot_id,
+      resolution: pack.resolution,
       warnings: [
         ...(current.warnings || []),
         ...(pack.warnings || []),

@@ -2340,8 +2340,8 @@ Invariants:
 
 ### 20.4b `synthesis_nodes.dependency_hash` Records Layer Cardinality (v0.50.3)
 
-L4 is regenerated wholesale — the layer is cleared, then each node is written and
-committed separately. The corpus hash alone therefore cannot tell a complete
+Before v0.85.2 L4 was regenerated wholesale, clearing the layer and then
+committing each node separately. The corpus hash alone cannot tell a complete
 layer from an interrupted one: a crash between the clear and the last write
 leaves surviving nodes all carrying the *current* hash, and the idempotency
 guard reads that as complete. The layer stays truncated until the corpus changes
@@ -2357,11 +2357,17 @@ count equals the number of nodes actually present.
   itself. This is deliberate: there is no `ALTER TABLE` path in this codebase, so
   a new column could not reach an existing vault, and a silent migration of the
   column would erase the only evidence that the layer was ever suspect.
-- `artifact_dependencies.dependency_hash` keeps the bare corpus hash. It is a
-  per-edge record, not a per-layer one, and carries no cardinality claim.
+- An edge **to** a synthesis node compares the bare corpus hash without
+  cardinality. Each new edge **from** a synthesis node to a source span
+  records that span's `content_hash`, which the dependency audit compares
+  against the same span. Historical edges stay intact until replacement.
 
-This detects an interrupted write; it does not prevent one. Making the layer
-rebuild atomic is separate and deferred.
+Since v0.85.2 synthesis runs outside the writer transaction. Before replacing
+the layer, the writer rechecks the ready reports and the previously observed
+layer. It commits replacement nodes, span dependencies and deletion records
+for the superseded nodes and their own edges together. Any failure rolls back
+the replacement. The count guard also detects incomplete imported layers and
+layers interrupted under older versions.
 
 ### 20.5 Compiler Audit Contract (Schema-Level)
 
@@ -2721,6 +2727,17 @@ Rules:
   identity changes — a correct restructuring is preferred over artificial id
   stability, and the superseded community/report is set `retired_at` before
   synthesis consumes it (Arena decision 11).
+- A changed `dependency_hash` under the same key preserves the report id
+  and invalidates the previous prose, findings, rank and prompt link.
+  The prose writer checks the exact live report revision, grounding and
+  rendered inputs again after inference. It can update only that report id.
+  A late response cannot recreate a missing report, revive a retired one or
+  overwrite a concurrent result under the same community key.
+- When peer replicas share a key, the deterministic rebuild and upsert select
+  the same row. Prefer live rows, then a matching dependency, then the lowest
+  id. Reopening a retired report advances its revision past both the observed
+  update and retirement times. Only the selected row's own grounding can
+  justify retaining its prose.
 - For this identity contract, `support_hash` covers the complete active topology
   dependency closure: eligible verified extracted supports plus the stable ids
   of active authored relations that shaped membership. Authored relation ids

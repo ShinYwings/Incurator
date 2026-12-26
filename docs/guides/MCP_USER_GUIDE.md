@@ -453,6 +453,10 @@ and plugin, and they never edit read-only source truth (`03_Notes/`,
 
 #### `curator_fetch_context`
 
+If the global route falls back to search, original references and workspace
+filters still apply. Concurrent pack actions share one cumulative budget and
+ordered history. Refetch after a source or span change before reusing handles.
+
 - **Role**: Return the **curated evidence pack** — the workspace-KRS-biased
   selection of evidence the agent's own reasoning LLM should ground on — **without
   a synthesized answer**. This is curation as a *dynamic lens over the live DAG*,

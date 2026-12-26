@@ -1918,6 +1918,19 @@ def connected_components(
 # --- community_reports -----------------------------------------------
 
 
+def _report_owner(
+    conn: sqlite3.Connection, community_key: str, dependency_hash: str | None,
+) -> sqlite3.Row | None:
+    # A replica can have a different REP id for the same community. Inspect
+    # and update the same owner, including when every replica was retired.
+    # A missing requested hash leaves all rows tied on the second key.
+    return conn.execute(
+        "SELECT * FROM community_reports WHERE community_key = ? "
+        "ORDER BY retired_at IS NOT NULL, dependency_hash = ? DESC, id LIMIT 1",
+        (community_key, dependency_hash),
+    ).fetchone()
+
+
 def upsert_community_report(
     db_path: Path,
     *,
@@ -1960,10 +1973,11 @@ def upsert_community_report(
         return default
 
     with _maybe_conn(db_path, conn) as conn:
-        existing = conn.execute(
-            "SELECT * FROM community_reports WHERE community_key = ?",
-            (community_key,),
-        ).fetchone()
+        existing = _report_owner(conn, community_key, dependency_hash)
+        # A peer may have retired this row ahead of our wall clock. A
+        # revival has to outrank that revision even when prose is reused.
+        if existing:
+            now = strict_successor_timestamp(existing["updated_at"], existing["retired_at"])
         report_id = str(existing["id"]) if existing else _new_id("REP")
         created_at = str(existing["created_at"]) if existing else now
         retired_at = None if clear_retired else (
@@ -2019,13 +2033,14 @@ def _decode_report_row(row: sqlite3.Row) -> dict:
 
 
 def list_community_reports(
-    db_path: Path, *, level: int | None = None, include_retired: bool = False
+    db_path: Path, *, level: int | None = None, include_retired: bool = False,
+    conn: sqlite3.Connection | None = None,
 ) -> list[dict]:
     """List community reports. By default RETIRED communities are excluded — a
     retired/stale report never serves and never feeds synthesis (§27.5). Pass
     ``include_retired=True`` for the audit/diagnostic view."""
     retired_clause = "" if include_retired else "retired_at IS NULL"
-    with connect(db_path) as conn:
+    with _maybe_conn(db_path, conn) as conn:
         clauses = [c for c in (retired_clause,) if c]
         params: tuple = ()
         if level is not None:
@@ -2039,8 +2054,10 @@ def list_community_reports(
         return [_decode_report_row(row) for row in rows]
 
 
-def get_community_report(db_path: Path, report_id: str) -> dict | None:
-    with connect(db_path) as conn:
+def get_community_report(
+    db_path: Path, report_id: str, *, conn: sqlite3.Connection | None = None
+) -> dict | None:
+    with _maybe_conn(db_path, conn) as conn:
         row = conn.execute(
             "SELECT * FROM community_reports WHERE id = ?", (report_id,)
         ).fetchone()
@@ -2169,7 +2186,7 @@ def rebuild_graph_generation(
         ).fetchall():
             entity_content[str(e["id"])] = e
 
-        current_keys: list[str] = []
+        current_keys: dict[str, str] = {}
         for idx, members_set in enumerate(components):
             members = sorted(members_set)
             rel_rows = comp_rels.get(idx, [])  # pre-ordered by id from the bulk query
@@ -2250,17 +2267,16 @@ def rebuild_graph_generation(
             # re-emitting it would only churn updated_at and rewrite its dependency
             # rows (write amplification + spurious downstream sync). The rebuild is a
             # true no-op for it (§27.8 — unchanged rebuild has no amplification).
-            existing = conn.execute(
-                "SELECT dependency_hash, retired_at FROM community_reports "
-                "WHERE community_key = ?",
-                (community_key,),
-            ).fetchone()
+            # Peers can contribute different REP ids under the same key.
+            # Prefer a current live copy, then the same stable owner as the
+            # upsert. Check all siblings in the retirement sweep below.
+            current_keys[community_key] = dependency_hash
+            existing = _report_owner(conn, community_key, dependency_hash)
             if (
                 existing is not None
                 and existing["retired_at"] is None
                 and str(existing["dependency_hash"]) == dependency_hash
             ):
-                current_keys.append(community_key)
                 continue
 
             report_id = upsert_community_report(
@@ -2276,7 +2292,15 @@ def rebuild_graph_generation(
                 dependency_hash=dependency_hash,
                 conn=conn,
             )
-            current_keys.append(community_key)
+            # The membership key survives a description edit. A newly stamped
+            # dependency must not make the old prose eligible for L4, even if
+            # its replacement fails. Invalidate it in this same transaction.
+            if existing is not None and existing["dependency_hash"] != dependency_hash:
+                conn.execute(
+                    "UPDATE community_reports SET title='', summary='', full_content='', "
+                    "finding_json='[]', rank=0, prompt_run_id=NULL WHERE id=?",
+                    (report_id,),
+                )
 
             # (6) precise dependencies (idempotent: PK is artifact+dep+type).
             for rid in topology_rel_ids:
@@ -2294,15 +2318,15 @@ def rebuild_graph_generation(
                     conn=conn,
                 )
 
-        # (5) retire stale communities absent from the rebuilt set, before synthesis.
-        keyset = set(current_keys)
+        # (5) Retire absent communities and obsolete replicas before synthesis.
+        # Matching replicas need no rewrite or historical identity merge.
         retirement_revisions: list[object] = [now]
         rows_to_retire: list[sqlite3.Row] = []
         for row in conn.execute(
-            "SELECT id, community_key, updated_at FROM community_reports "
+            "SELECT id, community_key, updated_at, dependency_hash FROM community_reports "
             "WHERE retired_at IS NULL"
         ).fetchall():
-            if str(row["community_key"]) not in keyset:
+            if current_keys.get(str(row["community_key"])) != row["dependency_hash"]:
                 rows_to_retire.append(row)
                 retirement_revisions.append(row["updated_at"])
         retired_at = strict_successor_timestamp(*retirement_revisions)
@@ -2833,9 +2857,10 @@ def create_insight_candidate(
     confidence: float = 0.0,
     status: str = "pending",
     prompt_run_id: str | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> str:
     now = _now_iso()
-    with connect(db_path) as conn:
+    with _maybe_conn(db_path, conn) as conn:
         ins_id = _new_id("INS")
         conn.execute(
             """
@@ -2967,10 +2992,11 @@ def upsert_synthesis_node(
     confidence: float = 0.0,
     prompt_run_id: str | None = None,
     node_id: str | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> str:
     """Insert or replace a shared synthesis node (SYN-)."""
     now = _now_iso()
-    with connect(db_path) as conn:
+    with _maybe_conn(db_path, conn) as conn:
         existing = None
         if node_id:
             existing = conn.execute(
@@ -3004,8 +3030,10 @@ def _decode_synthesis_row(row: sqlite3.Row) -> dict:
     return data
 
 
-def list_synthesis_nodes(db_path: Path) -> list[dict]:
-    with connect(db_path) as conn:
+def list_synthesis_nodes(
+    db_path: Path, *, conn: sqlite3.Connection | None = None
+) -> list[dict]:
+    with _maybe_conn(db_path, conn) as conn:
         rows = conn.execute(
             "SELECT * FROM synthesis_nodes ORDER BY confidence DESC, created_at"
         ).fetchall()
@@ -3020,10 +3048,33 @@ def get_synthesis_node(db_path: Path, node_id: str) -> dict | None:
         return _decode_synthesis_row(row) if row else None
 
 
-def clear_synthesis_nodes(db_path: Path) -> None:
-    """Delete every synthesis node (the shared L4 layer is regenerated wholesale)."""
-    with connect(db_path) as conn:
+def clear_synthesis_nodes(
+    db_path: Path, *, conn: sqlite3.Connection | None = None
+) -> None:
+    """Retire the current L4 layer and its outgoing dependencies together."""
+    from ..db_sync import delete_rows_with_tombstones_on_connection, record_tombstone_on_connection
+
+    with _maybe_conn(db_path, conn) as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        # Scope the deletion to existing owners. Their peer copies must not
+        # restore an obsolete layer, even when a peer's clock ran ahead.
+        nodes = conn.execute("SELECT id, updated_at FROM synthesis_nodes").fetchall()
+        if not nodes:
+            return
+        owned = "artifact_type='synthesis_node' AND artifact_id IN (SELECT id FROM synthesis_nodes)"
+        edges = conn.execute(
+            f"SELECT created_at FROM artifact_dependencies WHERE {owned}"
+        ).fetchall()
+        revision = strict_successor_timestamp(
+            *(r["updated_at"] for r in nodes), *(r["created_at"] for r in edges)
+        )
+        delete_rows_with_tombstones_on_connection(
+            conn, "artifact_dependencies", owned, (), deleted_at=revision,
+        )
         conn.execute("DELETE FROM synthesis_nodes")
+        for row in nodes:
+            record_tombstone_on_connection(conn, "synthesis_nodes", row["id"], deleted_at=revision)
 
 
 # ---------------------------------------------------------------------------
@@ -3216,7 +3267,7 @@ def upsert_search_embedding(
 
 
 def get_search_embeddings(db_path: Path, provider: str, model: str) -> list[dict]:
-    """Return all ready embeddings for one provider/model (chunk_id, dim, vector)."""
+    """Inspect stored ready rows, including superseded vectors awaiting refresh."""
     with connect(db_path) as conn:
         rows = conn.execute(
             "SELECT chunk_id, dim, vector, input_hash, dependency_hash FROM search_embeddings "
@@ -3226,12 +3277,47 @@ def get_search_embeddings(db_path: Path, provider: str, model: str) -> list[dict
         return [dict(r) for r in rows]
 
 
+# Documents and their chunks can be refreshed in separate transactions. A
+# materialized chunk records the dependency it was built from. A chunk with
+# no such field inherits its document's dependency, but an invalid record
+# cannot prove freshness. Validate locally even when SQLite lacks JSON1.
+def _chunk_matches_document(raw: object, dependency: object) -> bool:
+    if not isinstance(raw, str) or not isinstance(dependency, str):
+        return False
+    try:
+        provenance = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(provenance, dict):
+        return False
+    recorded = provenance.get("dependency_hash", dependency)
+    return isinstance(recorded, str) and recorded == dependency
+
+
+def _register_chunk_check(conn: sqlite3.Connection) -> None:
+    conn.create_function("chunk_matches_document", 2, _chunk_matches_document, deterministic=True)
+
+
+# Reuse this predicate for serving, readiness, coverage and reindexing.
+# A stable chunk id proves neither a full input hash nor current grounding.
+_CURRENT_CHUNK_SQL = "chunk_matches_document(c.provenance_json, d.dependency_hash)"
+_MATCHING_VECTOR_SQL = """
+    e.status = 'ready' AND e.input_hash = c.input_hash
+    AND e.dependency_hash = d.dependency_hash
+"""
+_CURRENT_EMBEDDING_SQL = f"{_MATCHING_VECTOR_SQL} AND {_CURRENT_CHUNK_SQL}"
+
+
 def has_search_embeddings(db_path: Path, provider: str, model: str) -> bool:
-    """Cheap probe: True if any ready embedding exists for this provider/model."""
+    """Cheap probe: True if any current embedding exists for this provider/model."""
     with connect(db_path) as conn:
+        _register_chunk_check(conn)
         row = conn.execute(
-            "SELECT 1 FROM search_embeddings WHERE provider = ? AND model = ? "
-            "AND status = 'ready' LIMIT 1",
+            f"""SELECT 1 FROM search_embeddings e
+                JOIN search_chunks c ON c.chunk_id = e.chunk_id
+                JOIN search_documents d ON d.doc_id = c.doc_id
+                WHERE e.provider = ? AND e.model = ? AND {_CURRENT_EMBEDDING_SQL}
+                LIMIT 1""",
             (provider, model),
         ).fetchone()
         return row is not None
@@ -3277,11 +3363,12 @@ def insert_query_trace(
     latency_ms: int | None = None,
     trace_id: str | None = None,
     created_at: str | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> str:
     """Persist a durable QTR- query trace. Returns the trace_id."""
     tid = trace_id or _new_id("QTR")
     ts = created_at or _now_iso()
-    with connect(db_path) as conn:
+    with _maybe_conn(db_path, conn) as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO query_traces
@@ -3334,15 +3421,19 @@ def list_query_traces(
         return [_decode_query_trace(r) for r in rows]
 
 
-def get_query_trace(db_path: Path, trace_id: str) -> dict | None:
-    with connect(db_path) as conn:
+def get_query_trace(
+    db_path: Path, trace_id: str, *, conn: sqlite3.Connection | None = None,
+) -> dict | None:
+    with _maybe_conn(db_path, conn) as conn:
         row = conn.execute(
             "SELECT * FROM query_traces WHERE trace_id = ?", (trace_id,)
         ).fetchone()
         return _decode_query_trace(row) if row else None
 
 
-def get_query_trace_by_context_pack(db_path: Path, pack_id: str) -> dict | None:
+def get_query_trace_by_context_pack(
+    db_path: Path, pack_id: str, *, conn: sqlite3.Connection | None = None,
+) -> dict | None:
     """Fetch the query trace whose ContextService root pack id matches ``pack_id``.
 
     Prefer SQLite JSON extraction so filtering happens in the database. Some
@@ -3352,7 +3443,7 @@ def get_query_trace_by_context_pack(db_path: Path, pack_id: str) -> dict | None:
     """
     if not pack_id:
         return None
-    with connect(db_path) as conn:
+    with _maybe_conn(db_path, conn) as conn:
         try:
             row = conn.execute(
                 """

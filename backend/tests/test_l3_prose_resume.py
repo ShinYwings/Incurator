@@ -27,6 +27,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from curator import db
 from curator.pipeline import community_reports
 
@@ -128,8 +130,11 @@ def test_changed_inputs_still_regenerate(tmp_path: Path) -> None:
         content_hash="c2", section_title="Method",
         text_preview="Euler discretization view.",
     )
-    changed = dict(refreshed)
-    changed["source_span_ids"] = [*(refreshed["source_span_ids"] or []), other_span]
+    db.upsert_community_report(
+        db_path, community_key=refreshed["community_key"],
+        source_span_ids=[*refreshed["source_span_ids"], other_span],
+    )
+    changed = db.get_community_report(db_path, first)
 
     community_reports.generate_report_prose(db_path, client, changed)
 
@@ -151,3 +156,81 @@ def test_a_report_with_no_prose_is_generated_even_with_a_run_link(tmp_path: Path
     community_reports.generate_report_prose(db_path, client, refreshed)
 
     assert client.calls == 2
+
+
+@pytest.mark.parametrize("mutation", [
+    "UPDATE community_reports SET retired_at = 'retired'",
+    "DELETE FROM community_reports",
+    "UPDATE community_reports SET dependency_hash = 'changed'",
+    "UPDATE community_reports SET prompt_run_id = 'other-writer'",
+    "UPDATE graph_entities SET description = 'new evidence'",
+    "DELETE FROM source_spans",
+    "UPDATE source_spans SET content_hash = 'new evidence'",
+])
+def test_late_prose_cannot_publish_over_changed_grounding(tmp_path, mutation):
+    path, report = _seed(tmp_path)
+
+    class Concurrent(_CountingClient):
+        def chat(self, *args, **kwargs):
+            with db.connect(path) as conn:
+                conn.execute(mutation)
+            return super().chat(*args, **kwargs)
+
+    with pytest.raises(RuntimeError, match="changed"):
+        community_reports.generate_report_prose(path, Concurrent(), report)
+    current = db.get_community_report(path, report["id"])
+    assert current is None or not current["full_content"]
+    if "retired_at" in mutation:
+        assert current["retired_at"] == "retired"
+
+
+def test_reuse_checks_current_report_before_returning(tmp_path):
+    path, report = _seed(tmp_path)
+    client = _CountingClient()
+    rid = community_reports.generate_report_prose(path, client, report)
+    snapshot = db.get_community_report(path, rid)
+    with db.connect(path) as conn:
+        conn.execute("UPDATE community_reports SET retired_at = 'retired'")
+    with pytest.raises(RuntimeError, match="changed"):
+        community_reports.generate_report_prose(path, client, snapshot)
+    assert client.calls == 1
+
+
+def test_relation_confidence_change_rejects_an_in_flight_answer(tmp_path):
+    # Confidence appears in the actual prompt but not the structural hash.
+    path, report = _seed(tmp_path)
+    a = report["entity_ids"][0]
+    b = db.upsert_graph_entity(path, canonical_name="B", entity_type="concept")
+    rid = db.upsert_graph_relation(
+        path, source_entity_id=a, target_entity_id=b, relation_type="links", confidence=0.9,
+    )
+    with db.connect(path) as conn:
+        conn.execute("UPDATE graph_relations SET lifecycle_status='active'")
+    db.upsert_community_report(
+        path, community_key=report["community_key"], entity_ids=[a, b], relation_ids=[rid],
+    )
+    current = db.get_community_report(path, report["id"])
+
+    class Concurrent(_CountingClient):
+        def chat(self, *args, **kwargs):
+            with db.connect(path) as conn:
+                conn.execute("UPDATE graph_relations SET confidence=0.1")
+            return super().chat(*args, **kwargs)
+
+    with pytest.raises(RuntimeError, match="changed"):
+        community_reports.generate_report_prose(path, Concurrent(), current)
+    assert db.get_community_report(path, report["id"]) == current
+
+
+def test_duplicate_key_prose_targets_only_the_requested_report(tmp_path):
+    path, report = _seed(tmp_path)
+    with db.connect(path) as conn:
+        fields = [r["name"] for r in conn.execute("PRAGMA table_info(community_reports)")]
+        conn.execute(
+            "INSERT INTO community_reports SELECT 'REP-second', "
+            + ",".join(fields[1:]) + " FROM community_reports"
+        )
+    duplicate = db.get_community_report(path, "REP-second")
+    assert community_reports.generate_report_prose(path, _CountingClient(), duplicate) == "REP-second"
+    assert not db.get_community_report(path, report["id"])["full_content"]
+    assert db.get_community_report(path, "REP-second")["full_content"]

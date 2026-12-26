@@ -135,6 +135,66 @@ def test_generate_synthesis_regenerates_on_report_change(vault) -> None:
     assert client.calls == 2
 
 
+def test_replacement_tracks_span_hash_and_tombstones_only_previous_layer(vault):
+    paths, span = vault
+    path = paths.state_db
+    first, = synthesis.generate_synthesis(paths, SynthFakeClient())
+    db.record_artifact_dependency(
+        path, artifact_id="SYN-historical", artifact_type="synthesis_node",
+        depends_on_id=span, depends_on_type="source_span", dependency_hash="historical",
+    )
+    db.upsert_community_report(path, community_key="comm-1", full_content="revision 2")
+    second, = synthesis.generate_synthesis(paths, SynthFakeClient())
+    edges = {edge["artifact_id"]: edge["dependency_hash"] for edge in db.dependents_of(path, span)}
+    assert edges == {"SYN-historical": "historical", second: "c1"}
+    with db.connect(path) as conn:
+        removed = dict(conn.execute("SELECT table_name, record_id FROM deleted_records"))
+    assert removed["synthesis_nodes"] == first
+    assert "artifact_dependencies" in removed
+
+
+def test_synthesis_publish_is_atomic_on_dependency_failure(vault, monkeypatch):
+    paths, span = vault
+    path = paths.state_db
+    first = synthesis.generate_synthesis(paths, SynthFakeClient())
+    edges = db.dependents_of(path, span)
+    db.upsert_community_report(path, community_key="comm-1", full_content="revision 2")
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("edge failed")
+
+    monkeypatch.setattr(db, "record_artifact_dependency", fail)
+    with pytest.raises(RuntimeError, match="edge failed"):
+        synthesis.generate_synthesis(paths, SynthFakeClient())
+    assert [n["id"] for n in db.list_synthesis_nodes(path)] == first
+    assert db.dependents_of(path, span) == edges
+    with db.connect(path) as conn:
+        assert not conn.execute("SELECT 1 FROM deleted_records").fetchall()
+
+
+@pytest.mark.parametrize("mutation", [
+    "UPDATE community_reports SET full_content = 'newer'",
+    "UPDATE community_reports SET retired_at = 'retired'",
+    "UPDATE synthesis_nodes SET statement = 'other publisher'",
+    "DELETE FROM source_spans",
+])
+def test_synthesis_rechecks_inputs_after_provider(vault, mutation):
+    paths, _ = vault
+    path = paths.state_db
+    first = synthesis.generate_synthesis(paths, SynthFakeClient())
+    db.upsert_community_report(path, community_key="comm-1", full_content="revision 2")
+
+    class Concurrent(SynthFakeClient):
+        def chat(self, *args, **kwargs):
+            with db.connect(path) as conn:
+                conn.execute(mutation)
+            return super().chat(*args, **kwargs)
+
+    with pytest.raises(RuntimeError, match="changed"):
+        synthesis.generate_synthesis(paths, Concurrent())
+    assert [n["id"] for n in db.list_synthesis_nodes(path)] == first
+
+
 def test_no_reports_yields_no_synthesis(vault) -> None:
     paths, _ = vault
     db.clear_synthesis_nodes(paths.state_db)

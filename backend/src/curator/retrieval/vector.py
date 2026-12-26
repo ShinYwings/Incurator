@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import db
+from ..db._entities import _CURRENT_EMBEDDING_SQL, _register_chunk_check
 
 __all__ = ["VectorCompatibilityError", "VectorHit", "vector_search"]
 
@@ -49,10 +50,12 @@ def vector_search(
     q = q / norm
 
     with db.connect(db_path) as conn:
+        _register_chunk_check(conn)
         rows = conn.execute(
             "SELECT e.chunk_id, e.dim, e.vector, c.doc_id, c.record_type "
             "FROM search_embeddings e JOIN search_chunks c ON e.chunk_id = c.chunk_id "
-            "WHERE e.provider = ? AND e.model = ? AND e.status = 'ready'",
+            "JOIN search_documents d ON d.doc_id = c.doc_id "
+            f"WHERE e.provider = ? AND e.model = ? AND {_CURRENT_EMBEDDING_SQL}",
             (provider, model),
         ).fetchall()
     if not rows:
