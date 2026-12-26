@@ -27,7 +27,7 @@ from ..pipeline.claim_support import _formula_tokens
 from ..pipeline.source_spans import _PICTURE_OMITTED, _PREVIEW_CHARS, classify_span_loss, describe_span_loss
 from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
-from .natural import _ANNOTATION, native_sections, natural_equations, plain_korean_fallback, ranked_display
+from .natural import _ANNOTATION, interrupted_column, native_sections, natural_equations, plain_korean_fallback, ranked_display
 from .notation import _register_code_guard, _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
@@ -739,6 +739,13 @@ def _reserve_originals(
     prefix = list(prioritized.values())[:3]
     if not prefix:
         return
+    # Preserve the retrieval ranking. A corroborating paragraph carries
+    # its own locator and fits the same budget as every other item.
+    for primary in prefix:
+        sibling = interrupted_column(paths.state_db, primary, policy)
+        if sibling and sibling.id not in indexed and all(sibling.id != it.id for it in prefix):
+            prefix.append(sibling)
+            break
     promoted = {item.id for item in prefix}
     pack.source_span_ids = sorted(set(pack.source_span_ids) | promoted)
     if request.knowledge_mode == "discovery" and pack.route == "explore":

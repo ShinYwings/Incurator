@@ -57,6 +57,56 @@ def _item(row: sqlite3.Row, text: str, label: str) -> EvidenceItem:
     )
 
 
+def interrupted_column(
+    db_path: Path, anchor: EvidenceItem, policy: CurationPolicy | None,
+) -> EvidenceItem | None:
+    """Find an independent paragraph for an interrupted PDF column."""
+    from ..pipeline.source_spans import classify_span_loss
+
+    # A lower-case fragment followed by a new capitalized line is only
+    # a nomination. A regular lower-case word wrap needs no second quote.
+    # Match a long contiguous phrase, preserving case and punctuation.
+    probes = []
+    for split in re.finditer(r"\b[a-z]{2,}-(?=\r?\n[ \t]*[A-Z])", anchor.text):
+        words = anchor.text[:split.end() - 1].split()[-8:]
+        phrase = " ".join(words)
+        if len(words) >= 6 and len(phrase) >= 32:
+            probes.append(re.compile(r"(?<!\w)" + re.escape(phrase) + r"[a-z]+\b[^.!?]*[.!?]"))
+    if not probes:
+        return None
+
+    # Both locators and original text must still agree with the registry.
+    # Include the anchor itself and reject overflow rather than inferring
+    # uniqueness from a truncated SQL result or from insertion order.
+    with db.connect(db_path) as conn:
+        _register_code_guard(conn)
+        conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
+        rows = conn.execute(
+            f"""SELECT {_FIELDS} {_SPANS}
+                JOIN source_spans a ON a.id=? AND s.source_id=a.source_id
+                 AND s.page_number=a.page_number AND s.toc_id IS a.toc_id
+                 AND s.section_title IS a.section_title
+                WHERE src.file_type='pdf' AND a.page_number>0
+                  AND (a.toc_id<>'' OR a.section_title<>'')
+                  AND s.span_type='paragraph' AND NOT file_only(d.provenance_json)
+                LIMIT 65""", (anchor.id,),
+        ).fetchall()
+    if len(rows) > 64:
+        return None
+    source = next((r for r in rows if r["id"] == anchor.id), None)
+    if source is None or not _usable(source, policy, {}) or anchor.text not in source["body"]:
+        return None
+    for probe in probes:
+        matches = [r for r in rows if r["id"] != anchor.id and r["body"]
+                   and probe.search(" ".join(r["body"].split()))]
+        if len(matches) != 1:
+            continue
+        row = matches[0]
+        if len(row["body"]) <= 1200 and _usable(row, policy, {}) and not classify_span_loss(row["body"]):
+            return _item(row, row["body"], "Same-page passage")
+    return None
+
+
 def _expressions(text: str, *, symbols: bool = False) -> dict[tuple[str, ...], str]:
     # Exclude annotations on both sides of a symbol lookup. For exact claim
     # matching retain textual operands, and always display the original TeX.
