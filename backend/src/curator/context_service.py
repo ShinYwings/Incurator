@@ -1061,7 +1061,9 @@ class ContextService:
         else:
             pack = evidence_mod.build_evidence(self.paths, request, route, policy=policy)
         if request.knowledge_mode == "discovery" and route != "explore":
-            pack.warnings.append(reason)
+            # Keep rollback details in route_admission. Only this fixed
+            # message is allowlisted for forwarding to an answer provider.
+            pack.warnings.append("Discovery: exploration unavailable, using local retrieval")
         selected_items, budget_omitted_items, budget = _apply_budget(
             pack.items,
             limit_tokens=limit_tokens,

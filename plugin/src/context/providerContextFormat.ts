@@ -227,6 +227,8 @@ const GROUNDING_WARNINGS = new Set([
   "Matching notation occurs in multiple sources. Keep their definitions separate.",
   "no synthesis or community reports; falling back to search",
   "no retrieval: not a knowledge question",
+  "no primary source passage in selected evidence",
+  "Discovery: exploration unavailable, using local retrieval",
 ]);
 
 // Share the initial ceiling with the CLI request. Older builds can return
