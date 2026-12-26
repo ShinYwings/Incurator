@@ -443,3 +443,15 @@ and note citations verified. Fifteen native link targets resolved, 14 heading
 and one file. Private local-only report .cache/retry/LLM-Wiki-Astra-KR.md.
 Pre-run backup stays private. Existing output.md and independent lifetime
 worktree remain untouched. Continue independent lifetime work in its own checkout.
+
+### Update (2026-12-21, Codex search speed and graph prose)
+
+Original branch fix/fast-knowledge from 233165a1. Full vector reindex and L3/L4 refresh explicitly authorized. Preserve 12/12 original equations, source notes, independent worktree and output.md. Snapshot and Arena started.
+
+### Update (2026-12-26, Codex system audit)
+
+On fix/fast-knowledge from 233165a1. Knowledge audit Arena active.
+Existing private snapshot available. Respect the existing refresh pause.
+Keep production, output.md and the independent lifetime worktree untouched.
+
+Plan 17_knowledge_audit.md approved after independent proposals and critiques.
