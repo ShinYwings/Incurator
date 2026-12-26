@@ -8,9 +8,9 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.85.2 — verified locally, Knowledge reliability and search.**
+- **v0.85.2 — DONE, Knowledge reliability and search.**
   2026-12-26. “deep research for improving system and audit bug and fix”.
-  PR #220. Research, plan 17 and review evidence archived at ff350df1.
+  PR #220 merged at abf36353. Research, plan 17 and review evidence at ff350df1.
   Fix scoped retrieval, stale vectors and graph evidence, overlapping
   context actions, cross-device finalization and sidebar verification.
   Keep schema 14. Retain the full hybrid candidate budget and ranking policy.

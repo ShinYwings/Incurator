@@ -464,3 +464,23 @@ Backend 2375 passed, plugin 1713 passed, lint, types, build, ResNet testbed
 and reference tests passed. Review CLI required login again. No production
 reindex, deployment, prompt submission or change to the pause marker.
 Next action is final PR #220 CI, merge and branch cleanup.
+
+### Update (2026-12-26, Codex system audit shipped)
+
+Original checkout on master. PR #220 merged at abf36353, all six checks green
+on aa3f609c. Tree matched the verified release. Merged branch pruned locally
+and removed remotely. No audit worktree. Research and review at ff350df1.
+The separate lifetime checkout remains at 52783718. Preserve output.md.
+
+The offline audit found 703 stale dependencies among 17,264 ready vector rows.
+Six paired lexical searches kept identical results with median 1.227 s before
+and 0.080 s after. Median hybrid evidence construction on 12 untranslated
+Korean questions was 13.21 s before and 10.48 s after. Exact equation retrieval
+remained 4/12 without query derivation. This run cannot establish full plugin
+answer parity. Audit details and limitations in .cache/audit-dec26/AUDIT.md.
+The detached working database was byte-identical to the preserved original
+before cleanup. Production last_root remains second_brain. Schema 14 unchanged.
+
+The operational vector and L3/L4 refresh remains paused. No installation,
+reindex, migration, provider submission or data change on the production vault.
+No remaining code task for PR #220. Keep lifetime work in its separate checkout.
