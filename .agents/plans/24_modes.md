@@ -109,3 +109,10 @@ Keep genuine headings as labels. No changes to stored rows or schema.
 Test old and new hydration, live parser snapshots read-only, scope and
 full gates. Only an authorized future refresh may write existing sources.
 See 04_review.md P4f.
+
+### P4f protected boundaries
+Per independent review at 2cd4b80e, guard heading nominations before
+partitioning using the same protected region definitions as the source
+span parser. No legacy hash changes. Exercise fences and display math
+including apparent numbered or uppercase headings. Cross-check with the
+same span tokenizer and avoid repeated whole-page scans per line.

@@ -53,3 +53,5 @@ stored hashes. With no TOC, two bibliography years looked like headings.
 Layout inference then lost the preamble and attributed a multi-page body to
 the first page. Multiple headings on one page can also emit empty entries.
 A vector rebuild cannot recover missing source text. No production rewrite.
+## P4f code-block review
+In a no-TOC PDF "Introduction\n~~~text\nRESULTS\n$$x=y$$\n~~~\nMethods\nBody", a heading nomination inside a fence promotes an example to an equation and leaves an unmatched closing fence. "Introduction\n$$\nABC\n$$\nMethods" splits a genuine display in two. Preserve legacy hashing unchanged.
