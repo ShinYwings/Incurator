@@ -2099,7 +2099,10 @@ export class ChatSidebarView extends ItemView {
     history = this.messages,
     knowledgeMode = knowledgeModeFor(this.plugin.settings),
   ): Promise<string> {
-    if (this.plugin.settings.incuratorEnabled === false) return "";
+    // Distinguish a blocked lookup from an intentional bypass without
+    // consulting the backend or workspace when integration is disabled.
+    const lookupRequested = automaticKnowledge && shouldRunCuratorDomainQuery({ query, userContextRefs });
+    if (this.plugin.settings.incuratorEnabled === false) return lookupRequested ? KNOWLEDGE_UNAVAILABLE : "";
 
     const signal = this.request?.controller.signal;
     const session = this.messages;
@@ -2168,7 +2171,6 @@ export class ChatSidebarView extends ItemView {
       1000,
       Math.min(16000, Math.floor((this.plugin.settings.maxContextLength || 128000) * 0.18))
     );
-    const lookupRequested = automaticKnowledge && shouldRunCuratorDomainQuery({ query, userContextRefs });
     const evidencePending = lookupRequested && client.available
       ? this.timedContextCall("curator_context_fetch", wsPath || "default", () => client.fetchContext(searchQuery, {
           signal,

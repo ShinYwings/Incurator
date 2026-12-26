@@ -86,6 +86,18 @@ describe("Knowledge mode transport", () => {
     expect(backend).toHaveBeenCalledOnce();
     expect(backend.mock.calls[0][0]).toEqual(["plugin", "version"]);
   });
+
+  it("rechecks an incompatible build on the next request after an in-place update", async () => {
+    const backend = vi.fn(async (args: string[]) => args[1] === "version" ? version : {ok: true, items: []})
+      .mockResolvedValueOnce({build: {backend_version: "0.86.0"}});
+    const client = new IncuratorClient(settings(), "0.87.0", backend);
+    expect((await client.fetchContext("first", {knowledgeMode: "discovery"})).ok).toBe(false);
+    expect(backend).toHaveBeenCalledOnce();
+    expect((await client.fetchContext("second", {knowledgeMode: "search"})).ok).toBe(true);
+    expect(backend.mock.calls.map(([args]) => args[1])).toEqual(["version", "version", "context"]);
+    expect(backend.mock.calls[2][0]).toContain("second");
+    expect(backend.mock.calls[2][0]).toContain("search");
+  });
 });
 
 describe("IncuratorClient", () => {

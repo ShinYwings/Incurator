@@ -474,8 +474,19 @@ describe("sidechat preparation scheduling", () => {
     expect(empty).not.toContain("incurator_lookup_status");
     view.getIncuratorClient = () => ({available: false});
     expect(await prepare()).toContain("incurator_lookup_status");
-    settings.incuratorEnabled = false;
-    expect(await prepare()).toBe("");
+  });
+
+  it.each(["search", "research", "discovery"])("discloses a disabled backend only when %s requests evidence", async mode => {
+    const {view, fetchContext} = harness();
+    Object.assign(view.plugin.settings, {incuratorEnabled: false, sidechatKnowledgeMode: mode});
+    const prepare = (query: string, refs?: any[], enabled = true) =>
+      view.buildIncuratorProviderContext({}, query, refs, enabled);
+    expect(await prepare("Related notes?")).toContain("<incurator_lookup_status>");
+    expect(await prepare("Related notes?", undefined, false)).toBe("");
+    expect(await prepare("again")).toBe("");
+    expect(await prepare("rewrite this", [{type: "selection", label: "text", content: "passage"}])).toBe("");
+    expect(view.workspaceNotesFor).not.toHaveBeenCalled();
+    expect(fetchContext).not.toHaveBeenCalled();
   });
 
   it("starts evidence before a slow PDF read finishes and consults project notes once", async () => {

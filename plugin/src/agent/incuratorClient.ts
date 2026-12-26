@@ -210,7 +210,7 @@ export class IncuratorClient {
   private checkedLauncher?: string;
   private pendingVersion?: { launcher: string; promise: Promise<void> };
 
-  private launcherIdentity(): string {
+  get launcherIdentity(): string {
     const {incuratorBackendCommand, incuratorBackendArgs, incuratorRepoPath} = this.settings;
     return JSON.stringify([incuratorBackendCommand, incuratorBackendArgs, incuratorRepoPath]);
   }
@@ -219,7 +219,7 @@ export class IncuratorClient {
     if (!this.available) return;
     // A cold sidebar starts this check for the update banner. A first Send
     // can safely share it only if it targets the very same launcher.
-    const launcher = this.launcherIdentity();
+    const launcher = this.launcherIdentity;
     if (this.pendingVersion?.launcher === launcher) return this.pendingVersion.promise;
     const check = {launcher, promise: this.readBackendVersion(launcher)};
     this.pendingVersion = check;
@@ -233,7 +233,7 @@ export class IncuratorClient {
   private async readBackendVersion(launcherKey: string): Promise<void> {
     this.checkedLauncher = undefined;
     const result = await this.callBackendJson(["plugin", "version"]);
-    if (launcherKey !== this.launcherIdentity()) return;
+    if (launcherKey !== this.launcherIdentity) return;
     if (result && typeof result === "object") {
       const record = result as Record<string, unknown>;
       // Build identity comes from the packaged build manifest on BOTH sides and
@@ -709,10 +709,14 @@ export class IncuratorClient {
     // never fall back to that path, even if the launcher changes mid-check.
     if (opts.knowledgeMode) {
       opts.signal?.throwIfAborted();
-      const launcher = this.launcherIdentity();
-      if (this.checkedLauncher !== launcher) await this.checkBackendVersion();
+      const launcher = this.launcherIdentity;
+      // An in-place update preserves the command. Only reuse a positive
+      // match and never replay the question that encountered a mismatch.
+      if (this.checkedLauncher !== launcher || this.backendVersion !== this.pluginVersion) {
+        await this.checkBackendVersion();
+      }
       opts.signal?.throwIfAborted();
-      if (!this.available || launcher !== this.launcherIdentity() ||
+      if (!this.available || launcher !== this.launcherIdentity ||
           this.checkedLauncher !== launcher || this.backendVersion !== this.pluginVersion) {
         return {...empty, error: "Knowledge modes require a matching Incurator backend."};
       }
@@ -726,7 +730,7 @@ export class IncuratorClient {
       ...(opts.knowledgeMode ? ["--knowledge-mode", opts.knowledgeMode] : []),
       // Older launchers reject unknown options. Retain their original
       // fetch and project locally until a matching version is confirmed.
-      ...(this.backendVersion === this.pluginVersion && this.checkedLauncher === this.launcherIdentity()
+      ...(this.backendVersion === this.pluginVersion && this.checkedLauncher === this.launcherIdentity
         ? ["--max-items", String(INITIAL_EVIDENCE_ITEMS)] : []),
     ], undefined, opts.signal);
     return this.normalizeContextPack(result, empty);

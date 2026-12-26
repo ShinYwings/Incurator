@@ -2375,7 +2375,9 @@ A report is a lead. Check the underlying passage before relying on its
 assumptions. Discovery results stay in the conversation until you choose
 to act. They are neither validated experiments nor claims of publication
 priority. Quick Query keeps its selected-passage focus, short evidence
-wait and read-only boundaries. Its evidence cache is isolated by mode.
+wait and read-only boundaries. It reuses pending and successful lookups
+for the same mode and backend launcher. After a failed lookup, the next
+question that needs evidence can try again.
 Use the sidebar for full project consultation.
 
 ### Knowledge startup
@@ -2402,6 +2404,10 @@ use the token budget alone. The cap applies after the chosen retrieval and any r
 cumulative token budget. Coverage is partial when items were omitted.
 A shorter provider window can omit further items. The prompt reports that
 separately. A mode request requires a matching backend. If it cannot be verified, the answer discloses the unavailable lookup.
+After a version mismatch, the next lookup checks the backend again.
+If you disable the Incurator backend, the sidebar and Quick Query tell
+the answering model when a requested lookup is unavailable. Your supplied
+context remains available. Off and turns that skip retrieval stay quiet.
 
 Verify distinguishes recorded dependencies and conflicts from a legacy
 reply without a check. A working link or a supported quotation cannot settle

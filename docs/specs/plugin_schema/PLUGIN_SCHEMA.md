@@ -1724,8 +1724,10 @@ Rules:
   cost; the guide states this so the behavior does not read as the update bug it
   resembles.
 - **With Knowledge on, the popover's vault evidence is bounded and cached** (v0.62.4). It waits at
-  most 4 s — measured, the fetch takes 59–99 s — and fetches once per popover
-  rather than once per follow-up. An edit request skips it entirely, matching the
+  most 4 s — measured, the fetch takes 59–99 s — and shares a pending or
+  successful fetch for the same mode and backend launcher. A timeout keeps
+  the fetch pending. Only a failed fetch that still owns the cache clears
+  it, allowing the next eligible question to retry. An edit request skips it entirely, matching the
   sidechat. Evidence is a bonus, never the gate on an answer.
 - **With Knowledge on, the popover resolves vault evidence BEFORE the turn** (v0.62.3,
   §4.2). It issues one backend context fetch for the question, formatted by the
@@ -3772,6 +3774,12 @@ An asynchronous backend version result is valid only for the checked
 command, argument list and repository. A changed launcher must confirm a matching build before a mode-specific
 fetch. Legacy calls without a mode can use token-only admission. A failed lookup never
 triggers a second paid request to discover compatibility.
+Cache a matching build for the same launcher. Recheck a mismatch on the
+next requested lookup so an in-place backend update can take effect.
+With the backend disabled, the sidebar and Quick Query send only the
+fixed lookup-unavailable notice for a requested automatic lookup.
+Do not consult the backend or reuse cached evidence. Off and turns that
+intentionally skip retrieval stay quiet. Keep supplied context available.
 
 A Send owns the activated session ID and its in-memory transcript. After
 the initial write, confirm the merged session still contains the submitted

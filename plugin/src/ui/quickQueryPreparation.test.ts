@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+vi.mock("obsidian", () => ({}));
 vi.mock("../context/pdfReferenceContext", () => ({ resolveSelectionContextAsync: vi.fn() }));
 vi.mock("../context/quickQueryContext", () => ({
   buildQuickQueryMessages: vi.fn(() => []), buildQuickQueryRetrievalQuery: (_selection: string, query: string) => query,
@@ -6,6 +7,8 @@ vi.mock("../context/quickQueryContext", () => ({
 import { resolveSelectionContextAsync } from "../context/pdfReferenceContext";
 import { buildQuickQueryMessages } from "../context/quickQueryContext";
 import { QuickQueryPopover } from "./quickQueryPopover";
+import { IncuratorClient } from "../agent/incuratorClient";
+import { DEFAULT_SETTINGS } from "../types";
 
 afterEach(() => vi.useRealTimers());
 
@@ -16,7 +19,39 @@ function deferred<T>() {
 }
 
 describe("popover evidence preparation", () => {
-  it("keeps a late deep lookup out of the new Search cache", async () => {
+  it("recovers from a mismatched launcher and rechecks a replacement before reusing evidence", async () => {
+    const settings = {...DEFAULT_SETTINGS};
+    const backend = vi.fn(async (args: string[]) => args[1] === "version"
+      ? {build: {backend_version: "0.87.0"}} : {ok: true, items: [{detail: settings.incuratorBackendCommand}]})
+      .mockResolvedValueOnce({build: {backend_version: "0.86.0"}});
+    const client = new IncuratorClient(settings, "0.87.0", backend);
+    const popover: any = Object.create(QuickQueryPopover.prototype);
+    Object.assign(popover, {capturedSelection: "passage", vaultWorkspacePath: () => "/vault",
+      plugin: {settings, incuratorClient: client}});
+    expect(await popover.vaultEvidenceFor("First?")).toContain("<incurator_lookup_status>");
+    expect(await popover.vaultEvidenceFor("again")).toBeUndefined();
+    expect(backend).toHaveBeenCalledOnce();
+    expect((await popover.vaultEvidenceFor("Related notes?")).text).toContain("wiki");
+    settings.incuratorBackendCommand = "other-launcher";
+    expect((await popover.vaultEvidenceFor("More details?")).text).toContain("other-launcher");
+    expect(backend.mock.calls.map(([args]) => args[1])).toEqual(["version", "version", "context", "version", "context"]);
+  });
+
+  it("reports a disabled backend before reading cached evidence, except when lookup is skipped", async () => {
+    const popover: any = Object.create(QuickQueryPopover.prototype);
+    const settings = {incuratorEnabled: false, sidechatKnowledgeEnabled: true, sidechatKnowledgeMode: "discovery"};
+    const fetchContext = vi.fn();
+    Object.assign(popover, {capturedSelection: "passage", plugin: {settings, incuratorClient: {available: true, fetchContext}},
+      vaultEvidenceCache: {mode: "discovery", pending: Promise.resolve("earlier evidence")}});
+    expect(await popover.vaultEvidenceFor("Related notes?")).toContain("<incurator_lookup_status>");
+    expect(await popover.vaultEvidenceFor("rewrite this")).toBeUndefined();
+    expect(await popover.vaultEvidenceFor("again")).toBeUndefined();
+    settings.sidechatKnowledgeEnabled = false;
+    expect(await popover.vaultEvidenceFor("Related notes?")).toBeUndefined();
+    expect(fetchContext).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("keeps a late deep result (ok=%s) out of the new Search cache", async ok => {
     const old = deferred<any>();
     const fetchContext = vi.fn().mockReturnValueOnce(old.promise)
       .mockResolvedValueOnce({ok: true, items: [{detail: "NEW_SEARCH"}]});
@@ -27,8 +62,9 @@ describe("popover evidence preparation", () => {
     const first = popover.vaultEvidenceFor("What is this?");
     settings.sidechatKnowledgeMode = "search";
     const second = popover.vaultEvidenceFor("Explain this");
-    old.resolve({ok: true, items: [{detail: "OLD_RESEARCH"}]});
-    expect(await first).toMatchObject({text: expect.stringContaining("OLD_RESEARCH")});
+    old.resolve({ok, items: [{detail: "OLD_RESEARCH"}]});
+    if (ok) expect(await first).toMatchObject({text: expect.stringContaining("OLD_RESEARCH")});
+    else expect(await first).toContain("<incurator_lookup_status>");
     expect(await second).toMatchObject({text: expect.stringContaining("NEW_SEARCH")});
     expect(await popover.vaultEvidenceFor("More details?")).toEqual(await second);
     expect(fetchContext.mock.calls.map(([, opts]) => opts.knowledgeMode)).toEqual(["research", "search"]);
@@ -100,9 +136,9 @@ describe("popover evidence preparation", () => {
     expect(vi.mocked(buildQuickQueryMessages).mock.lastCall?.[0].vaultEvidenceBlock)
       .toContain("<incurator_lookup_status>");
     // Reuse the same still-pending background lookup after the first turn.
+    const followup = popover.vaultEvidenceFor("What else?");
     evidence.resolve({ ok: false, error: "PRIVATE" });
-    await Promise.resolve();
-    const failed = await popover.vaultEvidenceFor("What else?");
+    const failed = await followup;
     expect(failed).toContain("<incurator_lookup_status>");
     expect(failed).not.toContain("PRIVATE");
     popover.plugin.settings.sidechatKnowledgeEnabled = false;

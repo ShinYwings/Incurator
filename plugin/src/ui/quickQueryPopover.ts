@@ -164,8 +164,8 @@ export class QuickQueryPopover {
 
   // The selection stays fixed, but the user can change modes between
   // questions. Reuse the promise (including a late result) only within
-  // its mode. A superseded promise never writes into a newer cache.
-  private vaultEvidenceCache?: { mode: KnowledgeMode; pending: Promise<VaultEvidenceBlock> };
+  // its mode and launcher. A superseded promise never clears a newer cache.
+  private vaultEvidenceCache?: { mode: KnowledgeMode; launcher: string; pending: Promise<VaultEvidenceBlock> };
   private isProcessing = false;
   private turns: QuickQueryTurn[] = [];
   private titleEl: HTMLElement | null = null;
@@ -905,13 +905,14 @@ export class QuickQueryPopover {
     // the vault round-trip the sidebar skips outright. One decision, one
     // implementation; a second copy of a policy drifts by construction.
     // Check before the cache and any in-flight lookup from a previous turn.
-    if (!knowledgeMode || this.plugin.settings.incuratorEnabled === false) return undefined;
+    if (!knowledgeMode) return undefined;
     if (!shouldRunCuratorDomainQuery({ query: question, userContextRefs: [
       {type: "selection", label: "Quick Query", content: this.capturedSelection},
     ] })) return undefined;
-    if (this.vaultEvidenceCache?.mode !== knowledgeMode) {
-      const client = this.plugin.incuratorClient;
-      if (!client?.available) return KNOWLEDGE_UNAVAILABLE;
+    const client = this.plugin.incuratorClient;
+    if (this.plugin.settings.incuratorEnabled === false || !client?.available) return KNOWLEDGE_UNAVAILABLE;
+    const launcher = client.launcherIdentity;
+    if (this.vaultEvidenceCache?.mode !== knowledgeMode || this.vaultEvidenceCache.launcher !== launcher) {
       const retrievalQuery = buildQuickQueryRetrievalQuery(this.capturedSelection, question);
       const pending = client.fetchContext(retrievalQuery, {
         knowledgeMode,
@@ -924,7 +925,14 @@ export class QuickQueryPopover {
           logger.warn("Vault evidence fetch failed; answering from the selection alone:", error);
           return KNOWLEDGE_UNAVAILABLE;
         });
-      this.vaultEvidenceCache = {mode: knowledgeMode, pending};
+      this.vaultEvidenceCache = {mode: knowledgeMode, launcher, pending};
+      // A timeout leaves the same fetch running. Only an actual failure
+      // lets the next eligible question retry, including after setup.
+      void pending.then(block => {
+        if (block === KNOWLEDGE_UNAVAILABLE && this.vaultEvidenceCache?.pending === pending) {
+          this.vaultEvidenceCache = undefined;
+        }
+      });
     }
 
     let timer: ReturnType<typeof setTimeout> | undefined;
