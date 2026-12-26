@@ -536,3 +536,12 @@ Installed assets matched, model restoration confirmed. Current vectors
 rerun graph begin. Resume idempotently on the approved provider after
 quota reset, estimated 2026-12-31 12:45 KST. No background retry scheduled.
 Retain the previous lifetime state above and the separate worktree.
+
+### Update (2026-12-26, workspace excerpt audit)
+On fix/workspace-passages from c3f096e3. Plan 19 in preparation for a narrow
+v0.85.4 patch. File priority from PR #221 holds but explicit paths displace
+identifiers inside long note excerpts. Keep graph blocker and model unchanged.
+
+Plan 19 archived in 3d5cb564. PR #222, all local gates passed, actual review
+command could not log in. Standing alternate reviewers verified fixes.
+Compare the installed workspace snippets before and after deployment.

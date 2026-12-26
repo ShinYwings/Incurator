@@ -3250,7 +3250,16 @@ mechanisms MUST NOT be conflated.
   path to its filename. A separately quoted name is independent of an
   earlier slash in prose. Prefer a complete filename over overlapping
   references to its parts. Preserve BM25 passage anchors for named notes
-  with a body match. Fill remaining slots in body BM25 order, keeping the
+  with a body match. For named pages only, omit resolved reference spans
+  and attached particles when selecting content anchors and excerpt windows.
+  Preserve the original topic for path-only requests. Score pages from the
+  full query as before, then select named positives and the highest remaining
+  scores before building any line previews. PDF queries retain their normal
+  score, exclusions, tie order and cutoff.
+  The per-page anchor uses the first matching term group from the question,
+  selected hint and original full query. Use that same group for clipped
+  line recovery. Punctuation alone cannot displace a filename-only match.
+  Fill remaining slots in body BM25 order, keeping the
   four-note default and 1,200-character excerpt limit. No filename enters
   the indexed body.
 

@@ -120,8 +120,8 @@ export const WORKSPACE_NOTE_TOP_K = 4;
  * listing first, including unreadable duplicates, then use cached pages. */
 function namedPages(
   entries: Array<{ path: string }>, workspace: string, paths: string[], question: string,
-): number[] {
-  if (!/\.md/i.test(question)) return [];
+): { pages: number[]; topic: string } {
+  if (!/\.md/i.test(question)) return { pages: [], topic: question };
   const names = new Map<string, string | null>();
   const prefix = workspace.normalize("NFC").replace(/\/+$/, "") + "/";
   for (const { path } of entries) {
@@ -135,10 +135,13 @@ function namedPages(
 
   // Links and embeds have their own resolver. Compare whole names including
   // spaces, keeping the longest match before looking up a readable page.
-  const text = question.normalize("NFC")
-    .replace(/!?\[\[[^\[\]\n]*\]\]|!?\[[^\[\]\n]*\]\([^\n)]*\)|\b[a-z][\w+.-]{0,31}:\/\/\S+/giu, "\n")
+  // Scan and remove references in the same NFC coordinates. Masking
+  // ignored links must preserve every subsequent UTF-16 offset.
+  const original = question.normalize("NFC");
+  const text = original
+    .replace(/!?\[\[[^\[\]\n]*\]\]|!?\[[^\[\]\n]*\]\([^\n)]*\)|\b[a-z][\w+.-]{0,31}:\/\/\S+/giu, link => "\n".repeat(link.length))
     .replace(/\\/g, "/");
-  const references: Array<{ end: number; name: string }> = [];
+  const references: Array<{ end: number; name: string; after: number }> = [];
   for (const suffix of text.matchAll(/\.md(?:에서|으로|은|는|이|가|을|를|에|의|과|와|로)?(?=$|[\s,;:!?…'"`”’)]|\.(?![\p{L}\p{N}_]))/giu)) {
     const end = suffix.index! + 3;
     let match = "";
@@ -157,15 +160,35 @@ function namedPages(
     const before = text.slice(references.at(-1)?.end ?? 0, start);
     const quote = /(?:^|\s)(["'`])$/u.exec(before)?.[1];
     if (/\/[^\n/?]*$/u.test(before) && !(quote && quote === text[end])) continue;
-    references.push({ end, name: match });
+    references.push({ end, name: match, after: suffix.index! + suffix[0].length });
   }
   const pages = new Set<number>();
-  for (const { name } of references) {
+  let topic = "";
+  let cursor = 0;
+  for (const { name, end, after } of references) {
     const path = names.get(name);
     const page = path ? paths.indexOf(path) : -1;
-    if (page >= 0) pages.add(page);
+    if (page < 0) continue;
+    pages.add(page);
+    topic += original.slice(cursor, end - name.length) + " ";
+    cursor = after;
   }
-  return [...pages];
+  return { pages: [...pages], topic: (topic + original.slice(cursor)).trim() };
+}
+
+// The note window considers a bounded set of words. Keep the final
+// question before any lengthy introduction or selected text.
+function finalParagraphFirst(query: string): string {
+  const split = query.lastIndexOf("\n\n");
+  return split < 0 ? query : query.slice(split + 2) + "\n" + query.slice(0, split);
+}
+
+function bodyTerms(query: string): string {
+  // Preserve the original word as well as the detached Korean stem.
+  return query.normalize("NFC").replace(/[\p{L}\p{N}]+/gu, word => {
+    const stem = withoutKoreanParticle(word);
+    return stem === word ? word : word + " " + stem;
+  });
 }
 
 /**
@@ -194,23 +217,23 @@ export async function searchWorkspaceNotes(
     cache.set(workspaceRelpath, cached);
   }
 
-  // Keep literal nouns that happen to end like particles, and add bare
-  // forms before the index decomposes Hangul into individual jamo.
-  const terms = query.normalize("NFC").replace(/[\p{L}\p{N}]+/gu, word => {
-    const stem = withoutKoreanParticle(word);
-    return stem === word ? word : word + " " + stem;
-  });
-  // The search query can start with a long selection. Let the reader's
-  // final question enter the window's limited term set before that prefix.
-  const split = query.lastIndexOf("\n\n");
-  const question = split < 0 ? query : query.slice(split + 2) + "\n" + query.slice(0, split);
   const { service, paths } = cached;
-  // The index computes all passage anchors before slicing. Keep those for
-  // named notes even when their content score falls outside the top K.
-  const named = namedPages(entries, workspaceRelpath, paths, originalQuestion).slice(0, topK);
-  const body = service.search(workspaceRelpath, terms, { topK: named.length ? paths.length : topK });
+  const resolved = namedPages(entries, workspaceRelpath, paths, originalQuestion.trim());
+  const named = resolved.pages.slice(0, topK);
+  // Only the trailing user question names a file. Keep the preceding
+  // selection hint for content search, after the user's own subject.
+  const input = query.trim();
+  const suffix = originalQuestion.trim();
+  const hint = input.endsWith(suffix) ? input.slice(0, input.length - suffix.length).trim() : "";
+  const subject = finalParagraphFirst(resolved.topic);
+  const topics = [subject, hint].filter(Boolean);
+  const terms = bodyTerms(query);
+  const question = finalParagraphFirst(query);
+  const body = service.search(workspaceRelpath, terms, {
+    topK, priority: named.length ? { pages: named, snippetQueries: topics.map(bodyTerms) } : undefined,
+  });
   const hits = named.map(pageNum =>
-    body.find(hit => hit.pageNum === pageNum) ?? { pageNum, score: 0, snippet: "" }
+    body.find(hit => hit.pageNum === pageNum) ?? { pageNum, score: 0, snippet: "", snippetQuery: undefined }
   );
   hits.push(...body.filter(hit => !named.includes(hit.pageNum)).slice(0, topK - named.length));
   return hits
@@ -219,13 +242,14 @@ export async function searchWorkspaceNotes(
       // spelling match on the original line instead of anchoring on a
       // possibly unrelated prefix. NFKD offsets cannot index the source.
       const text = service.getPage(workspaceRelpath, hit.pageNum)?.text;
+      const focusTerms = hit.snippetQuery ?? terms;
       let anchor = hit.snippet;
       let lineStart: number | undefined;
       if (text && anchor.endsWith("...") && !text.includes(anchor)) {
         const prefix = anchor.slice(0, -3);
         anchor = "";
         const fold = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
-        const literal = new Set(terms.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu));
+        const literal = new Set(focusTerms.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu));
         const wanted = new Set([...literal].map(fold));
         // Count even blank lines. A repeated term in an earlier heading
         // cannot stand in for the line that matched the ranked preview.
@@ -250,7 +274,8 @@ export async function searchWorkspaceNotes(
         path: paths[hit.pageNum] ?? "",
         score: hit.score,
         snippet: text ? selectNoteWindow(text, {
-          budget: SNIPPET_LIMIT, question, selection: anchor, lineStart,
+          budget: SNIPPET_LIMIT, question: hit.snippetQuery ? topics.join("\n") : question,
+          selection: anchor, lineStart,
         }) : hit.snippet,
       };
     })

@@ -2,6 +2,15 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.85.4] - 2026-12-26
+
+### Fixed
+
+- Keep the requested topic in a long project note when filename words
+  would displace it from the excerpt. Preserve file scores and order.
+- Build line previews after picking the returned pages. Avoid scanning
+  and tokenizing every matching note or PDF page a second time.
+
 ## [0.85.3] - 2026-12-26
 
 ### Fixed
