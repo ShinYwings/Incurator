@@ -2,6 +2,23 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.85.2] - 2026-12-26
+
+### Fixed
+
+- Preserve source filters and literal references when global retrieval falls
+  back to search. Skip empty graph summaries and stale synthesis layers.
+- Reject stale vectors during lookup and indexing. Commit each embedding
+  batch against the inputs it actually saw. Skip unused search models and
+  reduce the default Qwen3 working memory without shortening its input.
+- Prevent late graph responses from reviving retired reports. Publish a full
+  synthesis layer and its source dependencies together. Report partial
+  compilation failures accurately and refresh search even on partial success.
+- Keep concurrent feedback and verification events, enforce cumulative
+  expansion budgets and reject stale source snapshots. In Sources & Trace,
+  expand omitted evidence, show budget refusals and verify the requested
+  item without overwriting a newer result.
+
 ## [0.85.1] - 2026-12-21
 
 ### Fixed
