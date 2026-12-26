@@ -12,7 +12,7 @@ phase, order is free; across phases it is not.
   User authorized gpt-6-astra for pending graph, index and 12 Korean questions.
   Preserve the full candidate set, source proof and settings. Restore
   gpt-6.3-astra in Obsidian. Continue from the eligible partial graph.
-  Plan 20 in preparation on fix/hybrid-latency.
+  Plan 20_hybrid_latency.md approved for v0.85.5 on fix/hybrid-latency.
 
 - **v0.85.4 — DONE, PR #222 merged 33c2c0af.**
   Plan 19 and review in 3d5cb564. Named-note topics preserved and
