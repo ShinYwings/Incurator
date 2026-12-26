@@ -8,7 +8,7 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **ACTIVE — reduce translation and retrieval time.** Plan 21 in progress
+- **ACTIVE — reduce translation and retrieval time.** Plan 21_knowledge_latency.md approved for v0.85.6
   on fix/knowledge-latency. Preserve grounding and all twelve Korean
   questions with Knowledge on. Restore the original model.
 
