@@ -112,3 +112,25 @@ def test_unsupported_configuration_does_not_speculate(setup, monkeypatch, case):
         with model_startup.plugin_command():
             plugin_api.fetch_context(paths, query_text="edit")
     assert not calls
+
+
+@pytest.mark.parametrize("admitted", [True, False])
+def test_unavailable_worker_preserves_classification_and_setup(setup, monkeypatch, admitted):
+    from curator.retrieval import model_startup
+
+    paths, _, calls, _ = setup
+    monkeypatch.setattr(model_startup, "_apple_silicon", lambda: True)
+
+    def unavailable(thread):
+        raise RuntimeError("can't start new thread")
+
+    def derive(*args):
+        calls.append("verdict")
+        return DerivedQuery("geometry", admitted, "lookup", "", status="derived")
+
+    monkeypatch.setattr(threading.Thread, "start", unavailable)
+    monkeypatch.setattr(query, "derive_search_query", derive)
+    with model_startup.plugin_command():
+        result = plugin_api.fetch_context(paths, query_text="기하학")
+    assert result["ok"], result
+    assert calls == ["verdict"] + (["guard", "encoder", "ranker", "search"] if admitted else [])

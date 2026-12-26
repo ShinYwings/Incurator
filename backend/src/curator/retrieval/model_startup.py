@@ -89,7 +89,12 @@ def begin(config: dict) -> None:
         return
     state.identity = _identity(config)
     if state.identity is not None:
-        state.pending = state.pool.submit(_load, dict(config["search"]))
+        # Thread exhaustion must not prevent classification. No future
+        # means the ordinary factories run only after a positive verdict.
+        try:
+            state.pending = state.pool.submit(_load, dict(config["search"]))
+        except RuntimeError:
+            state.pending = None
 
 
 def take(config: dict) -> _Pair | None:

@@ -682,7 +682,8 @@ the question. Serialize native constructors, check both weight files and
 effective settings again before use, and join before emitting command JSON.
 No pre-admission source read, inference, Ollama unload, or shared handle.
 Vetoes and setup failures cannot reuse a partial pair. The normal factories
-remain authoritative on failure or configuration drift.
+remain authoritative on failure or configuration drift. If a worker cannot
+start, classify normally and use synchronous setup only after admission.
 
 After admission, a large local index can read eligible vectors during
 CPU query encoding. Complete the snapshot before waiting. If the same
