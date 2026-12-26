@@ -627,6 +627,8 @@ A natural question can match several short equations in the same section. The lo
 
 When a worker refreshes search after each source, it can reuse up to eight unchanged PDF span indexes in memory. It checks the linked file and its contents before reuse. For separate sidebar requests, the machine-local PDF cache keeps a replaceable copy of parsed spans per source. It is outside the synced vault. The first read after a file or parser change can still take time.
 
+PDF registration indexes the extracted text page by page, including the abstract and other text before the first bookmark. The outline remains available for navigation. A passage spanning a section's later pages can therefore point to the page where it appears. Identical passages share one citation to the first verified occurrence. A legacy passage can still be read by its exact text hash even when its page cannot be verified. In that case the page is left blank. Pages without extracted text still need transcription.
+
 On Apple Silicon, supported llama.cpp builds accelerate the default Qwen3 reranker with Metal. The same model can load on the CPU if Metal initialization fails. No index rebuild is needed.
 
 On supported Apple Silicon Macs, `wiki build` and `wiki reindex --embed`
@@ -1792,3 +1794,12 @@ matching text under the earlier section boundaries.
 When detecting PDF headings, the importer skips lines inside fenced code
 examples and display equations on the same page. A heading-like line in
 an example stays in that example, and a display keeps its delimiters.
+
+### Checking PDF citations
+
+A search citation points to the physical page in the PDF viewer, counted
+from the first page of the file. Printed page labels can differ. When a
+passage belongs on a different page from its old section marker, the
+citation drops the old heading. If the page cannot be confirmed, the
+link opens the file. Run `wiki reindex` to refresh page locations for
+existing passages, including short paragraphs, without changing their IDs.

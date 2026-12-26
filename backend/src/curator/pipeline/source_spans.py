@@ -19,6 +19,7 @@ from typing import Any
 
 from .. import db
 from ..db._entities import _new_id
+from ..parsers.base import ParsedDocument
 
 __all__ = [
     "SpanRecord",
@@ -27,6 +28,7 @@ __all__ = [
     "describe_span_loss",
     "markdown_blocks",
     "markdown_regions",
+    "spans_from_parsed",
     "spans_from_sections",
     "store_source_spans",
 ]
@@ -274,6 +276,34 @@ def spans_from_sections(sections: list[dict]) -> list[SpanRecord]:
         else:
             out.extend(sub)
     return out
+
+
+def spans_from_parsed(parsed: ParsedDocument, sections: list[dict]) -> list[SpanRecord]:
+    """Build evidence from the physical pages behind a PDF navigation outline."""
+    pages = parsed.metadata.get("pdf_pages") if parsed.file_type == "pdf" else None
+    if not pages:
+        return spans_from_sections(sections)
+
+    # An outline may skip front matter, repeat a start page or cover many
+    # pages. Use it for context only. Splitting the actual pages once keeps
+    # every paragraph, even when an inferred heading cuts through one.
+    starts: dict[int, dict] = {}
+    for section in sections:
+        number = int(section.get("page") or 0)
+        if number > 0:
+            starts.setdefault(number, section)
+    physical = []
+    context: dict = {}
+    for page in pages:
+        number = int(page.get("page") or page.get("page_number") or 0)
+        context = starts.get(number, context)
+        physical.append({
+            "page": number if number > 0 else None,
+            "text": page.get("text"),
+            "title": context.get("title") or (f"Page {number}" if number > 0 else None),
+            "id": context.get("id"),
+        })
+    return spans_from_sections(physical)
 
 
 def store_source_spans(
