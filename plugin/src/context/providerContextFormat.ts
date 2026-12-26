@@ -175,6 +175,31 @@ export function formatVaultLocatorWikilink(
   return `[[${relpath}${safeHeading ? `#${safeHeading}` : ""}]]`;
 }
 
+// A derived item can carry a representative locator. Attribute only an
+// original whose own ID, source state and exact PDF page agree.
+function zoteroPdfExcerpt(item: CuratorContextItem): string | null {
+  const loc = item.locator;
+  if ((item.kind !== "source_span" && item.kind !== "search_hit") ||
+      !/^SPAN-[0-9a-f]{8}$/.test(item.record_id) || item.source_span_ids?.length !== 1 ||
+      item.source_span_ids[0] !== item.record_id || item.truth_state !== "source_supported" ||
+      item.freshness_state !== "ok" || !item.detail?.trim() ||
+      loc?.source_kind !== "vault_pdf" || loc.locator_status !== "exact") return null;
+  const {source_id, page_number, external_uri, relpath} = loc;
+  if (typeof source_id !== "number" || !Number.isSafeInteger(source_id) || source_id <= 0 ||
+      typeof page_number !== "number" || !Number.isSafeInteger(page_number) || page_number <= 0 ||
+      typeof external_uri !== "string" || typeof relpath !== "string") return null;
+
+  // The URI authenticates the reference type only. The stub can be
+  // renamed, so its leaf identifies the reference, never a formal title.
+  const key = /^zotero:\/\/open-pdf\/library\/items\/([A-Z0-9]{8})$/.exec(external_uri)?.[1];
+  if (!key || !relpath.startsWith("04_Resources/") || !/\.md$/i.test(relpath) ||
+      /[\p{C}\p{Zl}\p{Zp}<>`?:]/u.test(relpath) ||
+      relpath.split("/").some(part => !part.trim() || part.startsWith("."))) return null;
+  const label = safeVaultRelpath(relpath)?.split("/").pop()?.trim();
+  if (!label || label.includes(key)) return null;
+  return `pdf_excerpt: reference_label="${escapeAttribute(label)}" page_number=${page_number}`;
+}
+
 export function formatCuratorQueryResult(result: CuratorQueryResult, query: string): string {
   const trace = result.trace;
   const attrs = [
@@ -337,6 +362,9 @@ export function prepareCuratorContextPack(pack: CuratorContextPack, query: strin
     const vaultLinkTarget = formatVaultLocatorWikilink(item.locator);
     if (vaultLinkTarget) {
       lines.push(`vault_link_target: ${vaultLinkTarget}`);
+    } else {
+      const excerpt = zoteroPdfExcerpt(item);
+      if (excerpt) lines.push(excerpt);
     }
     if (item.expansion_handle || item.verification_handle) {
       lines.push(

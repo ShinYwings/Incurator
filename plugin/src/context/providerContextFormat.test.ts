@@ -251,6 +251,58 @@ describe("providerContextFormat", () => {
     expect(out).not.toContain("omitted_pack_items");
   });
 
+  describe("Zotero PDF attribution", () => {
+    const locator = {
+      source_kind: "vault_pdf", source_id: 17, locator_status: "exact", page_number: 8,
+      relpath: '04_Resources/Private/기하 & "Motion"-2.md',
+      external_uri: "zotero://open-pdf/library/items/ABCD2345",
+    };
+    const item = {
+      kind: "search_hit", record_id: "SPAN-ab12cd34", source_span_ids: ["SPAN-ab12cd34"],
+      truth_state: "source_supported", freshness_state: "ok", summary: "Method", detail: "Original passage.", locator,
+    };
+
+    it.each(["search_hit", "source_span"])("keeps the escaped label and page with the %s body", kind => {
+      const original = {...item, kind, locator: Object.freeze({...locator})};
+      const pack = prepareCuratorContextPack({ok: true, items: [original]}, "Compare");
+      expect(pack.text).toContain('pdf_excerpt: reference_label="기하 &amp; &quot;Motion&quot;-2" page_number=8');
+      expect(pack.text).toContain("Original passage.");
+      expect(pack.text).not.toMatch(/vault_link_target|\[\[|04_Resources|Private|\.md|zotero:|ABCD2345/);
+      expect(original.locator).toEqual(locator);
+      const short = pack.fit(pack.text.length - 1);
+      expect(short).toContain("partial (0/1)");
+      expect(short).not.toMatch(/pdf_excerpt|Original passage/);
+    });
+
+    it("never attributes a derived, stale, empty or ambiguous passage to the PDF", () => {
+      for (const change of [
+        {kind: "community_report"}, {truth_state: "derived"}, {truth_state: undefined},
+        {freshness_state: "stale"}, {detail: " "}, {source_span_ids: ["SPAN-12345678"]},
+        {source_span_ids: [...item.source_span_ids, "SPAN-12345678"]},
+        {record_id: "KNU-ab12cd34", source_span_ids: ["KNU-ab12cd34"]},
+      ]) {
+        const out = formatCuratorContextPack({ok: true, items: [{...item, ...change}]}, "q");
+        expect(out).not.toMatch(/pdf_excerpt|reference_label|ABCD2345|Motion/);
+      }
+    });
+
+    it("rejects unknown targets, unsafe labels and unverified pages", () => {
+      for (const change of [
+        {source_kind: "external_uri"}, {locator_status: "fallback_file"}, {locator_status: "stale"},
+        {source_id: 0}, {page_number: 0}, {page_number: 2.5}, {page_number: "3"},
+        {external_uri: "/private/paper.pdf"}, {external_uri: locator.external_uri + "?page=7"},
+        {external_uri: "zotero://open-pdf/library/items/other"},
+        ...["../Private.md", "04_Resources/../Private.md", "04_Resources/Paper.pdf",
+          "Notes/Paper.md", "04_Resources/[[Link]].md", "04_Resources/Paper\nHeading.md",
+          "04_Resources/Paper\u2028Heading.md", "04_Resources/<tag>.md", "04_Resources/file:Private.md",
+          "04_Resources/ABCD2345.md"].map(relpath => ({relpath})),
+      ]) {
+        const out = formatCuratorContextPack({ok: true, items: [{...item, locator: {...locator, ...change}}]}, "q");
+        expect(out).not.toMatch(/pdf_excerpt|vault_link_target|ABCD2345|Private|Motion/);
+      }
+    });
+  });
+
   it("keeps fixed deep retrieval warnings after clipping and excludes private diagnostics", () => {
     const primary = "no primary source passage in selected evidence";
     const local = "Discovery: exploration unavailable, using local retrieval";

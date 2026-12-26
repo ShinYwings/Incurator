@@ -932,6 +932,15 @@ Rules:
   (`vault_pdf` with `.pdf`; Markdown kinds with `.md`). External, stale,
   unavailable, duplicate-anchor, source-fallback, mismatched, or otherwise
   ambiguous locators MUST NOT become vault-link targets.
+- The provider can receive a plain `pdf_excerpt` line for a fresh,
+  source-supported L1 passage with one matching span ID. Require an exact
+  `vault_pdf` locator, a registered source, a positive PDF page, a canonical
+  Zotero attachment target and a safe Markdown stub under `04_Resources/`.
+  Emit only the escaped leaf name without `.md` as `reference_label` and
+  the page number. Keep the line within the passage's budget boundary.
+  The label identifies the reference and makes no claim about the formal
+  publication title. Never forward the URI, key, folders or a fabricated
+  link. Preserve the original locator for Sources & Trace.
 - Ordinary visible-vault wikilinks in assistant Markdown remain owned by
   Obsidian's native renderer and navigation. The plugin MUST NOT scan the full
   vault for prompt candidates or regex-rewrite arbitrary answer prose after
