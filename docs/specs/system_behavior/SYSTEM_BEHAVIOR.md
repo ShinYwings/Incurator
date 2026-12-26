@@ -4717,6 +4717,10 @@ authoritative content. Keep only a digest of the complete search body in
 trace diagnostics so a clipped excerpt cannot authenticate a replacement
 that retains those words. A mismatch adds no verification action.
 Check linked atom contradictions, unit flags and live graph conflicts.
+For active contradictions with canonical endpoints, include authored
+links directly for the entity. Batch-check extracted links against the
+same live evidence as search. A unit must itself have a surviving assertion
+on the link, even if another unit still supports the proposition.
 Restrict link IDs to the admitted pack under a source filter. Return
 deterministically sorted IDs and describe the checked scope in `warnings`.
 An empty list means no recorded links in that scope. A legacy response

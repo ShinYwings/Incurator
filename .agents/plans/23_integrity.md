@@ -113,3 +113,11 @@ intersect exact visible references with these IDs. Disclose that historical
 membership does not verify current claims. Provide general absence guidance
 on reload. Red tests cover unrelated and prefix IDs, hidden statuses, different
 workspaces and new queries. Verify on live global Send and conflict follow-up.
+
+### P4f · Current eligibility of explicit conflict relations
+Apply the existing authoritative support gate under the same connection
+before reporting contradictory relation IDs, including for claims linked
+to relations. Preserve active, correctly authored contradictions and
+restricted policy. Red test failed support after fetch, valid and invalid
+supports on one edge, and direct authored evidence. Verify no query per
+edge or new model/DB operation. No change to ranking or eligibility rules.

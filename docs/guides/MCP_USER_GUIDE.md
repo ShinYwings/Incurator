@@ -461,6 +461,10 @@ derived. If any citation fails to resolve, the item becomes
 Compare conflicting values against the original passage. Verification
 handles check recorded dependencies and conflicts within the permitted
 scope. An empty list does not prove that the sources agree.
+An extracted contradiction must still have verified support. If only one
+of two claims still supports that link, verification reports the link for
+that claim and the related entities. Directly authored contradictions
+remain visible while active and in scope.
 Refetch after a claim or graph item changes, even if it cites exactly the
 same passages. For a clipped search excerpt, verification compares the
 complete indexed text with the current record before joining its links.

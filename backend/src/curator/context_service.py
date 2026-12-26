@@ -511,6 +511,34 @@ def _item_payload(
     }
 
 
+def _live_contradictions(conn: sqlite3.Connection, artifact: str) -> set[str]:
+    """Check the artifact's own assertions in one batch under the verification snapshot."""
+    from .db._entities import _graph_supports
+
+    # A claim may lose its support before the graph is rebuilt. The edge
+    # can still be valid for both endpoints through an independent claim.
+    if artifact.startswith("KNU-"):
+        ids = [row[0] for row in conn.execute(
+            "SELECT DISTINCT r.id FROM graph_relations r JOIN graph_relation_supports s ON s.relation_id=r.id "
+            "WHERE r.relation_type='contradicts' AND s.knowledge_unit_id=? AND s.support_status='verified'",
+            (artifact,),
+        )]
+        live, _ = _graph_supports(conn, ids, serving=True)
+        return {rid for rid, rows in live.items() if any(row["knowledge_unit_id"] == artifact for row in rows)}
+
+    # Authored links do not carry extracted claim supports. Both endpoints
+    # must still be canonical, including the one outside this item.
+    edges = conn.execute(
+        "SELECT r.id,r.edge_class FROM graph_relations r "
+        "JOIN graph_entities a ON a.id=r.source_entity_id AND a.resolution_state='canonical' "
+        "JOIN graph_entities b ON b.id=r.target_entity_id AND b.resolution_state='canonical' "
+        "WHERE r.relation_type='contradicts' AND r.lifecycle_status='active' "
+        "AND (r.source_entity_id=? OR r.target_entity_id=?)", (artifact, artifact),
+    ).fetchall()
+    live, _ = _graph_supports(conn, [rid for rid, kind in edges if kind == "extracted"], serving=True)
+    return {rid for rid, kind in edges if kind == "authored" or rid in live}
+
+
 def _recorded_links(
     path: Path, conn: sqlite3.Connection, context: dict, item: dict, candidates: list[dict],
 ) -> dict[str, list[str]] | None:
@@ -556,6 +584,8 @@ def _recorded_links(
     # is unchanged. Reuse the same serving gates for L3 and the stamped L4
     # layer. Never resolve an old entity through a replacement's edges.
     spans = item.get("source_span_ids", [])
+    # Sharing a span with another claim cannot establish a conflict.
+    conflicts: set[str] = set()
     if item.get("synthesis_node_id"):
         from .pipeline.synthesis import current_synthesis_nodes
         from .retrieval.materializer import synthesis_document
@@ -591,6 +621,7 @@ def _recorded_links(
         if not same_projection(title, entity["description"]):
             return None
         dependencies.update(ids(entity["knowledge_unit_ids"]))
+        conflicts = _live_contradictions(conn, artifact)
     elif artifact.startswith("REL-"):
         from .db._entities import _graph_supports, _supported_relations
 
@@ -611,15 +642,9 @@ def _recorded_links(
         if not same_projection(title, relation["description"] or title):
             return None
         dependencies.update(row["knowledge_unit_id"] for row in supports.get(artifact, []))
+        if relation["relation_type"] == "contradicts":
+            conflicts.add(artifact)
 
-    # Only explicit conflicts are reportable. Sharing a span with another
-    # claim cannot prove the two claims agree, or that they conflict.
-    conflicts = {row[0] for row in conn.execute(
-        "SELECT id FROM graph_relations WHERE relation_type='contradicts' "
-        "AND lifecycle_status='active' AND (id=? OR source_entity_id=? OR target_entity_id=? "
-        "OR id IN (SELECT relation_id FROM graph_relation_supports "
-        "WHERE knowledge_unit_id=? AND support_status='verified'))", (artifact,) * 4,
-    )}
     if artifact.startswith("KNU-"):
         unit = conn.execute(
             "SELECT k.canonical_name,k.truth_status,k.support_status,k.formula_status,k.statement,k.source_span_ids,a.contradicts "
@@ -633,6 +658,7 @@ def _recorded_links(
                 or item.get("formula_state", unit["formula_status"]) != unit["formula_status"]
                 or item["truth_state"] not in {unit["truth_status"], "orphaned_support"}):
             return None
+        conflicts = _live_contradictions(conn, artifact)
         conflicts.update(ids(unit["contradicts"]))
         if unit["truth_status"] == "contradiction":
             conflicts.add(artifact)

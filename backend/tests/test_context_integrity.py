@@ -11,7 +11,7 @@ from curator.pipeline import synthesis
 from curator.retrieval.models import EvidenceItem, QueryRequest
 from curator.retrieval.orchestrator import _context_evidence_block
 
-from .graph_support import support_existing
+from .graph_support import add_support, support_existing
 
 
 @pytest.fixture
@@ -111,7 +111,8 @@ def test_dangling_source_does_not_authorize_a_cached_locator(vault):
 
 
 @pytest.mark.parametrize("restricted", [False, True])
-def test_verify_graph_conflict_respects_the_pack_source_filter(vault, restricted):
+@pytest.mark.parametrize("edge_class", ["authored", "extracted"])
+def test_verify_graph_conflict_respects_the_pack_source_filter(vault, restricted, edge_class):
     paths, sid = vault
     a, b = [db.upsert_graph_entity(
         paths.state_db, canonical_name=name, entity_type="concept", source_span_ids=[sid],
@@ -119,8 +120,10 @@ def test_verify_graph_conflict_respects_the_pack_source_filter(vault, restricted
     ) for name in ("Rotation", "Other")]
     rid = db.upsert_graph_relation(
         paths.state_db, source_entity_id=b, target_entity_id=a, relation_type="contradicts",
-        lifecycle_status="active",
+        lifecycle_status="active", edge_class=edge_class,
     )
+    if edge_class == "extracted":
+        support_existing(paths.state_db, rid, [sid])
     if restricted:
         (paths.root / "curate.yml").write_text('project: Scoped\nsources:\n  include: ["A.md"]\n')
     service = ContextService(paths)
@@ -132,9 +135,44 @@ def test_verify_graph_conflict_respects_the_pack_source_filter(vault, restricted
     if restricted:
         assert rid not in json.dumps(reply) and len(reply["warnings"]) > 1
     with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE claim_supports SET support_status='failed'")
+    expected = [rid] if edge_class == "authored" and not restricted else []
+    assert verify(service, pack, item)["contradictions"] == expected
+    with db.connect(paths.state_db) as conn:
         conn.execute("UPDATE graph_entities SET resolution_state='redirected',redirect_to_entity_id=? "
                      "WHERE id=?", (b, a))
     assert verify(service, pack, item)["error_type"] == "snapshot_conflict"
+
+
+def test_failed_claim_cannot_borrow_a_peer_claims_contradiction(vault):
+    paths, sid = vault
+    path = paths.state_db
+    a, b = [db.upsert_graph_entity(
+        path, canonical_name=name, entity_type="concept", source_span_ids=[sid],
+    ) for name in ("Rotation", "Other")]
+    rid = db.upsert_graph_relation(
+        path, source_entity_id=a, target_entity_id=b, relation_type="contradicts",
+        lifecycle_status="active", source_span_ids=[sid],
+    )
+    support_existing(path, rid, [sid])
+    with db.connect(path) as conn:
+        uid = conn.execute("SELECT id FROM knowledge_units").fetchone()[0]
+        add_support(conn, rid, "KNU-peer", "other", "independent")
+    db.upsert_search_document(
+        path, record_type="knowledge_unit", record_id=uid, title="test", body="fact",
+        content_hash="hash", dependency_hash="d",
+        provenance={"source_span_ids": [sid], "support_status": "verified", "truth_status": "source_supported"},
+    )
+    service = ContextService(paths)
+    claim_pack = service.context_fetch(QueryRequest(question="fact", mode="local"))
+    claim, = claim_pack["items"]
+    entity_pack = service.context_fetch(QueryRequest(question="rotation", mode="local"))
+    entity = next(i for i in entity_pack["items"] if i["record_id"] == a)
+    assert verify(service, claim_pack, claim)["contradictions"] == [rid]
+    with db.connect(path) as conn:
+        conn.execute("UPDATE claim_supports SET support_status='failed' WHERE knowledge_unit_id=?", (uid,))
+    assert verify(service, entity_pack, entity)["contradictions"] == [rid]
+    assert verify(service, claim_pack, claim)["contradictions"] == []
 
 
 def test_verify_synthesis_retains_its_reports_and_source(vault):
