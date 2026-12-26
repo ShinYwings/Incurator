@@ -55,3 +55,7 @@ The verified source must own the slice locator. Red test the crossover and retai
 - PR #228 review. Method in a request for paper title, venue, year or grouped numeric references does not justify demoting citations. Cover both Korean and English.
 
 Prioritize explicit reference intent over method cues. Reproduce in both languages, preserve fallback and verify with the existing method suite.
+
+- PR #228 review. "What is the meaning of Plucker?" can anchor to "is the ... of" in unrelated opening prose, displacing a normalized Plücker match far down the page.
+
+Concentration of distinct words must not outweigh the only content match. Align with tokenizer policy, fold accents without altering excerpt offsets, red/green all three modes. Compare against the paired adjacent-table cases.
