@@ -7,7 +7,7 @@ Two stages, both model-optional so search degrades gracefully:
    ``wiki reindex`` / compile after the document materializer (P3).
 2. ``embed_corpus`` — embed chunks that lack a ready vector for the active
    ``provider/model``, storing L2-normalized float32 BLOBs keyed by
-   ``(chunk_id, provider, model)`` with an ``input_hash`` staleness signal. A
+   ``(chunk_id, provider, model)`` with input and dependency hashes. A
    missing/unreachable embedder leaves the corpus FTS5-only (``degraded``).
 """
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,7 @@ from typing import Any
 import numpy as np
 
 from .. import db
+from ..db._entities import _CURRENT_CHUNK_SQL, _CURRENT_EMBEDDING_SQL
 from .chunking import chunk_text
 from .providers import Embedder
 
@@ -62,17 +64,15 @@ def current_embedding_coverage(
     """Return ``(total_chunks, ready_current_embeddings)`` for provider/model."""
     with db.connect(db_path) as conn:
         row = conn.execute(
-            """
-            SELECT
-                COUNT(c.chunk_id) AS total,
-                SUM(CASE WHEN e.chunk_id IS NULL THEN 0 ELSE 1 END) AS ready
+            f"""
+            SELECT COUNT(*) AS total, COUNT(e.chunk_id) AS ready
             FROM search_chunks c
+            JOIN search_documents d ON d.doc_id = c.doc_id
             LEFT JOIN search_embeddings e
               ON e.chunk_id = c.chunk_id
              AND e.provider = ?
              AND e.model = ?
-             AND e.status = 'ready'
-             AND e.input_hash = c.input_hash
+             AND {_CURRENT_EMBEDDING_SQL}
             """,
             (provider, model),
         ).fetchone()
@@ -236,32 +236,38 @@ def embed_corpus(
         return EmbedResult(degraded=True, warning="no embedder configured (FTS5-only)")
 
     fingerprint = embedder.fingerprint
-    existing = {
-        row["chunk_id"]: row
-        for row in db.get_search_embeddings(db_path, embedder.provider, embedder.model)
-    }
-    existing_dims = {int(row["dim"]) for row in existing.values()}
-    expected_dim = next(iter(existing_dims)) if len(existing_dims) == 1 else None
-
-    pending: list[dict] = []
+    # Read the chunk, its document and its vector metadata in one snapshot.
+    # Even a superseded ready row pins this model's dimensionality. Loading
+    # every stored vector blob to identify missing chunks is unnecessary.
+    pending: list[sqlite3.Row] = []
+    existing_dims: set[int] = set()
+    skipped = failures = 0
     with db.connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT chunk_id, text, input_hash, provenance_json FROM search_chunks "
-            "ORDER BY doc_id, chunk_index"
-        ).fetchall()
-    skipped = 0
-    for row in rows:
-        prior = existing.get(row["chunk_id"])
-        if prior and prior.get("input_hash") == row["input_hash"]:
-            skipped += 1
-            continue
-        pending.append(dict(row))
+            f"""SELECT c.chunk_id, c.doc_id, c.text, c.input_hash, d.dependency_hash,
+                       e.dim, ({_CURRENT_CHUNK_SQL}) AS current_chunk,
+                       ({_CURRENT_EMBEDDING_SQL}) AS reusable
+                FROM search_chunks c JOIN search_documents d ON d.doc_id = c.doc_id
+                LEFT JOIN search_embeddings e ON e.chunk_id = c.chunk_id
+                  AND e.provider = ? AND e.model = ? AND e.status = 'ready'
+                ORDER BY c.doc_id, c.chunk_index""",
+            (embedder.provider, embedder.model),
+        )
+        for row in rows:
+            if row["dim"] is not None:
+                existing_dims.add(int(row["dim"]))
+            if not row["current_chunk"]:
+                failures += 1
+            elif row["reusable"]:
+                skipped += 1
+            else:
+                pending.append(row)
 
     embedded = 0
-    failures = 0
-    warning = ""
+    expected_dim = next(iter(existing_dims)) if len(existing_dims) == 1 else None
+    warning = "stale chunk dependencies; run `wiki reindex --embed`" if failures else ""
     if len(existing_dims) > 1:
-        failures = len(pending)
+        failures += len(pending)
         warning = (
             "embedding failed: existing embeddings have mixed dimensions; "
             "run `wiki reindex --embed` after clearing stale provider rows"
@@ -270,7 +276,7 @@ def embed_corpus(
     for start in range(0, len(pending), batch_size):
         batch = pending[start : start + batch_size]
         try:
-            vectors, batch_dim = _validate_embedding_output(
+            vectors, batch_dim = _validate_embedding_output(  # [B, D]
                 embedder.embed([r["text"] for r in batch]),
                 expected=len(batch),
                 expected_dim=expected_dim,
@@ -281,19 +287,27 @@ def embed_corpus(
             failures += len(batch)
             warning = f"embedding failed: {exc}"
             continue
-        for row, (blob, dim) in zip(batch, packed_vectors):
-            dep = (json.loads(row.get("provenance_json") or "{}") or {}).get("dependency_hash", "")
-            db.upsert_search_embedding(
-                db_path,
-                chunk_id=row["chunk_id"],
-                provider=embedder.provider,
-                model=embedder.model,
-                dim=dim,
-                vector=blob,
-                input_hash=row["input_hash"],
-                dependency_hash=dep,
-            )
-            embedded += 1
+        # Inference can outlive a document revision. Each conditional insert
+        # validates the exact input inside the batch's single write transaction.
+        # A replaced or deleted chunk selects no rows and cannot overwrite a
+        # newer vector. A database error rolls back the entire batch.
+        with db.connect(db_path) as conn:
+            written = conn.executemany(
+                f"""INSERT OR REPLACE INTO search_embeddings
+                        (chunk_id, provider, model, dim, vector, input_hash, dependency_hash,
+                         status, error, updated_at)
+                    SELECT c.chunk_id, ?, ?, ?, ?, c.input_hash, d.dependency_hash, 'ready', '', ?
+                    FROM search_chunks c JOIN search_documents d ON d.doc_id = c.doc_id
+                    WHERE c.chunk_id = ? AND c.doc_id = ? AND c.input_hash = ? AND c.text = ?
+                      AND d.dependency_hash = ? AND ({_CURRENT_CHUNK_SQL})""",
+                [(embedder.provider, embedder.model, dim, blob, db._now_iso(),
+                  row["chunk_id"], row["doc_id"], row["input_hash"], row["text"], row["dependency_hash"])
+                 for row, (blob, dim) in zip(batch, packed_vectors)],
+            ).rowcount
+        embedded += written
+        if written < len(batch):
+            failures += len(batch) - written
+            warning = "chunks changed during embedding; run `wiki reindex --embed`"
 
     db.set_index_meta(db_path, "search_embed_fingerprint", fingerprint if embedded or skipped else "")
     db.set_index_meta(db_path, "search_embedded_count", str(embedded + skipped))

@@ -430,18 +430,6 @@ def _prefer_passage(hit: EvidenceItem, spans: dict[str, EvidenceItem]) -> Eviden
     return span
 
 
-def _add_search_hits(
-    pack: EvidencePack, paths: cfg.WikiPaths, query: str, limit: int
-) -> None:
-    hits, retrieval_trace = _search_hits(paths, query, limit, pack.warnings)
-    pack.items.extend(hits)
-    pack.source_span_ids = sorted({
-        *pack.source_span_ids,
-        *(span_id for hit in hits for span_id in hit.source_span_ids),
-    })
-    pack.retrieval_trace = retrieval_trace
-
-
 def _entity_evidence(db_path: Path, query: str) -> tuple[list[EvidenceItem], list[str]]:
     items: list[EvidenceItem] = []
     span_ids: set[str] = set()
@@ -540,7 +528,13 @@ def _report_items(
     """
     query_terms = {t.lower() for t in re.findall(r"[a-zA-Z][a-zA-Z0-9+\-]*", query)
                    if t.lower() not in _STOP and len(t) > 2}
-    all_reports = db.list_community_reports(db_path)
+    # A pending skeleton has nothing to cite. It must not occupy one of
+    # the bounded report slots or suppress the scoped search fallback.
+    all_reports = [
+        r for r in db.list_community_reports(db_path)
+        if r["summary"].strip() or r["full_content"].strip()
+        or any(isinstance(f, dict) and str(f.get("summary") or "").strip() for f in r["findings"])
+    ]
     scored = sorted(all_reports, key=lambda r: _report_score(r, query_terms), reverse=True)
     selected = scored[:limit]
     omitted = max(0, len(all_reports) - len(selected))
@@ -552,7 +546,7 @@ def _report_items(
         items.append(
             EvidenceItem(
                 id=rep["id"], kind="community_report", title=rep.get("title", ""),
-                text=f'{rep.get("summary","")}\n{findings}'.strip(),
+                text=f'{rep.get("summary","")}\n{findings}'.strip() or rep["full_content"],
                 source_span_ids=rep.get("source_span_ids", []),
                 community_report_id=rep["id"], score=rep.get("rank", 0.0),
             )
@@ -571,7 +565,9 @@ def _synthesis_items(db_path: Path, limit: int = 6) -> tuple[list[EvidenceItem],
     items: list[EvidenceItem] = []
     node_ids: list[str] = []
     span_ids: set[str] = set()
-    for node in db.list_synthesis_nodes(db_path)[:limit]:
+    from ..pipeline.synthesis import current_synthesis_nodes
+
+    for node in current_synthesis_nodes(db_path)[:limit]:
         items.append(
             EvidenceItem(
                 id=node["id"], kind="synthesis", title=node.get("title", ""),
@@ -660,7 +656,16 @@ def build_evidence(
         items = syn_items + report_items
         if not items:
             warnings.append("no synthesis or community reports; falling back to search")
-            _add_search_hits(pack, paths, q, limit)
+            # Match local lookup before generating diagnostics. A final
+            # item filter cannot remove excluded identities from a fused trace.
+            pack.items, pack.retrieval_trace = _search_hits(
+                paths, q, limit, warnings, literal_question=request.question, policy=policy,
+            )
+            pack.source_span_ids = sorted({sid for it in pack.items for sid in it.source_span_ids})
+            syn_ids = sorted({it.synthesis_node_id for it in pack.items if it.synthesis_node_id})
+            report_ids = sorted({it.community_report_id for it in pack.items if it.community_report_id})
+            if excluded := pack.retrieval_trace.get("policy_excluded"):
+                pack.omitted_counts["policy_excluded"] = excluded
         else:
             pack.items = items
             pack.source_span_ids = sorted(set(syn_spans) | set(report_spans))

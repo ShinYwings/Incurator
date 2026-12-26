@@ -13,6 +13,7 @@ from typing import Any, Iterable
 
 from .. import constants as consts
 from .. import db
+from ..db._entities import _CURRENT_EMBEDDING_SQL
 
 __all__ = ["MaterializeResult", "materialize_search_documents"]
 
@@ -44,6 +45,8 @@ def _json_hash(payload: Any) -> str:
 
 
 def _loads_list(raw: Any) -> list:
+    if isinstance(raw, list):
+        return raw
     if not raw:
         return []
     try:
@@ -198,12 +201,12 @@ def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
 def _current_embedding_count(db_path: Path) -> int:
     with db.connect(db_path) as conn:
         row = conn.execute(
-            """
+            f"""
             SELECT COUNT(*)
             FROM search_embeddings e
             JOIN search_chunks c ON c.chunk_id = e.chunk_id
-            WHERE e.status = 'ready'
-              AND e.input_hash = c.input_hash
+            JOIN search_documents d ON d.doc_id = c.doc_id
+            WHERE {_CURRENT_EMBEDDING_SQL}
             """
         ).fetchone()
     return int(row[0] or 0)
@@ -243,7 +246,11 @@ def materialize_search_documents(
     the model-free materialization step always succeeds; embedding count stays
     zero here and is filled by ``wiki reindex --embed`` / compile's embed pass.
     """
+    from ..pipeline.synthesis import current_synthesis_nodes
+
     with db.connect(db_path) as conn:
+        # Read graph membership and layer freshness from one SQLite snapshot.
+        conn.execute("BEGIN")
         sources = {
             int(row["id"]): dict(row)
             for row in conn.execute("SELECT * FROM sources ORDER BY id").fetchall()
@@ -339,10 +346,7 @@ def materialize_search_documents(
                 "WHERE retired_at IS NULL ORDER BY id"
             ).fetchall()
         ]
-        syntheses = [
-            dict(row)
-            for row in conn.execute("SELECT * FROM synthesis_nodes ORDER BY id").fetchall()
-        ]
+        syntheses = sorted(current_synthesis_nodes(db_path, conn=conn), key=lambda row: row["id"])
 
     span_source_ids = {str(row["id"]): int(row["source_id"]) for row in spans}
     live_span_ids = set(span_source_ids)

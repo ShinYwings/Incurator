@@ -40,3 +40,23 @@ def test_rank_device(monkeypatch, system, arch, probe, failed_load, model, expec
     ranker = LlamaCppReranker(model, 'demo.gguf')
     assert ranker.score('q', ['match', 'irrelevant'] * 20) == [1.0, 0.0] * 20
     assert layers == expected
+
+
+def test_default_qwen_context_matches_existing_token_batch(monkeypatch):
+    from curator import constants
+    from curator.retrieval.providers import LlamaCppEmbedder
+
+    opts = []
+    monkeypatch.setitem(sys.modules, "llama_cpp", SimpleNamespace(Llama=lambda **kw: opts.append(kw)))
+    LlamaCppEmbedder(constants.DEFAULT_EMBED_MODEL, "e")
+    LlamaCppReranker(constants.DEFAULT_RERANK_MODEL, "r")
+    LlamaCppEmbedder("custom", "other", n_ctx=8192)
+    assert [kw["n_ctx"] for kw in opts] == [512, 512, 8192]
+
+
+def test_missing_rank_logit_is_a_failure(monkeypatch):
+    monkeypatch.setitem(sys.modules, "llama_cpp", SimpleNamespace(
+        Llama=lambda **kw: SimpleNamespace(embed=lambda text: []),
+    ))
+    with pytest.raises(ValueError, match="logit"):
+        LlamaCppReranker("model", "dummy").score("q", ["a"])

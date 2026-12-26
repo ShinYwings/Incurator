@@ -200,7 +200,7 @@ class LlamaCppEmbedder:
         model_path: str,
         *,
         dim: int = consts.DEFAULT_EMBED_DIM,
-        n_ctx: int = 32768,
+        n_ctx: int | None = None,
     ) -> None:
         from llama_cpp import Llama  # lazy: optional dependency
 
@@ -209,6 +209,11 @@ class LlamaCppEmbedder:
         self.model_path = model_path
         self.dim = dim
         llama_cpp = __import__("llama_cpp")
+        # embed() truncates each input at n_batch and flushes before the
+        # accumulated tokens exceed that same cap. Keeping a 32K cache for
+        # each 512-token decode only adds allocation and cache-clearing work.
+        if n_ctx is None:
+            n_ctx = 512 if model == consts.DEFAULT_EMBED_MODEL else 32768
         self._llm = Llama(
             model_path=model_path,
             embedding=True,
@@ -288,7 +293,7 @@ class LlamaCppReranker:
     # (about 2x the score gap in practice), which keeps ranking stable.
     _INSTRUCTION = "Given a web search query, retrieve relevant passages that answer the query"
 
-    def __init__(self, model: str, model_path: str, *, n_ctx: int = 2048) -> None:
+    def __init__(self, model: str, model_path: str, *, n_ctx: int | None = None) -> None:
         from llama_cpp import Llama  # lazy: optional dependency
 
         self.provider = "llama-cpp"
@@ -297,6 +302,10 @@ class LlamaCppReranker:
         # On Apple Silicon CPU evaluation of 40 passages can outlast a whole
         # sidebar request. Keep all passages and the same rank pooling on Metal.
         import llama_cpp
+
+        # Rank pooling uses the same 512-token native batch as embedding.
+        if n_ctx is None:
+            n_ctx = 512 if model == consts.DEFAULT_RERANK_MODEL else 2048
 
         def load(layers: int) -> Llama:
             return Llama(
@@ -324,12 +333,16 @@ class LlamaCppReranker:
         return f"<Instruct>: {self._INSTRUCTION}\n<Query>: {query}\n<Document>: {passage}"
 
     def score(self, query: str, passages: list[str]) -> list[float]:
-        scores: list[float] = []
+        # Sequence batching perturbs near ties on Metal. Keep independent
+        # pairs and let the engine discard the whole rerank on a missing logit.
+        scores: list[float] = []  # [N], one primary logit per passage
         for passage in passages:
             emb = self._llm.embed(self._format(query, passage))
             value = emb
             while isinstance(value, (list, tuple)):
-                value = value[0] if value else 0.0
+                if not value:
+                    raise ValueError("missing reranker logit")
+                value = value[0]
             scores.append(float(value))
         return scores
 

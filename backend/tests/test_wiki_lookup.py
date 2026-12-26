@@ -219,3 +219,66 @@ def test_canonically_equivalent_policy_patterns_on_link_and_native_search(paths)
     for raw in [f"[[{NOTE}]]", "projection"]:
         assert not search.query(paths, raw, mode="lex", policy=exclude).hits
         assert search.query(paths, raw, mode="lex", policy=include).hits[0].docid == target
+
+
+@pytest.mark.parametrize("skeleton", [False, True])
+def test_global_fallback_preserves_scope_and_raw_link(paths, skeleton):
+    from curator.retrieval import evidence
+
+    target = add(paths, body="openallowed")
+    other = add(paths, OTHER, body="privateblocked")
+    db.upsert_search_document(
+        paths.state_db, record_type="knowledge_unit", record_id="KNU-unknown",
+        body="privateblocked orphan", content_hash="h", dependency_hash="d",
+    )
+    if skeleton:
+        db.upsert_community_report(paths.state_db, community_key="pending")
+    policy, _ = curate_yml.resolve_curate_policy("")
+    request = QueryRequest(question=f"[[{NOTE}]]", english_query="privateblocked")
+    pack = evidence.build_evidence(
+        paths, request, "global", policy=replace(policy, source_exclude=("02_Wiki/**",)),
+    )
+    assert [hit.id for hit in pack.items] == [target]
+    assert pack.source_span_ids == [target]
+    assert pack.omitted_counts["policy_excluded"] == 2
+    assert other not in str(pack.retrieval_trace)
+    assert "KNU-unknown" not in str(pack.retrieval_trace)
+
+
+@pytest.mark.parametrize(("mode", "rerank", "calls"), [
+    ("lex", True, []), ("vec", True, ["embed"]),
+    ("hybrid", False, ["embed"]), ("hybrid", True, ["unload", "embed", "rank"]),
+])
+def test_only_requested_providers_affect_local_models(paths, monkeypatch, mode, rerank, calls):
+    from curator import model_setup
+    from curator.retrieval import providers
+
+    seen = []
+    config = {"search": {"embedding": "ollama::test", "reranker": "llama-cpp::test",
+                         "query_expansion": False}}
+    monkeypatch.setattr(cfg, "load_config", lambda _: config)
+    monkeypatch.setattr(model_setup, "unload_configured_ollama_models", lambda *_: seen.append("unload"))
+    monkeypatch.setattr(providers, "build_embedder", lambda *a, **kw: seen.append("embed"))
+    monkeypatch.setattr(providers, "build_reranker", lambda *_: seen.append("rank"))
+    search.query(paths, "residual", mode=mode, rerank=rerank, persist=False)
+    assert seen == calls
+
+
+def test_stamped_synthesis_cannot_survive_changed_grounding(paths):
+    from curator.pipeline.synthesis import corpus_dependency_hash, layer_dependency_hash
+    from curator.retrieval import evidence, materializer
+
+    rep = db.upsert_community_report(paths.state_db, community_key="ready", full_content="before")
+    digest = corpus_dependency_hash(db.list_community_reports(paths.state_db))
+    syn = db.upsert_synthesis_node(
+        paths.state_db, title="topic", statement="old statement", community_report_ids=[rep],
+        dependency_hash=layer_dependency_hash(digest, 1),
+    )
+    assert evidence._synthesis_items(paths.state_db)[1] == [syn]
+    materializer.materialize_search_documents(paths.state_db)
+    assert db.fts_search(paths.state_db, "statement")
+    db.upsert_community_report(paths.state_db, community_key="ready", full_content="changed")
+    materializer.materialize_search_documents(paths.state_db)
+    assert evidence._synthesis_items(paths.state_db)[1] == []
+    assert not db.fts_search(paths.state_db, "statement")
+    assert db.get_synthesis_node(paths.state_db, syn)

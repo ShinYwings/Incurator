@@ -533,9 +533,8 @@ def test_l3_failure_message_survives_the_l4_status_write(vault) -> None:
     assert error, "the L3 cause must not be erased by the L4 status write"
     assert "synthetic community report failure" in error
     assert error.startswith("l3: "), error
-    # When L3 is the failure, L4 legitimately was not attempted — and now only
-    # then does the message say so.
-    assert "l4: L3 prerequisite failed; synthesis not attempted" in error
+    # L4 ran over the ready subset. No completed reports means skipped.
+    assert "l4:" not in error
 
 
 # --- v0.62.0: a failed staged compile must not throw the extraction away ------
@@ -721,6 +720,14 @@ def test_compile_global_l3_attempts_l4_even_when_a_report_prose_failed(
 
     called: list[bool] = []
     real = synthesis.generate_synthesis
+    indexed = []
+    real_materialize = compile_mod.materializer.materialize_search_documents
+
+    def _index(*args, **kwargs):
+        indexed.append(True)
+        return real_materialize(*args, **kwargs)
+
+    monkeypatch.setattr(compile_mod.materializer, "materialize_search_documents", _index)
 
     def _spy(*args, **kwargs):
         called.append(True)
@@ -750,6 +757,7 @@ def test_compile_global_l3_attempts_l4_even_when_a_report_prose_failed(
         raise AssertionError("expected L3 to report the refused report")
 
     assert called, "L4 was never attempted because a report prose failed"
+    assert indexed, "the committed graph must be materialized even on a partial failure"
 
 
 def test_repeated_compile_supports_the_reconciled_claim_not_a_retired_candidate(vault):

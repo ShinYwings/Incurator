@@ -247,15 +247,21 @@ def query(
 
     config = cfg.load_config(paths)
     search_config = config.get("search", {})
-    _free_ollama_vram_before_llama_cpp(config, search_config, include_reranker=rerank)
+    # Lexical lookups must leave other local workloads alone. Only an
+    # actual hybrid rank pass needs the second GGUF and its VRAM reservation.
+    want_hyde = mode == "hybrid" and rerank
+    if mode in ("hybrid", "vec"):
+        _free_ollama_vram_before_llama_cpp(config, search_config, include_reranker=want_hyde)
     ollama_host = (config.get("llm", {}).get("ollama", {}) or {}).get("host")
-    embedder = providers.build_embedder(search_config, ollama_host=ollama_host)
-    reranker = providers.build_reranker(search_config)
+    embedder = (
+        providers.build_embedder(search_config, ollama_host=ollama_host)
+        if mode in ("hybrid", "vec") else None
+    )
+    reranker = providers.build_reranker(search_config) if want_hyde else None
 
     # Tier-2 LLM query expansion (lex/vec/hyde) only on the answer path, where one
     # extra LLM call is acceptable alongside synthesis. Fail-safe → Tier-1 only.
     expander = None
-    want_hyde = mode == "hybrid" and rerank
     if want_hyde:
         from .retrieval.query_expander import build_query_expander
         expander = build_query_expander(config, want_hyde=True)

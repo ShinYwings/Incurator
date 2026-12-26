@@ -38,7 +38,7 @@ def _embed_doc(db_path, doc_id, record_id, vec, record_type="knowledge_unit"):
     blob, dim = pack_vector(vec)
     db.upsert_search_embedding(
         db_path, chunk_id=chunk_id, provider="ollama", model="bge-m3", dim=dim,
-        vector=blob, input_hash="h", dependency_hash="d",
+        vector=blob, input_hash="h", dependency_hash=doc_id,
     )
     return doc_id
 

@@ -299,6 +299,27 @@ def test_dependency_hash_tracks_active_support_closure(vault: Path) -> None:
     )
 
 
+def test_same_key_rebuild_invalidates_old_prose(vault):
+    a, b = _seed_entity(vault, "A"), _seed_entity(vault, "B")
+    _make_active_edge(vault, a, b, tag="ab")
+    db.rebuild_graph_generation(vault)
+    first = _serving_reports(vault)[0]
+    db.upsert_community_report(
+        vault, community_key=first["community_key"], title="old", summary="old",
+        full_content="old", findings=[{"summary": "old"}], rank=0.8, prompt_run_id="old",
+    )
+    db.rebuild_graph_generation(vault)
+    assert _serving_reports(vault)[0]["full_content"] == "old"
+    db.upsert_graph_entity(vault, canonical_name="A", entity_type="concept", description="edited")
+    db.rebuild_graph_generation(vault)
+    updated = _serving_reports(vault)[0]
+    assert updated["id"] == first["id"]
+    assert updated["dependency_hash"] != first["dependency_hash"]
+    assert not any(updated[k] for k in (
+        "title", "summary", "full_content", "rank", "findings", "prompt_run_id",
+    ))
+
+
 # --------------------------------------------------------------------------- #
 # Precise source edit/delete reconciliation closure (§27.8)
 # --------------------------------------------------------------------------- #

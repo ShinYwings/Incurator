@@ -11,11 +11,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 from .. import db, prompting
+from ..db.schema import _chunked
 
 __all__ = [
     "CommunityPlan",
@@ -140,22 +144,36 @@ def _entities_block(entities: list[dict]) -> str:
     )
 
 
-def _relations_block(db_path: Path, relation_ids: list[str]) -> tuple[str, list[dict]]:
-    if not relation_ids:
-        return "", []
-    with db.connect(db_path) as conn:
-        placeholders = ",".join("?" for _ in relation_ids)
-        rows = conn.execute(
-            f"SELECT * FROM graph_relations WHERE id IN ({placeholders})",
-            tuple(relation_ids),
-        ).fetchall()
-    rels = [dict(r) for r in rows]
-    block = "\n".join(
+def _graph_rows(conn: sqlite3.Connection, table: str, ids: list[str]) -> list[dict]:
+    # Fetch large components within SQLite's variable limit. Preserve the
+    # compiler's deterministic id order in the rendered prompt.
+    rows = {}
+    for chunk in _chunked(ids):
+        placeholders = ",".join("?" for _ in chunk)
+        for row in conn.execute(f"SELECT * FROM {table} WHERE id IN ({placeholders})", chunk):
+            rows[row["id"]] = dict(row)
+    return [rows[key] for key in ids if key in rows]
+
+
+def _relations_block(rels: list[dict]) -> str:
+    return "\n".join(
         f'{r["source_entity_id"]} --{r["relation_type"]}--> {r["target_entity_id"]} '
         f'(conf {r["confidence"]}): {r.get("description","")}'
         for r in rels
     )
-    return block, rels
+
+
+def grounding_hashes(conn: sqlite3.Connection, span_ids: list[str]) -> dict[str, str]:
+    """Pin the cited evidence for both prose passes, including span removal."""
+    hashes: dict[str, str] = {}
+    for chunk in _chunked(span_ids):
+        placeholders = ",".join("?" for _ in chunk)
+        hashes.update(conn.execute(
+            f"SELECT id, content_hash FROM source_spans WHERE id IN ({placeholders})", chunk,
+        ))
+    if len(hashes) != len(set(span_ids)):
+        raise RuntimeError("Report grounding changed: missing source span")
+    return hashes
 
 
 def generate_community_report(
@@ -171,7 +189,9 @@ def generate_community_report(
     ]
     if not entities:
         return None
-    rel_block, rels = _relations_block(db_path, plan.relation_ids)
+    with db.connect(db_path) as conn:
+        rels = _graph_rows(conn, "graph_relations", plan.relation_ids)
+    rel_block = _relations_block(rels)
     span_ids = sorted(
         {sid for e in entities for sid in (e.get("source_span_ids") or [])}
         | {sid for r in rels for sid in (r.get("source_span_ids") or [])}
@@ -227,31 +247,43 @@ def generate_report_prose(
     The deterministic ``db.rebuild_graph_generation`` already built the report's
     IDENTITY and GROUNDING (``community_key``, ``entity_ids``, the EXACT ``active``
     ``relation_ids``, the eligible-support ``source_span_ids``, and every identity/
-    dependency hash). This pass only adds the human-readable prose, merge-upserted
-    by ``community_key`` so the structural/grounding columns are PRESERVED (every
-    omitted column defaults to *preserve existing* in ``upsert_community_report``).
+    dependency hash). This pass updates only the prose on that exact live row.
     The report cites ONLY its active relations' eligible claim spans — there is no
     whole-community-span fallback (SYSTEM_BEHAVIOR §27.5). Returns the ``REP-`` id, or ``None``
     when the community has no resolvable entity."""
     entity_ids = report.get("entity_ids") or []
     relation_ids = report.get("relation_ids") or []
-    entities = [
-        e for e in (db.get_graph_entity(db_path, eid) for eid in entity_ids) if e
-    ]
-    if not entities:
+    if not entity_ids:
         return None
-    rel_block, _rels = _relations_block(db_path, relation_ids)
     # Ground prose strictly in the report's claim-grounded span closure (computed by
     # rebuild_graph_generation from the active verified support), never a broad set.
     span_ids = list(report.get("source_span_ids") or [])
 
     contract = prompting.REGISTRY.get("curator.community_report_write")
-    input_obj = contract.input_model(
-        community_title=f"Community {report['community_key']}",
-        entities_block=_entities_block(entities),
-        relations_block=rel_block,
-        valid_span_ids_block="\n".join(span_ids),
-    )
+
+    def live_input(conn: sqlite3.Connection) -> tuple[BaseModel, dict[str, str]]:
+        # Check every report field, including the previous run and clock.
+        # Confidence and endpoints also shape the rendered relation block,
+        # even though they do not appear in the stored dependency hash.
+        current = db.get_community_report(db_path, report["id"], conn=conn)
+        if current != report or report.get("retired_at") is not None:
+            raise RuntimeError("Community report changed before publication")
+        entities = _graph_rows(conn, "graph_entities", entity_ids)
+        relations = _graph_rows(conn, "graph_relations", relation_ids)
+        if (
+            len(entities) != len(entity_ids) or len(relations) != len(relation_ids)
+            or any(e["resolution_state"] != "canonical" for e in entities)
+            or any(r["lifecycle_status"] != "active" or r["edge_class"] != "extracted"
+                   for r in relations)
+        ):
+            raise RuntimeError("Community report grounding changed before publication")
+        return contract.input_model(
+            community_title=f"Community {report['community_key']}",
+            entities_block=_entities_block(entities),
+            relations_block=_relations_block(relations),
+            valid_span_ids_block="\n".join(span_ids),
+        ), grounding_hashes(conn, span_ids)
+
     # Skip a report whose prose already matches these exact inputs (ROADMAP C1).
     #
     # L3 is a global pass, so one capacity refusal fails every source at once --
@@ -270,16 +302,21 @@ def generate_report_prose(
     # grounding moved has a different prompt and must be rewritten.
     # `curate_spec_hash` is compared separately because the curation policy shapes
     # the output without appearing in the prompt text.
-    prior_run_id = str(report.get("prompt_run_id") or "")
-    if str(report.get("full_content") or "").strip() and prior_run_id:
-        prior = db.get_prompt_run(db_path, prior_run_id)
-        if (
-            prior is not None
-            and str(prior.get("input_hash") or "")
-            == prompting.render_prompt(contract, input_obj).input_hash
-            and str(prior.get("curate_spec_hash") or "") == (curate_spec_hash or "")
-        ):
-            return str(report.get("id") or "") or None
+    with db.connect(db_path) as conn:
+        conn.execute("BEGIN")
+        input_obj, span_hashes = live_input(conn)
+        prior_run_id = str(report.get("prompt_run_id") or "")
+        if str(report.get("full_content") or "").strip() and prior_run_id:
+            prior = conn.execute(
+                "SELECT input_hash, curate_spec_hash FROM prompt_runs WHERE trace_id=?",
+                (prior_run_id,),
+            ).fetchone()
+            if (
+                prior is not None
+                and prior["input_hash"] == prompting.render_prompt(contract, input_obj).input_hash
+                and (prior["curate_spec_hash"] or "") == (curate_spec_hash or "")
+            ):
+                return str(report["id"])
 
     result = prompting.run_prompt(
         db_path,
@@ -300,13 +337,19 @@ def generate_report_prose(
 
     parsed = result.parsed
     findings = [f.model_dump() for f in getattr(parsed, "findings", [])]
-    return db.upsert_community_report(
-        db_path,
-        community_key=report["community_key"],
-        title=getattr(parsed, "title", ""),
-        summary=getattr(parsed, "summary", ""),
-        full_content=getattr(parsed, "full_content", ""),
-        findings=findings,
-        rank=float(getattr(parsed, "rank", 0.0) or 0.0),
-        prompt_run_id=result.trace_id,
-    )
+    # Keep inference outside the writer lock. One final snapshot check and
+    # UPDATE make a late answer incapable of reviving a deleted/retired row
+    # or targeting a different replica's report with the same community key.
+    with db.connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if live_input(conn) != (input_obj, span_hashes):
+            raise RuntimeError("Community report inputs changed before publication")
+        conn.execute(
+            "UPDATE community_reports SET title=?, summary=?, full_content=?, "
+            "finding_json=?, rank=?, prompt_run_id=?, updated_at=? WHERE id=?",
+            (getattr(parsed, "title", ""), getattr(parsed, "summary", ""),
+             getattr(parsed, "full_content", ""), json.dumps(findings),
+             float(getattr(parsed, "rank", 0.0) or 0.0), result.trace_id,
+             db.strict_successor_timestamp(report["updated_at"]), report["id"]),
+        )
+    return str(report["id"])
