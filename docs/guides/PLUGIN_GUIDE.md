@@ -2366,6 +2366,8 @@ Open a project note before requesting a project comparison in the sidebar.
 Name the observation and the topic of the paper in the question. The two
 lookups share that subject. Retrieved project text is used in the answer
 context and is not automatically forwarded for query translation.
+The answer model receives a notice when deep retrieval has no original
+passage or when Discovery falls back to local lookup.
 A report is a lead. Check the underlying passage before relying on its
 assumptions. Discovery results stay in the conversation until you choose
 to act. They are neither validated experiments nor claims of publication

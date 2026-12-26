@@ -1306,6 +1306,23 @@ def test_context_fetch_can_disable_explore_route_for_rollback(tmp_path: Path, mo
     assert span_id in response["source_span_ids"]
 
 
+def test_discovery_local_uses_fixed_provider_warning(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from curator import context_service as cs
+    from curator.retrieval import router
+
+    # A graph rollback and an unavailable graph must share the same safe
+    # message. Details vary and stay on the diagnostic trace.
+    paths, _ = _seed_context_vault(tmp_path)
+    service = cs.ContextService(paths, disabled_routes={"explore"})
+    for linked in (True, False):
+        monkeypatch.setattr(router, "graph_status", lambda _: SimpleNamespace(has_relations=linked))
+        response = service.context_fetch(QueryRequest(question="residual connection", knowledge_mode="discovery"))
+        assert response["route"] == "local"
+        assert "Discovery: exploration unavailable, using local retrieval" in response["warnings"]
+
+
 def test_context_fetch_route_rollback_degrades_disabled_route(tmp_path: Path, monkeypatch) -> None:
     from curator import context_service as cs
     from curator.retrieval import router

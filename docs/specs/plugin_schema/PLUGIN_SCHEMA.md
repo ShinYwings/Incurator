@@ -442,7 +442,7 @@ is absent, and is captured at Send before asynchronous preparation. Off disables
 automatic vault evidence, workspace-note consultation and PDF semantic
 suggestions; selected/open/pinned context and explicit document references,
 wikilinks and deliberate tool requests remain available. The base prompt must
-not advertise automatic curator tools when off. The composer exposes an
+not advertise automatic curator tools when off. The composer exposes a
 native Knowledge select with Off, Search, Research and Discovery.
 The optional sidechatKnowledgeMode defaults to search on enabled installs.
 Freeze it alongside the legacy boolean before asynchronous work. Bind
@@ -452,7 +452,9 @@ source lookup. Research separates observations, paper claims, conditions
 and disagreements. Discovery checks existing work, labels hypotheses and
 requests a discriminating test with a matched control, prediction and
 rejection condition. Allow abstention. Keep Quick Query read-only and
-selection-focused. No implicit candidate promotion. Chat/Plan and its prompt addendum
+selection-focused. Preserve fixed missing-primary and Discovery local
+fallback notices in the provider pack even when evidence is clipped.
+Keep arbitrary diagnostics on the trace. No implicit candidate promotion. Chat/Plan and its prompt addendum
 are removed; a legacy stored `chatMode` key has no behavioral effect.
 
 Evidence lookup runs concurrently with document preparation, with immediate

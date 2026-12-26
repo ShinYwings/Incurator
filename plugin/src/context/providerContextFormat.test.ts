@@ -251,6 +251,22 @@ describe("providerContextFormat", () => {
     expect(out).not.toContain("omitted_pack_items");
   });
 
+  it("keeps fixed deep retrieval warnings after clipping and excludes private diagnostics", () => {
+    const primary = "no primary source passage in selected evidence";
+    const local = "Discovery: exploration unavailable, using local retrieval";
+    const pack = prepareCuratorContextPack({
+      ok: true,
+      warnings: [primary, local, local + " /private/log", "vector_failed: /private/path"],
+      items: [{kind: "search_hit", record_id: "SPAN-A", detail: "a".repeat(1200)}],
+    }, "compare");
+    const excerpt = pack.fit(500);
+    expect(pack.status).toContain("Vector search failed");
+    expect(excerpt).toContain("partial (0/1)");
+    expect(excerpt).toContain(primary);
+    expect(excerpt).toContain(local);
+    expect(pack.status + pack.text + excerpt).not.toContain("/private/");
+  });
+
   it("distinguishes claim and formula checks even when both claims link to a note", () => {
     const out = formatCuratorContextPack({
       ok: true,
