@@ -9,3 +9,6 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
+
+### Plan 20 PR #223 derived display review
+Confirmed 98/100 P2 introduced regression at natural.py:457–463 and evidence.py:838–846. Derived Korean query, rank 1 unchecked KU quoting/citing one of eight real native displays, rank 2 graph entity with its own separate display, rank 3 independent directly ranked L1 display. Real build_evidence + synthetic search hits: before a66162bf rank-3 L1 appeared position 4/4; now graph promotion + 9 new native items push it to position 13/13. plugin/src/context/providerContextFormat.ts:312 sends only first 12, so direct evidence is lost. Guard the extra 11th-slot exception if any ranked display is not already protected, or protect the prefix through last ranked display on derived too. New translated=True guard alone does not cover this native branch.
