@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 from curator import config as cfg
-from curator import db, db_sync
+from curator import db, db_sync, search
 from curator import lint as lint_mod
 from curator.llm import ChatMessage
 from curator.pipeline import compile as compile_mod
@@ -101,6 +101,12 @@ class GraphFakeClient:
                     "rank": 0.7,
                 }
             )
+        if "Write the cross-cutting syntheses" in text:
+            return json.dumps({"syntheses": [{
+                "title": "Residual learning",
+                "statement": "Residual connections ease optimization in deep networks.",
+                "source_span_ids": [first],
+            }]})
         return "{}"
 
 
@@ -399,6 +405,51 @@ def test_partial_import_defers_evidence_then_recovers_on_both_peers(vault, tmp_p
         assert restored["source_span_ids"] == report["source_span_ids"]
         assert restored["full_content"]
         assert db.graph_audit(dest) == []
+
+
+def test_indexed_reports_recheck_claims_before_the_next_rebuild(vault, monkeypatch):
+    path = vault.state_db
+    _seed_source(vault, "04_Resources/a.md", SOURCE_A, "hash-a", "CTX-aaaa1111")
+    compile_mod.compile_source_l2(vault, GraphFakeClient(), 1)
+    db.rebuild_graph_generation(path)
+    report, = db.list_community_reports(path)
+    community_reports.generate_report_prose(path, GraphFakeClient(), report)
+    linked = db.upsert_community_report(
+        path, community_key="linked", summary="degradation", relation_ids=report["relation_ids"],
+        source_span_ids=report["source_span_ids"],
+    )
+    standalone = db.upsert_community_report(path, community_key="standalone", summary="degradation")
+    materializer.materialize_search_documents(path)
+    monkeypatch.setattr(cfg, "load_config", lambda _: {"search": {"query_expansion": False}})
+
+    def lookup(*, persist=False):
+        return search.query(vault, "degradation", mode="lex", families={"community_report"}, persist=persist)
+
+    expected = {report["id"], linked, standalone}
+    assert {hit.docid for hit in lookup()} == expected
+    # A peer invalidates the proof alone. Both the indexed and the stored
+    # prose still agree, but neither can authorize a citation or a trace.
+    with db.connect(path) as conn:
+        conn.execute("UPDATE claim_supports SET support_status='failed'")
+    result = lookup(persist=True)
+    assert [hit.docid for hit in result] == [standalone]
+    assert "stale graph evidence omitted during index refresh" in result.warnings
+    trace = db.get_query_trace(path, result.trace_id)
+    assert trace["source_span_ids"] == []
+    for stale in (report["id"], linked):
+        assert stale not in str(result.retrieval_trace)
+        assert stale not in str(trace)
+
+    # Restoring the claim makes both reports immediately readable again.
+    with db.connect(path) as conn:
+        conn.execute("UPDATE claim_supports SET support_status='verified'")
+    assert {hit.docid for hit in lookup()} == expected
+
+    # A malformed peer revision cannot invalidate the other candidates.
+    with db.connect(path) as conn:
+        conn.execute("UPDATE community_reports SET relation_ids='[{}]' WHERE id=?", (linked,))
+        conn.execute("UPDATE community_reports SET source_span_ids='[{}]' WHERE id=?", (report["id"],))
+    assert [hit.docid for hit in lookup()] == [standalone]
 
 
 def test_missing_claim_does_not_override_a_valid_sibling(vault):
