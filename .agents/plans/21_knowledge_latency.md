@@ -54,3 +54,22 @@ the original model and record limitations.
 6. Evidence. USER_REPORT.md at 8226c40a contains the exact reproducer.
 7. Specify, test red for both dispositions, fix the single submission,
    run all checks and re-review the diff before release.
+
+## Review addendum — PR #224, inbox d8218ca6
+
+1. Keep custom repositories on ordinary paths and recover from early read contention.
+2. No filename-based provenance inference, repeated encoding or DB repair.
+3. Check both overridden repository names. Verify unavailable SQL during
+   encoding, persistent read failures, invalidated snapshots, and encoder failure.
+4. Arena. The graph reviewer demonstrated a custom download occupying the
+   bundled cache path. The interface reviewer reproduced a shared-memory
+   lock and proposed one normal read on a transient lock. Both independent
+   critiques favor a single unavailable-result sentinel from the speculative
+   worker on OperationalError or invalidation, leaving all synchronous
+   errors visible. The retrieval reviewer checked pre-3.11 SQLite support.
+   Distinguish empty results from absence. Only repeat SQL after a valid vector.
+5. No third scan, suppression of the authoritative failure, or extra DB
+   activity after a failed embedding.
+6. Evidence. USER_REPORT.md at d8218ca6 preserves both edge cases.
+7. Document, reproduce, implement, rerun guards, review and audit the D2
+   fingerprint without evaluating the consumed holdout again.

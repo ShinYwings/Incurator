@@ -12,6 +12,7 @@ phase, order is free; across phases it is not.
   on fix/knowledge-latency. Preserve grounding and all twelve Korean
   questions with Knowledge on. Restore the original model.
   PR #224 review 8226c40a covers unavailable worker threads.
+  Review d8218ca6 covers custom repositories and failed early vector reads.
 
 - **v0.85.5 — DONE, PR #223 merged bab09919.**
   User authorized gpt-6-astra for pending graph, index and 12 Korean questions.
