@@ -45,3 +45,20 @@ Document behavior in English and Korean. Add failing boundary tests,
 implement, rerun focused tests, review and validate all gates. Deploy and
 time fresh prompts and answers, compare fixed inputs and restore settings.
 Archive verification, merge once green, and clean the completed branch.
+
+## PR #225 follow-up from USER_REPORT.md at 6f68db30 and 1d6b94c6
+
+1. Require a confirmed question for the optional disk read and keep tests
+   independent of the device used for temporary files.
+2. No change to fallback evidence, model reuse, command arguments or scores.
+3. Cover positive, veto and both unclassified scrape outcomes, including a
+   false guess on a real question. Verify one-shot and rejected model pairs.
+4. Two independent reviewers reproduced read-ahead after a provider outage.
+   Considered documenting this as allowed. Rejected that option because
+   unclassified requests should not incur additional speculative I/O.
+   Confirm admission only beyond the veto and only for derived questions.
+   Arm the hint only after pair validation. Isolate fixture devices.
+5. Stop on loss of ordinary fallback retrieval or any changed scoring.
+6. Exact review findings at the two inbox commits above.
+7. Specify the distinction, reproduce with stubbed provider events and
+   synthetic file metadata, implement, re-review and run gates.

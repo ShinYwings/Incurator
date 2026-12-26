@@ -587,3 +587,7 @@ whole-turn timing while retaining source and answer quality. Verify 12
 fresh Korean questions with Knowledge and gpt-6-astra. Restore gpt-6.3-astra.
 Preserve the separate lifetime work, global provider, output.md and notes.
 Plan 22 approved. Bounded vector read and direct answer style, then sequential live testing.
+
+PR #225 in review. The review command required login. Independent reviewers
+verified two edge cases in Plan 22. First serial run in progress on the
+archived backend with installed 0.85.6. Model temporarily gpt-6-astra.
