@@ -343,7 +343,7 @@ def natural_equations(
 def native_sections(
     path: Path, request: QueryRequest, policy: CurationPolicy | None,
     moved: dict[str, EvidenceItem], primary: list[EvidenceItem], graph: dict[str, EvidenceItem],
-    *, translated: bool = False,
+    *, translated: bool = False, protect_display: bool = False,
 ) -> list[EvidenceItem]:
     """Recover highly specific Korean paragraphs lost in English query derivation."""
     from .lexical import lexical_search, parse_query
@@ -455,7 +455,8 @@ def native_sections(
             # quotes and cites a member of this independently verified group.
             # Its support label stays intact, including an unchecked claim.
             corroborates = (
-                not translated and not result and primary and primary[0].evidence_status == "ok"
+                not translated and not protect_display and not result
+                and primary and primary[0].evidence_status == "ok"
                 and request.english_query_status == "derived"
                 and any(it.id in primary[0].source_span_ids and it.text in primary[0].text for it in displays)
             )

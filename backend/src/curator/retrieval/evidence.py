@@ -843,12 +843,20 @@ def build_evidence(
         # Keep that richer copy once, then the rest of the ranked prefix.
         promoted_ids = {it.id for it in direct}
         primary = direct + [it for it in scoped[:keep] if it.id not in promoted_ids]
-        extra = native_sections(db_path, request, policy, moved, primary, graph_spans)
+        # A clipped excerpt can hide the closing delimiter. Check the full
+        # ranked hit before using the extra corroboration slot.
+        protected = {it.id for it in primary}
+        displays = {it.id for it in scoped if ranked_display(records[it.id])}
+        extra = native_sections(
+            db_path, request, policy, moved, primary, graph_spans, protect_display=bool(displays - protected),
+        )
+        supplement_key = "original_language_items"
         # A successful translation can rank only graph summaries. Use a
         # second lexical nomination only if no primary display or stronger
         # equation evidence would be displaced. Never rescore the candidates.
         if (not extra and not direct and not formulas and request.english_query_status == "derived"
-                and not any(ranked_display(records[it.id]) for it in scoped)):
+                and not displays):
+            supplement_key = "translated_section_items"
             extra = native_sections(db_path, request, policy, moved, primary, graph_spans, translated=True)
         if extra:
             from .lexical import parse_query
@@ -858,7 +866,7 @@ def build_evidence(
                 replace(it, text=_matched_passage(it.text, parsed, 1200)) if len(it.text) > 1200 else it
                 for it in extra
             ]
-            pack.retrieval_trace["original_language_items"] = len(extra)
+            pack.retrieval_trace[supplement_key] = len(extra)
 
     # A graph span and the same indexed L1 hit need one slot. Preserve
     # independent claims even if they cite that span. Alternate the rest so

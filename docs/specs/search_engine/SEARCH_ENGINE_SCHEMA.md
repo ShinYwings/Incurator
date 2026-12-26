@@ -668,3 +668,8 @@ or ranking change. A verified complete native group may occupy position
 eleven when it contains an exact display cited and quoted by the first
 result. Keep that result's own support label. Reject malformed Unicode or
 excessive nesting before batching remote report IDs.
+
+Protect unpromoted ranked displays before borrowing that extra position.
+Inspect the full original hit even when the user-visible excerpt was clipped.
+Count only original-language additions in `original_language_items`. A
+translated section uses `translated_section_items` in the retrieval trace.
