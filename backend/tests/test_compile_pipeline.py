@@ -404,6 +404,26 @@ def test_l3_regeneration_from_existing_atoms_reaches_terminal_done(vault) -> Non
     assert db.list_synthesis_nodes(paths.state_db), "L4 synthesis must be produced"
     assert _layer_status(paths, 1, "l3") == "done"
     assert _layer_status(paths, 1, "l4") == "done"
+    pages = {page: page.read_bytes() for page in paths.synthesis.glob("SYN-*.md")}
+    assert pages
+    ingest_llm.run_l3_from_existing_atoms(paths, client, lambda: ingest_llm.IngestCallbacks)
+    assert {page: page.read_bytes() for page in paths.synthesis.glob("SYN-*.md")} == pages
+
+    # A changed report requires fresh synthesis. A failed attempt may hide
+    # the stale layer from search, but must preserve its prior projection.
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE community_reports SET full_content='Changed report.'")
+
+    class EmptySynthesis(DynamicFakeClient):
+        def chat(self, messages, **kwargs):
+            if "Write the cross-cutting syntheses" in messages[-1].content:
+                return "{}"
+            return super().chat(messages, **kwargs)
+
+    with pytest.raises(RuntimeError, match="l4: Synthesis"):
+        ingest_llm.run_l3_from_existing_atoms(paths, EmptySynthesis(), lambda: ingest_llm.IngestCallbacks)
+    assert _layer_status(paths, 1, "l4") == "error"
+    assert {page: page.read_bytes() for page in paths.synthesis.glob("SYN-*.md")} == pages
 
 
 def test_compile_source_l2_failed_extraction_sets_error(vault) -> None:

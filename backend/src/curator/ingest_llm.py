@@ -604,14 +604,11 @@ def run_l3_from_existing_atoms(
     today = _now_iso()
     from .pipeline import compile as _compile
 
-    # L3 clustering is global; replace the current Concept set. Invalidate stale
-    # L4 synthesis: delete SYN markdown and reset l4_status so compile_global_l3
-    # can set the correct terminal status after its own synthesis attempt.
+    # Replace the current Concept set. L4 owns its projection after a
+    # successful publication. A skipped or failed attempt needs the prior
+    # pages intact while compile_global_l3 sets the terminal status.
     if paths.concepts.exists():
         for md_path in paths.concepts.glob(f"{consts.PREFIX_L3}-*.md"):
-            md_path.unlink()
-    if paths.synthesis.exists():
-        for md_path in paths.synthesis.glob(f"{consts.PREFIX_L4}-*.md"):
             md_path.unlink()
     source_ids = _source_ids_with_l2_done(paths)
     if source_ids:

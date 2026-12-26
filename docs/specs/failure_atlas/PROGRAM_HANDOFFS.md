@@ -19,9 +19,10 @@ oracles; changing an oracle requires a new atlas-version decision.
 
 ## Program 2: Evidence Compiler Integrity
 
-Active owned cases: F6, F7, F8, F10. F9 is retired.
+Active owned cases are F7, F8 and F10. F9 and F6 are retired.
 
-- Zero synthesis broad-span fallbacks.
+- Zero synthesis broad-span fallbacks (**satisfied by v0.85.5 / F6**).
+  Publication requires explicit allowed citations for each insight.
 - Unchanged rebuild idempotency and correct mutation invalidation.
 - Zero homonym false merges and bounded, meaningful graph communities.
 - Authored topology is preserved (**satisfied by v0.39 / F9**).

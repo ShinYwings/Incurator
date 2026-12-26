@@ -155,7 +155,7 @@ green baseline test and an XFAILing oracle test, and the full suite passes.
 | F3 | `CurationPolicy` (KRS) not enforced through evidence assembly | cross-route | assigned | program-3 |
 | F4 | Global evidence is query-independent; source-scoped evidence unbounded | global | assigned | program-3 |
 | F5 | Context packing is a fixed 16,000-char cutoff with silent omission | cross-route | assigned | program-3 |
-| F6 | Synthesis items without declared spans grounded to ALL upstream spans | compiler | assigned | program-2 |
+| F6 | Synthesis items without declared spans grounded to ALL upstream spans | compiler | retired | unassigned |
 | F7 | Rebuild idempotency/atomicity/dependency-closure invalidation unproven; stale L1 rows linger after edits | compiler | assigned | program-2 |
 | F8 | Exact-name entity merging (homonym false-merge) and connected-component giant communities | compiler | assigned | program-2 |
 | F9 | Authored note topology (wikilinks/embeds/tags) never compiled into the graph | compiler | retired | unassigned |
@@ -175,9 +175,9 @@ case YAML record.
   only repair P5 may make, because unresolved hit-provenance invalidates every
   retrieval measurement), F2 (authoritative query-transaction identity /
   parent-child trace model), F13 (current-architecture scenarios).
-- **Program 2 (Evidence Compiler Integrity)** owns active cases F6, F7, F8, and
-  F10. F9 is retired in v0.39; gates and resolution evidence are written into
-  each case record.
+- **Program 2 (Evidence Compiler Integrity)** owns active cases F7, F8 and
+  F10. F9 retired in v0.39. F6 retired in v0.85.5 when synthesis began rejecting
+  missing citations before publication. Each case records its gate and evidence.
 - **Program 3 (Agentic Query Serving)** owns: F3, F4, F5, F11, F12 — gates
   mirror umbrella §10.
 - **Plan E (External Research Design Matrix)** must benchmark candidate

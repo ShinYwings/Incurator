@@ -120,6 +120,59 @@ def test_generate_synthesis_is_skipped_when_corpus_unchanged(vault) -> None:
     assert client.calls == 1
 
 
+def test_reports_block_keeps_citations_with_their_own_report():
+    reports = [
+        {"id": "REP-a", "title": "Alpha", "source_span_ids": ["SPAN-a", "SPAN-b"]},
+        {"id": "REP-b", "title": "Beta", "source_span_ids": ["SPAN-c"]},
+    ]
+    first, second = synthesis._reports_block(reports).split("[REP-b]")
+    assert "SPAN-a" in first and "SPAN-b" in first and "SPAN-c" not in first
+    assert "SPAN-c" in second and "SPAN-a" not in second and "SPAN-b" not in second
+
+
+@pytest.mark.parametrize("defect", [
+    "absent", "empty", "too_many", "title", "statement", "missing", "blank", "unknown",
+])
+def test_bad_synthesis_keeps_prior_layer_and_projection(vault, defect):
+    paths, span = vault
+    path = paths.state_db
+    first, = synthesis.generate_synthesis(paths, SynthFakeClient())
+    nodes = db.list_synthesis_nodes(path)
+    edges = db.dependents_of(path, span)
+    page = paths.synthesis / f"{first}.md"
+    original = page.read_bytes()
+    db.upsert_community_report(
+        path, community_key="comm-1", full_content="new input", source_span_ids=[span],
+    )
+
+    class Invalid(SynthFakeClient):
+        def chat(self, *args, **kwargs):
+            good = json.loads(super().chat(*args, **kwargs))["syntheses"][0]
+            if defect == "absent":
+                return "{}"
+            if defect == "empty":
+                return '{"syntheses": []}'
+            if defect == "too_many":
+                return json.dumps({"syntheses": [good] * 3})
+            bad = dict(good)
+            if defect in ("title", "statement"):
+                bad[defect] = "   "
+            elif defect == "missing":
+                del bad["source_span_ids"]
+            else:
+                bad["source_span_ids"] = [span, "" if defect == "blank" else "SPAN-unknown"]
+            return json.dumps({"syntheses": [good, bad]})
+
+    with pytest.raises(RuntimeError, match="Synthesis"):
+        synthesis.generate_synthesis(paths, Invalid(), max_syntheses=2)
+    assert db.list_synthesis_nodes(path) == nodes
+    assert db.dependents_of(path, span) == edges
+    assert page.read_bytes() == original
+    assert not synthesis.current_synthesis_nodes(path)
+    with db.connect(path) as conn:
+        assert not conn.execute("SELECT 1 FROM deleted_records").fetchone()
+
+
 def test_generate_synthesis_regenerates_on_report_change(vault) -> None:
     paths, span = vault
     client = SynthFakeClient()
