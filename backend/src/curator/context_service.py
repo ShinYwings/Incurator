@@ -17,6 +17,7 @@ from . import config as cfg
 from . import curate_yml, db, asset_identity
 from .retrieval import evidence as evidence_mod
 from .retrieval import router
+from .source_identity import normalize_relpath
 from .retrieval.models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
 
 __all__ = ["ContextService"]
@@ -383,8 +384,22 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
         db_path,
         sorted({int(span["source_id"]) for span in spans if span.get("source_id") is not None}),
     )
+    # An indirect citation has no item locator of its own. Reverify only
+    # the Markdown spans whose persisted path or section can be obsolete.
+    locations: dict[str, dict] = {}
+    candidates = [
+        s["id"] for s in spans if (src := sources.get(s["source_id"]))
+        and src["file_type"] == "md" and (
+            s["span_type"] in ("heading_section", "code")
+            or normalize_relpath(s["relpath"]) != normalize_relpath(src["relpath"])
+        )
+    ]
+    if candidates:
+        evidence_mod._hydrate_full_texts(db_path, candidates, locations)
     return {
-        span["id"]: _locator_from_span(span, sources.get(int(span["source_id"])))
+        span["id"]: _locator_from_span(
+            {**span, **locations.get(span["id"], {})}, sources.get(int(span["source_id"]))
+        )
         for span in spans
         if span.get("id") is not None and span.get("source_id") is not None
     }

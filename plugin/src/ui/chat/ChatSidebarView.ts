@@ -124,6 +124,7 @@ import { resolveWorkspacePath, workspaceRelpathForFile } from "../../context/wor
 import {
   buildWorkspaceNotesBlock,
   searchWorkspaceNotes,
+  WORKSPACE_NOTE_TOP_K,
 } from "../../context/workspaceNotes";
 
 export interface MultiEditProposal {
@@ -2052,7 +2053,7 @@ export class ChatSidebarView extends ItemView {
     const searchQuery = automaticKnowledge && selected?.trim()
       ? buildRetrievalQuery(selected, query) : query;
     const notesPending = automaticKnowledge
-      ? this.workspaceNotesFor(searchQuery, workspaceRelpath).catch((error) => {
+      ? this.workspaceNotesFor(searchQuery, workspaceRelpath, query).catch((error) => {
           logger.warn("Workspace note consultation failed:", error);
           return "";
         })
@@ -4441,7 +4442,7 @@ export class ChatSidebarView extends ItemView {
    * Returns "" outside a workspace, on an empty query, or when nothing matched
    * — the prompt gets no block rather than an empty one.
    */
-  private async workspaceNotesFor(query: string, workspaceRelpath: string): Promise<string> {
+  private async workspaceNotesFor(query: string, workspaceRelpath: string, question: string): Promise<string> {
     if (!workspaceRelpath) return "";
     try {
       const hits = await searchWorkspaceNotes(
@@ -4457,6 +4458,8 @@ export class ChatSidebarView extends ItemView {
         },
         workspaceRelpath,
         query,
+        WORKSPACE_NOTE_TOP_K,
+        question,
       );
       return buildWorkspaceNotesBlock(hits);
     } catch (err) {

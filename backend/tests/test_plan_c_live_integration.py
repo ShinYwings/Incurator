@@ -25,10 +25,12 @@ from pathlib import Path
 import pytest
 
 from curator import config as cfg
-from curator import db
+from curator import db, db_sync
 from curator import lint as lint_mod
 from curator.llm import ChatMessage
 from curator.pipeline import compile as compile_mod
+from curator.pipeline import community_reports
+from curator.retrieval import materializer
 
 # Two textually-identical sources with DISTINCT content hashes: the fake LLM
 # extracts the SAME proposition from each, so they corroborate one relation while
@@ -229,3 +231,200 @@ def test_wiki_lint_surfaces_graph_quality_violation(vault) -> None:
         "lint Graph Quality must surface the graph_audit violation"
     )
     assert any(i.check == lint_mod.CheckId.GRAPH_QUALITY for i in issues)
+
+
+@pytest.mark.parametrize("break_evidence", [
+    "UPDATE knowledge_units SET retired_at='yesterday'",
+    "UPDATE knowledge_units SET support_status='stale'",
+    "UPDATE compiler_generations SET status='discarded'",
+    "UPDATE sources SET content_hash='edited'",
+    "UPDATE graph_relation_supports SET source_lineage_hash='older'",
+    "UPDATE knowledge_units SET source_span_ids='[]'",
+    "UPDATE claim_supports SET support_status='failed'",
+    "UPDATE source_spans SET content_hash='edited-' || id",
+    "tombstoned span",
+])
+def test_rebuild_quarantines_contradicted_proof_and_preserves_history(vault, break_evidence):
+    _seed_source(vault, "04_Resources/a.md", SOURCE_A, "hash-a", "CTX-aaaa1111")
+    path = vault.state_db
+    compile_mod.compile_source_l2(vault, GraphFakeClient(), 1)
+    db.rebuild_graph_generation(path)
+    before, = db.list_community_reports(path)
+    future = "2099-01-01T00:00:00.000000Z"
+    with db.connect(path) as conn:
+        conn.execute("UPDATE graph_relation_supports SET updated_at=?", (future,))
+        if break_evidence == "tombstoned span":
+            db_sync.record_tombstone_on_connection(conn, "source_spans", before["source_span_ids"][0])
+            conn.execute("DELETE FROM source_spans")
+        else:
+            conn.execute(break_evidence)
+    assert any(issue["code"] == "active_relation_insufficient_support" for issue in db.graph_audit(path))
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT support_status FROM graph_relation_supports").fetchone()[0] == "verified"
+        conn.execute("BEGIN IMMEDIATE")
+        assert db.rebuild_graph_generation(path, conn=conn)["retired"] == 1
+        conn.rollback()
+    # Rollback preserves history without making disproved evidence eligible.
+    assert db.list_community_reports(path, include_retired=True) == [before]
+    assert db.list_community_reports(path) == []
+    assert db.rebuild_graph_generation(path)["retired"] == 1
+    assert db.rebuild_graph_generation(path)["retired"] == 0
+    assert db.graph_audit(path) == []
+    with db.connect(path) as conn:
+        state = conn.execute("SELECT lifecycle_status,quarantine_reason FROM graph_relations").fetchone()
+        assert tuple(state) == ("quarantined", "unsupported")
+        support = conn.execute("SELECT * FROM graph_relation_supports").fetchone()
+        assert support["support_status"] == "stale" and support["updated_at"] > future
+
+
+def test_rebuild_preserves_sibling_without_reassigning_stale_prose(vault):
+    path = vault.state_db
+    for index, label in enumerate(("a", "b"), 1):
+        _seed_source(vault, f"04_Resources/{label}.md", SOURCE_A, f"hash-{label}", f"CTX-{label}aaa1111")
+        compile_mod.compile_source_l2(vault, GraphFakeClient(), index)
+    with db.connect(path) as conn:
+        conn.execute("UPDATE graph_relations SET description='invalid latest explanation'")
+        first, second = conn.execute("SELECT * FROM graph_relation_supports ORDER BY source_lineage_hash")
+    db.rebuild_graph_generation(path)
+    materializer.materialize_search_documents(path)
+    doc_id = f"DOC-graph_relation-{first['relation_id']}"
+    old = db.get_search_document(path, doc_id)
+    assert old["body"] == "invalid latest explanation"
+    with db.connect(path) as conn:
+        conn.execute("UPDATE graph_relation_supports SET updated_at='2099-01-01T00:00:00.000000Z'")
+        conn.execute("UPDATE sources SET content_hash='hash-new' WHERE id=2")
+    assert any(issue["code"] == "report_finding_without_active_support" for issue in db.graph_audit(path))
+    db.rebuild_graph_generation(path)
+    report, = db.list_community_reports(path)
+    assert report["source_span_ids"] == json.loads(first["source_span_ids"])
+    assert db.graph_audit(path) == []
+
+    class InspectPrompt(GraphFakeClient):
+        def chat(self, messages, **kwargs):
+            assert all("invalid latest explanation" not in m.content for m in messages)
+            return super().chat(messages, **kwargs)
+
+    assert community_reports.generate_report_prose(path, InspectPrompt(), report) == report["id"]
+    materializer.materialize_search_documents(path)
+    document = db.get_search_document(path, doc_id)
+    assert document["body"] == document["title"]
+    assert document["provenance"]["source_span_ids"] == report["source_span_ids"]
+    assert document["dependency_hash"] != old["dependency_hash"]
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT description FROM graph_relations").fetchone()[0] == "invalid latest explanation"
+        stale = conn.execute("SELECT updated_at FROM graph_relation_supports WHERE support_status='stale'").fetchone()[0]
+        conn.execute("UPDATE sources SET content_hash='hash-b' WHERE id=2")
+    db.upsert_graph_relation_support(
+        path, relation_id=second["relation_id"], knowledge_unit_id=second["knowledge_unit_id"],
+        source_span_ids=json.loads(second["source_span_ids"]), source_lineage_hash="hash-b",
+    )
+    with db.connect(path) as conn:
+        revived = conn.execute("SELECT * FROM graph_relation_supports WHERE source_lineage_hash='hash-b'").fetchone()
+        assert revived["support_status"] == "verified" and revived["updated_at"] > stale
+    db.rebuild_graph_generation(path)
+    assert len(db.list_community_reports(path)[0]["source_span_ids"]) == 2
+
+
+@pytest.mark.parametrize("pending", [
+    "UPDATE knowledge_units SET generation_id='GEN-pending-peer'",
+    "UPDATE compiler_generations SET status='staged'",
+    "UPDATE knowledge_units SET support_status='unchecked'",
+    "UPDATE claim_supports SET support_status='unchecked'",
+])
+def test_partial_peer_owner_is_not_tombstoned(vault, pending):
+    _seed_source(vault, "04_Resources/a.md", SOURCE_A, "hash-a", "CTX-aaaa1111")
+    path = vault.state_db
+    compile_mod.compile_source_l2(vault, GraphFakeClient(), 1)
+    db.rebuild_graph_generation(path)
+    report, = db.list_community_reports(path)
+    with db.connect(path) as conn:
+        conn.execute(pending)
+        support = conn.execute("SELECT * FROM graph_relation_supports").fetchone()
+    assert db.graph_audit(path)
+    with pytest.raises(RuntimeError, match="grounding changed"):
+        community_reports.generate_report_prose(path, GraphFakeClient(), report)
+    assert db.compile_relation_lifecycle(path, relation_id=support["relation_id"]) == "quarantined"
+    db.rebuild_graph_generation(path)
+    assert not db.list_community_reports(path)
+    materializer.materialize_search_documents(path)
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT * FROM graph_relation_supports").fetchone() == support
+        assert not conn.execute(
+            "SELECT 1 FROM search_documents WHERE record_type IN ('graph_relation','community_report')"
+        ).fetchone()
+        # Contradictory ownership still defeats a pending generation.
+        conn.execute("UPDATE knowledge_units SET support_status='failed', generation_id='GEN-missing'")
+    db.rebuild_graph_generation(path)
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT support_status FROM graph_relation_supports").fetchone()[0] == "stale"
+
+
+@pytest.mark.parametrize("omitted", [
+    "claim_supports", "source_spans", "knowledge_units", "compiler_generations", "graph_relation_supports",
+    "graph_relations", "graph_entities",
+])
+def test_partial_import_defers_evidence_then_recovers_on_both_peers(vault, tmp_path, omitted):
+    _seed_source(vault, "04_Resources/a.md", SOURCE_A, "hash-a", "CTX-aaaa1111")
+    compile_mod.compile_source_l2(vault, GraphFakeClient(), 1)
+    owner, peer = vault.state_db, tmp_path / "peer.sqlite"
+    db.rebuild_graph_generation(owner)
+    report, = db.list_community_reports(owner)
+    community_reports.generate_report_prose(owner, GraphFakeClient(), report)
+    db.init_db(peer)
+    payload = tmp_path / "transfer.jsonl"
+    db_sync.export_knowledge(owner, payload, tables=[t for t in db_sync.SYNC_TABLES if t != omitted])
+    assert not db_sync.import_knowledge(peer, payload).rejected
+    # A peer can receive a published relation and report before any proof.
+    # Keep the inspection view, but never index or traverse the unsupported row.
+    assert db.list_community_reports(peer, include_retired=True)
+    assert bool(db.relation_neighborhood(peer, report["entity_ids"])) == (omitted != "graph_relations")
+    materializer.materialize_search_documents(peer)
+    with db.connect(peer) as conn:
+        original = conn.execute("SELECT * FROM graph_relation_supports").fetchone()
+        assert not conn.execute(
+            "SELECT 1 FROM search_documents WHERE record_type IN ('graph_relation','community_report')"
+        ).fetchone()
+    assert not db.relation_neighborhood(peer, report["entity_ids"], lifecycle_status="active")
+    assert not db.list_community_reports(peer)
+    db.rebuild_graph_generation(peer)
+    assert not db.list_community_reports(peer)
+    assert not db.graph_audit(peer)
+    with db.connect(peer) as conn:
+        assert conn.execute("SELECT * FROM graph_relation_supports").fetchone() == original
+    for source, dest in ((owner, peer), (peer, owner)):
+        db_sync.export_knowledge(source, payload)
+        assert not db_sync.import_knowledge(dest, payload).rejected
+        db.rebuild_graph_generation(dest)
+        restored, = db.list_community_reports(dest)
+        assert restored["source_span_ids"] == report["source_span_ids"]
+        assert restored["full_content"]
+        assert db.graph_audit(dest) == []
+
+
+def test_missing_claim_does_not_override_a_valid_sibling(vault):
+    path = vault.state_db
+    for index, label in enumerate(("a", "b"), 1):
+        _seed_source(vault, f"04_Resources/{label}.md", SOURCE_A, f"hash-{label}", f"CTX-{label}aaa1111")
+        compile_mod.compile_source_l2(vault, GraphFakeClient(), index)
+    db.rebuild_graph_generation(path)
+    prior, = db.list_community_reports(path)
+    with db.connect(path) as conn:
+        first, second = conn.execute("SELECT * FROM graph_relation_supports ORDER BY source_lineage_hash")
+        conn.execute("DELETE FROM claim_supports WHERE knowledge_unit_id=?", (second["knowledge_unit_id"],))
+        conn.execute("UPDATE graph_relations SET description='pending sibling'")
+    # The graph still has one valid sibling. The old report cites both.
+    with pytest.raises(RuntimeError, match="grounding changed"):
+        community_reports.generate_report_prose(path, GraphFakeClient(), prior)
+    assert not db.list_community_reports(path)
+    materializer.materialize_search_documents(path)
+    with db.connect(path) as conn:
+        assert not conn.execute("SELECT 1 FROM search_documents WHERE record_type='community_report'").fetchone()
+        assert conn.execute("SELECT 1 FROM search_documents WHERE record_type='graph_relation'").fetchone()
+    db.rebuild_graph_generation(path)
+    report, = db.list_community_reports(path)
+    assert report["source_span_ids"] == json.loads(first["source_span_ids"])
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT * FROM graph_relation_supports WHERE source_lineage_hash='hash-b'").fetchone() == second
+    relation, = db.relation_neighborhood(path, report["entity_ids"], lifecycle_status="active")
+    assert relation["source_span_ids"] == report["source_span_ids"] and not relation["description"]
+    assert not db.graph_audit(path)

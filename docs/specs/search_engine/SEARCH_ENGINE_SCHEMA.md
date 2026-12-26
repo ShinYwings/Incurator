@@ -278,6 +278,18 @@ Rules:
   dependencies when writing. Discard superseded results, count them as
   failures and warn that a refresh is needed. Other current rows in the
   batch remain usable.
+- The default llama.cpp Qwen3 0.6B Q8_0 corpus encoder can offload to
+  Metal on arm64 macOS when the runtime reports GPU support. Keep query
+  embeddings on CPU. Retain the 512-token cap, last-token pooling, model
+  identity and float32 normalization. Require one finite 1,024-dimensional
+  vector with a finite, nonzero float32 norm per input. Use the same
+  one-dimensional norm as `pack_vector` for each row so rounding near
+  overflow cannot let a bad batch bypass the CPU retry. If device probing
+  or loading fails, load the CPU encoder. On Metal inference or validation
+  failure, release the native model and retry the entire uncommitted batch
+  once on CPU. Log a device cleanup error and still attempt the CPU retry.
+  Keep later batches on CPU. A failed CPU batch follows the
+  existing warning and retry-on-next-reindex rules.
 - `search_index_meta` stores lightweight engine metadata such as chunking profile
   fingerprints, model fingerprints, and rebuild timestamps when needed.
 
@@ -423,6 +435,49 @@ Rules:
 Plan B (Evidence Compiler Integrity) binds search-derived state into the
 staged compiler generation contract (SCHEMA.md §20.3, SYSTEM_BEHAVIOR §26.3)
 and removes the preview-as-evidence defect (Failure Atlas F10).
+
+Single and batch hydration share the same local Markdown move checks as
+evidence recovery. A stale path cannot redirect a reader to another file.
+When the current parser splits an unchanged local document differently,
+an unresolved section or code span may match one whole blank-line-delimited
+block by its stored text hash and preview. Exclude ambiguous blocks,
+changed source revisions, reference stubs, redirected paths and loss records.
+Keep the recorded span immutable. Pass verified moved paths through index
+provenance, source-section packs and indirect citations. A recovered block
+without structural proof gets a file locator only. In the search projection,
+classify a former section inside a current fence as code. Never use that
+text as literal or inferred math. Never recover an old code span as prose.
+Location recovery grants no scope permissions. Apply the code guard before
+the SQL result limit even on SQLite builds without JSON functions. A file-only
+block cannot satisfy a named heading. A literal moved-note reference needs
+the same fresh path check as other local evidence. Display the file name in
+a promoted formula label when the heading is unverified. Never infer a
+shared section from a file-only definition or equation.
+
+**Korean derivation fallback.** Preserve literal, quoted and negative
+constraints. On a plain local question, use the original primary evidence
+first. Without a primary equation, the top two entities can nominate a
+single unambiguous directly cited display under the same current-section
+and scope checks. For a leading verified Markdown paragraph, inspect up to
+eight more candidates already scored by the same hybrid search. Accept
+only a current verified equation from its own source, never an inline
+claim or a secondary page of ordinary hits. Preserve path collision handling,
+candidate budget and the provider warning. Punctuation alone must not decide
+whether Korean section recovery runs on fallback. Partition the two pages
+using rank after reranking and before hydration. A missing projection must
+leave its position vacant. Evaluate displays from the original text before
+clipping, including multiline displays. Retain previously promoted source
+copies once, followed by the unseen prefix through the last primary display.
+Reject malformed reserve references before scope checks. Restrict both, count primary-page
+omissions only, and skip unreadable claim citations. Do not promote a
+fallback display ahead of a standalone formula anywhere on the primary page.
+
+**Rank pooling.** One formatted pair occupies one sequence, with the
+existing token limit and all input tokens marked for embedding output.
+The native rank buffer has classifier width. Copy its first scalar before
+resetting the context. Never slice it by hidden embedding width. Fail
+the entire rerank on missing or incompatible output. Preserve the engine's
+explicit fallback and the original fusion order.
 
 ### 10.1 Generation-Aware Materialization
 

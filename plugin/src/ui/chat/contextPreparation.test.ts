@@ -326,7 +326,7 @@ describe("sidechat preparation scheduling", () => {
     ]);
     const search = ref.content + "\n\n" + question;
     expect(fetchContext).toHaveBeenCalledWith(search, expect.objectContaining({workspacePath: "/vault/01_Workspaces/Lab"}));
-    expect(view.workspaceNotesFor).toHaveBeenCalledWith(search, expect.any(String));
+    expect(view.workspaceNotesFor).toHaveBeenCalledWith(search, expect.any(String), question);
     expect(pack).toContain('query="' + question + '"');
     expect(view.lastQueryTrace.question).toBe(question);
     expect(view.lastQueryTrace.trace).toBeUndefined();
@@ -446,7 +446,7 @@ describe("sidechat preparation scheduling", () => {
     expect(fetchContext).toHaveBeenCalledWith("Explain geometry", expect.objectContaining({
       workspacePath: "/vault/01_Workspaces/Original",
     }));
-    expect(view.workspaceNotesFor).toHaveBeenCalledWith("Explain geometry", "01_Workspaces/Original");
+    expect(view.workspaceNotesFor).toHaveBeenCalledWith("Explain geometry", "01_Workspaces/Original", "Explain geometry");
   });
 
   it("observes failed optional reads while document work is pending", async () => {

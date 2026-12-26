@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 from pathlib import Path
 
 from .. import db
 from ..curate_yml import CurationPolicy
-from ..db._entities import _loads_list
+from ..db._entities import _loads_list, _supported_relations
 from ..pipeline.claim_support import _is_formula_subsequence
 from ..search import SearchHit
 from ..source_identity import normalize_relpath
 from .literal import _LINK, _current
 from .models import EvidenceItem, QueryRequest
-from .notation import _REGIONS, _TAG, _tokens, has_notation
+from .notation import _register_code_guard, _REGIONS, _TAG, _tokens, has_notation
 
 # Only indexed source text can accompany a result. A missing or mismatched
 # row remains visible to the uniqueness check for an entire section.
@@ -26,9 +25,10 @@ _SPANS = """
 """
 # Older indexes emitted the contents of a fenced display twice. A second
 # record in the same section and page is not independent math evidence.
-_FIELDS = """s.id, s.section_title, s.relpath, s.content_hash, s.text_preview,
+_FIELDS = """s.id, CASE WHEN NOT file_only(d.provenance_json) THEN s.section_title END AS section_title,
+             s.relpath, s.content_hash, s.text_preview,
              src.relpath AS current_path, d.body,
-             EXISTS (
+             projected_code(d.provenance_json) OR EXISTS (
                  SELECT 1 FROM source_spans code
                  LEFT JOIN search_documents doc ON doc.record_type='source_span'
                    AND doc.record_id=code.id AND doc.source_id=s.source_id
@@ -66,7 +66,7 @@ def _expressions(text: str, *, symbols: bool = False) -> dict[tuple[str, ...], s
 
 def _supported(
     conn: sqlite3.Connection, hits: list[SearchHit], policy: CurationPolicy | None,
-    moved: dict[str, EvidenceItem],
+    moved: dict[str, EvidenceItem], *, displays_only: bool = False,
 ) -> list[EvidenceItem]:
     claims = {
         h.docid: h for h in hits if h.record_type == "knowledge_unit"
@@ -78,6 +78,7 @@ def _supported(
     # A contextual support can describe unrelated math. Recheck the actual
     # primary/formula edge and authoritative generation before trusting it.
     marks = ",".join("?" for _ in claims)
+    constraint = "AND k.unit_type='equation' AND s.span_type='equation'" if displays_only else ""
     rows = conn.execute(
         f"""SELECT {_FIELDS}, k.id AS unit, k.statement, k.source_span_ids
             {_SPANS}
@@ -87,18 +88,21 @@ def _supported(
             WHERE k.id IN ({marks}) AND g.status='authoritative' AND k.retired_at IS NULL
               AND k.support_status='verified' AND k.formula_status='preserved_in_text'
               AND c.support_status='verified' AND c.support_role IN ('primary','formula')
-              AND s.span_type <> 'code' ORDER BY s.id LIMIT 128""", tuple(claims),
+              AND s.span_type <> 'code' {constraint} ORDER BY s.id LIMIT 128""", tuple(claims),
     )
     found: dict[str, EvidenceItem] = {}
     for row in rows:
         hit = claims[row["unit"]]
         if (not _usable(row, policy, moved) or row["statement"].strip() != hit.full_content.strip()
                 or row["id"] not in hit.source_span_ids
-                or json.loads(row["source_span_ids"]) != hit.source_span_ids):
+                or _loads_list(row["source_span_ids"]) != hit.source_span_ids):
             continue
         cited = _expressions(hit.full_content)
         proof = moved.get(row["id"])
-        for tokens, text in _expressions(proof.text if proof else row["body"]).items():
+        body = proof.text if proof else row["body"]
+        if displays_only and (not body.startswith("$$") or not _REGIONS.fullmatch(body)):
+            continue
+        for tokens, text in _expressions(body).items():
             if len(tokens) >= 3 and tokens in cited and len(text) <= _MAX_CHARS:
                 found.setdefault(hit.docid, _item(row, text, "Source equation"))
                 break
@@ -129,18 +133,28 @@ def _graph(
     if not 0 < len(refs) <= 8 or len(set(refs)) != len(refs):
         return []
     if hit.record_type == "graph_entity":
-        sql = """SELECT canonical_name, description, source_span_ids FROM graph_entities
+        sql = """SELECT canonical_name AS title, description, source_span_ids FROM graph_entities
                  WHERE id=? AND resolution_state='canonical'
                    AND entity_type NOT IN ('vault_note','vault_asset','tag')"""
     else:
-        sql = """SELECT a.canonical_name || ' ' || r.relation_type || ' ' || b.canonical_name,
-                        r.description, r.source_span_ids FROM graph_relations r
+        sql = """SELECT a.canonical_name || ' ' || r.relation_type || ' ' || b.canonical_name AS title,
+                        r.id, r.edge_class, r.description, r.source_span_ids FROM graph_relations r
                  JOIN graph_entities a ON a.id=r.source_entity_id AND a.resolution_state='canonical'
                  JOIN graph_entities b ON b.id=r.target_entity_id AND b.resolution_state='canonical'
                  WHERE r.id=? AND r.lifecycle_status='active' AND r.edge_class='extracted'"""
-    owner = conn.execute(sql, (hit.docid,)).fetchone()
-    if (not owner or owner[0].strip() != hit.title or owner[1].strip() != hit.full_content
-            or _loads_list(owner[2]) != refs):
+    row = conn.execute(sql, (hit.docid,)).fetchone()
+    if not row:
+        return []
+    owner = dict(row)
+    if hit.record_type == "graph_relation":
+        # Match the materializer's supported proposition and fallback title.
+        projected = _supported_relations(conn, [owner])
+        if not projected:
+            return []
+        owner = projected[0]
+        owner["description"] = owner["description"] or owner["title"]
+    if (owner["title"].strip() != hit.title or owner["description"].strip() != hit.full_content
+            or _loads_list(owner["source_span_ids"]) != refs):
         return []
 
     # A merged entity may cite many different notes. Require its entire
@@ -223,9 +237,56 @@ def _section(
     return items if sum(len(item.text) for item in items) <= _MAX_CHARS else []
 
 
+def plain_korean_fallback(request: QueryRequest) -> bool:
+    """Reserve evidence only when translation failed on an unconstrained question."""
+    from .lexical import parse_query
+
+    if request.english_query_status != "fallback":
+        return False
+    raw = request.question[-8192:]
+    parsed = parse_query(raw)
+    return bool(re.search("[가-힣]", raw) and not (
+        parsed.phrases or parsed.excludes or _LINK.search(raw) or has_notation(raw)
+    ))
+
+
+def _reserve_equation(
+    conn: sqlite3.Connection, first: SearchHit, reserve: list[SearchHit],
+    policy: CurationPolicy | None, moved: dict[str, EvidenceItem],
+) -> list[EvidenceItem]:
+    # A generic graph label cannot authorize another source's equation.
+    # Require an actual unchanged L1 paragraph as the first result.
+    if (not reserve or first.record_type != "source_span" or first.source_span_ids != [first.docid]):
+        return []
+    rows = conn.execute(
+        f"""SELECT {_FIELDS}, s.source_id {_SPANS}
+            WHERE s.id=? AND s.span_type='paragraph' AND src.file_type='md'""", (first.docid,),
+    ).fetchall()
+    if len(rows) != 1 or rows[0]["body"] != first.full_content or not _usable(rows[0], policy, moved):
+        return []
+    # At most eight candidates with sixteen references each. Check every
+    # backing span before consulting the existing exact claim verifier.
+    units = [h for h in reserve if h.record_type == "knowledge_unit" and 0 < len(h.source_span_ids) <= 16]
+    refs = sorted({sid for h in units for sid in h.source_span_ids})
+    if not refs:
+        return []
+    same_note = {r[0] for r in conn.execute(
+        f"""SELECT id FROM source_spans WHERE source_id=? AND id IN ({','.join('?' for _ in refs)})""",
+        (rows[0]["source_id"], *refs),
+    )}
+    candidates = [h for h in units if same_note.issuperset(h.source_span_ids)]
+    return _supported(conn, candidates, policy, moved, displays_only=True)[:1]
+
+
+def ranked_display(hit: SearchHit) -> bool:
+    # An excerpt may have been clipped for presentation. Inspect the
+    # original L1 record, allowing blank lines inside the math block.
+    return hit.record_type == "source_span" and bool(re.fullmatch(r"\$\$.*\$\$", hit.full_content.strip(), re.DOTALL))
+
+
 def natural_equations(
     path: Path, request: QueryRequest, hits: list[SearchHit], policy: CurationPolicy | None,
-    moved: dict[str, EvidenceItem],
+    moved: dict[str, EvidenceItem], reserve: list[SearchHit] | None = None,
 ) -> tuple[str, list[EvidenceItem]]:
     """Expand scoped hits once, without changing literal or semantic ranking."""
     raw = request.question[-8192:]
@@ -234,6 +295,7 @@ def natural_equations(
     with db.connect(path) as conn:
         # A short indexed preview collapses whitespace. A longer containing
         # fence may retain the original line breaks and indentation.
+        _register_code_guard(conn)
         conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
         supported = _supported(conn, hits[:8], policy, moved)
         if supported:
@@ -262,6 +324,19 @@ def natural_equations(
                 return "graph", cited
         if section:
             return "section", section
+        if plain_korean_fallback(request) and not any(map(ranked_display, hits)):
+            # Cross-script retrieval can rank an English entity highly
+            # without any lexical overlap. The entity can only nominate
+            # a single directly cited display. Never break conflicting ties.
+            cited_by_id: dict[str, EvidenceItem] = {}
+            for hit in hits[:2]:
+                if hit.record_type == "graph_entity":
+                    for item in _graph(conn, hit, policy, moved):
+                        cited_by_id[item.id] = item
+            if len(cited_by_id) == 1:
+                return "graph", list(cited_by_id.values())
+            if not cited_by_id and (extra := _reserve_equation(conn, hits[0], reserve or [], policy, moved)):
+                return "supported", extra
     return "", []
 
 
@@ -274,7 +349,7 @@ def native_sections(
 
     raw = request.question[-8192:]
     working = request.working_query[-8192:]
-    if raw == working or _LINK.search(raw) or has_notation(raw):
+    if (raw == working and request.english_query_status != "fallback") or _LINK.search(raw) or has_notation(raw):
         return []
     parsed = parse_query(raw + " " + working)
     terms = {t for t in _terms(raw) if "가" <= t[0] <= "힣"}
@@ -286,6 +361,7 @@ def native_sections(
     if not hits:
         return []
     with db.connect(path) as conn:
+        _register_code_guard(conn)
         conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
         marks = ",".join("?" for _ in hits)
         rows = conn.execute(

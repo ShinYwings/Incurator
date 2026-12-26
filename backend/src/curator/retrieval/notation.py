@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 from collections.abc import Callable
 from itertools import zip_longest
 from pathlib import Path
 
 from .. import db
+from ..db._entities import _loads_obj
 from ..pipeline.claim_support import _formula_tokens
 
 # Consume code before math so an example cannot seed a lookup. A display
@@ -29,6 +31,28 @@ _REFERENCE = re.compile(
 )
 _SUBSCRIPT = re.compile(r"_\s*\{\s*([a-zA-Z0-9])\s*\}")
 _MAX_MATCHES = 8
+
+
+def _file_only(raw: str) -> bool:
+    projection = _loads_obj(raw)
+    return isinstance(projection, dict) and projection.get("file_only") is True
+
+
+def _projected_heading(title: str | None, raw: str) -> str | None:
+    # A verified block may have outlived its original heading. Never give
+    # a file-only match the rank of an explicit heading reference.
+    return None if _file_only(raw) else title
+
+
+def _register_code_guard(conn: sqlite3.Connection) -> None:
+    # The hosting Python may lack SQLite JSON functions. Filter code in
+    # the candidate query so it consumes none of the formula shortlist.
+    def projected_code(raw: str) -> bool:
+        projection = _loads_obj(raw)
+        return isinstance(projection, dict) and projection.get("span_type") == "code"
+
+    conn.create_function("projected_code", 1, projected_code, deterministic=True)
+    conn.create_function("file_only", 1, _file_only, deterministic=True)
 
 
 def _tokens(text: str) -> tuple[str, ...]:
@@ -96,7 +120,7 @@ def formula_matches(
     ids = sorted(source_ids or ())
     scope = "AND s.source_id IN (" + ",".join("?" for _ in ids) + ")" if ids else ""
     if heading_matches is not None:
-        scope += " AND heading_matches(s.source_id, s.section_title)"
+        scope += " AND heading_matches(s.source_id, s.section_title, d.provenance_json)"
     sql = f"""
         SELECT s.id, d.body
         FROM search_documents_fts AS f
@@ -104,6 +128,7 @@ def formula_matches(
         JOIN source_spans AS s ON s.id = d.record_id
         WHERE search_documents_fts MATCH ?
           AND d.record_type = 'source_span' AND s.span_type <> 'code'
+          AND NOT projected_code(d.provenance_json)
           AND (d.source_id IS NULL OR d.source_id = s.source_id)
           {scope}
         ORDER BY bm25(search_documents_fts), s.id LIMIT 32
@@ -111,8 +136,13 @@ def formula_matches(
     groups: list[list[tuple[str, int, int]]] = []
     seen: set[str] = set()
     with db.connect(db_path) as conn:
+        _register_code_guard(conn)
         if heading_matches is not None:
-            conn.create_function("heading_matches", 2, heading_matches, deterministic=True)
+            conn.create_function(
+                "heading_matches", 3,
+                lambda sid, title, raw: heading_matches(sid, _projected_heading(title, raw)),
+                deterministic=True,
+            )
         for math, tag in anchors:
             expected = _tokens(math)
             hits: list[tuple[str, int, int]] = []

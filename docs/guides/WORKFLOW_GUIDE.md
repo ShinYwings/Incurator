@@ -611,6 +611,20 @@ fully published claim generation:
   compile writes one `graph_relation_supports` row per asserting claim keyed by the
   source's lineage; `wiki build`/`wiki update`'s L3 then grounds reports only on the
   corroborated `active` relations).
+- **Evidence after edits and sync.** The graph rebuild checks each assertion
+  against its claim, source generation and cited passages. It marks obsolete
+  assertions stale individually. A relation stays active when another
+  eligible claim still supports it. If the latest description has lost its
+  evidence, reports and search show the relation with the surviving citations
+  and omit that description. The original record remains available for
+  inspection. Missing ownership data during sync alone does not invalidate
+  an assertion on other devices.
+  If a device receives an assertion before its claim, generation or cited
+  passage, the graph excludes that assertion until the missing records
+  arrive. Rebuild after sync to restore eligible evidence. A separate
+  verified claim can keep the same relation available in the meantime.
+  Until then, search also excludes imported relations awaiting their
+  endpoints or support records and reports that still cite missing evidence.
 - **Authored note topology**: exact internal wikilinks, embeds, tags, and
   frontmatter wikilinks from registered visible `.md` and `.markdown` notes
   compile as deterministic `authored` edges. Pipe labels and heading/block

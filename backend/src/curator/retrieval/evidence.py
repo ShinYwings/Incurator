@@ -15,17 +15,19 @@ from collections import Counter
 from dataclasses import replace
 from itertools import zip_longest
 from pathlib import Path
+from typing import TypeVar
 
 from ..source_identity import normalize_relpath
 from .. import config as cfg
 from .. import curate_yml, db
+from ..db.schema import _chunked
 from ..pipeline import memory_paths as mp
 from ..pipeline.claim_support import _formula_tokens
 from ..pipeline.source_spans import _PREVIEW_CHARS, classify_span_loss, describe_span_loss
 from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
-from .natural import _ANNOTATION, native_sections, natural_equations
-from .notation import _REGIONS
+from .natural import _ANNOTATION, native_sections, natural_equations, plain_korean_fallback, ranked_display
+from .notation import _register_code_guard, _REGIONS
 
 __all__ = ["build_evidence", "seed_terms"]
 
@@ -38,9 +40,12 @@ _STOP = {
 # §28.2 / §22.6: maximum community reports / synthesis nodes for global route.
 _MAX_GLOBAL_REPORTS = 10
 _MAX_GLOBAL_SYNTHESIS = 6
+_Candidate = TypeVar("_Candidate", dict, mp.MemoryPath, EvidenceItem)
 
 
-def _hydrate_full_texts(db_path: Path, span_ids: list[str]) -> dict[str, str]:
+def _hydrate_full_texts(
+    db_path: Path, span_ids: list[str], locations: dict[str, dict],
+) -> dict[str, str]:
     """Hydrate exact full span text for evidence items (F10, §10.2).
 
     Lazy-imports the compile pipeline to avoid a module-level import cycle
@@ -48,7 +53,7 @@ def _hydrate_full_texts(db_path: Path, span_ids: list[str]) -> dict[str, str]:
     """
     from ..pipeline.compile import hydrate_spans
 
-    return hydrate_spans(db_path, span_ids)
+    return hydrate_spans(db_path, span_ids, locations)
 
 
 def _span_relpaths(db_path: Path, span_ids: list[str]) -> dict[str, str]:
@@ -57,14 +62,19 @@ def _span_relpaths(db_path: Path, span_ids: list[str]) -> dict[str, str]:
         return {}
     # macOS can return decomposed characters. A genuinely different path,
     # unlike an NFC/NFD pair, cannot establish the provenance of this text.
+    # Resolve the union of all candidates' citations in one read snapshot.
+    relpaths = {}
     with db.connect(db_path) as conn:
-        marks = ",".join("?" for _ in span_ids)
-        rows = conn.execute(
-            "SELECT s.id, s.relpath, src.relpath FROM source_spans s "
-            f"JOIN sources src ON src.id=s.source_id WHERE s.id IN ({marks})", span_ids,
-        )
-        return {sid: normalize_relpath(current) for sid, stored, current in rows
-                if current and normalize_relpath(stored) == normalize_relpath(current)}
+        conn.execute("BEGIN")
+        for chunk in _chunked(span_ids):
+            marks = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                "SELECT s.id, s.relpath, src.relpath FROM source_spans s "
+                f"JOIN sources src ON src.id=s.source_id WHERE s.id IN ({marks})", chunk,
+            )
+            relpaths.update({sid: normalize_relpath(current) for sid, stored, current in rows
+                             if current and normalize_relpath(stored) == normalize_relpath(current)})
+    return relpaths
 
 
 def _scope_filter_spans(
@@ -82,25 +92,33 @@ def _scope_filter_spans(
     return [s for s in span_ids if s in relpaths and policy.allows_source(relpaths[s])]
 
 
-def _item_in_scope(
+def _admitted(
     db_path: Path,
-    item: EvidenceItem,
-    policy: "curate_yml.CurationPolicy | None",
-) -> bool:
-    """Strict source-scope rule (§28.1).
-
-    An item is kept only when **every** backing span is in scope. A single
-    out-of-scope span drops the whole item — for a multi-source L2/L3 artifact
-    (community report, synthesis) the rendered *text* already commingles all its
-    sources, so keeping it would leak excluded content and trimming
-    ``source_span_ids`` would corrupt provenance. ``source_span_ids`` is therefore
-    never mutated here. Items with no backing spans carry no provenance to judge
-    and are kept.
-    """
-    if policy is None or not item.source_span_ids:
-        return True
-    kept = _scope_filter_spans(db_path, item.source_span_ids, policy)
-    return len(kept) == len(item.source_span_ids)
+    records: list[_Candidate],
+    policy: curate_yml.CurationPolicy | None,
+    omitted_counts: dict | None,
+    *,
+    retain_entity_labels: bool = False,
+) -> list[_Candidate]:
+    """Apply §28.1 before ranking, persisting a path or publishing evidence."""
+    if not policy or not (policy.source_include or policy.source_exclude):
+        return records
+    # A generated text already mixes its cited inputs. Keep the complete
+    # item or reject it. An L4 node cites its own spans, while the full list
+    # of reports is a generation dependency. Only local entity labels can
+    # stand on their own without a citation.
+    citations = [r["source_span_ids"] if isinstance(r, dict) else r.source_span_ids for r in records]
+    span_ids = sorted({sid for refs in citations for sid in refs})
+    allowed = set(_scope_filter_spans(db_path, span_ids, policy))
+    admitted = [
+        row for row, refs in zip(records, citations)
+        if (refs and allowed.issuperset(refs))
+        or (not refs and retain_entity_labels and isinstance(row, EvidenceItem) and row.kind == "entity")
+    ]
+    dropped = len(records) - len(admitted)
+    if dropped and omitted_counts is not None:
+        omitted_counts["policy_excluded"] = omitted_counts.get("policy_excluded", 0) + dropped
+    return admitted
 
 
 def _apply_policy_scope(
@@ -118,13 +136,9 @@ def _apply_policy_scope(
     """
     if policy is None:
         return
-    original_count = len(pack.items)
-    pack.items = [it for it in pack.items if _item_in_scope(db_path, it, policy)]
-    dropped = original_count - len(pack.items)
-    if dropped:
-        pack.omitted_counts["policy_excluded"] = (
-            pack.omitted_counts.get("policy_excluded", 0) + dropped
-        )
+    pack.items = _admitted(
+        db_path, pack.items, policy, pack.omitted_counts, retain_entity_labels=pack.route == "local",
+    )
     spans: set[str] = set()
     reports: list[str] = []
     syntheses: list[str] = []
@@ -140,8 +154,7 @@ def _apply_policy_scope(
     pack.source_span_ids = sorted(spans)
     pack.community_report_ids = sorted(set(reports))
     pack.synthesis_node_ids = sorted(set(syntheses))
-    if mpaths:
-        pack.memory_path_ids = mpaths
+    pack.memory_path_ids = mpaths
 
 
 def _source_meta_by_ids(db_path: Path, source_ids: list[int]) -> dict[int, dict]:
@@ -225,6 +238,8 @@ def _search_hits(
     literal_question: str | None = None,
     policy: curate_yml.CurationPolicy | None = None,
     records: dict[str, SearchHit] | None = None,
+    reserve: list[SearchHit] | None = None,
+    families: set[str] | None = None,
 ) -> tuple[list[EvidenceItem], dict]:
     """DB-native hybrid search hits."""
     from .lexical import parse_query
@@ -237,7 +252,8 @@ def _search_hits(
         results = search.query(
             paths, query, mode="hybrid", limit=limit, min_score=0.0,
             hydrate=True, rerank=True, persist=False,
-            literal_question=literal_question, policy=policy,
+            literal_question=literal_question, policy=policy, families=families,
+            _equation_reserve=reserve,
         )
     except Exception as e:  # backend error → degrade gracefully
         warnings.append(f"search unavailable: {e}")
@@ -300,6 +316,7 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
     # The splitter stores no reliable offsets. Require the same source,
     # section and page, and decline ambiguity instead of using row order.
     with db.connect(db_path) as conn:
+        _register_code_guard(conn)
         rows = conn.execute(
             """
             SELECT s.id, d.title, d.body, s.content_hash, s.text_preview,
@@ -310,8 +327,13 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
              AND s.page_number IS a.page_number
             JOIN search_documents d ON d.record_type = 'source_span'
              AND d.record_id = s.id AND d.source_id = s.source_id
+            LEFT JOIN search_documents anchor ON anchor.record_type='source_span'
+             AND anchor.record_id=a.id AND anchor.source_id=a.source_id
             WHERE a.id = ? AND (a.toc_id <> '' OR a.section_title <> '')
+              AND NOT file_only(anchor.provenance_json)
+              AND NOT file_only(d.provenance_json)
               AND s.span_type IN ('paragraph', 'heading_section')
+              AND NOT projected_code(d.provenance_json)
               AND length(d.body) <= 1200
             LIMIT 65
             """, (equation.id,),
@@ -337,7 +359,7 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
 
 
 def _moved_passages(
-    paths: cfg.WikiPaths, items: list[EvidenceItem], policy: curate_yml.CurationPolicy | None,
+    paths: cfg.WikiPaths, ids: list[str], policy: curate_yml.CurationPolicy | None,
 ) -> dict[str, EvidenceItem]:
     """Resolve an interrupted Markdown move without mutating the source registry."""
     from .. import ingest_raw, parsers
@@ -345,16 +367,19 @@ def _moved_passages(
 
     # Restrict all reads to already-admitted hits. A stale path must never
     # bypass a workspace lens, a current file or another registered owner.
-    ids = sorted({sid for item in items for sid in item.source_span_ids})
     if not ids:
         return {}
     with db.connect(paths.state_db) as conn:
-        candidates = conn.execute(
-            f"""SELECT DISTINCT src.id,src.relpath,src.content_hash,s.relpath AS old
-                FROM source_spans s JOIN sources src ON s.source_id=src.id
-                WHERE s.id IN ({','.join('?' for _ in ids)}) AND src.file_type='md'
-                  AND src.is_reference=0 AND s.relpath<>src.relpath""", ids,
-        ).fetchall()
+        conn.execute("BEGIN")
+        candidates = {}
+        for chunk in _chunked(ids):
+            for row in conn.execute(
+                f"""SELECT DISTINCT src.id,src.relpath,src.content_hash,s.relpath AS old
+                    FROM source_spans s JOIN sources src ON s.source_id=src.id
+                    WHERE s.id IN ({','.join('?' for _ in chunk)}) AND src.file_type='md'
+                      AND src.is_reference=0 AND s.relpath<>src.relpath""", chunk,
+            ):
+                candidates[row["id"], row["old"]] = row
         if not candidates:
             return {}
         # SQLite's path uniqueness is bytewise. A legacy decomposed spelling
@@ -362,7 +387,7 @@ def _moved_passages(
         owners = Counter(normalize_relpath(row[0]) for row in conn.execute("SELECT relpath FROM sources"))
     resolved: dict[str, EvidenceItem] = {}
     root = paths.root.resolve()
-    for src in candidates:
+    for src in candidates.values():
         old, new = (normalize_relpath(src[key]) for key in ("old", "relpath"))
         if owners[old] or owners[new] != 1 or not new.lower().endswith(".md"):
             continue
@@ -454,13 +479,15 @@ def _entity_evidence(db_path: Path, query: str) -> tuple[list[EvidenceItem], lis
 def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
     if not span_ids:
         return []
-    full = _hydrate_full_texts(db_path, span_ids)
+    locations: dict[str, dict] = {}
+    full = _hydrate_full_texts(db_path, span_ids, locations)
     span_by_id = {span["id"]: span for span in db.get_source_spans_by_ids(db_path, span_ids)}
     spans = [span_by_id[span_id] for span_id in span_ids if span_id in span_by_id]
     src_ids = [s["source_id"] for s in spans if s.get("source_id") is not None]
     src_meta = _source_meta_by_ids(db_path, list(set(src_ids)))
     items: list[EvidenceItem] = []
     for span in spans:
+        span = {**span, **locations.get(span["id"], {})}
         text = full.get(span["id"])
         sid = span.get("source_id")
         locator = _build_locator(span, src_meta.get(sid, {}) if sid is not None else {})
@@ -521,6 +548,9 @@ def _report_items(
     db_path: Path,
     query: str = "",
     limit: int = _MAX_GLOBAL_REPORTS,
+    *,
+    policy: curate_yml.CurationPolicy | None = None,
+    omitted_counts: dict | None = None,
 ) -> tuple[list[EvidenceItem], list[str], list[str], int]:
     """Return top-N query-relevant community reports (§28.2 / §22.6).
 
@@ -535,9 +565,12 @@ def _report_items(
         if r["summary"].strip() or r["full_content"].strip()
         or any(isinstance(f, dict) and str(f.get("summary") or "").strip() for f in r["findings"])
     ]
-    scored = sorted(all_reports, key=lambda r: _report_score(r, query_terms), reverse=True)
+    # Only eligible reports compete for the bounded results. Count a report
+    # rejected by policy separately from one below the relevance cut.
+    admitted = _admitted(db_path, all_reports, policy, omitted_counts)
+    scored = sorted(admitted, key=lambda r: _report_score(r, query_terms), reverse=True)
     selected = scored[:limit]
-    omitted = max(0, len(all_reports) - len(selected))
+    omitted = len(scored) - len(selected)
     items: list[EvidenceItem] = []
     report_ids: list[str] = []
     span_ids: set[str] = set()
@@ -556,7 +589,11 @@ def _report_items(
     return items, report_ids, sorted(span_ids), omitted
 
 
-def _synthesis_items(db_path: Path, limit: int = 6) -> tuple[list[EvidenceItem], list[str], list[str]]:
+def _synthesis_items(
+    db_path: Path, limit: int = 6, *,
+    policy: curate_yml.CurationPolicy | None = None,
+    omitted_counts: dict | None = None,
+) -> tuple[list[EvidenceItem], list[str], list[str]]:
     """Shared L4 Synthesis nodes — the durable corpus-wide cross-cutting insights.
 
     These are the highest-level standing evidence for broad/global reasoning; the
@@ -567,7 +604,8 @@ def _synthesis_items(db_path: Path, limit: int = 6) -> tuple[list[EvidenceItem],
     span_ids: set[str] = set()
     from ..pipeline.synthesis import current_synthesis_nodes
 
-    for node in current_synthesis_nodes(db_path)[:limit]:
+    nodes = _admitted(db_path, current_synthesis_nodes(db_path), policy, omitted_counts)
+    for node in nodes[:limit]:
         items.append(
             EvidenceItem(
                 id=node["id"], kind="synthesis", title=node.get("title", ""),
@@ -647,25 +685,34 @@ def build_evidence(
         _apply_policy_scope(db_path, pack, policy)
         return pack
 
-    if route == "global":
-        # §28.2: query-relevant bounded synthesis + community reports.
-        syn_items, syn_ids, syn_spans = _synthesis_items(db_path, limit=_MAX_GLOBAL_SYNTHESIS)
-        report_items, report_ids, report_spans, report_omitted = _report_items(
-            db_path, query=q, limit=_MAX_GLOBAL_REPORTS
+    if route in ("global", "explore"):
+        # Both routes apply scope before their respective limits (§28.2).
+        syn_items, syn_ids, syn_spans = _synthesis_items(
+            db_path, limit=_MAX_GLOBAL_SYNTHESIS if route == "global" else 3,
+            policy=policy, omitted_counts=pack.omitted_counts,
         )
+        report_items, report_ids, report_spans, report_omitted = _report_items(
+            db_path, query=q, limit=_MAX_GLOBAL_REPORTS if route == "global" else 3,
+            policy=policy, omitted_counts=pack.omitted_counts,
+        )
+
+    if route == "global":
         items = syn_items + report_items
         if not items:
             warnings.append("no synthesis or community reports; falling back to search")
-            # Match local lookup before generating diagnostics. A final
-            # item filter cannot remove excluded identities from a fused trace.
+            # Scoped fallback has already accounted for every L3/L4 record.
+            # Searching their indexed copies could charge them twice and
+            # crowd permitted source evidence out of the native shortlist.
+            restricted = policy and (policy.source_include or policy.source_exclude)
             pack.items, pack.retrieval_trace = _search_hits(
                 paths, q, limit, warnings, literal_question=request.question, policy=policy,
+                families={"source_span", "knowledge_unit", "graph_entity", "graph_relation"} if restricted else None,
             )
             pack.source_span_ids = sorted({sid for it in pack.items for sid in it.source_span_ids})
             syn_ids = sorted({it.synthesis_node_id for it in pack.items if it.synthesis_node_id})
             report_ids = sorted({it.community_report_id for it in pack.items if it.community_report_id})
             if excluded := pack.retrieval_trace.get("policy_excluded"):
-                pack.omitted_counts["policy_excluded"] = excluded
+                pack.omitted_counts["policy_excluded"] = pack.omitted_counts.get("policy_excluded", 0) + excluded
         else:
             pack.items = items
             pack.source_span_ids = sorted(set(syn_spans) | set(report_spans))
@@ -678,8 +725,14 @@ def build_evidence(
 
     if route == "explore":
         ent_items, span_ids = _entity_evidence(db_path, q)
+        # An allowed relation alone cannot authorize the entity that seeded
+        # the walk. Exclude ungrounded or out-of-scope seeds before traversal.
+        ent_items = _admitted(db_path, ent_items, policy, pack.omitted_counts)
         seed_ids = [it.id for it in ent_items]
         paths_found = mp.build_memory_paths(db_path, seed_entity_ids=seed_ids, max_depth=2)
+        # Once recorded, a path is retrievable by query hash independently
+        # of the pack. Filter its evidence before issuing any durable ID.
+        paths_found = _admitted(db_path, paths_found, policy, pack.omitted_counts)
         mpath_ids = mp.record_memory_paths(db_path, paths_found, q_hash=mp.query_hash(q), route="explore")
         for path_obj, pid in zip(paths_found, mpath_ids):
             hop_desc = " → ".join(h.get("relation_type", "") for h in path_obj.hops)
@@ -691,8 +744,6 @@ def build_evidence(
                 )
             )
             span_ids = sorted(set(span_ids) | set(path_obj.source_span_ids))
-        syn_items, syn_ids, syn_spans = _synthesis_items(db_path, limit=3)
-        report_items, report_ids, report_spans, _ = _report_items(db_path, query=q, limit=3)
         pack.items.extend(syn_items)  # synthesis primer (highest-level)
         pack.items.extend(report_items)  # community primer (already bounded to 3)
         pack.items.extend(ent_items)
@@ -707,8 +758,10 @@ def build_evidence(
     # alongside the English query through the same scoped retrieval.
     ent_items, span_ids = _entity_evidence(db_path, q)
     records: dict[str, SearchHit] = {}
+    reserve: list[SearchHit] | None = [] if plain_korean_fallback(request) else None
     hits, pack.retrieval_trace = _search_hits(
         paths, q, limit, warnings, literal_question=request.question, policy=policy, records=records,
+        reserve=reserve,
     )
     pack.items = ent_items + _span_items(db_path, span_ids) + hits
     # Search already removed restricted candidates. Count them once before
@@ -716,7 +769,8 @@ def build_evidence(
     if excluded := pack.retrieval_trace.get("policy_excluded"):
         pack.omitted_counts["policy_excluded"] = excluded
     _apply_policy_scope(db_path, pack, policy)
-    moved = _moved_passages(paths, pack.items, policy)
+    admitted = sorted({sid for item in pack.items for sid in item.source_span_ids})
+    moved = _moved_passages(paths, admitted, policy)
     graph_spans = {it.id: it for it in pack.items if it.kind == "source_span"}
     # Recovered paragraphs can be much longer than a fallback preview.
     # Focus them with the ordinary excerpt budget before graph interleaving.
@@ -749,6 +803,7 @@ def build_evidence(
     if not direct and not formulas and scoped:
         kind, equations = natural_equations(
             db_path, request, [records[it.id] for it in scoped if it.evidence_status == "ok"], policy, moved,
+            reserve=reserve,
         )
         if equations and all(
             eq.id not in graph_spans or (graph_spans[eq.id].evidence_status == "ok"
@@ -775,7 +830,17 @@ def build_evidence(
             pack.retrieval_trace["natural_equations"] = {kind: len({eq.id for eq in equations})}
 
     if not anchors and (scoped or pack.retrieval_trace):
-        primary = direct or scoped[:1]
+        # A fallback supplement cannot leapfrog a display that ranked
+        # directly. Keep the primary prefix before appending the new group.
+        keep = 1
+        if reserve is not None:
+            for index, item in enumerate(scoped, 1):
+                if ranked_display(records[item.id]):
+                    keep = index
+        # A verified formula or definition may already be promoted.
+        # Keep that richer copy once, then the rest of the ranked prefix.
+        promoted_ids = {it.id for it in direct}
+        primary = direct + [it for it in scoped[:keep] if it.id not in promoted_ids]
         extra = native_sections(db_path, request, policy, moved, primary, graph_spans)
         if extra:
             from .lexical import parse_query

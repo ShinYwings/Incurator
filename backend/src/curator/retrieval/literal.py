@@ -11,7 +11,7 @@ from .. import db
 from ..curate_yml import CurationPolicy
 from ..pipeline.source_spans import _PREVIEW_CHARS
 from ..source_identity import normalize_relpath
-from .notation import formula_matches, has_notation
+from .notation import _projected_heading, formula_matches, has_notation
 
 _LINK = re.compile(r"(?<![-\\])\[\[([^\[\]\n]{1,512})\]\]")
 
@@ -99,7 +99,7 @@ def source_matches(
     marks = ",".join("?" for _ in ids)
     with db.connect(db_path) as conn:
         rows = conn.execute(
-            f"""SELECT d.doc_id, d.body, d.title, d.projection_path, s.id, s.source_id,
+            f"""SELECT d.doc_id, d.body, d.title, d.projection_path, d.provenance_json, s.id, s.source_id,
                        s.section_title, s.content_hash, s.text_preview, s.relpath
                 FROM source_spans s JOIN search_documents d ON d.record_id=s.id
                 WHERE d.record_type='source_span' AND {column} IN ({marks})
@@ -107,13 +107,34 @@ def source_matches(
                 ORDER BY s.id""", ids,
         ).fetchall()
 
+    # A newer indexed path cannot authorize an old record by itself.
+    # Repeat the same unique-owner, unchanged-source and policy checks
+    # used to serve moved passages, once per set of candidate notes.
+    changed = [r["id"] for r in rows if r["source_id"] in allowed
+               and normalize_relpath(r["relpath"]) != normalize_relpath(sources[r["source_id"]])]
+    moved = {}
+    if changed:
+        from ..pipeline.compile import _paths_from_state_db
+        from .evidence import _moved_passages
+
+        try:
+            paths = _paths_from_state_db(db_path)
+        except RuntimeError:
+            # An isolated index has no registered vault to prove a move.
+            pass
+        else:
+            if paths.state_db.resolve() == db_path.resolve():
+                moved = _moved_passages(paths, changed, policy)
+
     terms = set(re.findall(r"\w{3,}", _key(_LINK.sub(" ", working))))
     by_source: dict[int, list[tuple[int, SourceMatch]]] = {}
     for row in rows:
         source = row["source_id"]
-        if source not in allowed or normalize_relpath(row["relpath"]) != normalize_relpath(sources[source]):
+        if source not in allowed:
             continue
-        if not heading_matches(source, row["section_title"]):
+        if row["id"] not in moved and normalize_relpath(row["relpath"]) != normalize_relpath(sources[source]):
+            continue
+        if not heading_matches(source, _projected_heading(row["section_title"], row["provenance_json"])):
             continue
         if not _current(row):
             continue

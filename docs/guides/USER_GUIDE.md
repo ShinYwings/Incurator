@@ -623,10 +623,39 @@ When a worker refreshes search after each source, it can reuse up to eight uncha
 
 On Apple Silicon, supported llama.cpp builds accelerate the default Qwen3 reranker with Metal. The same model can load on the CPU if Metal initialization fails. No index rebuild is needed.
 
+On supported Apple Silicon Macs, `wiki build` and `wiki reindex --embed`
+can also use Metal to embed document chunks with the default Qwen3 0.6B
+Q8_0 model. Query embeddings stay on the CPU. If Metal fails or returns
+invalid vectors, indexing retries the affected batch once on the CPU and
+continues there. Completed batches are reusable. If a batch still fails,
+check the warning and run `wiki reindex --embed` again after resolving the
+problem. Small numerical differences can change the order of near ties.
+
 Lexical search leaves your local models loaded. Vector-only searches skip
 the reranker. Default Qwen3 embeddings use less working memory while keeping
 the same input limit. Search skips a stored vector when its chunk or upstream
 dependencies have changed. Run `wiki reindex --embed` to refresh stale rows.
+
+For a moved Markdown note, search can recover full text when the registered
+file, its contents and the original passage still match uniquely. If the
+parser now splits an unchanged note differently, a complete code or section
+block with the original hash can still be read. Ambiguous or changed text
+keeps the preview warning. Verified moves point to the current file. A
+recovered block without a verified heading links to the file, and text
+inside a code fence stays out of exact equation results. Reindexing leaves
+your Markdown files intact.
+
+The local reranker reads one relevance score for each passage. If the
+runtime cannot supply a valid ranking, the search uses its combined
+keyword and vector results and reports the reranker failure.
+
+If Korean query translation fails, local search can surface one equation
+directly cited by a leading graph result. When the first result is a
+Markdown paragraph, it can also retrieve a verified equation from that
+note among the next already ranked candidates. These are source candidates.
+Check their assumptions before applying them. The translation warning remains.
+A directly ranked display keeps priority even if the preview is shortened.
+A note removed during search leaves its original position unavailable.
 
 When no usable graph summary is available, global search honors the original
 note or equation reference and the workspace source filters. If sources

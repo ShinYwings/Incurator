@@ -116,6 +116,58 @@ export function forgetWorkspaceIndex(workspaceRelpath: string): void {
 /** How many notes a single consultation may return. */
 export const WORKSPACE_NOTE_TOP_K = 4;
 
+/** A name can occur only in other notes' prose. Resolve it against the
+ * listing first, including unreadable duplicates, then use cached pages. */
+function namedPages(
+  entries: Array<{ path: string }>, workspace: string, paths: string[], question: string,
+): number[] {
+  if (!/\.md/i.test(question)) return [];
+  const names = new Map<string, string | null>();
+  const prefix = workspace.normalize("NFC").replace(/\/+$/, "") + "/";
+  for (const { path } of entries) {
+    const full = path.normalize("NFC");
+    const relative = full.slice(prefix.length);
+    const basename = full.slice(full.lastIndexOf("/") + 1);
+    for (const name of new Set([full, relative, basename])) {
+      names.set(name, names.has(name) ? null : path);
+    }
+  }
+
+  // Links and embeds have their own resolver. Compare whole names including
+  // spaces, keeping the longest match before looking up a readable page.
+  const text = question.normalize("NFC")
+    .replace(/!?\[\[[^\[\]\n]*\]\]|!?\[[^\[\]\n]*\]\([^\n)]*\)|\b[a-z][\w+.-]{0,31}:\/\/\S+/giu, "\n")
+    .replace(/\\/g, "/");
+  const references: Array<{ end: number; name: string }> = [];
+  for (const suffix of text.matchAll(/\.md(?:에서|으로|은|는|이|가|을|를|에|의|과|와|로)?(?=$|[\s,;:!?…'"`”’)]|\.(?![\p{L}\p{N}_]))/giu)) {
+    const end = suffix.index! + 3;
+    let match = "";
+    for (const name of names.keys()) {
+      if (name.length <= match.length || !text.endsWith(name, end)) continue;
+      const start = end - name.length;
+      if (start === 0 || /[\s,;:('"“‘`]/.test(text[start - 1])) match = name;
+    }
+    if (!match) continue;
+    // A legal filename may itself contain ".md ". Defer page lookup
+    // until a longer reference has replaced any overlapping shorter ones.
+    const start = end - match.length;
+    while (references.length && references.at(-1)!.end > start) references.pop();
+    // "Other/long title.md" cannot silently resolve to "title.md".
+    // A separate quoted name or a new question ends that path context.
+    const before = text.slice(references.at(-1)?.end ?? 0, start);
+    const quote = /(?:^|\s)(["'`])$/u.exec(before)?.[1];
+    if (/\/[^\n/?]*$/u.test(before) && !(quote && quote === text[end])) continue;
+    references.push({ end, name: match });
+  }
+  const pages = new Set<number>();
+  for (const { name } of references) {
+    const path = names.get(name);
+    const page = path ? paths.indexOf(path) : -1;
+    if (page >= 0) pages.add(page);
+  }
+  return [...pages];
+}
+
 /**
  * Search the active workspace's notes for material bearing on `query`.
  *
@@ -127,9 +179,10 @@ export async function searchWorkspaceNotes(
   vault: WorkspaceVaultPort,
   workspaceRelpath: string,
   query: string,
-  topK: number = WORKSPACE_NOTE_TOP_K
+  topK: number = WORKSPACE_NOTE_TOP_K,
+  originalQuestion: string = query,
 ): Promise<WorkspaceNoteHit[]> {
-  if (!workspaceRelpath || !query.trim()) return [];
+  if (!workspaceRelpath || !query.trim() || topK < 1) return [];
 
   const entries = notesInWorkspace(vault.list(), workspaceRelpath);
   if (entries.length === 0) return [];
@@ -152,8 +205,15 @@ export async function searchWorkspaceNotes(
   const split = query.lastIndexOf("\n\n");
   const question = split < 0 ? query : query.slice(split + 2) + "\n" + query.slice(0, split);
   const { service, paths } = cached;
-  return service
-    .search(workspaceRelpath, terms, { topK })
+  // The index computes all passage anchors before slicing. Keep those for
+  // named notes even when their content score falls outside the top K.
+  const named = namedPages(entries, workspaceRelpath, paths, originalQuestion).slice(0, topK);
+  const body = service.search(workspaceRelpath, terms, { topK: named.length ? paths.length : topK });
+  const hits = named.map(pageNum =>
+    body.find(hit => hit.pageNum === pageNum) ?? { pageNum, score: 0, snippet: "" }
+  );
+  hits.push(...body.filter(hit => !named.includes(hit.pageNum)).slice(0, topK - named.length));
+  return hits
     .map(hit => {
       // A clipped preview ends in synthetic dots. Recover the index's
       // spelling match on the original line instead of anchoring on a

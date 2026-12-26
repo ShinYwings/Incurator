@@ -316,7 +316,7 @@ def test_source_removal_preserves_only_live_shared_graph_support(
             relation_id=relation_id,
             knowledge_unit_id=str(item["unit_id"]),
             source_span_ids=[str(item["span_id"])],
-            source_lineage_hash=f"lineage-{index}",
+            source_lineage_hash=f"source-{index}",
             confidence=0.9,
             support_status="verified",
         )
@@ -474,7 +474,7 @@ def test_source_removal_retires_under_supported_relation_and_search_endpoints(
             relation_id=relation_id,
             knowledge_unit_id=str(item["unit_id"]),
             source_span_ids=[str(item["span_id"])],
-            source_lineage_hash=f"two-lineage-{index}",
+            source_lineage_hash=f"two-supports-{index}",
             confidence=0.9,
             support_status="verified",
         )

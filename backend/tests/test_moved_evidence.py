@@ -11,7 +11,7 @@ from curator.context_service import ContextService
 from curator.pipeline import source_spans
 from curator.retrieval import evidence
 from curator.retrieval.materializer import materialize_search_documents
-from curator.retrieval.models import EvidenceItem, QueryRequest
+from curator.retrieval.models import QueryRequest
 
 OLD = unicodedata.normalize("NFD", "이전.md")
 NEW = "현재.md"
@@ -44,7 +44,7 @@ def moved(tmp_path: Path, monkeypatch):
                 )
         ids = source_spans.store_source_spans(paths.state_db, 1, old, records)
         # Use real projection. Short displays lose whitespace in the index,
-        # and a missing former file leaves long paragraphs at preview length.
+        # and verified long paragraphs now retain the complete source text.
         materialize_search_documents(paths.state_db)
         return paths, ids
 
@@ -59,8 +59,7 @@ def test_moved_proof_rejects_ambiguous_or_absolute_paths_before_parsing(moved, t
         other={"old_owner": unicodedata.normalize("NFC", OLD), "new_owner": unicodedata.normalize("NFD", NEW)}.get(fault),
     )
     monkeypatch.setattr(parsers, "parse", lambda _: pytest.fail("ambiguous source read"))
-    item = EvidenceItem(id=ids[0], kind="source_span", title="Model", text=PROSE, source_span_ids=ids)
-    assert not evidence._moved_passages(paths, [item], None)
+    assert not evidence._moved_passages(paths, ids, None)
 
 
 @pytest.mark.parametrize("fault", ["body", "foreign_source", "duplicate", "no_index"])
@@ -81,8 +80,7 @@ def test_moved_graph_text_cannot_validate_an_inconsistent_search_record(moved, f
             )
         else:
             conn.execute("DELETE FROM search_documents")
-    item = EvidenceItem(id=ids[0], kind="source_span", title="Model", text=body[:200], source_span_ids=ids)
-    proof = evidence._moved_passages(paths, [item], None)
+    proof = evidence._moved_passages(paths, ids, None)
     if fault == "no_index":
         assert proof[ids[0]].text == body
     else:
@@ -162,8 +160,8 @@ def test_graph_citations_keep_the_verified_multiline_display(moved):
     )
     hit = SearchHit(full_path="graph/" + eid, docid=eid, record_type="graph_entity",
                     title="Sum", full_content="Addition", source_span_ids=ids)
-    item = EvidenceItem(id=eid, kind="search_hit", title="Sum", text="Addition", source_span_ids=ids)
-    proof = evidence._moved_passages(paths, [item], None)
+    proof = evidence._moved_passages(paths, ids, None)
     with db.connect(paths.state_db) as conn:
+        natural._register_code_guard(conn)
         conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
         assert [it.text for it in natural._graph(conn, hit, None, proof)] == [formula]

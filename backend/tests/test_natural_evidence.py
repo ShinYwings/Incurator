@@ -13,6 +13,8 @@ from curator.retrieval import evidence
 from curator.retrieval.models import QueryRequest
 from curator.retrieval.orchestrator import _context_evidence_block
 
+from .graph_support import support_existing
+
 
 @pytest.fixture
 def paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> cfg.WikiPaths:
@@ -73,7 +75,7 @@ def claim(paths, *, equation="$$d = x - y$$", role="primary", extra=None, displa
 QUERY = QueryRequest(question="방향이 있는 변위는 어떻게 구해?", english_query="signed displacement", mode="local")
 
 
-def graph_hit(paths, refs, *, relation=False, description="Signed displacement along an axis."):
+def graph_hit(paths, refs, *, relation=False, supported=True, description="Signed displacement along an axis."):
     # Neither graph endpoint is a query seed. Only the ranked description
     # connects this English question to the original mathematical evidence.
     name = "Offset"
@@ -87,6 +89,8 @@ def graph_hit(paths, refs, *, relation=False, description="Signed displacement a
             paths.state_db, source_entity_id=owner, target_entity_id=other, relation_type="defines",
             description=description, source_span_ids=refs, lifecycle_status="active",
         )
+        if supported:
+            support_existing(paths.state_db, owner, refs)
         name = "Offset defines Distance"
     db.upsert_search_document(
         paths.state_db, record_type="graph_relation" if relation else "graph_entity", record_id=owner,
@@ -106,6 +110,31 @@ def test_graph_hit_promotes_only_explicitly_cited_displays(paths, relation):
     assert {it.id for it in pack.items[1:]} == set(displays)
     assert all("candidate" in it.title.lower() for it in pack.items[1:])
     assert pack.retrieval_trace["natural_equations"] == {"graph": 2}
+
+
+def test_relation_promotes_only_the_current_proposition_evidence(paths):
+    from curator.retrieval import natural
+    from curator.search import SearchHit
+
+    good = claim(paths)
+    bad = span(paths, "$$z=x+y$$")
+    graph_hit(paths, [bad], relation=True, supported=False)
+    with db.connect(paths.state_db) as conn:
+        rid = conn.execute("SELECT id FROM graph_relations").fetchone()[0]
+        uid = conn.execute("SELECT id FROM knowledge_units").fetchone()[0]
+        db.upsert_graph_relation_support(
+            paths.state_db, relation_id=rid, knowledge_unit_id=uid, source_span_ids=[good],
+            source_lineage_hash="h", conn=conn,
+        )
+        natural._register_code_guard(conn)
+        conn.create_function("collapsed", 1, lambda text: " ".join(text.split()))
+        hit = SearchHit(
+            "graph/" + rid, title="Offset defines Distance", record_type="graph_relation",
+            full_content="Signed displacement along an axis.", docid=rid, source_span_ids=[bad],
+        )
+        assert natural._graph(conn, hit, None, {}) == []
+        current = replace(hit, full_content=hit.title, source_span_ids=[good])
+        assert [row.id for row in natural._graph(conn, current, None, {})] == [good]
 
 
 @pytest.mark.parametrize("relation", [False, True])
@@ -485,3 +514,194 @@ def test_long_native_input_cannot_overflow_sqlite_expression_depth(paths, monkey
     question = " ".join(chr(0xAC00 + i) + "글" for i in range(502))
     pack = evidence.build_evidence(paths, replace(NATIVE, question=question), "local")
     assert preferred in pack.source_span_ids
+
+
+@pytest.mark.parametrize("unlocated", ["formula", "definition", "neither"])
+def test_file_only_evidence_cannot_supply_a_section_or_title(paths, unlocated):
+    import json
+
+    formula = claim(paths, kind="heading_section")
+    definition = span(paths, "$d$ denotes the displacement.", kind="heading_section")
+    if unlocated != "neither":
+        sid = formula if unlocated == "formula" else definition
+        with db.connect(paths.state_db) as conn:
+            conn.execute(
+                "UPDATE search_documents SET title='A.md',provenance_json=? WHERE record_id=?",
+                (json.dumps({"file_only": True, "source_span_ids": [sid]}), sid),
+            )
+    pack = evidence.build_evidence(paths, QUERY, "local")
+    item = next(it for it in pack.items if it.id == formula)
+    assert item.title == ("Source equation — A.md" if unlocated == "formula" else "Source equation — Model")
+    assert bool(evidence._definition(paths.state_db, item)) == (unlocated == "neither")
+
+
+def _fallback_request():
+    return QueryRequest(
+        question="두 물체의 상대적인 변위는 어떻게 정하나요?",
+        english_query="두 물체의 상대적인 변위는 어떻게 정하나요",
+        english_query_status="fallback", mode="local",
+    )
+
+
+@pytest.mark.parametrize("fault", ["", "conflict", "multiple", "drift", "negated", "quoted", "translated"])
+def test_cross_language_graph_nomination_requires_one_current_display(paths, monkeypatch, fault):
+    from curator import search
+
+    request = _fallback_request()
+    sid = span(paths, "$$d=x-y$$")
+    other = span(paths, "$$a=x+y$$")
+    graph_hit(paths, [sid, other] if fault == "multiple" else [sid])
+    ranked = search.query(paths, QUERY.working_query, mode="hybrid", persist=False, hydrate=True)
+    lead = next(h for h in ranked if h.record_type == "graph_entity")
+    if fault == "conflict":
+        second = db.upsert_graph_entity(
+            paths.state_db, canonical_name="Second", entity_type="concept",
+            description="Another relation.", source_span_ids=[other],
+        )
+        ranked.hits = [lead, replace(lead, title="Second", docid=second, full_path="graph/" + second,
+                                     full_content="Another relation.", source_span_ids=[other])]
+    else:
+        ranked.hits = [lead]
+    if fault == "drift":
+        lead.full_content += " old"
+    if fault in ("negated", "quoted"):
+        request = replace(request, question=request.question + (' "거리"' if fault == "quoted" else " -거리"))
+    if fault == "translated":
+        request = replace(request, english_query_status="derived")
+    monkeypatch.setattr(search, "query", lambda *a, **kw: ranked)
+    pack = evidence.build_evidence(paths, request, "local")
+    assert (sid in [item.id for item in pack.items]) == (not fault)
+
+
+@pytest.mark.parametrize("fault", ["", "different", "mixed", "replaced", "inline", "stale", "code", "lex", "broken", "primary", "blank", "null", "dict"])
+def test_second_page_only_supplies_proven_same_note_formulas(paths, monkeypatch, fault):
+    from curator import search
+
+    body = "A paragraph on signed displacement."
+    first = span(paths, body, kind="code" if fault == "code" else "paragraph",
+                 source=2 if fault == "different" else 1)
+    extra = span(paths, "A different owner.", kind="paragraph", source=2) if fault == "mixed" else None
+    sid = claim(paths, extra=extra)
+    ranked = search.query(paths, QUERY.working_query, mode="hybrid", persist=False, hydrate=True)
+    ku = next(h for h in ranked if h.record_type == "knowledge_unit")
+    with db.connect(paths.state_db) as conn:
+        if fault == "broken":
+            conn.execute("UPDATE knowledge_units SET source_span_ids='not-json'")
+        if fault == "inline":
+            conn.execute("UPDATE knowledge_units SET unit_type='claim'")
+        if fault == "replaced":
+            conn.execute("UPDATE knowledge_units SET statement='another claim'")
+        if fault == "stale":
+            conn.execute("UPDATE source_spans SET content_hash='stale', text_preview='new' WHERE id=?", (first,))
+    first_hit = search.SearchHit("L1", docid=first, title="Model", record_type="source_span",
+                                 full_content=body, source_span_ids=[first])
+    # The tail also shares a path with a visible hit. It must not rename
+    # that hit, take a primary slot or escape into trace diagnostics.
+    filler = [search.SearchHit("page" + str(i), docid="id" + str(i), full_content="Other.") for i in range(7)]
+    if fault in {"null", "dict"}:
+        ku.source_span_ids = None if fault == "null" else [{}]
+    if fault in {"primary", "blank"}:
+        body2 = "$$a=b+c$$" if fault == "primary" else "$$a=b\n\n+c$$"
+        primary = span(paths, body2)
+        filler[-1] = search.SearchHit("L1", docid=primary, record_type="source_span",
+                                      full_content=body2, source_span_ids=[primary])
+    ku.full_path = filler[0].full_path
+    from curator.retrieval.engine import EngineHit, EngineResult, HybridEngine
+
+    limits = []
+
+    def once(*args, **kwargs):
+        limits.append(kwargs["limit"])
+        hits = [
+            EngineHit(
+                f"DOC-{h.record_type}-{h.docid}", h.record_type, h.docid, full_path=h.full_path,
+                title=h.title, full_content=h.full_content, source_span_ids=h.source_span_ids,
+                support_status=h.support_status,
+            ) for h in [first_hit, *filler, ku]
+        ]
+        return EngineResult(
+            hits=hits[:limits[-1]],
+            fallback_mode="lex" if fault == "lex" else "",
+            retrieval_trace={"fused": [{"doc_id": "id" + str(i)} for i in range(limits[-1])]},
+        )
+
+    monkeypatch.setattr(HybridEngine, "search", once)
+    pack = evidence.build_evidence(paths, _fallback_request(), "local")
+    items = [i.id for i in pack.items]
+    assert (sid in items) == (not fault)
+    assert items[0] == first and "page0" in items and ku.docid not in items
+    assert len(items) == (8 if fault else 9)
+    assert limits == [16] and len(pack.retrieval_trace["fused"]) == 8
+
+
+def test_native_fallback_is_independent_of_question_mark(paths):
+    from curator.retrieval.natural import native_sections
+
+    span(paths, "공간 직선과 평면의 관계", kind="paragraph")
+    display = span(paths, "$$d=x+y$$")
+    for ending in ("", "?"):
+        req = replace(NATIVE, question=NATIVE.question + ending, english_query=NATIVE.question,
+                      english_query_status="fallback")
+        assert display in {i.id for i in native_sections(paths.state_db, req, None, {}, [], {})}
+
+
+@pytest.mark.parametrize("reason", ["policy", "stale", "tail_policy"])
+def test_hidden_page_cannot_fill_a_filtered_primary_slot(paths, monkeypatch, reason):
+    from curator.retrieval.engine import EngineHit, EngineResult, HybridEngine
+
+    allowed = span(paths, "Local paragraph.", kind="paragraph")
+    denied = span(paths, "Other workspace.", kind="paragraph", source=2)
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("B.md",))
+    first = EngineHit("first", "source_span", denied, full_path="B", source_span_ids=[denied])
+    tail = EngineHit("tail", "source_span", allowed, full_path="A", source_span_ids=[allowed])
+    if reason == "stale":
+        first = replace(first, record_type="community_report", record_id="REP-obsolete", source_span_ids=[allowed])
+    if reason == "tail_policy":
+        first, tail = tail, first
+
+    monkeypatch.setattr(HybridEngine, "search", lambda *a, **kw: EngineResult(hits=[first, tail][:kw["limit"]]))
+    pack = evidence.build_evidence(paths, _fallback_request(), "local", policy=policy, limit=1)
+    assert [it.id for it in pack.items] == ([allowed] if reason == "tail_policy" else [])
+    assert pack.omitted_counts.get("policy_excluded", 0) == int(reason == "policy")
+
+
+@pytest.mark.parametrize("with_claim", [False, True])
+@pytest.mark.parametrize("display", ["$$b=e+f$$", "$$b=" + "e+" * 800 + "f$$"], ids=["short", "clipped"])
+def test_native_fallback_keeps_the_primary_display_ahead_of_secondary_sections(paths, monkeypatch, with_claim, display):
+    from curator import search
+
+    first = span(paths, "First paragraph.", kind="paragraph")
+    primary = span(paths, display)
+    other = span(paths, "공간 직선과 평면의 관계", source=2, kind="paragraph")
+    secondary = span(paths, "$$a=b+c$$", source=2)
+    req = replace(NATIVE, english_query=NATIVE.question, english_query_status="fallback")
+    hits = [
+        search.SearchHit("L1", docid=sid, record_type="source_span", full_content=body, source_span_ids=[sid])
+        for sid, body in [(first, "First paragraph."), (primary, display)]
+    ]
+    prefix = [first]
+    if with_claim:
+        prefix.append(claim(paths))
+        ranked = search.query(paths, QUERY.working_query, mode="hybrid", persist=False, hydrate=True)
+        hits.append(next(h for h in ranked if h.record_type == "knowledge_unit"))
+    monkeypatch.setattr(search, "query", lambda *a, **kw: search.SearchResults(hits=hits))
+    pack = evidence.build_evidence(paths, req, "local")
+    expected = prefix + [primary, other, secondary]
+    assert [it.id for it in pack.items[:len(expected)]] == expected
+
+
+def test_missing_ranked_document_cannot_shift_a_later_hit_onto_the_first_page(paths, monkeypatch):
+    from curator.retrieval import fusion, providers
+
+    # The leading document vanishes between fusion and hydration. Even
+    # when ranking falls back to RRF its empty slot belongs to page one.
+    monkeypatch.setattr(providers, "build_embedder", lambda *a, **kw: None)
+    monkeypatch.setattr(providers, "build_reranker", lambda *a, **kw: None)
+    tail = span(paths, "ordinary second-page note", kind="paragraph")
+    with db.connect(paths.state_db) as conn:
+        doc = conn.execute("SELECT doc_id FROM search_documents WHERE record_id=?", (tail,)).fetchone()[0]
+    monkeypatch.setattr(fusion, "rrf_fuse", lambda *a, **kw: [
+        fusion.FusedHit("removed-by-reindex", 0.8, 1), fusion.FusedHit(doc, 0.6, 2),
+    ])
+    pack = evidence.build_evidence(paths, _fallback_request(), "local", limit=1)
+    assert not pack.items

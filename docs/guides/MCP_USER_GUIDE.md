@@ -457,6 +457,14 @@ If the global route falls back to search, original references and workspace
 filters still apply. Concurrent pack actions share one cumulative budget and
 ordered history. Refetch after a source or span change before reusing handles.
 
+When a workspace filters sources, the global and explore routes check each
+report and synthesis node before filling their result slots. Every cited
+span must resolve to an allowed source. A report or synthesis without
+citations cannot qualify. If no eligible graph evidence remains, the global
+route searches the underlying records. Explore starts from entities with
+in-scope citations and records only paths with in-scope supporting spans.
+An unrestricted workspace keeps its existing selection behavior.
+
 - **Role**: Return the **curated evidence pack** — the workspace-KRS-biased
   selection of evidence the agent's own reasoning LLM should ground on — **without
   a synthesized answer**. This is curation as a *dynamic lens over the live DAG*,

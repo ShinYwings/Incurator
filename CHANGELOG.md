@@ -2,6 +2,29 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.85.3] - 2026-12-26
+
+### Fixed
+
+- Recover a directly cited or verified source equation when the Korean
+  query translation provider is unavailable. Reuse the existing ranking.
+- Read only the first native rank score per passage. Avoid reading past
+  the shorter classifier output when reranking Knowledge results.
+- Rank unambiguous Markdown filenames and paths from the question ahead
+  of body-only mentions within the active workspace. Keep matched snippets.
+- Carry verified note locations through citations and exclude fenced samples
+  from mathematical matches after parser boundary changes.
+- Withhold graph assertions awaiting sync without publishing permanent
+  invalidations back to peers. Recheck report citations before use.
+- Remove contradicted assertions from active graph generation. Preserve
+  independent valid support without attributing obsolete descriptions to it.
+- Apply source restrictions before limiting global and explore results.
+  Avoid saving excluded paths and handle large citation sets in batches.
+- Recover full Markdown passages after a verified move or a change in
+  parser boundaries. Require exact content before replacing a preview.
+- Speed up corpus indexing with the bundled Qwen3 model on supported Apple
+  Silicon. Retry failed Metal batches on CPU and retain CPU query embeddings.
+
 ## [0.85.2] - 2026-12-26
 
 ### Fixed

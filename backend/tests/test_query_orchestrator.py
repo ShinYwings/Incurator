@@ -17,6 +17,8 @@ from curator.prompting.trace import hash_prompt_output
 from curator.retrieval import QueryOrchestrator, QueryRequest, QueryResultV031
 from curator.retrieval.orchestrator import _context_evidence_block
 
+from .graph_support import support_existing
+
 
 class DynamicFakeClient:
     """Branches on the rendered prompt; cites span ids it sees."""
@@ -117,10 +119,11 @@ def vault():
                                    entity_type="concept", source_span_ids=[span])
         b = db.upsert_graph_entity(paths.state_db, canonical_name="Euler discretization",
                                    entity_type="concept", source_span_ids=[span])
-        db.upsert_graph_relation(paths.state_db, source_entity_id=a, target_entity_id=b,
+        rel = db.upsert_graph_relation(paths.state_db, source_entity_id=a, target_entity_id=b,
                                  relation_type="reinterpreted_as", confidence=0.8,
                                  source_span_ids=[span], assertion_source="system_infers",
                                  lifecycle_status="active")
+        support_existing(paths.state_db, rel, [span])
         db.upsert_community_report(
             paths.state_db, community_key="comm-1", title="Residual community",
             summary="ResNet eases optimization.", full_content="...",

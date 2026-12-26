@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 import logging
 import hashlib
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 from collections.abc import Callable
 from functools import lru_cache
@@ -29,6 +31,7 @@ from .. import config as cfg
 from .. import constants as consts
 from .. import db, durable_io, parsers
 from ..retrieval import materializer
+from ..source_identity import normalize_relpath
 from . import (
     authored_topology,
     community_reports,
@@ -351,27 +354,63 @@ def hydrate_span_text(db_path: Path, span_id: str) -> str:
     source is missing/unreadable or no current span matches the stored hash
     (content drift).
     """
-    with db.connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT relpath, content_hash FROM source_spans WHERE id = ?",
-            (span_id,),
-        ).fetchone()
-    if row is None:
-        raise SpanTextUnavailable(f"unknown source span: {span_id}")
-    paths = _paths_from_state_db(db_path)
-    try:
-        index = _reparse_hash_index(paths, row["relpath"])
-    except Exception as e:  # missing / unreadable / unparseable source file
-        raise SpanTextUnavailable(f"source unreadable for span {span_id}: {e}") from e
-    text = index.get(row["content_hash"])
+    text = hydrate_spans(db_path, [span_id]).get(span_id)
     if text is None:
-        raise SpanTextUnavailable(
-            f"span {span_id} not found in current source (content-hash drift)"
-        )
+        raise SpanTextUnavailable(f"span {span_id} unavailable or no longer matches its source")
     return text
 
 
-def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
+def _unchanged_blocks(
+    paths: cfg.WikiPaths, rows: list[Any], locations: dict[str, dict],
+) -> dict[str, str]:
+    """Recover exact Markdown blocks if the parser now splits them differently."""
+    # A changed heading/fence boundary can leave the entire original passage
+    # intact. Require one complete block in the unchanged registered source.
+    # The preview checks identity only. Return the exact parsed block.
+    relpath = rows[0]["current_path"]
+    root = paths.root.resolve()
+    target = root / relpath
+    if (target.suffix.lower() != ".md" or Path(relpath).is_absolute()
+            or not target.is_relative_to(root) or target.resolve() != target):
+        return {}
+    with db.connect(paths.state_db) as conn:
+        owners = [r for r in conn.execute("SELECT id, relpath FROM sources")
+                  if normalize_relpath(r["relpath"]) == normalize_relpath(relpath)]
+    if len(owners) != 1 or owners[0]["id"] != rows[0]["source_id"]:
+        return {}
+    parsed = parsers.parse(target)
+    if parsed.content_hash != rows[0]["source_hash"]:
+        return {}
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", parsed.text) if b.strip()]
+    counts = Counter(blocks)
+    # A historical heading can be inside a code fence today. The hash
+    # proves text, never its heading or role. Retain such a block as code
+    # only. Do not infer structure for a block crossing a fence boundary.
+    regions = list(source_spans.markdown_regions(parsed.text))
+    wanted = {r["content_hash"]: r for r in rows}
+    out: dict[str, str] = {}
+    cursor = 0
+    for block in blocks:
+        start = parsed.text.index(block, cursor)
+        cursor = start + len(block)
+        row = wanted.get(source_spans._hash(block))
+        if (not row or counts[block] != 1
+                or " ".join(block.split())[:source_spans._PREVIEW_CHARS] != row["text_preview"]):
+            continue
+        fenced = next((code for a, b, code in regions if a <= start and cursor <= b), None)
+        if fenced is None or (row["span_type"] == "code" and not fenced):
+            continue
+        locations[row["id"]] = {
+            "section_title": None, "toc_id": None, "page_number": None,
+            "span_type": "code" if fenced else row["span_type"],
+        }
+        out[row["id"]] = block
+    return out
+
+
+def hydrate_spans(
+    db_path: Path, span_ids: list[str], locations: dict[str, dict] | None = None,
+) -> dict[str, str]:
     """Best-effort batch hydration, re-parsing each cited source only once.
 
     Returns ``span_id -> full text`` for every span that hydrates and verifies;
@@ -381,6 +420,10 @@ def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
     """
     if not span_ids:
         return {}
+    # Location overrides belong to this proof only. Never mutate the
+    # registered path or heading, which remain inputs to scope checks.
+    if locations is None:
+        locations = {}
     # Chunk the IN (...) parameter list under SQLite's variable cap so a source
     # with thousands of spans does not crash bulk hydration.
     rows: list[Any] = []
@@ -390,19 +433,45 @@ def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
             placeholders = ",".join("?" for _ in chunk)
             rows.extend(
                 conn.execute(
-                    f"SELECT id, relpath, content_hash FROM source_spans "
-                    f"WHERE id IN ({placeholders})",
+                    "SELECT s.id, s.relpath, s.content_hash, s.text_preview, s.span_type, "
+                    "s.source_id, s.metadata, src.relpath AS current_path, src.file_type, "
+                    "src.is_reference, src.content_hash AS source_hash FROM source_spans s "
+                    f"LEFT JOIN sources src ON src.id=s.source_id WHERE s.id IN ({placeholders})",
                     tuple(chunk),
                 ).fetchall()
             )
     paths = _paths_from_state_db(db_path)
     by_relpath: dict[str, list[Any]] = {}
+    moved: list[str] = []
     for row in rows:
-        by_relpath.setdefault(row["relpath"], []).append(row)
+        # Do not reparse a reassigned old path, even if the same paragraph
+        # exists there. A move needs the same proof as a local query.
+        if (row["current_path"] and row["file_type"] == "md"
+                and normalize_relpath(row["relpath"]) != normalize_relpath(row["current_path"])):
+            moved.append(row["id"])
+        else:
+            by_relpath.setdefault(row["relpath"], []).append(row)
     out: dict[str, str] = {}
+    if moved and paths.state_db.resolve() == db_path.resolve():
+        from ..retrieval.evidence import _moved_passages
+
+        verified = _moved_passages(paths, moved, None)
+        for sid in moved:
+            item = verified.get(sid)
+            if item and item.locator:
+                out[sid] = item.text
+                locations[sid] = {"relpath": item.locator.relpath}
     for relpath, group in by_relpath.items():
         try:
             index = _reparse_hash_index(paths, relpath)
+            missing = [
+                row for row in group if row["content_hash"] not in index
+                and row["file_type"] == "md" and not row["is_reference"]
+                and row["span_type"] in ("heading_section", "code")
+                and not row["metadata"]
+            ]
+            if missing and paths.state_db.resolve() == db_path.resolve():
+                out.update(_unchanged_blocks(paths, missing, locations))
         except Exception as e:
             # KEEP broad: best-effort batch hydration — a source that is missing
             # or unparseable just omits its spans (caller flags them); now logged

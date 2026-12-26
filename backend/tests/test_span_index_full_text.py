@@ -97,7 +97,7 @@ def test_a_term_past_the_cap_reaches_the_index_when_the_source_is_readable(
 
     monkeypatch.setattr(
         "curator.pipeline.compile.hydrate_spans",
-        lambda _p, ids: {sid: LONG_BODY for sid in ids},
+        lambda _p, ids, _locations: {sid: LONG_BODY for sid in ids},
     )
     result = materializer.materialize_search_documents(db_path)
 
@@ -122,7 +122,7 @@ def test_an_untruncated_span_is_not_hydrated_at_all(
 
     asked: list[list[str]] = []
 
-    def _spy(_p, ids):
+    def _spy(_p, ids, _locations):
         asked.append(list(ids))
         return {}
 

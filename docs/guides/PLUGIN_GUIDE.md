@@ -354,6 +354,17 @@ The popup follows the selection even if focus changes before you click Ask AI.
   looks through the notes you wrote in that project and surfaces what you
   already concluded, attributed to you.
 
+  With Knowledge on, name a Markdown file in your question to put it first
+  among the four workspace excerpts. Use a unique filename such as
+  `methodology.md`, or give the path from the project folder or vault
+  root when several notes have the same name. Quoting a name separates
+  it from nearby text such as `A/B`. A complete name such as
+  `plan.md final.md` takes priority over its shorter parts. Only readable,
+  nonempty notes qualify. A name in selected text alone does not take priority.
+  If you name several files, their excerpts follow mention order. Search
+  still looks for the relevant passage in each file and fills the remaining
+  slots by content. Wikilinks and embeds keep their separate lookup.
+
   Three things about how it is scoped:
 
   - **Your notes are not ingested.** Nothing from a workspace enters the

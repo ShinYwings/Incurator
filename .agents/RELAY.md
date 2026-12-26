@@ -484,3 +484,46 @@ before cleanup. Production last_root remains second_brain. Schema 14 unchanged.
 The operational vector and L3/L4 refresh remains paused. No installation,
 reindex, migration, provider submission or data change on the production vault.
 No remaining code task for PR #220. Keep lifetime work in its separate checkout.
+
+### Update (2026-12-26, live Knowledge verification)
+
+On fix/knowledge-throughput, base 877a4b49. The user has now authorized
+v0.85.2 deployment, resuming the paused full reindex and graph generation,
+12 live Knowledge questions, fixes and research grounded in their vault.
+Check actual note structure first. Preserve source files, unrelated worktrees
+and output.md. No global model-setting edits. Planning and preflight active.
+
+Arena complete. Plan 18_live_knowledge.md active for v0.85.3.
+0.85.2 installed and running in Obsidian. Knowledge enabled. The
+gpt-6.3-astra selector was rejected by the account. Use tested gpt-6-astra
+for the replay, then RESTORE gpt-6.3-astra per user. Private snapshots
+in .cache/live-dec26. Initial CPU reindex interrupted under contention.
+
+On fix/knowledge-throughput, PR #221. P4b under review. Production graph
+repair after isolated rehearsal covers all 40 published L2 sources, audit
+clean. 44 exact reuses and 17 new reports saved. Configured provider
+returned individual quota with 113h43m to reset on one post-cooldown retry.
+No further attempts until reset. Asked user about per-job fallback. The
+first corpus pass continues. Restore gpt-6.3-astra after testing.
+
+P5. v0.85.3 built and installed, Knowledge active. After first pass, the
+fresh graph projection and CLI reindex verified current normalized vectors
+for every indexed chunk. Registered sources and span rows preserved. L3
+provider still blocked, L4 absent. The initial replay completed under
+query-derivation fallback. Twelve resolved primary note citations but only
+nine exact target spans. P5 tests cover single-entity citations, same-source
+reserve evidence, path collisions, scope, ambiguity and punctuation. New
+independent verification in progress. Keep the selected model restoration.
+
+### Update (2026-12-26, release candidate)
+
+fix/knowledge-throughput, PR #221. Release patch 0.85.3 running in Obsidian,
+Knowledge enabled. User-selected gpt-6.3-astra restored in the live client
+and saved configuration after testing gpt-6-astra. Original model rejected
+by account. All 12 answer contexts contained the designated full equation,
+all 20 wikilinks and 17 heading targets verified. Provider term derivation
+degraded. Validated complete current vectors, L3 prose 61/250 and 189 left.
+L4 awaits provider capacity. No graph provider substitution authorized.
+Check current eligibility and runtime before resumption. Private evaluation
+in .cache/live-dec26. No edits to primary notes. Local gates passed.
+Plan 18 and alternate reviews archived in d1f2511c. Check remote CI.
