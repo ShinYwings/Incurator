@@ -49,3 +49,29 @@ completion. The slowest took 35.84 s. These are single live samples,
 not a latency guarantee. Additional report, synthesis and historical
 citation checks passed. Confirm the remaining live turns, model
 restoration, ranking comparison and final gates before merging.
+
+## Final acceptance before release CI
+
+Rerunning the full backend suite on the last backend change passed
+2,613 tests with 6 skipped and 3 expected failures. Ruff, mypy, CLI and
+MCP testbed smoke passed. All 96 top records, ranking inputs and output
+scores matched under fixed inputs. The active index was left intact.
+
+Eighteen actual sends completed. Extended questions exercised report
+and synthesis evidence, changed retrieval on a follow-up, conflicting
+note text, another follow-up and missing facts. The agent consulted the
+original files directly for the conflict and missing fact. All 216 selected
+items passed the recorded-link check. A recorded-link check does not
+infer arbitrary contradictions in prose. Restored the active and saved
+model, original conversation, local configuration and vault. Knowledge
+remained enabled.
+
+P4g fixed rendering only. Independent review found boundary cases in
+indented code, adjacent blocks and alias precedence. A further attempt
+to invoke the named review command also required login. The corrected
+build passed TypeScript, production build and 1,796 Vitest tests with 3
+skipped. Replaying all eighteen saved answer bodies through the installed
+renderer found all 27 expected anchors, files and requested subpaths.
+All table rows kept the expected widths and none of the Markdown note
+anchors were claimed by the PDF handler. No provider replay was needed
+for the display change. The live time measurements precede that change.
