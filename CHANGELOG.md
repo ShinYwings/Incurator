@@ -2,6 +2,19 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.85.3] - 2026-12-26
+
+### Fixed
+
+- Remove contradicted assertions from active graph generation. Preserve
+  independent valid support without attributing obsolete descriptions to it.
+- Apply source restrictions before limiting global and explore results.
+  Avoid saving excluded paths and handle large citation sets in batches.
+- Recover full Markdown passages after a verified move or a change in
+  parser boundaries. Require exact content before replacing a preview.
+- Speed up corpus indexing with the bundled Qwen3 model on supported Apple
+  Silicon. Retry failed Metal batches on CPU and retain CPU query embeddings.
+
 ## [0.85.2] - 2026-12-26
 
 ### Fixed
