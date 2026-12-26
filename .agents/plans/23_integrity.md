@@ -68,3 +68,30 @@ No persistent schema change. Profile the large real session store and
 eliminate the redundant parse of an already validated JSON object while
 retaining the atomic process-time recheck. Check that status messages
 are excluded from time to first answer text.
+
+### P4a · Same-span revisions (USER_REPORT PR #226)
+Reviewer reproduced a stale report and entity resolving to newly edited
+dependencies without a changed source span. Proposed repair is to match
+the currently eligible displayed source identity and its text, preserving
+bounded excerpts and restricted scope. Reject changed generation or content
+before recording verification. Preserve normal clipped search results,
+check L3/L4 projections and fail closed on malformed links. No source
+mutation or new version of the pack. Document and test both directions
+before repair. Check the installed responses against the current DB.
+
+### P4b · Scoped vector failures (USER_REPORT PR #226)
+Reject invalid norm inside the Metal retry boundary. Retain valid rows and
+carry degraded coverage through the engine even when origin stderr is not
+shown. Scope invalid-row checks to the requested families. Fail closed
+for the all-invalid eligible case. Do not convert a family with no candidates
+to a spurious outage. Keep exact scores, no API changes and a single CPU
+retry. Red tests must assert the engine outcomes as well as raw vector
+output. Validate with native parity and tests. No user data operation.
+
+### P4c · Send ownership after a remote deletion (USER_REPORT PR #226)
+Pin the session owner across saves and verify the committed question still
+exists before consuming draft input. A deleted or superseded conversation
+must never overwrite the fallback session. Preserve drafts and handle
+concurrent intentional switches without reactivating a prior conversation.
+Test remote tombstone at start and later save, same-ID replacement, success
+and manual switches. Keep valid local-only tests and no storage change.
