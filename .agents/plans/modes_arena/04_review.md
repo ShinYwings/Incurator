@@ -40,3 +40,9 @@ authenticated paragraph from the same PDF page and section carries the
 complete sentence but never reached the model. The model abstained on
 a requested condition. Do not tune queries, prompts or question-specific
 rules. Keep the original comparison. Check for a general scoped recovery.
+## P4e, live locator loss
+An exact PDF body reached the provider with only "search_hit", a
+generic heading and ID. Reference Mode external_uri is correctly
+withheld but its document identity and PDF page also vanished. The
+answer reported no access to the paper despite receiving a passage.
+Never expose external paths or turn a stub into a PDF link.

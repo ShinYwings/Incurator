@@ -86,3 +86,13 @@ passages and add at most one separate original ahead of bulk graph context.
 Exercise collision, stale text, excluded and code-only cases. Stage tests
 off the editable runtime until the original experiment ends. Preserve
 results and re-evaluate affected questions separately.
+
+## 12. P4e attribution
+Project and Control confirmed that the model-facing text discarded the
+PDF locator when the panel was capable of opening it. Keep the panel
+unchanged. Both reviews reject a fake wikilink or arbitrary URI. Forward
+an escaped reference label from a safe Resources stub and the PDF page
+only on a fresh, supported, single original with exact Zotero proof. It is
+a label, not a formal publication title. Preserve budgets and prompt wording.
+Test negative paths and label escaping. Report the original trial separately
+from any follow-up with restored source metadata. See 04_review.md P4e.
