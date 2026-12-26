@@ -8,9 +8,9 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.85.4 — local gates passed, PR #222 in CI.**
-  Plan 19 and review in 3d5cb564. Retain the explicit subject when a question names the correct note.
-  Check whether discarded page previews add avoidable latency.
+- **v0.85.4 — DONE, PR #222 merged 33c2c0af.**
+  Plan 19 and review in 3d5cb564. Named-note topics preserved and
+  discarded page previews skipped. All six remote checks passed.
 
 - **v0.85.2 — DONE, Knowledge reliability and search.**
   2026-12-26. “deep research for improving system and audit bug and fix”.
