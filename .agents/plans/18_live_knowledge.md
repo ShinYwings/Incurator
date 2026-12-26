@@ -134,3 +134,23 @@ separately, without writing project files or embedding workspace drafts.
 Use the projection to remove obsolete headings before the FTS cutoff and
 on the final link. A changed path still requires fresh move proof, both
 workspace permissions and exact text. Test reused paths and rejected scopes.
+
+### P4d active workspace ranking
+
+The local read-only audit found an explicit workspace file can miss every
+slot because the body never mentions its own name. Distinct proposals from
+the workspace and retrieval reviewers converge on promoting unambiguous
+literal .md names in the question, then filling remaining slots with the
+same body ranker. The alternative of adding names to indexed text changes
+ordinary scoring and hands the model a synthetic line. Exclude it.
+
+Counterexamples include duplicate names, even if one body cannot be
+read, stale cache, a filename in selected text only, an unmatched foreign
+path, a suffix of a path with spaces, a URL, an attachment or a separate
+wiki reference. Keep the original question separate from the selection,
+compare whole NFC paths, use only in-scope nonempty content, retain original
+paths for display and preserve top-K, snippet and cache budgets. No graph
+ingest, new syntax, fuzzy matching, task database or cross-project search.
+Test a cold and warm build, explicit names and nested paths, Unicode,
+stronger body mentions, ambiguity and exclusion. Check all project-index
+paths on device without transmitting any file. This is a ranking correction.
