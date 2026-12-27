@@ -75,8 +75,9 @@ def test_interrupted_fresh_schema_is_retryable(
 
 
 @pytest.mark.parametrize("entry", ["init_db", "connect"])
-def test_racing_creator_cannot_have_its_future_stamp_overwritten(
-    tmp_path: Path, entry: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("version", [db.SCHEMA_VERSION, db.SCHEMA_VERSION + 1])
+def test_racing_creator_rechecks_version_before_setup(
+    tmp_path: Path, entry: str, version: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from curator.db import schema
 
@@ -91,15 +92,19 @@ def test_racing_creator_cannot_have_its_future_stamp_overwritten(
             result = check(conn)
             monkeypatch.setattr(schema, "_check_schema_version", check)
             peer.execute("CREATE TABLE schema_version(version INTEGER PRIMARY KEY)")
-            peer.execute("INSERT INTO schema_version VALUES (?)", (db.SCHEMA_VERSION + 1,))
+            peer.execute("INSERT INTO schema_version VALUES (?)", (version,))
             peer.commit()
             return result
 
         monkeypatch.setattr(schema, "_check_schema_version", race)
-        with pytest.raises(ValueError, match="newer"):
+        if version == db.SCHEMA_VERSION:
             _open_for_schema_test(path, entry)
-        assert peer.execute("SELECT name FROM sqlite_master").fetchall() == [("schema_version",)]
-        assert peer.execute("SELECT version FROM schema_version").fetchone() == (db.SCHEMA_VERSION + 1,)
+            assert peer.execute("SELECT 1 FROM sqlite_master WHERE name='sources_set_sync_key'").fetchone()
+        else:
+            with pytest.raises(ValueError, match="newer"):
+                _open_for_schema_test(path, entry)
+            assert peer.execute("SELECT name FROM sqlite_master").fetchall() == [("schema_version",)]
+        assert peer.execute("SELECT version FROM schema_version").fetchall() == [(version,)]
 
 
 def test_healthy_schema_read_does_not_reserve_writer(tmp_path: Path) -> None:
@@ -214,11 +219,13 @@ def test_legacy_schema_requires_explicit_adoption(
 
 
 @pytest.mark.parametrize("entry", ["init_db", "connect"])
-def test_unstamped_application_database_requires_adoption(tmp_path: Path, entry: str) -> None:
+@pytest.mark.parametrize("table", ["retained_history", "sqliteHistory"])
+def test_unstamped_application_database_requires_adoption(tmp_path: Path, entry: str, table: str) -> None:
     path = tmp_path / "unstamped.sqlite"
     with sqlite3.connect(path) as conn:
-        conn.execute("CREATE TABLE retained_history(value TEXT)")
-        conn.execute("INSERT INTO retained_history VALUES ('keep')")
+        # SQLite reserves the literal sqlite_ prefix. sqliteHistory is user data.
+        conn.execute(f"CREATE TABLE {table}(value TEXT)")
+        conn.execute(f"INSERT INTO {table} VALUES ('keep')")
     before = path.read_bytes()
     with pytest.raises(ValueError, match="[Mm]igration required"):
         _open_for_schema_test(path, entry)
