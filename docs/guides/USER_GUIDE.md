@@ -1805,6 +1805,11 @@ supplied reference label and page for the text shown. In the sidebar, turning Kn
 requested source checks available. The Codex CLI blocks direct reads of
 the vault's private session store even during those checks.
 
+If an appendix supplies two useful passages, including a condition, a
+redundant third one can give way to a uniquely supported definition on
+another page. The question must also target the definition's heading.
+A shared number alone is insufficient.
+
 ### PDF coverage when the outline is missing
 
 New imports of PDFs without a table of contents keep the text before
