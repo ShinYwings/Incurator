@@ -656,6 +656,14 @@ the reranker. Default Qwen3 embeddings use less working memory while keeping
 the same input limit. Search skips a stored vector when its chunk or upstream
 dependencies have changed. Run `wiki reindex --embed` to refresh stale rows.
 
+After syncing a vault from macOS to Linux, the same Markdown filename can
+have different Unicode spellings (NFC and NFD). If long passages appear as
+short previews, run `wiki reindex --embed` on the affected device. Search
+can recover the full passage and link to the registered file when the two
+spellings identify a single source and the passage hash matches. It leaves
+the note and its stored source history intact. If the spellings refer to
+different files, search does not choose between them.
+
 For a moved Markdown note, search can recover full text when the registered
 file, its contents and the original passage still match uniquely. If the
 parser now splits an unchanged note differently, a complete code or section
