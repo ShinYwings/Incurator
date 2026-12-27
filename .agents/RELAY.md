@@ -21,3 +21,4 @@ Plans 30, 30a and 30b archived at 3a7dd0db. Verify both device builds,
 Linux reindex, sync and comparative retrieval after merge.
 
 Review 30c on PR #234 covers Markdown metadata isolation and code roles.
+Plan 30c archived at 6278c4ad. Retain existing workspace settings on both hosts.
