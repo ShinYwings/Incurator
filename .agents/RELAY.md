@@ -719,3 +719,8 @@ Plans archived at eff90595. Waiting for remote checks and installation
 verification. Primary desktop trial restored the model and prior chat.
 
 Plan 28d active for two real long-form source questions before merge. The original 39 comparisons and five checks have restored the model.
+
+Plan 28d archived at dd803105. Model-derived variants now admit both
+locations, original scope and explicit heading counterexamples pass.
+Local backend green followed by focused checks on review cases. Running
+final checks on the release head and the direct Obsidian proof sends.
