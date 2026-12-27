@@ -103,7 +103,7 @@ def test_cli_root_command_tree_is_stable() -> None:
         # `--apply`, because merging two sources rewrites the user's data.
         "clear-graph-cache", "dedupe-paths", "list", "ls", "retry", "rm", "show",
     ]
-    assert _command_names(root.commands["db"]) == ["autosync", "export", "import"]
+    assert _command_names(root.commands["db"]) == ["autosync", "export", "import", "migrate"]
     assert _command_names(root.commands["mcp"]) == ["connect", "install"]
     assert _command_names(root.commands["config"]) == ["get", "models", "provider", "secret", "set"]
     assert _command_names(root.commands["plugin"]) == [
@@ -146,6 +146,7 @@ def test_cli_help_and_hidden_commands_are_stable() -> None:
 
     for args, expected in (
         (["db", "autosync", "--help"], "autosync"),
+        (["db", "migrate", "--help"], "--backup-dir"),
         (["plugin", "source", "register", "--help"], "register"),
         (["mcp", "install", "--help"], "install"),
     ):

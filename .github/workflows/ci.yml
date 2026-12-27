@@ -105,3 +105,34 @@ jobs:
       - name: Run vitest
         working-directory: ./plugin
         run: npx vitest run
+
+  session-lock:
+    name: Session lock (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Exercise the installed addon against Python in separate processes
+        shell: bash
+        env:
+          PYTHONPATH: backend/src
+        run: |
+          python -m pip install pytest
+          python scripts/build/write_build_manifest.py
+          npm --prefix plugin ci
+          npm --prefix plugin run build
+          node plugin/install-native.cjs plugin .cache/desktop
+          export SESSION_LOCK_NATIVE_MODULE="$(node -p 'require("path").resolve(".cache/desktop/native-runtime",require("./.cache/desktop/native-runtime.json").id,"node_modules/fs-native-extensions")')"
+          # Match scripts/backend-check. A path containing '..' fails the
+          # pytest 9.2 cache boundary check before lock collection runs.
+          cache_dir="$(python -c 'from pathlib import Path; print(Path(".cache/pytest").resolve().as_posix())')"
+          python -m pytest -q --noconftest -o "cache_dir=$cache_dir" backend/tests/test_session_lock.py -k native

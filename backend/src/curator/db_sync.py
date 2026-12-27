@@ -23,6 +23,8 @@ from typing import IO, Any, Callable as _Callable, Mapping
 
 from typing import TYPE_CHECKING
 
+from .prompt_evidence import merge_evidence, validate_evidence
+from .prompt_references import PROMPT_RUN_REFERENCES, referenced_prompt_runs, row_reference_ids
 from .source_identity import normalize_relpath
 from . import db, durable_io
 
@@ -46,6 +48,7 @@ SYNC_STATE_DIR = "sync_state"
 # are applied before upserts during import.
 SYNC_TABLES: list[str] = [
     "deleted_records",
+    "prompt_retention_marks",
     "sources",
     "source_pages",
     "source_pdf_pages",
@@ -86,7 +89,15 @@ EXCLUDE_TABLES: frozenset[str] = frozenset([
     "search_documents_fts_tri",
     "schema_version",
     "ingest_runs",
+    "prompt_run_owners",
+    "prompt_session_owners",
+    "prompt_session_witnesses",
+    "graph_batch_results",
 ])
+
+# Neither kind of deletion signal is itself a user-deletable row. In
+# particular a marker must survive recovery of evidence by a delayed owner.
+_NO_TOMBSTONE = {"deleted_records", "prompt_retention_marks"}
 
 # Column used per table to determine which version is newer (LWW).
 _UPDATED_AT_COL: dict[str, str] = {
@@ -108,6 +119,7 @@ _UPDATED_AT_COL: dict[str, str] = {
     "community_reports": "updated_at",
     "memory_paths": "created_at",
     "prompt_runs": "created_at",
+    "prompt_retention_marks": "evicted_at",
     "dag_edges": "created_at",
     "curation_plans": "created_at",
     "insight_candidates": "updated_at",
@@ -233,6 +245,7 @@ _PK_COL: dict[str, str | None] = {
     "community_reports": "id",
     "memory_paths": "id",
     "prompt_runs": "trace_id",
+    "prompt_retention_marks": "trace_id",
     "dag_edges": "id",
     "curation_plans": "id",
     "insight_candidates": "id",
@@ -643,13 +656,11 @@ class ImportStats:
     #: the same entity or span, and every child that named the peer's id was
     #: repaired. Zero is the normal case.
     remapped: int = 0
-    #: Source ids removed from a provenance array because this import could not
-    #: resolve them to a local source (D1d). Usually zero. Non-zero most often
-    #: means the file was an incremental `--since` export that omitted a source
-    #: this device already holds, so the provenance arrived shorter than it was.
-    #: Reported rather than silent: the singular-column path raises for the same
-    #: condition, and staying quiet here would be the one inconsistency.
+    #: Captured source ids not projected onto a source on this device. The
+    #: immutable original remains in the trace's provenance observations.
     provenance_dropped: int = 0
+    #: Existing, unchanged owners still missing a diagnostic after this file.
+    missing_prompt_references: int = 0
     dry_run: bool = False
 
 
@@ -673,7 +684,7 @@ def record_tombstone_on_connection(
     deleted_at: str | None = None,
 ) -> None:
     """Record a canonical delete in the caller's transaction."""
-    if table_name not in SYNC_TABLES or table_name == "deleted_records":
+    if table_name not in SYNC_TABLES or table_name in _NO_TOMBSTONE:
         raise ValueError(f"Table {table_name!r} is not syncable")
     record_id = _validate_tombstone_token(table_name, record_id)
     now = deleted_at or datetime.now(timezone.utc).isoformat(
@@ -966,6 +977,44 @@ def get_device_id(internal_dir: Path) -> str:
     return str(device_id)
 
 
+def _validate_retention_mark(row: dict) -> None:
+    if not isinstance(row.get("trace_id"), str) or not row["trace_id"].strip():
+        raise ValueError("Invalid retention trace_id")
+    _require_timestamp(row.get("evicted_at"), context="Prompt retention evicted_at")
+
+
+def _write_prompt_closure(
+    conn: db.sqlite3.Connection,
+    stream: IO[str],
+    stats: ExportStats,
+    required: set[str],
+    exported: set[str],
+    marked: set[str],
+) -> None:
+    """Complete a partial snapshot without exporting unrelated prompt history."""
+    from .db.schema import _chunked
+
+    # Owners may occur before or after prompt_runs in a user-supplied table
+    # list. Close over exactly those selected rows once their identities are
+    # known. A restored prompt must carry its old marker across later hops.
+    for table, emitted in (("prompt_runs", exported), ("prompt_retention_marks", marked)):
+        needed = required if table == "prompt_runs" else exported
+        for batch in _chunked(sorted(needed - emitted)):
+            params = ",".join("?" for _ in batch)
+            for row in conn.execute(f"SELECT * FROM {table} WHERE trace_id IN ({params})", batch):
+                record = dict(row)
+                if table == "prompt_runs":
+                    validate_evidence(record)
+                else:
+                    _validate_retention_mark(record)
+                stream.write(json.dumps({"type": "row", "table": table, "row": record}) + "\n")
+                emitted.add(record["trace_id"])
+                stats.rows_by_table[table] = stats.rows_by_table.get(table, 0) + 1
+                stats.total_rows += 1
+        if table == "prompt_runs" and required - exported:
+            raise ValueError(f"Missing prompt evidence for {sorted(required - exported)}")
+
+
 def export_knowledge(
     db_path: Path,
     out_path: Path,
@@ -1015,6 +1064,12 @@ def export_knowledge(
             )
 
             with db.connect(db_path) as conn:
+                # SQLite's default implicit transaction begins only on writes.
+                # Freeze the read view before selecting any owner or diagnostic.
+                conn.execute("BEGIN")
+                required: set[str] = set()
+                exported: set[str] = set()
+                marked: set[str] = set()
                 existing_tables = {
                     r[0]
                     for r in conn.execute(
@@ -1041,6 +1096,16 @@ def export_knowledge(
                             for row in conn.execute(f"SELECT * FROM {tbl}").fetchall()
                             if _timestamp_key(row_revision(tbl, dict(row))) >= since_key
                         ]
+                    elif since and tbl in {"prompt_runs", "prompt_retention_marks"}:
+                        # A pending run can finish long after creation. Compare
+                        # instants, including offsets and sub-second mark times.
+                        since_key = _timestamp_key(since)
+                        rows = [
+                            row for row in conn.execute(f"SELECT * FROM {tbl}")
+                            if max(_timestamp_key(row[key]) for key in (
+                                ("created_at", "finished_at") if tbl == "prompt_runs" else ("evicted_at",)
+                            )) >= since_key
+                        ]
                     elif since and updated_col:
                         rows = conn.execute(
                             f"SELECT * FROM {tbl} WHERE {updated_col} >= ?", (since,)
@@ -1052,11 +1117,18 @@ def export_knowledge(
                     for row in rows:
                         row_payload = dict(row)
                         _detach_terminal_source_reference(tbl, row_payload, source_ids)
-                        if tbl == "deleted_records":
+                        required.update(row_reference_ids(tbl, row_payload))
+                        if tbl == "prompt_runs":
+                            validate_evidence(row_payload)
+                            exported.add(row_payload["trace_id"])
+                        elif tbl == "prompt_retention_marks":
+                            _validate_retention_mark(row_payload)
+                            marked.add(row_payload["trace_id"])
+                        elif tbl == "deleted_records":
                             target_table = row_payload.get("table_name")
                             if (
                                 target_table not in SYNC_TABLES
-                                or target_table == "deleted_records"
+                                or target_table in _NO_TOMBSTONE
                             ):
                                 raise ValueError(
                                     f"Tombstone table {target_table!r} is not syncable"
@@ -1079,11 +1151,142 @@ def export_knowledge(
                         count += 1
                     stats.rows_by_table[tbl] = count
                     stats.total_rows += count
+                _write_prompt_closure(conn, f, stats, required, exported, marked)
         os.replace(tmp_path, out_path)
     finally:
         tmp_path.unlink(missing_ok=True)
 
     return stats
+
+
+def _missing_prompt_owners(
+    conn: db.sqlite3.Connection, required: set[str],
+) -> set[tuple[str, str, tuple]]:
+    """Compare the actual owners, not only their possibly shared missing ids."""
+    missing = required.difference(row[0] for row in conn.execute("SELECT trace_id FROM prompt_runs"))
+    if not missing:
+        return set()
+
+    # Only damaged databases need the second scan. Include the complete row
+    # so a new revision of a previously broken owner cannot reuse its waiver.
+    gaps: set[tuple[str, str, tuple]] = set()
+    for table in (*dict(PROMPT_RUN_REFERENCES), "query_traces", "prompt_run_owners",
+                  "prompt_session_owners"):
+        for row in conn.execute(f"SELECT * FROM {table}"):
+            for trace in missing & row_reference_ids(table, dict(row)):
+                gaps.add((table, trace, tuple(row)))
+    return gaps
+
+
+def _project_prompt_sources(
+    conn: db.sqlite3.Connection, provenance: str, current: list[int] | None = None,
+) -> tuple[list[int], int]:
+    """Resolve one ordered observation, retaining earlier local identities."""
+    # Only portable keys identify a source on this device. A partial snapshot
+    # may initially resolve just the middle of a capture, including duplicates.
+    best = current
+    unresolved = 0
+    for observation in json.loads(provenance)["observations"]:
+        identities = observation["source_identities"]
+        if best is not None and len(identities) <= len(best):
+            continue
+        projection = []
+        for identity in identities:
+            if "sync_key" in identity:
+                source = conn.execute(
+                    "SELECT id FROM sources WHERE sync_key=?", (identity["sync_key"],)
+                ).fetchone()
+                if source:
+                    projection.append(source[0])
+        # A different legacy capture can be longer but incompatible. Consume
+        # matches from left to right so even repeated IDs retain their order.
+        if current is not None:
+            candidates = iter(projection)
+            if any(item not in candidates for item in current):
+                continue
+        if best is None or len(projection) > len(best):
+            best = projection
+            unresolved = len(identities) - len(best)
+    return best or [], unresolved
+
+
+def merge_prompt_evidence(
+    conn: db.sqlite3.Connection, row: Mapping[str, Any], *,
+    stats: ImportStats | None = None,
+) -> str:
+    """Merge a retained diagnostic from a DB snapshot or a saved session.
+
+    The caller determines ownership and holds the write transaction. Only a
+    complete, compatible record can replace a pending one. A retention mark
+    is never cleared by this operation.
+    """
+    incoming = validate_evidence(row)
+    trace = incoming["trace_id"]
+    if _row_is_blocked_by_tombstone(conn, "prompt_runs", incoming, dry_run=False):
+        if stats is None:
+            raise ValueError(f"Ordinary deletion blocks saved prompt evidence {trace}")
+        return "skipped"
+
+    existing = conn.execute("SELECT * FROM prompt_runs WHERE trace_id=?", (trace,)).fetchone()
+    local = validate_evidence(dict(existing)) if existing is not None else None
+    # Identical diagnostics can acquire new local source IDs since the last
+    # import. Reconsider the combined captures before deciding this is a no-op.
+    merged = merge_evidence(local, incoming) if local and local != incoming else incoming
+    best, unresolved = _project_prompt_sources(
+        conn, merged["provenance_json"], json.loads(local["source_ids"]) if local else None,
+    )
+    merged["source_ids"] = json.dumps(best, separators=(",", ":"))
+    if stats is not None:
+        stats.provenance_dropped += unresolved
+    if merged == local:
+        return "skipped"
+    _do_upsert(conn, "prompt_runs", merged)
+    return "updated" if local else "inserted"
+
+
+def _apply_prompt_closure(
+    conn: db.sqlite3.Connection,
+    prompts: dict[str, dict],
+    historical: set[tuple[str, str, tuple]],
+    stats: ImportStats,
+    unresolved_links: set[tuple[str, str, str]],
+) -> None:
+    # Only accepted final rows may protect a marked record. Local session,
+    # graph and process pins count here but never cross the transport.
+    required = referenced_prompt_runs(conn)
+    unowned = {
+        row[0] for row in conn.execute("SELECT trace_id FROM prompt_retention_marks")
+    } - required
+    # A saved link can precede its evidence. Let a matching diagnostic compete
+    # with ordinary tombstones even when retention previously evicted it.
+    unowned.difference_update(trace for _, _, trace in unresolved_links)
+    for trace, row in prompts.items():
+        if trace in unowned:
+            stats.skipped += 1
+            continue
+        result = merge_prompt_evidence(conn, row, stats=stats)
+        if result == "inserted":
+            stats.inserted += 1
+        elif result == "updated":
+            stats.updated += 1
+        else:
+            stats.skipped += 1
+    # Only surviving diagnostics can acquire local owners. A text-only link
+    # without evidence must neither fabricate a row nor abort unrelated imports.
+    conn.executemany(
+        "INSERT OR IGNORE INTO prompt_session_owners(session_id,turn_id,trace_id) "
+        "SELECT ?,?,trace_id FROM prompt_runs WHERE trace_id=?",
+        unresolved_links,
+    )
+    if unowned:
+        stats.deleted += conn.executemany(
+            "DELETE FROM prompt_runs WHERE trace_id=?", ((trace,) for trace in unowned)
+        ).rowcount
+    gaps = _missing_prompt_owners(conn, required)
+    if new := gaps - historical:
+        table, trace, _ = next(iter(new))
+        raise ValueError(f"Missing prompt evidence {trace} required by {table}. Re-export intact diagnostics.")
+    stats.missing_prompt_references = len(gaps)
 
 
 def import_knowledge(
@@ -1122,7 +1325,17 @@ def import_knowledge(
         if not header.get("export_id"):
             raise ValueError("Missing export_id in export header")
 
-        with db.connect(db_path) as conn:
+        from .session_evidence import session_guard
+
+        # A peer retention marker is a destructive decision too. Hold the
+        # session lock first, through the DB commit, just as local GC does.
+        with session_guard(db_path) as guard, db.connect(db_path) as conn:
+            # The merge, generation reconciliation and closure decisions must
+            # see one SQLite state. A preview executes this exact transaction.
+            conn.execute("BEGIN IMMEDIATE")
+            guard.reconcile(conn)
+            historical = _missing_prompt_owners(conn, referenced_prompt_runs(conn))
+            prompts: dict[str, dict] = {}
             existing_tables = {
                 r[0]
                 for r in conn.execute(
@@ -1148,13 +1361,13 @@ def import_knowledge(
             }
             source_id_map: dict[int, int | None] = {}
             source_sync_keys: dict[int, str] = {}
+            source_inserted = False
             # Peer id -> the id this device already uses for the same row.
             # Only convergences land here; a row the peer alone has maps to
             # itself and is left out, so an empty map means nothing to repair.
             entity_id_map, span_id_map, relation_id_map, peer_source_ids = (
                 _prescan_converged_ids(conn, in_path)
             )
-            planned_source_inserts: set[int] = set()
             # Sources the database refused. Their child rows are LOST, not
             # merely skipped: there is no parent to attach them to, so nothing
             # ever inserts them. Counting 500 orphaned spans as "skipped" while
@@ -1182,9 +1395,20 @@ def import_knowledge(
                         f"Table {tbl!r} has unknown columns: "
                         f"{', '.join(sorted(unknown_columns))}"
                     )
+                if tbl == "prompt_runs":
+                    # Defer retention until later owners and deletions have
+                    # competed in the real merge. Reject contradictory copies.
+                    value = validate_evidence(row)
+                    trace = value["trace_id"]
+                    prompts[trace] = (
+                        merge_evidence(prompts[trace], value) if trace in prompts else value
+                    )
+                    continue
+                if tbl == "prompt_retention_marks":
+                    _validate_retention_mark(row)
                 if tbl == "deleted_records":
                     target_table = row.get("table_name")
-                    if target_table not in SYNC_TABLES or target_table == "deleted_records":
+                    if target_table not in SYNC_TABLES or target_table in _NO_TOMBSTONE:
                         raise ValueError(
                             f"Tombstone table {target_table!r} is not syncable"
                         )
@@ -1199,7 +1423,6 @@ def import_knowledge(
                             relation_id_map,
                         ),
                         row["deleted_at"],
-                        dry_run=dry_run,
                     )
                     if applied:
                         stats.deleted += 1
@@ -1208,16 +1431,14 @@ def import_knowledge(
                     result, local_id = _lw_upsert_source(
                         conn,
                         row,
-                        dry_run=dry_run,
                     )
                     if isinstance(remote_id, int):
                         source_id_map[remote_id] = local_id
                         source_sync_keys[remote_id] = _source_sync_key(row)
-                        if dry_run and result == "inserted":
-                            planned_source_inserts.add(remote_id)
                         if result == "rejected":
                             rejected_source_ids.add(remote_id)
                     if result == "inserted":
+                        source_inserted = True
                         stats.inserted += 1
                     elif result == "updated":
                         stats.updated += 1
@@ -1227,7 +1448,6 @@ def import_knowledge(
                         stats.skipped += 1
                 else:
                     source_sync_key: str | None = None
-                    parent_will_be_inserted = False
                     # Historical deletion kept terminal audits with a dangling
                     # source_id. Preserve the row, but never alias that integer
                     # to an unrelated source on this device.
@@ -1249,15 +1469,6 @@ def import_knowledge(
                                 stats.skipped += 1
                             continue
                         source_sync_key = source_sync_keys[remote_source_id]
-                        composite_spec = _COMPOSITE_KEY_SPECS.get(tbl)
-                        parent_will_be_inserted = (
-                            remote_source_id in planned_source_inserts
-                            and composite_spec is not None
-                            and any(
-                                field == "source_sync_key"
-                                for field, _value_type in composite_spec.transport_fields
-                            )
-                        )
                         row["source_id"] = local_source_id
                     # Translate the peer's ids to ours BEFORE the upsert, not
                     # only in the post-pass afterwards. `_lw_upsert` asks
@@ -1301,18 +1512,13 @@ def import_knowledge(
                             # instead of "whoever inserted first".
                             relation_id_map[remote_rel_id] = local_rel_id
                             row["id"] = local_rel_id
-                    stats.provenance_dropped += _translate_source_id_arrays(
-                        row, tbl, source_id_map
-                    )
                     remote_row_id = row.get("id")
                     result = _lw_upsert(
                         conn,
                         tbl,
                         row,
-                        dry_run=dry_run,
                         primary_keys=table_primary_keys[tbl],
                         source_sync_key=source_sync_key,
-                        parent_will_be_inserted=parent_will_be_inserted,
                     )
                     already_mapped = (
                         entity_id_map if tbl == "graph_entities" else span_id_map
@@ -1345,14 +1551,37 @@ def import_knowledge(
                         stats.rejected += 1
                     else:
                         stats.skipped += 1
-            if not dry_run:
-                # Children of a converged row still name the peer's id. Repair
-                # them before anything reads the graph, or a relation points at
-                # an entity this device has never had and nothing complains.
-                stats.remapped = _remap_converged_ids(
-                    conn, entity_id_map, span_id_map, relation_id_map
-                )
-                _reconcile_authoritative_generations(conn)
+            # Children of a converged row still name the peer's id. Resolve
+            # them before deriving authoritative generations and ownership.
+            stats.remapped = _remap_converged_ids(
+                conn, entity_id_map, span_id_map, relation_id_map
+            )
+            _reconcile_authoritative_generations(conn)
+            if span_id_map:
+                # Staged diagnostics were not in the SQL remap pass above.
+                for value in prompts.values():
+                    spans = json.loads(value["source_span_ids"])
+                    value["source_span_ids"] = json.dumps([span_id_map.get(s, s) for s in spans])
+            _apply_prompt_closure(conn, prompts, historical, stats, guard.unresolved_links)
+            if source_inserted:
+                # A source-only incremental file may omit the earlier prompt.
+                # Scan once per import that adds identities, skipping captures
+                # without keys and rows already projected by the merge above.
+                updates = []
+                for trace, ids, provenance in conn.execute(
+                    """SELECT trace_id,source_ids,provenance_json FROM prompt_runs
+                       WHERE instr(provenance_json, '"sync_key"') > 0"""
+                ):
+                    if trace in prompts:
+                        continue
+                    current_ids = json.loads(ids)
+                    projected, _ = _project_prompt_sources(conn, provenance, current_ids)
+                    if projected != current_ids:
+                        updates.append((json.dumps(projected, separators=(",", ":")), trace))
+                conn.executemany("UPDATE prompt_runs SET source_ids=? WHERE trace_id=?", updates)
+                stats.updated += len(updates)
+            if dry_run:
+                conn.rollback()
 
     return stats
 
@@ -1539,7 +1768,7 @@ def _apply_tombstone(
 ) -> bool:
     """Delete a record from its table and record the tombstone locally.
     Returns True if the tombstone would be applied."""
-    if table_name not in SYNC_TABLES or table_name == "deleted_records":
+    if table_name not in SYNC_TABLES or table_name in _NO_TOMBSTONE:
         raise ValueError(f"Table {table_name!r} is not syncable")
     record_id = _validate_tombstone_token(table_name, record_id)
     deleted_at = _require_timestamp(
@@ -1777,7 +2006,6 @@ def _lw_upsert(
     *,
     primary_keys: list[str] | None = None,
     source_sync_key: str | None = None,
-    parent_will_be_inserted: bool = False,
 ) -> str:
     """Insert or update a row using Last-Write-Wins.
 
@@ -1800,8 +2028,6 @@ def _lw_upsert(
             source_sync_key=source_sync_key,
         ):
             return "skipped"
-        if parent_will_be_inserted:
-            return "inserted"
         where = " AND ".join(f"{key} IS ?" for key in key_columns)
         existing = conn.execute(
             f"SELECT * FROM {table_name} WHERE {where}",
@@ -2209,56 +2435,6 @@ def _translate_row_ids(
 _SOURCE_ID_ARRAY_REFS: dict[str, tuple[str, ...]] = {
     "prompt_runs": ("source_ids",),
 }
-
-
-def _translate_source_id_arrays(
-    row: dict, table: str, source_id_map: dict[int, int | None]
-) -> int:
-    """Rewrite a JSON array of peer `sources.id` integers into local ones.
-
-    Returns how many entries were dropped, so the caller can report them.
-
-    An id with no local counterpart is DROPPED rather than kept, because a kept
-    id names whatever unrelated source occupies that row number here — silently
-    wrong provenance is worse than provenance that is honestly shorter.
-
-    But dropping must not be silent. An id is unmapped in two different
-    situations and only one of them is benign:
-
-    - the peer's source was rejected or tombstoned during this import — the row
-      genuinely has no local counterpart, and dropping is the whole point;
-    - **the file simply did not carry that source's row.** `wiki db export
-      --since` is documented as incremental, so a source that has not changed
-      since the cutoff is omitted even though the receiving device already holds
-      it. The entry is then dropped from a device that could have resolved it.
-
-    The singular-`source_id` path raises `ValueError` for the same condition,
-    which aborts the entire import. That is right for a span, which is
-    meaningless without its source, and disproportionate for provenance
-    metadata. So this drops and counts, and `wiki db import` prints the count —
-    the same standard `rejected` and `remapped` are held to.
-    """
-    dropped = 0
-    for column in _SOURCE_ID_ARRAY_REFS.get(table, ()):
-        raw = row.get(column)
-        if not isinstance(raw, str):
-            continue
-        try:
-            values = json.loads(raw)
-        except ValueError:
-            continue
-        if not isinstance(values, list):
-            continue
-        translated: list[int] = []
-        for value in values:
-            local = source_id_map.get(value) if isinstance(value, int) else None
-            if local is None:
-                dropped += 1
-                continue
-            translated.append(local)
-        if translated != values:
-            row[column] = json.dumps(translated)
-    return dropped
 
 
 def _candidate_rows(
@@ -2862,6 +3038,10 @@ def _local_max_ts(db_path: Path) -> str:
             r[0]
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
+        # Creation and completion are distinct events even though ordinary
+        # prompt deletion retains its original created_at conflict clock.
+        if "prompt_runs" in existing:
+            newest = conn.execute("SELECT MAX(finished_at) FROM prompt_runs").fetchone()[0] or ""
         for tbl, col in _UPDATED_AT_COL.items():
             if tbl not in existing:
                 continue

@@ -310,3 +310,38 @@ def test_run_prompt_trace_records_first_response_when_repair_call_raises(
     assert len(rows) == 1
     assert rows[0]["validator_status"] == "failed"
     assert rows[0]["output_hash"] == hash_prompt_output(first_raw)
+
+
+def test_live_provider_and_unpublished_result_are_pinned(db_path: Path):
+    from curator.gc import apply_prompt_run_cap
+    from curator.prompt_lifetime import prompt_operation
+
+    class CollectingClient(FakeClient):
+        def chat(self, *args, **kwargs):
+            with db.connect(db_path) as conn:
+                row = conn.execute(
+                    "SELECT r.trace_id FROM prompt_runs r JOIN prompt_run_owners o USING(trace_id)"
+                    " WHERE r.validator_status='pending'"
+                ).fetchone()
+                assert row is not None
+            # This concurrent write could not finish if a writer lock spanned inference.
+            newer = db.record_prompt_run(db_path, prompt_id="other", prompt_version="v1",
+                                         family="test", input_hash="other")
+            with db.connect(db_path) as conn:
+                conn.execute("UPDATE prompt_runs SET created_at='2099-01-01T00:00:00Z' WHERE trace_id=?", (newer,))
+            apply_prompt_run_cap(db_path, 1)
+            assert db.get_prompt_run(db_path, row[0]) is not None
+            return super().chat(*args, **kwargs)
+
+    contract = prompting.REGISTRY.get("curator.knowledge_unit_extract")
+    with prompt_operation():
+        result = prompting.run_prompt(
+            db_path, CollectingClient([_valid_ku_output()]), contract,
+            contract.input_model(source_title="T", spans_block="S", valid_span_ids_block="SPAN-aaaa1111"),
+            validation_context={"valid_span_ids": ["SPAN-aaaa1111"]},
+        )
+        assert result.ok
+        assert apply_prompt_run_cap(db_path, 1) == 0
+        assert db.get_prompt_run(db_path, result.trace_id)
+    assert apply_prompt_run_cap(db_path, 1) == 1
+    assert db.get_prompt_run(db_path, result.trace_id) is None

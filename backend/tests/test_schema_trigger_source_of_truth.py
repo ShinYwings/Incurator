@@ -73,6 +73,9 @@ def test_a_stale_trigger_is_detected_and_repaired(tmp_path: Path) -> None:
     p = tmp_path / "legacy.sqlite"
     raw = sqlite3.connect(p)
     raw.executescript(schema.SCHEMA_SQL)
+    # A stale trigger on an otherwise current, stamped DB is repairable.
+    # An empty stamp must independently fail before any trigger repair.
+    schema._stamp_schema_version(raw)
     # Install the historical no-op body by hand.
     raw.executescript(
         """

@@ -8,6 +8,11 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **v0.88.0 — implemented, release checks in progress.** Schema 15 and
+  diagnostic retention. Plan 09, Arena and recovery evidence at 7f82b7cc.
+  Review 09b covers the historical additive ingest_jobs layout.
+  Production adoption approved after verification and merge.
+
 - **[F6. Discovery across papers](#f6-discovery-across-papers) — QUEUED.**
   Match mathematical structures, identify incompatible assumptions, and
   generate, challenge and rank hypotheses distinct from recorded experiments.
@@ -188,6 +193,36 @@ The remaining roadmap work is queued here in stability order:
     visibility, native PDF annotation/assets, web search, and the popover vs
     sidechat role split when the stability queue reaches them.
 
+### v0.82.8 popover bibliography hotfix — SHIPPED
+
+PR #209 merged as f184c99d. The fix retrieves distant references and
+preserves evidence on follow-ups, including native document identity, page
+counts and retryable cache failures. The original Korean report is in
+[the bibliography briefing](plans/pdf_bibliography_arena/00_problem.md).
+Historical plan and verification references are 94b755bc and 9f441c78.
+
+0. **Popover PDF context hotfix** — make paper-reading questions useful for
+   bibliography and other distant-document lookups. For References,
+   bibliography, “last pages”, and equivalent document-scope questions, fetch
+   and rank the whole-document/indexed candidate pages before the turn instead
+   of limiting context to the visible page. Keep the current page as primary
+   focus, but include the fetched candidate page identities and text in the
+   prompt. Preserve `[...truncated]` as a boundary marker and expose the actual
+   received page scope to the model. If expansion fails, say which requested
+   scope could not be fetched and why; never claim to have inspected an unsent
+   page. User requested inclusion in the next release; follow the hotfix
+   branch/PR path.
+
+   Full report: the connected system passed only the visible PDF page (Page 7),
+   not the document's complete text, so References on Page 11 were never
+   provided. The product must attempt document-scope retrieval because finding
+   references is the purpose of this paper-reading feature. Despite that
+   absence, Turn 2 claimed that Page 11 contained the
+   references with the author names truncated. This was fabricated: the actual
+   input ended with `[...truncated]` on Page 7. The model must say the evidence
+   is unavailable and identify the received page/truncation boundary rather
+   than claim to have inspected an unsent page.
+
 ### v0.82.6 cache preservation — SHIPPED
 
 PR #207 merged 2026-09-12. Cache preview now inspects a private database copy,
@@ -208,9 +243,9 @@ passed and plugin 1286 passed. Older installed writers still require
 upgrade/quiescence before a real migration. Saved-chat/handoff Arena closure
 continues.
 
-### v0.83.0 prompt lifetime — ACTIVE
+### Prompt lifetime — v0.88.0
 
-Master: `.agents/plans/09_prompt_lifetime.md`. Independent final Arena review
+Master plan 09 is archived at 7f82b7cc. Independent final Arena review
 accepted core implementation after explicit migration refusal, receipt lifetime
 and local-versus-exported ownership amendments. Current macOS Node/Python lock
 interoperability and process-death release passed. AGY runtime context delivery
@@ -221,8 +256,8 @@ Actual production adoption remains separately authorized after private rehearsal
 
 - **Saved chat protection decided 2026-09-13:** "Protect saved chat links too;
   retain diagnostics while those chats exist". Saved chat links are retention
-  owners alongside knowledge and stored query records. The active Arena at
-  `.agents/plans/prompt_lifetime_arena/` now includes recoverable session
+  owners alongside knowledge and stored query records. The archived Arena at
+  7f82b7cc includes recoverable session
   save/delete ownership and delayed peer sync. Existing full replay and offline
   session saving must remain available.
 - A private two-device reproduction confirmed that a prompt GC tombstone can

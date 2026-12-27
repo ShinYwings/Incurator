@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from .prompt_support import saved_run
 from curator import config as cfg
 from curator import db
 from curator.pipeline.claim_support import (
@@ -650,6 +651,7 @@ def test_revalidation_preserves_formula_support_rows(vault) -> None:
 
     # First validation creates primary support.
     validate_claim_support(vault.state_db, unit_id)
+    trace = saved_run(vault.state_db)
     # Manually insert a formula-role support to simulate recover_formula's output.
     db.upsert_claim_support(
         vault.state_db,
@@ -658,7 +660,7 @@ def test_revalidation_preserves_formula_support_rows(vault) -> None:
         support_role="formula",
         support_status="verified",
         evidence_hash="formula-preserve-hash",
-        validator_trace_id="PTR-test",
+        validator_trace_id=trace,
     )
     supports_before = db.list_claim_supports(vault.state_db, unit_id)
     assert any(r["support_role"] == "formula" for r in supports_before)
@@ -669,7 +671,7 @@ def test_revalidation_preserves_formula_support_rows(vault) -> None:
     assert any(
         r["support_role"] == "formula"
         and r["support_status"] == "verified"
-        and r["validator_trace_id"] == "PTR-test"
+        and r["validator_trace_id"] == trace
         for r in supports_after
     ), f"formula support lost during revalidation: {supports_after}"
 
@@ -1101,7 +1103,7 @@ def test_db_republish_does_not_adopt_discarded_claim_or_checkpoint(vault):
     )
     checkpoint = db.upsert_knowledge_unit(
         path, unit_type="claim", canonical_name="resume", statement=case["statement"],
-        source_span_ids=case["declared"], source_id=1, prompt_run_id="PRM-resumable",
+        source_span_ids=case["declared"], source_id=1, prompt_run_id=saved_run(path),
     )
     with db.connect(path) as conn:
         conn.execute("UPDATE knowledge_units SET generation_id=? WHERE id=?", (old, bad))

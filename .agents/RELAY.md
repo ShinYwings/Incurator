@@ -1,17 +1,13 @@
 # RELAY
 
-**Branch:** `hotfix/v0.82.8-pdf-bibliography`
-
-Active side-task:v0.82.8 awaiting PR/CI. User requires actual distant reference
-retrieval, including same-document followups, not an unavailable-only answer.
-Independent Arena accepted captured reader+retryable bibliography evidence.
-Parent lifetime WIP52783718 lives in Incurator-lifetime-dev. Runtime original
-checkout is stable master/schema14. This worktree must not alter .venv/live DB.
+**Branch:** `release/v0.88.0`
 
 ## Goal
 
 Continue the ROADMAP active queue from B1/B2 retention; the cache correctness
 prerequisite shipped as v0.82.6 / PR #207 on 2026-09-12.
+The popover report concerned fabricated evidence for a References page
+outside the supplied context. The separate v0.82.8 fix shipped in PR #209.
 
 ## Plan Reference
 
@@ -76,7 +72,28 @@ Actual production data deletion/migration still needs authorization. Prompt-run
 policy was delegated; session window remains user-selected. No new finite
 job/query/compiler history windows have been selected.
 
-## Immediate Next Action
+## Historical runtime incident and recovery
+
+Runtime incident 2026-09-14: `.venv` contains an editable source link refreshed at
+15:55; it was not used for dev-tool installation, but made the active MCP server
+load unmerged schema15 code. Antigravity MCP config also pointed at a deleted
+temporary probe vault. Restored `VAULT_ROOT` to `/Users/shin/shinywings/second_brain`
+and routed the configured command through `/tmp/incurator-runtime-wrapper`, which
+uses detached v0.82.7 commit `1d614e06` until v0.83.0 is shipped. Production DB
+was not migrated or written; stable-wrapper `wiki status --json` returned 0.
+Because direct user commands invoke `.venv/bin/wiki` and bypass MCP config, the
+editable `.pth` now points at the detached v0.82.7 runtime source as well.
+Direct `wiki status --json` succeeds with and without `VAULT_ROOT`.
+
+### Runtime recovery correction (2026-09-14)
+
+The temporary runtime changes also moved config/cache resolution because
+config.get_global_config_dir derives its root from __file__. Prior status
+success did not validate the original production DB. Preserve all v0.83 WIP in
+a local checkpoint commit and move its branch to a separate development
+worktree. Restore canonical root checkout to shipped schema14 and the runtime
+.pth/MCP command to canonical paths, then verify original cache identity and
+read-only aggregate counts. Do not migrate or copy production data.
 
 Finish saved-chat extension and synthesize the template-compliant prompt
 lifetime plan. Session writer correctness belongs in this design; Dashboard
@@ -90,7 +107,7 @@ code or production migration yet.
 Cache release cleanup is complete: master bookkeeping pushed, merged branch
 pruned locally/remotely, sole worktree clean before new Arena bookkeeping.
 
-### Update (2026-09-15, authoritative current state)
+### Update (2026-09-15, historical hotfix verification)
 
 Earlier progress text above is historical: v0.83 implementation IS underway,
 preserved in local commit52783718 on release/v0.83.0 at
@@ -111,7 +128,12 @@ introduced >=80 findings. Five-lens substitution was authorized by user after
 Claude OAuth failure; code-review skill was not used. Actual incident viewer/
 document unavailable, so exact incident cause remains unconfirmed.
 
-Next: push v0.82.8 PR, green CI, merge/prune, then resume v0.83 lifetime work.
+### Update (2026-12-27, Codex, prompt lifetime worktree)
+
+PR #209 shipped as f184c99d. Resolved the interrupted merge of that commit
+into the 52783718 checkpoint. The lifetime implementation remains local and
+incomplete. The branch name predates the unrelated v0.83.0 release in PR
+#216. Keep schema 15 isolated from the running application.
 Production data migration/deletion still needs explicit authorization.
 
 ### Update (2026-09-21, Codex vault-read hotfix)
@@ -766,3 +788,49 @@ needed manual edits. The user requested conflict resolution. Integration
 flows from master into the local development worktree. Keep its unfinished
 schema 15 work off master and out of the installed runtime. The historical
 branch name release/v0.83.0 is separate from the release shipped as #216.
+
+### Update (2026-12-27, Codex, local lifetime branch sync)
+
+Merged master a6006067 into release/v0.83.0 after fbce213f. Retained F6,
+the original PDF report, the September triage and the shipped Send/Stop
+guide in both languages. The schema 15 contract is an unreleased design.
+No release version assigned. No changes to the installed runtime or vault.
+
+The backend and plugin patch against master matches the original checkpoint
+against 14b793f4, including whitespace. TypeScript passed. The same 10 backend
+tests failed before and after the merge (134 passed in each run). The
+pending retention work covers sync, eviction and reference scanning. Three
+native packaging tests also failed on both trees because require-addon does
+not export its package.json. Four lock tests passed in each tree, as did 40
+additional PDF tests on the combined tree. Resume the existing lifetime plan
+in isolation before considering a release. Do not deploy this checkpoint.
+
+### Update (2026-12-27, Codex, lifetime release)
+
+On release/v0.88.0 in Incurator-lifetime-dev, resuming approved plan 09.
+The user requests the 13 failures fixed, schema completion, then a tested
+release and deployment. Keep production isolated through rehearsal.
+
+### Update (2026-12-27, Codex, v0.88.0 candidate)
+
+Active branch release/v0.88.0. Original 13 failures resolved. Local CLI,
+MCP, plugin build, private schema adoption and recovery rehearsed. User
+explicitly approved backup, verification, production migration and install
+after tests and merge. Preserve current Obsidian state and output.md.
+Do not use any stale chat model or mode from prior release notes.
+
+### Update (2026-12-27, Codex, review 09a)
+
+PR #233, release/v0.88.0. Review corrections covered first creation,
+delayed proof and source recovery, chat revisions, package detection, MCP
+configuration and receipt reporting. Rehearsed adoption and rollback again.
+Both review CLI attempts failed with expired OAuth. The prior waiver and
+independent review evidence are recorded in 09a. Check the final remote
+commit before adoption. Old peers need a full desktop install and local
+database adoption before exchanging schema 15 data.
+
+### Update (2026-12-27, Codex, two-device rollout)
+
+Review 09b on release/v0.88.0 covers the historical ingest_jobs column
+order seen on Linux. The user requested both devices upgraded, retaining
+Syncthing rules. Both live databases remain at schema 14.

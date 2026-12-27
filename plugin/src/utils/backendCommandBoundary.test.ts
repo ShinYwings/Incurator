@@ -97,10 +97,11 @@ describe("backend command boundary", () => {
     const source = readFileSync(join(root, "main.ts"), "utf8");
 
     // Copies pre-built plugin files from repo — does not re-run setup.sh or git pull
-    expect(source).toContain("copyFileSync");
-    expect(source).toContain("main.js");
-    expect(source).toContain('const artifacts = ["main.js", "manifest.json", "styles.css"]');
-    expect(source).toContain("fsSync.accessSync(src)");
+    expect(source).toContain('installPluginArtifacts(join(repoPath, "plugin"), destDir)');
+    const installer = readFileSync(join(root, "nativeRuntime.cjs"), "utf8");
+    expect(installer).toContain('const entries = ["styles.css", "manifest.json", "native-runtime.json", "main.js"]');
+    expect(installer).toContain("verifyNativeRuntime(source)");
+    expect(installer).toContain("replaceFile(path.join(source, entry), path.join(destination, entry))");
     expect(source).toContain("return true;");
     expect(source).toContain("return false;");
     expect(source).not.toContain("if (copied === 0)");

@@ -89,7 +89,7 @@ def create_insight_from_classification(
         affected_node_ids=classification.affected_nodes,
         confidence=classification.confidence,
         status=status,
-        prompt_run_id=classification.trace_id,
+        prompt_run_id=classification.trace_id or None,
         conn=conn,
     )
 

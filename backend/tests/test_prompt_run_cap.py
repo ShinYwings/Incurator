@@ -23,8 +23,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from curator import db
 from curator.gc import apply_prompt_run_cap, plan_prompt_run_cap, referenced_prompt_runs
+from curator.prompt_evidence import capture_provenance
+from curator.prompt_lifetime import PromptLifetime
 
 
 def _db(tmp_path: Path) -> Path:
@@ -37,9 +41,10 @@ def _run(path: Path, trace_id: str, created_at: str) -> None:
     with db.connect(path) as conn:
         conn.execute(
             "INSERT INTO prompt_runs (trace_id, prompt_id, prompt_version, family, "
-            "role, model_provider, input_hash, created_at) "
-            "VALUES (?, 'curator.x', 'v1', 'query', 'writer', 'fake', ?, ?)",
-            (trace_id, f"h-{trace_id}", created_at),
+            "role, model_provider, input_hash, created_at, provenance_json) "
+            "VALUES (?, 'curator.x', 'v1', 'query', 'writer', 'fake', ?, ?, ?)",
+            (trace_id, f"h-{trace_id}", created_at,
+             capture_provenance(conn, [], [], "test", trace_id)),
         )
 
 
@@ -95,9 +100,8 @@ def test_a_run_cited_only_by_a_query_trace_is_kept(tmp_path: Path) -> None:
     assert "PTR-cited" in _ids(path)
 
 
-def test_every_deletion_leaves_a_tombstone(tmp_path: Path) -> None:
-    """`prompt_runs` is synced and exports are full snapshots, so a delete
-    without a tombstone is undone by the next import."""
+def test_every_eviction_leaves_recoverable_retention_not_deletion(tmp_path: Path) -> None:
+    """An offline owner may restore evidence; ordinary deletion cannot."""
     path = _db(tmp_path)
     for i in range(3):
         _run(path, f"PTR-{i}", f"2026-08-0{i + 1}T00:00:00Z")
@@ -108,10 +112,25 @@ def test_every_deletion_leaves_a_tombstone(tmp_path: Path) -> None:
         stones = {
             r[0]
             for r in conn.execute(
-                "SELECT record_id FROM deleted_records WHERE table_name = 'prompt_runs'"
+                "SELECT trace_id FROM prompt_retention_marks"
             ).fetchall()
         }
+        assert conn.execute("SELECT count(*) FROM deleted_records").fetchone()[0] == 0
     assert stones == {"PTR-0", "PTR-1"}
+
+
+def test_completed_unpublished_run_survives_cap_until_owner_closes(tmp_path: Path) -> None:
+    path = _db(tmp_path)
+    with PromptLifetime(path) as owner:
+        trace = db.record_prompt_run(path, prompt_id="p", prompt_version="v1", family="query",
+                                     input_hash="h", owner=owner)
+        db.finish_prompt_run(path, trace)
+        for i in range(3):
+            _run(path, f"PTR-new-{i}", f"2099-01-0{i + 1}T00:00:00Z")
+        apply_prompt_run_cap(path, 1)
+        assert trace in _ids(path)
+    assert apply_prompt_run_cap(path, 1) == 1
+    assert trace not in _ids(path)
 
 
 def test_the_cap_is_off_by_default(tmp_path: Path) -> None:
@@ -163,7 +182,9 @@ def test_reference_scan_covers_every_column_that_holds_a_run_id(tmp_path: Path) 
     scanned = set(_PROMPT_RUN_REFERENCES)
     # `query_traces` is scanned separately: its ids live in a JSON array, and its
     # own `trace_id` is the QTR- identity rather than a run reference.
-    holders = {(t, c) for (t, c) in holders if t != "query_traces"}
+    # Marks are eviction metadata, never ownership. Counting one as an
+    # owner would leak every restored row after its final owner disappears.
+    holders -= {("query_traces", "trace_id"), ("prompt_retention_marks", "trace_id")}
 
     missing = holders - scanned
     assert not missing, (
@@ -176,8 +197,8 @@ def test_referenced_set_is_empty_on_a_fresh_db(tmp_path: Path) -> None:
         assert referenced_prompt_runs(conn) == set()
 
 
-def test_a_missing_reference_table_is_tolerated(tmp_path: Path) -> None:
-    """An older schema simply lacks a table; that is not an error."""
+def test_a_missing_reference_table_aborts_the_scan(tmp_path: Path) -> None:
+    """Schema 15 requires adoption before GC, so a missing table is damage."""
     import sqlite3 as _sqlite3
 
     from curator.gc import referenced_prompt_runs
@@ -191,7 +212,8 @@ def test_a_missing_reference_table_is_tolerated(tmp_path: Path) -> None:
             return conn.execute(sql, *args)
 
     with db.connect(path) as conn:
-        assert referenced_prompt_runs(_NoTable()) == set()
+        with pytest.raises(_sqlite3.OperationalError, match="insight_candidates"):
+            referenced_prompt_runs(_NoTable())
 
 
 def test_a_real_query_failure_is_never_swallowed(tmp_path: Path) -> None:
@@ -219,3 +241,59 @@ def test_a_real_query_failure_is_never_swallowed(tmp_path: Path) -> None:
     with db.connect(path) as conn:
         with pytest.raises(_sqlite3.OperationalError, match="locked"):
             referenced_prompt_runs(_Locked())
+
+
+def test_retention_marks_are_not_owners_and_eviction_preserves_later_mark(tmp_path: Path):
+    path = _db(tmp_path)
+    _run(path, "PTR-recovered", "2020-01-01T00:00:00Z")
+    _run(path, "PTR-latest", "2021-01-01T00:00:00Z")
+    future = "2099-01-01T00:00:00Z"
+    with db.connect(path) as conn:
+        conn.execute("INSERT INTO prompt_retention_marks VALUES (?,?)", ("PTR-recovered", future))
+        assert referenced_prompt_runs(conn) == set()
+    assert apply_prompt_run_cap(path, 1) == 1
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT evicted_at FROM prompt_retention_marks").fetchone()[0] == future
+
+
+def test_corrupt_query_rolls_back_destructive_cap(tmp_path: Path):
+    path = _db(tmp_path)
+    for i in range(2):
+        _run(path, f"PTR-{i}", f"2025-01-0{i+1}T00:00:00Z")
+    with db.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO query_traces(trace_id,question_hash,route,prompt_trace_ids,created_at) "
+            "VALUES ('QTR-corrupt','h','local','[1]',datetime('now'))"
+        )
+    with pytest.raises(ValueError, match="prompt_trace_ids"):
+        apply_prompt_run_cap(path, 1)
+    assert _ids(path) == {"PTR-0", "PTR-1"}
+
+
+def test_conservative_preview_and_dead_owner_recovery_share_no_partial_commit(tmp_path: Path):
+    import sqlite3
+
+    path = _db(tmp_path)
+    owner = PromptLifetime(path)
+    trace = db.record_prompt_run(path, prompt_id="t", prompt_version="v1", family="test",
+                                 input_hash="h", owner=owner)
+    _run(path, "PTR-newest", "2099-01-01T00:00:00Z")
+    with db.connect(path) as conn:
+        conn.execute("CREATE TRIGGER stop_cleanup BEFORE DELETE ON prompt_run_owners "
+                     "BEGIN SELECT RAISE(ABORT, 'stop cleanup'); END")
+    with pytest.raises(sqlite3.IntegrityError, match="stop cleanup"):
+        owner.close()
+    with db.connect(path) as conn:
+        conn.execute("DROP TRIGGER stop_cleanup")
+        conn.execute("CREATE TRIGGER stop_mark BEFORE INSERT ON prompt_retention_marks "
+                     "BEGIN SELECT RAISE(ABORT, 'stop mark'); END")
+    assert plan_prompt_run_cap(path, 1) == 0
+    with pytest.raises(sqlite3.IntegrityError, match="stop mark"):
+        apply_prompt_run_cap(path, 1)
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT trace_id FROM prompt_run_owners").fetchone()[0] == trace
+        assert trace in {row[0] for row in conn.execute("SELECT trace_id FROM prompt_runs")}
+        conn.execute("DROP TRIGGER stop_mark")
+    assert apply_prompt_run_cap(path, 1) == 1
+    assert _ids(path) == {"PTR-newest"}
+    owner.token_path.unlink(missing_ok=True)

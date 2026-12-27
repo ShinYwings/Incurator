@@ -43,13 +43,16 @@ def gc_plan(
     """Show what would be reclaimed — and what grows but is deliberately kept."""
     from .. import gc as gc_mod
 
+    from ..session_evidence import terminal_receipt_bytes
     paths, plan, config = _build()
+    receipt_bytes = terminal_receipt_bytes(paths.root)
     sessions_n, sessions_bytes = gc_mod.plan_session_prune(paths, config)
     runs_keep = gc_mod.prompt_runs_keep(config)
     runs_n = gc_mod.plan_prompt_run_cap(paths.state_db, runs_keep)
     if json_output:
         _print_json({
             "sessions_prunable": sessions_n,
+            "deleted_receipt_bytes": receipt_bytes,
             "prompt_runs_prunable": runs_n,
             "reclaimable": [
                 {"path": str(i.path), "bytes": i.bytes, "reason": i.reason}
@@ -63,6 +66,8 @@ def gc_plan(
         })
         return
 
+    if receipt_bytes:
+        console.print(f"Deleted chat receipts eligible for cleanup: {receipt_bytes:,} bytes")
     if plan.reclaimable:
         console.print(
             f"[bold]Reclaimable[/bold] — {len(plan.reclaimable)} item(s), "
@@ -71,7 +76,7 @@ def gc_plan(
         for item in plan.reclaimable:
             console.print(f"  {gc_mod._human(item.bytes):>9}  {item.path.name}  [dim]{item.reason}[/dim]")
         console.print("\nRun [bold]wiki gc run[/bold] to remove them.")
-    else:
+    elif not receipt_bytes and not sessions_n and not runs_n:
         _ok("Nothing to reclaim.")
 
     days = gc_mod._session_retention_days(config)
@@ -141,10 +146,16 @@ def gc_run(
     """
     from .. import gc as gc_mod
 
+    from ..session_evidence import terminal_receipt_bytes
     paths, plan, config = _build()
+    receipt_bytes = terminal_receipt_bytes(paths.root)
     sessions_n, _bytes = gc_mod.plan_session_prune(paths, config)
-    runs_n = gc_mod.plan_prompt_run_cap(paths.state_db, gc_mod.prompt_runs_keep(config))
-    if not plan.reclaimable and not sessions_n and not runs_n:
+    keep = gc_mod.prompt_runs_keep(config)
+    runs_n = gc_mod.plan_prompt_run_cap(paths.state_db, keep)
+    # Preview treats all pins as live. A dead process can therefore be the
+    # only reason there is anything to reclaim, even with a zero preview.
+    check_pins = keep > 0 and gc_mod._row_count(paths.state_db, "prompt_run_owners") > 0
+    if not plan.reclaimable and not sessions_n and not runs_n and not check_pins and not receipt_bytes:
         if json_output:
             _print_json({"removed": 0, "bytes_freed": 0})
         else:
@@ -165,9 +176,12 @@ def gc_run(
                 f"Removing them takes effect on EVERY device you sync with, not "
                 f"just this one, and cannot be undone."
             )
-        if runs_n:
+        if receipt_bytes:
+            _warn(f"Reclaim {receipt_bytes:,} bytes of receipts from deleted chats.")
+        if runs_n or check_pins:
             _warn(
                 f"{runs_n:,} unreferenced LLM call record(s) are over your cap. "
+                f"Recovery of abandoned calls can increase this count. "
                 f"Removing them applies to EVERY device you sync with. Runs still "
                 f"referenced by an artifact are kept regardless."
             )
@@ -177,21 +191,27 @@ def gc_run(
 
     removed, freed = gc_mod.sweep(plan.reclaimable)
     try:
-        pruned = gc_mod.prune_sessions(paths, config)
+        pruned, receipt_freed = gc_mod.prune_sessions_with_receipts(paths, config)
     except gc_mod.UnreadableSessionStore as exc:
         # Report and leave it alone. Rewriting a store we cannot parse would
         # destroy whatever it holds, and the cache sweep above is unrelated.
-        pruned = 0
+        pruned, receipt_freed = 0, 0
         _warn(f"Chat store left untouched: sessions.json is unreadable ({exc}).")
-    runs_removed = gc_mod.apply_prompt_run_cap(paths.state_db, gc_mod.prompt_runs_keep(config))
+    # A successful age prune already swept every confirmed tombstone,
+    # including manual deletions. Only the manual-only case needs a pass.
+    if receipt_bytes and not pruned:
+        receipt_freed = terminal_receipt_bytes(paths.root, apply=True)
+    runs_removed = gc_mod.apply_prompt_run_cap(paths.state_db, keep)
     if json_output:
-        _print_json({"removed": removed, "bytes_freed": freed, "sessions_pruned": pruned, "prompt_runs_pruned": runs_removed})
+        _print_json({"removed": removed, "bytes_freed": freed, "sessions_pruned": pruned, "receipt_bytes_freed": receipt_freed, "prompt_runs_pruned": runs_removed})
     else:
         if removed:
             _ok(f"Removed {removed} director(ies), freed {gc_mod._human(freed)}.")
+        if receipt_freed:
+            _ok(f"Reclaimed {receipt_freed:,} bytes from deleted chat receipts.")
         if pruned:
             _ok(f"Removed {pruned} chat session(s) past the retention window.")
         if runs_removed:
             _ok(f"Removed {runs_removed:,} unreferenced LLM call record(s).")
-        if not removed and not pruned and not runs_removed:
+        if not removed and not pruned and not runs_removed and not receipt_freed:
             _ok("Nothing to reclaim.")

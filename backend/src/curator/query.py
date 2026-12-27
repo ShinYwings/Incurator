@@ -13,6 +13,7 @@ Callbacks let the CLI render progress (search phase, synthesis streaming).
 """
 
 from __future__ import annotations
+from curator.prompt_lifetime import prompt_operation
 from . import constants as consts
 
 import re
@@ -180,6 +181,7 @@ def _fallback_search_terms(text: str) -> str:
     return " ".join(token for token in terms.split() if len(token) > 1)
 
 
+@prompt_operation()
 def derive_search_query(
     db_path: Path, client: ChatClient, message: str
 ) -> DerivedQuery:

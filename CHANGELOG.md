@@ -2,6 +2,40 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.88.0] - 2026-12-27
+
+### Changed
+
+- Existing schema 14 databases require [explicit adoption](docs/guides/PROMPT_MIGRATION.md).
+  Run `wiki db migrate --backup-dir <new-directory>` for a private rehearsal.
+  After checking the backup and stopping writers, use a fresh backup location
+  and `--apply`. Upgrade all participating devices before resuming sync.
+- Preserve recorded prompt diagnostics while a live operation, saved chat
+  turn, published artifact or query owns them. Keep the newest unreferenced
+  history according to the existing retention setting. A delayed offline
+  reference can restore evidence removed by retention.
+- Serialize desktop saves and CLI pruning with a shared machine-local lock.
+  Install the native runtime with the plugin and restart the plugin together
+  with the backend. For the first upgrade from v0.87.x or earlier, use
+  the full installer in each vault. The older update button copies only
+  three files. Chat deletion remains separate from diagnostic file cleanup.
+
+### Fixed
+
+- Include required diagnostics in partial exports and refuse incomplete
+  owner changes atomically. Keep completed runs when a stale pending copy
+  arrives. Preserve ordered provenance, including historical missing sources.
+- Prevent stale sessions from triggering deletion of newer conversations.
+  Keep hidden tool results linked to the exact saved turn after an interruption.
+- Resolve native package dependencies through their published entry points
+  and verify installed files before loading them.
+- Commit fresh database creation and the schema stamp together. Recheck
+  compatibility after waiting for a concurrent creator. Accept both
+  historical column orders for job counters during schema 14 adoption.
+- Reconnect late sources and saved chat links when evidence arrives. Reject
+  malformed session revisions before replacing any owners. Count receipt
+  bytes once when manual deletion and age-based cleanup overlap.
+
 ## [0.87.5] - 2026-12-27
 
 ### Fixed

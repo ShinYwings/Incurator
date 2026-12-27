@@ -1,4 +1,4 @@
-# Incurator - Schema & Operating Conventions (v0.87.0)
+# Incurator - Schema & Operating Conventions (v0.88.0)
 
 **v0.85.0 publication clarification.** The global integrity audit continues
 to report every dangling support. A missing span owned solely by a
@@ -383,16 +383,32 @@ stamping, both `init_db()` and `connect()` inspect the existing `schema_version`
 table. A stored version newer than this backend is rejected with an instruction
 to upgrade the backend. A present stamp must contain one positive SQLite integer;
 multiple rows, non-integer/non-positive values, or a non-table object named
-`schema_version` are rejected rather than repaired. Missing/empty version tables
-retain the existing initialization behavior; compatible older stamps retain the
-existing current-schema setup behavior. This is not a legacy-data migration.
+`schema_version` are rejected rather than repaired. Only a genuinely empty DB
+or an already adopted current version enters ordinary setup. Empty stamps,
+nonempty unstamped databases and older versions raise `MigrationRequired` before
+setup; explicit adoption must preserve evidence before advancing the stamp.
+
+First-time creation holds a SQLite writer transaction across the complete
+schema, including trigger installation and the initial version row. The
+creator checks the stamp again after acquiring the writer lock. A competing
+creator can finish first, but a failed creation leaves no partial schema to
+mistake for an existing database. Opening an already current, healthy database
+requires no write reservation for this check.
 
 The guard reads the actual connection, including committed WAL state, and does
 not execute application DDL/DML or change journal policy on rejection. SQLite
 may manage its own coordination sidecars during an open. This protects opening
 an already newer database, not migrating beneath existing live connections.
 Quiesce and upgrade known writers before a schema-changing migration; binaries
-older than v0.82.7 do not implement this guard. `SCHEMA_VERSION` remains 14.
+older than v0.82.7 do not implement this guard. `SCHEMA_VERSION = 15` requires
+explicit adoption of schema14 databases before ordinary runtime use.
+
+Schema 14 adoption accepts both official column orders of `ingest_jobs`.
+Older installations appended `retry_count`, `input_tokens`, `output_tokens`
+and `estimated_cost_usd` after `finished_at`. Newer installations place these
+columns before `created_at`. Both require identical column definitions and
+a real table without a source foreign key so global jobs can use source ID
+zero. Adoption preserves the table, job events and physical order.
 
 ### 6.1 `sources`
 
@@ -841,7 +857,7 @@ on emitted markdown:
   in the same backend write path. Projection re-emission is an Obsidian
   convenience step, not a retrieval prerequisite.
 
-## 11. SQLite State Schema (`SCHEMA_VERSION = 14`)
+## 11. SQLite State Schema (`SCHEMA_VERSION = 15`)
 
 v0.4.0 set `db.SCHEMA_VERSION` to `7`; v0.8.0 (Plan B) bumps it to `8`; v0.9.0
 (Plan C — Graph Quality) bumps it to `9`. The v0.3.2 tables remain in use.
@@ -894,13 +910,14 @@ use typed string prefixes so they are self-describing in traces and frontmatter.
 > **Self-heal is committed before the connection is handed over.** Opening a
 > state DB applies `SCHEMA_SQL`, refreshes any stale trigger body, and stamps
 > `schema_version` — and commits all of it before the caller may use the
-> connection. Stamping the version is DML (an `INSERT` on a new database, an
-> `UPDATE` on one carrying an older version), so leaving it uncommitted would
+> connection. Stamping the version on a new database is an `INSERT`.
+> Only explicit migration can advance an older version. Leaving the initial
+> stamp uncommitted would
 > hand the caller a connection already inside an implicit transaction. That
 > breaks any caller that opens its own transaction, and because the resulting
 > error also rolls the stamp back, the database is left in exactly the state
 > that produced it: the self-heal never converges. The stamp is therefore
-> committed on its own, independently of whatever the caller goes on to do.
+> committed with schema creation, independently of whatever the caller goes on to do.
 
 | Record | Id prefix | Purpose |
 | --- | --- | --- |
@@ -1130,6 +1147,47 @@ Rules:
   scope for v0.3.1 unless path-trace fidelity is proven by tests first.
 
 ### 11.7 `prompt_runs`
+
+#### Prompt lifetime contract (v0.88.0)
+
+Full diagnostics mean every recorded row field, not unrecorded raw prompts or
+model outputs. Schema15 adds `provenance_json`: version1 capture observations
+containing a capture ID/namespace, original ordered source and span arrays, and
+positional source sync-key identity or explicit unresolved status. Preserve
+duplicates, missing historical tokens and honest capture provenance; do not
+manufacture original device identity or resurrect deleted source content.
+Operational source IDs may remap independently. Exports forward observations
+without recapturing them; distinct legacy captures merge by identity and any
+same-capture conflicting payload is rejected.
+
+Local `prompt_run_owners(owner_id, trace_id, db_binding)` reservations share the
+run-creation transaction and protect all pending/completed-unpublished calls
+through their outer operation's final publication or abandonment. Completion
+does not release a pin. Kernel-held per-owner locks establish process liveness;
+age/PID guesses cannot release a reservation. Artifact publication validates
+its prompt closure under the same SQLite write transaction as the artifact.
+
+Synced `prompt_retention_marks(trace_id PRIMARY KEY, evicted_at)` stores revisable
+eviction separately from ordinary deleted_records. GC starts a write transaction
+before deriving eligible unreferenced/unowned runs. Accepted durable owners
+protect or restore complete evidence across retention-only eviction, including
+offline owners imported later. Keep the marker after restoration. Ordinary
+deletions retain their existing precedence; never reinterpret legacy ambiguous
+tombstones as retention. A completed prompt cannot regress to pending; conflicting
+completed records are an explicit error.
+
+Local session owner/witness tables mirror accepted saved chat state and never
+constitute independent synced authority. Only the accepted exact session/turn
+owns a receipt; terminal session deletion suppresses it. Missing/unreadable
+session state cannot release known owners. Independent receipt bytes survive
+turn replacement until terminal session deletion to support valid late revisions.
+
+Partial DB exports carry full prompt closure for their accepted DB artifact
+owners regardless of --since, in one consistent read snapshot. They do not
+transport local execution pins or bare chat mirror rows. Chats carry complete
+evidence in the separate session/receipt channel. Canonical import applies
+artifact merge/reconciliation before deciding prompt retention/restoration and
+atomically rejects newly accepted owners missing required evidence.
 
 ```sql
 CREATE TABLE IF NOT EXISTS prompt_runs (

@@ -15,7 +15,14 @@ import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Iterable, Mapping
+
+from curator.prompt_lifetime import require_prompt_runs
+from curator.prompt_references import row_reference_ids
+from curator.prompt_evidence import capture_provenance, merge_evidence, validate_evidence
+
+if TYPE_CHECKING:
+    from curator.prompt_lifetime import PromptLifetime
 
 from .schema import (
     _QUARANTINE_REEVAL_TRIGGERS,
@@ -370,6 +377,7 @@ def upsert_knowledge_unit(
     now = _now_iso()
     spans_json = json.dumps(source_span_ids)
     with _maybe_conn(db_path, conn) as c:
+        require_prompt_runs(c, prompt_run_id)
         if unit_id:
             existing = c.execute(
                 "SELECT id FROM knowledge_units WHERE id = ?", (unit_id,)
@@ -460,6 +468,7 @@ def upsert_claim_support(
 
     now = _now_iso()
     with _maybe_conn(db_path, conn) as conn:
+        require_prompt_runs(conn, validator_trace_id)
         conn.execute(
             """
             INSERT INTO claim_supports
@@ -835,6 +844,7 @@ def upsert_graph_entity(
     transaction (atomic publish)."""
     now = _now_iso()
     with _maybe_conn(db_path, conn) as conn:
+        require_prompt_runs(conn, prompt_run_id)
         existing = conn.execute(
             "SELECT * FROM graph_entities WHERE canonical_name = ? AND entity_type = ?",
             (canonical_name, entity_type),
@@ -924,6 +934,7 @@ def upsert_graph_relation(
     if not 0.0 <= confidence <= 1.0:
         raise ValueError(f"relation confidence out of range: {confidence}")
     with _maybe_conn(db_path, conn) as conn:
+        require_prompt_runs(conn, prompt_run_id)
         for endpoint in (source_entity_id, target_entity_id):
             found = conn.execute(
                 "SELECT 1 FROM graph_entities WHERE id = ?", (endpoint,)
@@ -2002,6 +2013,7 @@ def upsert_community_report(
         return default
 
     with _maybe_conn(db_path, conn) as conn:
+        require_prompt_runs(conn, prompt_run_id)
         existing = _report_owner(conn, community_key, dependency_hash)
         # A peer may have retired this row ahead of our wall clock. A
         # revival has to outrank that revision even when prose is reused.
@@ -2930,25 +2942,52 @@ def record_prompt_run(
     source_span_ids: list[str] | None = None,
     curate_spec_hash: str = "",
     query_trace_id: str | None = None,
+    owner: PromptLifetime | None = None,
 ) -> str:
     """Start a prompt run. Returns the PTR- trace id; status begins 'pending'."""
+    if owner is not None:
+        owner.validate()
+        if owner.db_path != db_path.resolve():
+            raise ValueError("Prompt owner belongs to another database")
     with connect(db_path) as conn:
-        trace_id = _new_id("PTR")
+        # Capture source identities and reserve lifetime in the same write
+        # transaction as creation, so neither GC nor remapping sees half a run.
+        conn.execute("BEGIN IMMEDIATE")
+        # A retired UUID8 is still an identity. A new run under that key
+        # would inherit an unrelated peer's retention or deletion marker.
+        for _ in range(8):
+            trace_id = _new_id("PTR")
+            if conn.execute(
+                "SELECT 1 FROM prompt_runs WHERE trace_id=? "
+                "UNION ALL SELECT 1 FROM prompt_retention_marks WHERE trace_id=? "
+                "UNION ALL SELECT 1 FROM deleted_records "
+                "WHERE table_name='prompt_runs' AND record_id=? LIMIT 1",
+                (trace_id, trace_id, trace_id),
+            ).fetchone() is None:
+                break
+        else:
+            raise RuntimeError("Could not allocate a fresh prompt trace ID")
+        provenance = capture_provenance(
+            conn, source_ids or [], source_span_ids or [],
+            "record_prompt_run", str(uuid.uuid4()),
+        )
         conn.execute(
             """
             INSERT INTO prompt_runs
                 (trace_id, prompt_id, prompt_version, family, role,
                  model_provider, model_name, input_hash, source_ids,
-                 source_span_ids, curate_spec_hash, query_trace_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 source_span_ids, curate_spec_hash, query_trace_id, created_at, provenance_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 trace_id, prompt_id, prompt_version, family, role,
                 model_provider, model_name, input_hash,
                 json.dumps(source_ids or []), json.dumps(source_span_ids or []),
-                curate_spec_hash, query_trace_id, _now_iso(),
+                curate_spec_hash, query_trace_id, _now_iso(), provenance,
             ),
         )
+        if owner is not None:
+            owner.reserve(conn, trace_id)
         return trace_id
 
 
@@ -2963,8 +3002,32 @@ def finish_prompt_run(
     latency_ms: int | None = None,
     model_provider: str | None = None,
     model_name: str | None = None,
+    owner: PromptLifetime | None = None,
 ) -> None:
     with connect(db_path) as conn:
+        # Serialize read/validation/update. A retry is idempotent only when it
+        # repeats the exact completed payload; completion cannot rewrite history.
+        conn.execute("BEGIN IMMEDIATE")
+        if owner is not None:
+            owner.validate(conn)
+            if conn.execute(
+                "SELECT 1 FROM prompt_run_owners WHERE owner_id=? AND trace_id=? AND db_binding=?",
+                (owner.owner_id, trace_id, owner.db_binding),
+            ).fetchone() is None:
+                raise ValueError(f"Missing prompt reservation for {trace_id}")
+        row = conn.execute("SELECT * FROM prompt_runs WHERE trace_id = ?", (trace_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"Missing prompt run {trace_id}")
+        original = validate_evidence(dict(row))
+        candidate = dict(original)
+        candidate.update(
+            model_provider=original["model_provider"] if model_provider is None else model_provider,
+            model_name=original["model_name"] if model_name is None else model_name,
+            output_hash=output_hash, validator_status=validator_status,
+            validator_errors=json.dumps(validator_errors or []), retry_count=retry_count,
+            latency_ms=latency_ms, finished_at=original["finished_at"] or _now_iso(),
+        )
+        completed = merge_evidence(original, candidate)
         conn.execute(
             """
             UPDATE prompt_runs
@@ -2975,9 +3038,10 @@ def finish_prompt_run(
              WHERE trace_id = ?
             """,
             (
-                model_provider, model_name, output_hash, validator_status,
-                json.dumps(validator_errors or []), retry_count, latency_ms,
-                _now_iso(), trace_id,
+                completed["model_provider"], completed["model_name"],
+                completed["output_hash"], completed["validator_status"],
+                completed["validator_errors"], completed["retry_count"], completed["latency_ms"],
+                completed["finished_at"], trace_id,
             ),
         )
 
@@ -2987,6 +3051,7 @@ def _decode_prompt_run_row(row: sqlite3.Row) -> dict:
     data["validator_errors"] = _loads_list(data.get("validator_errors"))
     data["source_ids"] = _loads_list(data.get("source_ids"))
     data["source_span_ids"] = _loads_list(data.get("source_span_ids"))
+    data["provenance_json"] = json.loads(data["provenance_json"])
     return data
 
 
@@ -3025,6 +3090,7 @@ def record_curation_plan(
     prompt_run_id: str | None = None,
 ) -> str:
     with connect(db_path) as conn:
+        require_prompt_runs(conn, prompt_run_id)
         plan_id = _new_id("PLAN")
         conn.execute(
             """
@@ -3082,6 +3148,7 @@ def create_insight_candidate(
 ) -> str:
     now = _now_iso()
     with _maybe_conn(db_path, conn) as conn:
+        require_prompt_runs(conn, prompt_run_id)
         ins_id = _new_id("INS")
         conn.execute(
             """
@@ -3218,6 +3285,7 @@ def upsert_synthesis_node(
     """Insert or replace a shared synthesis node (SYN-)."""
     now = _now_iso()
     with _maybe_conn(db_path, conn) as conn:
+        require_prompt_runs(conn, prompt_run_id)
         existing = None
         if node_id:
             existing = conn.execute(
@@ -3596,6 +3664,13 @@ def insert_query_trace(
     tid = trace_id or _new_id("QTR")
     ts = created_at or _now_iso()
     with _maybe_conn(db_path, conn) as conn:
+        if prompt_trace_ids is not None:
+            # The shared decoder accepts stored JSON too. This writer must
+            # receive a list because it serializes the input exactly once.
+            if not isinstance(prompt_trace_ids, list):
+                raise ValueError("prompt_trace_ids must be a list")
+            refs = row_reference_ids("query_traces", {"prompt_trace_ids": prompt_trace_ids})
+            require_prompt_runs(conn, *refs)
         conn.execute(
             """
             INSERT OR REPLACE INTO query_traces
@@ -3733,6 +3808,7 @@ def put_graph_batch_result(
     row_id = _new_id("GBR")
     now = _now_iso()
     with connect(db_path) as conn:
+        require_prompt_runs(conn, trace_id)
         conn.execute(
             """
             INSERT INTO graph_batch_results

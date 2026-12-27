@@ -332,7 +332,21 @@ export interface ContextRef {
   pendingCropBase64?: string;
 }
 
+/** Opaque complete SQLite rows, including the encoded observation arrays. */
+export type PromptEvidence = Record<string, {trace_id: string; [field: string]: unknown}>;
+
+export interface ChatDiagnosticContext {
+  contractVersion: 1;
+  vaultId: string;
+  sessionId: string;
+  turnId: string;
+  assistantMessageId: string;
+  launchId: string;
+}
+
 export interface ChatMessage {
+  turnId?: string;
+  promptTraceIds?: string[];
   id: string;
   role: "user" | "assistant" | "system" | "tool";
   content: string;
@@ -362,6 +376,8 @@ export interface ChatMessage {
 }
 
 export interface ChatSession {
+  revisionId?: string;
+  promptEvidence?: PromptEvidence;
   id: string;
   title: string;
   createdAt: number;

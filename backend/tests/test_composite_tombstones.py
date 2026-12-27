@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -392,7 +393,7 @@ def test_export_rejects_and_preserves_legacy_composite_token(
         ).fetchone()[0] == "legacy-partial-key"
 
 
-def test_v12_database_is_stamped_current_without_rewriting_legacy_token(
+def test_v12_database_requires_migration_without_rewriting_legacy_token(
     db_path: Path,
     tmp_path: Path,
 ) -> None:
@@ -404,17 +405,17 @@ def test_v12_database_is_stamped_current_without_rewriting_legacy_token(
             "'2026-01-01T00:00:00Z')"
         )
 
-    with db.connect(db_path) as conn:
-        assert conn.execute(
-            "SELECT version FROM schema_version"
-        ).fetchone()[0] == db.SCHEMA_VERSION
+    # A legacy token must survive the refused startup unchanged, including
+    # the original stamp. A current-schema copy still rejects partial keys.
+    with pytest.raises(db.MigrationRequired, match="schema 12"):
+        db_sync.export_knowledge(db_path, tmp_path / "legacy.jsonl")
+    assert not (tmp_path / "legacy.jsonl").exists()
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 12
         assert conn.execute(
             "SELECT record_id FROM deleted_records "
             "WHERE table_name = 'artifact_dependencies'"
         ).fetchone()[0] == "legacy-partial-key"
-
-    with pytest.raises(ValueError, match="artifact_dependencies"):
-        db_sync.export_knowledge(db_path, tmp_path / "v13.jsonl")
 
 
 def _claim_support_row(updated_at: str) -> dict[str, object]:

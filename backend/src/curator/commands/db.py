@@ -82,6 +82,7 @@ def db_import(
         "rejected": stats.rejected,
         "remapped": stats.remapped,
         "provenance_dropped": stats.provenance_dropped,
+        "missing_prompt_references": stats.missing_prompt_references,
     }
 
     if json_output:
@@ -100,10 +101,13 @@ def db_import(
         )
         if stats.provenance_dropped:
             console.print(
-                f"[yellow]{stats.provenance_dropped} source reference(s) were "
-                f"dropped from provenance records[/yellow] because this file did "
-                f"not identify them. If it was an incremental export "
-                f"(--since), re-export without it to restore them."
+                f"[yellow]{stats.provenance_dropped} source reference(s) could not "
+                "be resolved locally.[/yellow] Original provenance remains recorded."
+            )
+        if stats.missing_prompt_references:
+            console.print(
+                f"[yellow]{stats.missing_prompt_references} existing reference(s) "
+                "still lack prompt diagnostics.[/yellow] Recover an intact peer export."
             )
         if stats.remapped:
             # Say it rather than repair in silence. A non-zero count means the
@@ -158,6 +162,9 @@ def db_autosync(
         "provenance_dropped": sum(
             s.provenance_dropped for s in res.imported.values()
         ),
+        "missing_prompt_references": next(
+            (s.missing_prompt_references for s in reversed(res.imported.values())), 0
+        ),
         "updated": sum(s.updated for s in res.imported.values()),
         "deleted": sum(s.deleted for s in res.imported.values()),
         "conflicts": res.conflicts,
@@ -182,8 +189,12 @@ def db_autosync(
         if summary["provenance_dropped"]:
             console.print(
                 f"[yellow]{summary['provenance_dropped']} source reference(s) "
-                f"were dropped from provenance records[/yellow] because a peer "
-                f"file did not identify them."
+                "could not be resolved locally.[/yellow] Original provenance remains recorded."
+            )
+        if summary["missing_prompt_references"]:
+            console.print(
+                f"[yellow]{summary['missing_prompt_references']} existing reference(s) "
+                "still lack prompt diagnostics.[/yellow] Recover an intact peer export."
             )
         if summary["remapped"]:
             # Same reasoning as `rejected` below, and the same omission it was
@@ -214,3 +225,29 @@ def db_autosync(
     if not dry_run and not skip_reindex and total:
         console.print("[dim]Running wiki reindex…[/dim]")
         _refresh_search_index(paths)
+
+
+@db_app.command("migrate")
+def db_migrate(
+    backup_dir: Path = typer.Option(..., "--backup-dir", help="New private directory outside the vault."),
+    apply: bool = typer.Option(False, "--apply", help="Adopt schema 15 after backing up. Default rehearses on a copy."),
+    json_output: bool = typer.Option(False, "--json", help="Emit migration counts and backup path."),
+) -> None:
+    """Back up a schema 14 database and rehearse or apply schema 15 adoption."""
+    import sqlite3
+
+    from curator.prompt_migration import migrate
+
+    try:
+        result = migrate(_resolve_root_or_die(), backup_dir, apply=apply)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        if json_output:
+            _print_json({"error": str(exc)})
+        else:
+            console.print(f"[red]Migration refused[/red] {exc}")
+        raise typer.Exit(1) from exc
+    if json_output:
+        _print_json(result)
+    else:
+        console.print("Schema 15 applied" if apply else "Rehearsal complete. Original database unchanged.")
+        console.print(result)

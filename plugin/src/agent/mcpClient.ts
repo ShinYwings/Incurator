@@ -1,3 +1,4 @@
+import type { ChatDiagnosticContext } from "../types";
 import { logger } from "../utils/logger";
 import { spawn, ChildProcess } from "child_process";
 import { Notice } from "obsidian";
@@ -39,6 +40,7 @@ export class MCPClient {
   >();
   private buffer = "";
   private _tools: MCPTool[] = [];
+  private diagnosticServer = false;
   private _ready = false;
   private shuttingDown = false;
 
@@ -83,9 +85,13 @@ export class MCPClient {
         reject(error);
       };
       try {
+        // This process is shared by many independent turns. Never let a
+        // launcher or persisted MCP profile supply a default chat identity.
+        const env = { ...process.env, ...this.config.env };
+        delete env.INCURATOR_CHAT_DIAGNOSTIC_CONTEXT;
         child = spawn(this.config.command, this.config.args, {
           stdio: ["pipe", "pipe", "pipe"],
-          env: { ...process.env, ...this.config.env },
+          env,
         });
         this.process = child;
 
@@ -164,7 +170,7 @@ export class MCPClient {
    * Send the MCP initialize handshake.
    */
   private async initialize(): Promise<void> {
-    await this.sendRequest("initialize", {
+    const hello = await this.sendRequest("initialize", {
       protocolVersion: "2024-11-05",
       capabilities: {},
       clientInfo: {
@@ -172,6 +178,10 @@ export class MCPClient {
         version: "0.1.0",
       },
     });
+
+    // Server names typed into settings are not a protocol handshake. Do
+    // not send chat metadata to a generic MCP server with a similar name.
+    this.diagnosticServer = (hello as {serverInfo?: {name?: string}})?.serverInfo?.name === "incurator";
 
     // Send initialized notification (no response expected)
     this.sendNotification("notifications/initialized", {});
@@ -193,11 +203,14 @@ export class MCPClient {
    */
   async callTool(
     name: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    diagnostics?: ChatDiagnosticContext,
   ): Promise<MCPToolResult> {
     const result = (await this.sendRequest("tools/call", {
       name,
       arguments: args,
+      ...(this.diagnosticServer && diagnostics
+        ? { _meta: { "incurator/chat-diagnostics": diagnostics } } : {}),
     })) as MCPToolResult;
     return result;
   }
@@ -408,13 +421,14 @@ export class MCPManager {
   async callTool(
     serverName: string,
     toolName: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    diagnostics?: ChatDiagnosticContext,
   ): Promise<MCPToolResult> {
     const client = this.clients.get(serverName);
     if (!client || !client.ready) {
       throw new Error(`MCP server "${serverName}" is not available`);
     }
-    return client.callTool(toolName, args);
+    return client.callTool(toolName, args, diagnostics);
   }
 
   /**

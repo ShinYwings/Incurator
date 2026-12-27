@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 
+from .prompt_support import saved_run
 from curator import db
 from curator.gc import dead_vault_caches, sweep
 
@@ -259,14 +260,8 @@ def test_wiki_gc_json_exposes_the_prompt_run_cap(tmp_path: Path, monkeypatch) ->
     from curator.cli import app
 
     paths = _cli_vault(tmp_path)
-    with db.connect(paths.state_db) as conn:
-        for i in range(4):
-            conn.execute(
-                "INSERT INTO prompt_runs (trace_id, prompt_id, prompt_version, family, "
-                "role, model_provider, input_hash, created_at) "
-                "VALUES (?, 'curator.x', 'v1', 'query', 'w', 'fake', ?, ?)",
-                (f"PTR-{i}", f"h{i}", f"2026-08-0{i + 1}T00:00:00Z"),
-            )
+    for _ in range(4):
+        saved_run(paths.state_db)
     monkeypatch.setattr("curator.commands.gc._repo_cache_root", lambda: tmp_path / "cache")
     monkeypatch.setenv("VAULT_ROOT", str(paths.root))
     CliRunner().invoke(app, ["config", "set", "gc.prompt_runs_keep", "1"])
@@ -283,23 +278,21 @@ def test_source_less_durable_history_is_retained(tmp_path: Path, kind: str) -> N
     cache = tmp_path / "cache"
     entry = _cache_dir(cache, str(tmp_path / "gone-vault"))
     state = entry / "state.sqlite"
-    with db.connect(state) as conn:
-        if kind == "tombstone":
-            conn.execute(
-                "INSERT INTO deleted_records(table_name, record_id, deleted_at) "
-                "VALUES ('sources', 'retained-source', '2026-09-01')"
-            )
-        elif kind == "prompt_run":
-            conn.execute(
-                "INSERT INTO prompt_runs(trace_id, prompt_id, prompt_version, family, "
-                "input_hash, created_at) VALUES ('PTR-keep', 'test', 'v1', 'query', 'h', '2026-09-01')"
-            )
-        else:
-            conn.execute("INSERT INTO ingest_jobs(id, created_at) VALUES (1, '2026-09-01')")
-            conn.execute(
-                "INSERT INTO job_events(job_id, seq, kind, data, at) "
-                "VALUES (1, 1, 'done', '{}', '2026-09-01')"
-            )
+    if kind == "prompt_run":
+        saved_run(state)
+    else:
+        with db.connect(state) as conn:
+            if kind == "tombstone":
+                conn.execute(
+                    "INSERT INTO deleted_records(table_name, record_id, deleted_at) "
+                    "VALUES ('sources', 'retained-source', '2026-09-01')"
+                )
+            else:
+                conn.execute("INSERT INTO ingest_jobs(id, created_at) VALUES (1, '2026-09-01')")
+                conn.execute(
+                    "INSERT INTO job_events(job_id, seq, kind, data, at) "
+                    "VALUES (1, 1, 'done', '{}', '2026-09-01')"
+                )
     before = state.read_bytes()
 
     assert dead_vault_caches(cache) == []
@@ -551,3 +544,37 @@ def test_cli_rechecks_candidate_changed_during_confirmation(tmp_path: Path, monk
     assert result.exit_code == 0, result.stdout
     assert entry.exists()
     assert "Nothing to reclaim" in result.stdout
+
+
+def test_wiki_gc_rechecks_dead_pins_even_with_empty_preview(tmp_path, monkeypatch):
+    """An abandoned producer can be the only row above the unowned cap."""
+    import json
+
+    from typer.testing import CliRunner
+
+    from curator.cli import app
+    from curator.prompt_lifetime import PromptLifetime
+
+    paths = _cli_vault(tmp_path)
+    owner = PromptLifetime(paths.state_db)
+    trace = db.record_prompt_run(paths.state_db, prompt_id="old", prompt_version="v1",
+                                 input_hash="test", family="test", owner=owner)
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE prompt_runs SET created_at='2000-01-01T00:00:00Z'")
+        conn.execute("CREATE TRIGGER stop_cleanup BEFORE DELETE ON prompt_run_owners "
+                     "BEGIN SELECT RAISE(ABORT, 'stop cleanup'); END")
+    with pytest.raises(sqlite3.IntegrityError, match="stop cleanup"):
+        owner.close()
+    with db.connect(paths.state_db) as conn:
+        conn.execute("DROP TRIGGER stop_cleanup")
+    saved_run(paths.state_db)
+    monkeypatch.setattr("curator.commands.gc._repo_cache_root", lambda: tmp_path / "cache")
+    monkeypatch.setenv("VAULT_ROOT", str(paths.root))
+    runner = CliRunner()
+    assert runner.invoke(app, ["config", "set", "gc.prompt_runs_keep", "1"]).exit_code == 0
+    preview = runner.invoke(app, ["gc", "plan", "--json"])
+    assert json.loads(preview.stdout)["prompt_runs_prunable"] == 0
+    run = runner.invoke(app, ["gc", "run", "--json"])
+    assert json.loads(run.stdout)["prompt_runs_pruned"] == 1
+    assert db.get_prompt_run(paths.state_db, trace) is None
+    owner.token_path.unlink(missing_ok=True)

@@ -13,6 +13,7 @@ import time
 import uuid
 from typing import Any
 
+from curator.prompt_lifetime import prompt_operation
 from .. import config as cfg
 from .. import curate_yml, db, prompting
 from ..llm import LLMError
@@ -97,6 +98,7 @@ class QueryOrchestrator:
 
         return ContextService(self.paths, self.client).context_fetch(request)
 
+    @prompt_operation()
     def run(self, request: QueryRequest) -> QueryResultV031:
         started = time.monotonic()
         from ..context_service import ContextService

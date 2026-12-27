@@ -1123,6 +1123,7 @@ describe("Codex native vault access", () => {
     expect(roots).not.toContain("chat_images");
     for (const path of [
       ".curator/sessions.json", "/vault with spaces/.curator/*sessions*", ".curator/runtime",
+      ".curator/session-evidence",
       ".obsidian", "/vault with spaces/.obsidian*/**", ".stversions", ".curator/.stversions",
       "/repo/.cache/cli/codex-output-*", "/repo/.cache/cli/agy-*.log",
     ]) expect(fs).toContain(`"${path}"="deny"`);
@@ -1607,5 +1608,82 @@ describe("the mid-stream kill path must not fire on ordinary prose", () => {
   it("the looser matcher still sees the ambiguous phrases, for close-time use", () => {
     expect(isQuotaErrorMessage("rate limit exceeded")).toBe(true);
     expect(isUnambiguousQuotaError("rate limit exceeded")).toBe(false);
+  });
+});
+
+describe("per-launch chat identity", () => {
+  it("allows array settings before the Codex wiki command without borrowing a sibling server's command", () => {
+    const root = mkdtempSync(join(tmpdir(), "codex-chat-config-"));
+    vi.stubEnv("CODEX_HOME", root);
+    try {
+      const client = new LLMClient({...DEFAULT_SETTINGS, mcpServers:[]}, {} as never, root) as any;
+      const config = join(root, "config.toml");
+      writeFileSync(config, '[mcp_servers."incurator"]\nargs = ["mcp"]\ncommand = "wiki"\n');
+      expect(client.codexChatOverride("turn")).toEqual(["-c", 'mcp_servers.incurator.env.INCURATOR_CHAT_DIAGNOSTIC_CONTEXT="turn"']);
+      writeFileSync(config, '[mcp_servers.incurator]\nargs = ["mcp"]\n[mcp_servers.other]\ncommand = "wiki"\n');
+      expect(client.codexChatOverride("turn")).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, {recursive:true, force:true});
+    }
+  });
+
+  it.each(["openai", "antigravity", "claude"] as const)("limits %s diagnostics to the saved turn", provider => {
+    const root = mkdtempSync(join(tmpdir(), "diagnostic-launch-"));
+    try {
+      const scope = {contractVersion:1, vaultId:root, sessionId:"s",
+        assistantMessageId:"a", turnId:"t", launchId:"private-token"};
+      const key = "INCURATOR_CHAT_DIAGNOSTIC_CONTEXT";
+      const settings = {...DEFAULT_SETTINGS, provider, incuratorRepoPath:root,
+        mcpServers:[{name:"incurator", command:"wiki", args:["mcp"], enabled:true},
+          {name:"other", command:"other", args:[], enabled:true, env:{[key]:"stale"}}]};
+      const client = new LLMClient(settings, {} as never, root) as any;
+      client.syncAgyMcpConfig = vi.fn();
+      client.syncCodexMcpConfig = vi.fn();
+      client.wrapWithOsSandbox = (base: unknown) => base;
+      const launch = (policy: string) => client.buildCliCommand("hello", undefined, provider, true, policy,
+        undefined, undefined,scope);
+      const saved = launch("auto");
+      expect(JSON.parse(saved.env[key])).toEqual(scope);
+      expect(saved.stdin ?? "").not.toContain(scope.launchId);
+      expect(launch("none").env?.[key]).toBeUndefined();
+      if (provider === "claude") {
+        const path = saved.args[saved.args.indexOf("--mcp-config")+1];
+        const servers = JSON.parse(readFileSync(path,"utf8")).mcpServers;
+        expect(JSON.parse(servers.incurator.env[key])).toEqual(scope);
+        expect(servers.other.env[key]).toBeUndefined();
+        expect(launch("auto").args).not.toContain(path);
+      }
+      if (provider === "openai") {
+        expect(saved.args.some((arg:string) => arg.includes("mcp_servers.incurator.env." + key))).toBe(true);
+      }
+    } finally { rmSync(root,{recursive:true,force:true}); }
+  });
+});
+
+describe("scoped Antigravity language server", () => {
+  it.skipIf(process.platform === "win32")("caches a successful sandboxed help probe by executable signature", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agt-probe-"));
+    try {
+      const cli = join(root,"agy");
+      const settings = {...DEFAULT_SETTINGS, provider:"antigravity" as const, incuratorRepoPath:root};
+      const client = new LLMClient(settings, {} as never, root) as any;
+      client.getAugmentedEnv = () => ({PATH:root});
+      client.syncAgyMcpConfig = vi.fn();
+      const wrap = vi.fn((base: unknown) => base);
+      client.wrapWithOsSandbox = wrap;
+      expect(await client.supportsAgyNoServer()).toBe(false);
+      writeFileSync(cli, '#!/bin/sh\n[ "$1" = "--help" ] || exit 2\necho "     --no-server     Embedded mode"\n', {mode:0o700});
+      expect(await Promise.all([client.supportsAgyNoServer(),client.supportsAgyNoServer()])).toEqual([true,true]);
+      expect(wrap).toHaveBeenCalledTimes(1);
+      const launch = (scope?: object) => client.buildCliCommand("hello",undefined,"antigravity",true,
+        "auto",undefined,undefined,scope,true);
+      expect(launch({launchId:"one"}).args).toContain("--no-server");
+      expect(launch().args).not.toContain("--no-server");
+      writeFileSync(cli, '#!/bin/sh\necho "  --no-server"\nexit 2\n');
+      expect(await client.supportsAgyNoServer()).toBe(false);
+      writeFileSync(cli, '#!/bin/sh\necho "   --no-server-other"\n');
+      expect(await client.supportsAgyNoServer()).toBe(false);
+    } finally { rmSync(root, {recursive:true,force:true}); }
   });
 });

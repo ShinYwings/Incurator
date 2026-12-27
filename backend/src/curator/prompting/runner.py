@@ -17,6 +17,7 @@ from typing import Any, Mapping
 
 from pydantic import BaseModel, ValidationError
 
+from curator.prompt_lifetime import operation_owner, prompt_operation
 from .contracts import ChatMessage, PromptContract, ValidationResult
 from .json_schema import UnflattenableSchema, flatten_refs
 from .render import render_prompt
@@ -187,6 +188,7 @@ def _repair_message(result_raw: str, errors: list[str]) -> list[ChatMessage]:
     ]
 
 
+@prompt_operation()
 def run_prompt(
     db_path: Path,
     client: Any,
@@ -202,11 +204,13 @@ def run_prompt(
 ) -> PromptRunResult:
     vctx: Mapping[str, Any] = validation_context or {}
     rendered = render_prompt(contract, input_obj, context=context)
+    owner = operation_owner(db_path)
     trace_id = start_prompt_run(
         db_path,
         contract,
         rendered,
         client,
+        owner=owner,
         source_ids=source_ids,
         source_span_ids=source_span_ids,
         curate_spec_hash=curate_spec_hash,
@@ -254,6 +258,7 @@ def run_prompt(
             finish_prompt_run(
                 db_path,
                 trace_id,
+                owner=owner,
                 output=raw,
                 validation=ValidationResult.failed(f"{type(exc).__name__}: {exc}"),
                 retry_count=retry_count,
@@ -269,6 +274,7 @@ def run_prompt(
     finish_prompt_run(
         db_path,
         trace_id,
+        owner=owner,
         output=raw,
         validation=validation,
         retry_count=retry_count,

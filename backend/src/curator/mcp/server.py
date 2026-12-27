@@ -22,6 +22,7 @@ Vault resolution:
 """
 
 from __future__ import annotations
+from curator.prompt_lifetime import prompt_operation
 from .. import source_identity
 from ..source_identity import normalize_relpath
 from .. import constants as consts
@@ -689,12 +690,29 @@ def _build_wizard_questions(workspace_path: str, provided: dict[str, Any] | None
 # ---------------------------------------------------------------------------
 
 
+class DiagnosticMCP(FastMCP):
+    """Bind per-call metadata without extending any model-visible tool schema."""
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        from ..session_evidence import diagnostic_context
+
+        try:
+            request = self.get_context().request_context
+        except ValueError:
+            # Direct Python invocations have no JSON-RPC request.
+            context = None
+        else:
+            context = getattr(request.meta, "incurator/chat-diagnostics", None)
+        with diagnostic_context(context):
+            return await super().call_tool(name, arguments)
+
+
 def build_server() -> FastMCP:
     """Build and register all tools on a fresh FastMCP instance."""
     import os
     from .. import search, ingest_llm, ingest_raw, db, llm, config as cfg, zotero
 
-    mcp = FastMCP(
+    mcp = DiagnosticMCP(
         name="incurator",
         instructions=(
             "incurator Curator MCP — follow this protocol strictly for every session:\n\n"
@@ -3322,6 +3340,7 @@ def build_server() -> FastMCP:
         return {"ok": True, "promoted_to": rel, "insight_id": insight_id}
 
     @mcp.tool()
+    @prompt_operation()
     def curator_propose_correction(
         node_id: str, correction: str, workspace_path: str = "", previous: str = ""
     ) -> dict[str, Any]:

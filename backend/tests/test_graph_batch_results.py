@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from .prompt_support import saved_run
 from curator import db
 from curator.prompting.families.entities import (
     EntityRelationExtractOutput,
@@ -70,13 +71,14 @@ def _payload(name: str = "Plücker coordinates") -> str:
 
 
 def test_put_then_get_returns_the_payload(db_path: Path) -> None:
+    trace = saved_run(db_path)
     db.put_graph_batch_result(
         db_path, source_id=1, input_hash="b0e9892e9d4c30ef",
-        payload=_payload(), trace_id="PTR-1234abcd",
+        payload=_payload(), trace_id=trace,
     )
     row = db.get_graph_batch_result(db_path, 1, "b0e9892e9d4c30ef")
     assert row is not None
-    assert row["trace_id"] == "PTR-1234abcd"
+    assert row["trace_id"] == trace
     assert json.loads(row["payload"])["entities"][0]["canonical_name"] == "Plücker coordinates"
 
 

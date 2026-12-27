@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import db
+from ..prompt_lifetime import PromptLifetime
 from .contracts import PromptContract, RenderedPrompt, ValidationResult
 from .render import hash_text
 
@@ -58,6 +59,7 @@ def start_prompt_run(
     rendered: RenderedPrompt,
     client: Any = None,
     *,
+    owner: PromptLifetime,
     source_ids: list[int] | None = None,
     source_span_ids: list[str] | None = None,
     curate_spec_hash: str = "",
@@ -66,6 +68,7 @@ def start_prompt_run(
     """Open a prompt run row and return its ``PTR-`` trace id."""
     return db.record_prompt_run(
         db_path,
+        owner=owner,
         prompt_id=contract.prompt_id,
         prompt_version=contract.version,
         family=contract.family,
@@ -84,6 +87,7 @@ def finish_prompt_run(
     db_path: Path,
     trace_id: str,
     *,
+    owner: PromptLifetime,
     output: str,
     validation: ValidationResult,
     retry_count: int = 0,
@@ -102,6 +106,7 @@ def finish_prompt_run(
     db.finish_prompt_run(
         db_path,
         trace_id,
+        owner=owner,
         output_hash=hash_prompt_output(output),
         validator_status=status,
         validator_errors=validation.errors,

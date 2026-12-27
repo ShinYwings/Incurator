@@ -19,8 +19,23 @@ Plugin installation is now handled interactively via the **`wiki init` wizard** 
 wiki init /path/to/vault
 ```
 
-During `wiki init`, if you choose to build the plugin, the output (`main.js`, `manifest.json`, `styles.css`) is copied to  
+During `wiki init`, if you choose to build the plugin, the output (`main.js`, `manifest.json`, `styles.css`, `native-runtime.json` and the matching `native-runtime/<id>/` directory) is copied to
 `<vault>/.obsidian/plugins/incurator-obsidian-agent/` automatically.
+
+**First upgrade to v0.88.0 or later**
+
+The older update button copies only three files and omits the native chat
+lock. Install the full build in each vault. For a vault that `./setup.sh`
+did not deploy to, run this from the repository root after building, using
+that vault's actual plugin directory.
+
+```bash
+node plugin/install-native.cjs plugin "/path/to/vault/.obsidian/plugins/incurator-obsidian-agent"
+```
+
+Reload Obsidian. If it reports an unavailable native session runtime, leave
+`.curator/sessions.json` intact and reinstall the complete plugin. Chat
+saving stays disabled until the runtime loads successfully.
 
 In Obsidian, go to **Settings → Community Plugins → Installed Plugins** and enable `AI Agent`.
 
@@ -1438,11 +1453,12 @@ The plugin resolves the repo path in this order: the optional
 (non-editable) install with no repo, `repo_path` is `null` and the banner is
 hidden so there is no dead update button.
 
-Clicking the update button copies the freshly built `main.js`, `manifest.json`,
-and `styles.css` from `<repo>/plugin/` into the **currently open vault's**
+Starting with the v0.88.0 updater, clicking the update button installs the verified
+native runtime alongside `main.js`, `manifest.json` and `styles.css` from
+`<repo>/plugin/` into the **currently open vault's**
 plugin directory. It does **not** run `git pull` or `./setup.sh` — building the
 backend and plugin is the job of `./setup.sh`, which you run manually after
-pulling updates. Other vaults update themselves the next time they are opened.
+pulling updates. Upgrade each older vault with the full installer in [Installation](#1-installation).
 After all required plugin artifacts copy successfully, the button becomes
 **Reload Obsidian** and performs the renderer reload needed to activate the new
 bundle.
@@ -1724,6 +1740,25 @@ error and keeps the conversation in view.
 During Knowledge lookup, **Stop** cancels the current search. You can send
 the next question without waiting for the search timeout. A late result
 cannot replace the next answer's sources or start a model request.
+
+**Saved chat diagnostics (v0.88.0).** Under the retention policy, saved chat links also protect their complete recorded prompt
+diagnostics. The accepted session and exact assistant turn own an attached
+diagnostic receipt; replacing that turn releases its active ownership, while
+the receipt remains recoverable until the session is terminally deleted.
+Full message replay and thumbnails remain available. Legacy or manually pasted
+links whose evidence is unavailable remain visible as unresolved links.
+
+Local plugin saves and CLI session pruning use the same machine-local kernel
+lock before rereading and merging the current file. This also covers first
+creation. Synced peers still use session revision conflict resolution: the
+local lock does not serialize Syncthing writes. A missing or unreadable session
+file cannot silently release known diagnostic ownership.
+
+If a sync replaces the open conversation under the same ID, the sidebar
+shows the accepted revision before a stale send, continuation or streamed
+reply can overwrite it. Your unsent draft remains in the composer.
+For Codex, the Incurator MCP server can list `args` before `command` in
+`config.toml` and still receive the saved turn's diagnostic context.
 
 Plugin data is split across these files.
 

@@ -2,12 +2,24 @@ import { describe, expect, it, vi } from "vitest";
 import type { App, PluginManifest } from "obsidian";
 import type { SessionData } from "../types";
 import { ChatSidebarView } from "../ui/chat/ChatSidebarView";
+import { loadNativeRuntime } from "./nativeRuntime";
 import {
   SessionStoreBlockedError,
   readSessionStore,
   writeMergedSessionStore,
 } from "./sessionStore";
 import type { VaultTextAdapter } from "./durableJsonStore";
+
+// This suite uses an in-memory vault without a filesystem directory.
+// Real lock contention and sidecar replay have separate filesystem tests.
+vi.mock("./sessionEvidence", () => ({
+  desktopSessionCommit: async (_vault: string, load: () => unknown, run: any) => {
+    load();
+    return run((data: SessionData) => data);
+  },
+}));
+vi.mock("./nativeRuntime", () => ({loadNativeRuntime: vi.fn(() => ({}))}));
+const notice = vi.hoisted(() => vi.fn());
 
 // Exercise the real load, coalescer and commit installation without a vault.
 vi.mock("obsidian", () => ({
@@ -17,7 +29,8 @@ vi.mock("obsidian", () => ({
   },
   ItemView: class {}, MarkdownView: class {}, Modal: class {}, SuggestModal: class {},
   FuzzySuggestModal: class {}, PluginSettingTab: class {}, TFile: class {},
-  Component: class {}, AbstractInputSuggest: class {}, MarkdownRenderChild: class {}, Notice: class {}, setIcon: vi.fn(),
+  Component: class {}, AbstractInputSuggest: class {}, MarkdownRenderChild: class {},
+  Notice: class { constructor(message: string) { notice(message); } }, setIcon: vi.fn(),
 }));
 vi.mock("../ui/externalPdfView", () => ({ ExternalPdfView: class {}, EXTERNAL_PDF_VIEW_TYPE: "pdf" }));
 vi.mock("../ui/externalPdfRegistry", () => ({}));
@@ -28,6 +41,7 @@ const entry = "../../main.ts";
 const { default: ObsidianAIAgent } = await import(entry) as typeof import("../../main");
 
 class MemoryAdapter implements VaultTextAdapter {
+  getBasePath() { return "/mock"; }
   readonly files = new Map<string, string>();
   readonly unreadable = new Set<string>();
   failRename = false;
@@ -108,10 +122,13 @@ describe("session save dispatch", () => {
   // Use the actual Send persistence and sync rebind, including its ownership
   // check. Only visual rendering and the filesystem are replaced.
   function sidebar(plugin: InstanceType<typeof ObsidianAIAgent>) {
-    return Object.assign(Object.create(ChatSidebarView.prototype), {
-      plugin, messages: [message("draft")], transcriptOwner: "local",
+    const view = Object.assign(Object.create(ChatSidebarView.prototype), {
+      plugin,
       syncSessionControls: vi.fn(), renderMessages: vi.fn(), renderContextChips: vi.fn(),
     });
+    view.activateChatSession(plugin.sessionData.chatSessions[0]);
+    view.messages.push(message("draft"));
+    return view;
   }
 
   async function loaded(existing = true) {
@@ -120,10 +137,23 @@ describe("session save dispatch", () => {
       await adapter.mkdir(".curator");
       adapter.files.set(path, JSON.stringify(data("local", 1)));
     }
-    const plugin = new ObsidianAIAgent({ vault: { adapter } } as unknown as App, {} as PluginManifest);
+    const plugin = new ObsidianAIAgent({ vault: { adapter } } as unknown as App, {id:"incurator"} as PluginManifest);
     await plugin.loadSessionData();
     return { adapter, plugin };
   }
+
+  it("directs a three-file upgrade to the full installer without blaming or changing chat data", async () => {
+    notice.mockClear();
+    vi.mocked(loadNativeRuntime).mockImplementationOnce(() => {
+      throw new Error("ENOENT native-runtime.json");
+    });
+    const {adapter, plugin} = await loaded();
+    expect(notice).toHaveBeenCalledOnce();
+    expect(notice).toHaveBeenCalledWith(expect.stringMatching(/native session runtime.*reinstall/i));
+    expect(notice.mock.calls[0][0]).not.toMatch(/corrupt|repair|remove/i);
+    await expect(plugin.saveSessionData()).rejects.toThrow("read-only");
+    expect(adapter.files.get(path)).toBe(JSON.stringify(data("local", 1)));
+  });
 
   it("bypasses preflight on proven stores and retains the remote winner", async () => {
     const { adapter, plugin } = await loaded();
@@ -180,6 +210,21 @@ describe("session save dispatch", () => {
     expect(disk.chatSessions.some(s => s.id === "removed")).toBe(false);
   });
 
+  it("does not accept another turn with the same rendered reply", async () => {
+    const {adapter,plugin} = await loaded();
+    const view = sidebar(plugin);
+    const assistant = {id:"assistant", role:"assistant" as const, content:"", timestamp:1, turnId:"first", isStreaming:true};
+    view.messages = [assistant];
+    adapter.beforeProcess = () => {
+      const peer = data("local", Number.MAX_SAFE_INTEGER);
+      peer.chatSessions[0].messages = [{...assistant,turnId:"second"}];
+      adapter.files.set(path,JSON.stringify(peer));
+    };
+    await view.persistCurrentSession(true);
+    expect(view.messages[0].turnId).toBe("second");
+    expect(view.renderMessages).toHaveBeenCalledOnce();
+  });
+
   it("keeps both joined receipts independent of live message and active id edits", async () => {
     const { adapter, plugin } = await loaded();
     const process = vi.spyOn(adapter, "process");
@@ -208,6 +253,7 @@ describe("session save dispatch", () => {
     await plugin.saveSessionData();
     await expect(queued).rejects.toThrow("interrupted process commit");
     expect(plugin.sessionData.chatSessions[0].messages).toEqual([]);
+    expect(plugin.sessionData.chatSessions[0].revisionId).toBeUndefined();
     await view.persistCurrentSession(true);
     expect(JSON.parse(adapter.files.get(path)!).chatSessions[0].messages).toMatchObject([message("draft")]);
   });

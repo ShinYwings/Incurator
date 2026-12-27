@@ -1254,3 +1254,14 @@ it("does not rely on stale backend capabilities across a launcher change", async
   await client.fetchContext("Q");
   expect(backend.mock.calls.at(-1)![0]).not.toContain("--max-items");
 });
+
+it("transports the exact saved turn outside query text and argv", async () => {
+  const scope = {contractVersion:1 as const, vaultId:"/tmp/v", sessionId:"s", assistantMessageId:"a",
+    turnId:"t", launchId:"private-launch"};
+  const backend = vi.fn(async (..._args: unknown[]) => ({ok:true, items:[]}));
+  const client = new IncuratorClient(settings(), "0", backend);
+  await client.fetchContext("question", {chatDiagnostics:scope});
+  await client.curatorQuery("question", {chatDiagnostics:scope});
+  expect(backend.mock.calls.map(call => call[3])).toEqual([scope, scope]);
+  expect(JSON.stringify(backend.mock.calls.map(call => call.slice(0,3)))).not.toContain("private-launch");
+});

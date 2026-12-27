@@ -5,10 +5,9 @@ the honest finding while scoping this was that **most of the growth cannot be
 safely deleted at all**:
 
 `prompt_runs`, `query_traces`, `compiler_generations` and `deleted_records` are
-all in `db_sync.SYNC_TABLES`, and exports are full snapshots. So deleting a row
-from any of them has exactly two outcomes: with a tombstone it propagates to
-every device the user owns, and without one the next import re-inserts it. There
-is no quietly-local delete.
+all in `db_sync.SYNC_TABLES`. Deletions propagate to peers, and without a
+marker the next import can restore the row. Prompt retention uses a separate
+marker so a peer with an accepted owner can recover its full evidence.
 
 `deleted_records` is worse than merely synced. It IS the tombstone table — the
 only thing stopping a peer's snapshot from resurrecting a deleted row — and
@@ -30,6 +29,7 @@ v0.71.0 is opt-in, refuses to touch a run any artifact still references, and say
 
 from __future__ import annotations
 
+import logging
 import shutil
 import sqlite3
 import stat
@@ -41,6 +41,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from . import db, durable_io
+from .prompt_lifetime import reap_dead_owners
+from .prompt_references import LOCAL_PROMPT_OWNERS, PROMPT_RUN_REFERENCES, referenced_prompt_runs
+
+_log = logging.getLogger(__name__)
 
 #: A cache directory is only swept when its vault root is under one of these.
 #:
@@ -303,7 +307,7 @@ def build_plan(paths, cache_root: Path) -> GcPlan:
                     table,
                     f"{rows:,} rows",
                     f"synced across devices — deleting propagates everywhere, and "
-                    f"deleting without a tombstone is undone by the next import. "
+                    f"deleting without a marker is undone by the next import. "
                     f"({note}.)",
                 )
             )
@@ -418,17 +422,12 @@ class UnreadableSessionStore(Exception):
 
 
 def _load_session_store(path: Path) -> dict:
-    import json
+    from .session_evidence import accepted_store
 
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        return accepted_store(path.parent, preserve_invalid=True)
     except (OSError, ValueError) as exc:
         raise UnreadableSessionStore(str(exc)) from exc
-    if not isinstance(data, dict) or not isinstance(
-        data.get("chatSessions", []), list
-    ):
-        raise UnreadableSessionStore("not a session store object")
-    return data
 
 
 def _split_sessions(
@@ -438,10 +437,19 @@ def _split_sessions(
     reference = now or datetime.now(timezone.utc)
     cutoff_ms = (reference - timedelta(days=days)).timestamp() * 1000.0
     data = _load_session_store(path)
+    from .session_evidence import current_witnesses, revision
+    try:
+        witnesses = current_witnesses(path.parent.parent)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise UnreadableSessionStore(str(exc)) from exc
     sessions = [s for s in (data.get("chatSessions") or []) if isinstance(s, dict)]
     doomed: list[dict] = []
     kept: list[dict] = []
     for session in sessions:
+        # Never turn a stale peer snapshot into a permanent fleet deletion.
+        if revision(session) < witnesses.get(session["id"], ()):
+            kept.append(session)
+            continue
         stamp = session.get("updatedAt") or session.get("createdAt") or 0
         try:
             stamp = float(stamp)
@@ -463,16 +471,32 @@ def prune_sessions(paths, config: dict, *, now: datetime | None = None) -> int:
     reaches every device -- which is what a retention window means, and why the
     default is to keep and the CLI states it before deleting.
     """
-    import json
+    return prune_sessions_with_receipts(paths, config, now=now)[0]
+
+
+def prune_sessions_with_receipts(
+    paths, config: dict, *, now: datetime | None = None
+) -> tuple[int, int]:
+    """Count sessions and actual receipt bytes together under the writer lock."""
+    from .session_evidence import vault_lock
 
     days = _session_retention_days(config)
     path = paths.internal / "sessions.json"
     if days <= 0 or not path.exists():
-        return 0
+        return 0, 0
+
+    # Acquire the desktop writer lock before choosing victims. A preview is
+    # never authority to erase a session refreshed by an offline peer.
+    with vault_lock(paths.root):
+        return _prune_locked(path, days, now)
+
+
+def _prune_locked(path: Path, days: int, now: datetime | None) -> tuple[int, int]:
+    import json
 
     doomed, kept, data = _split_sessions(path, days, now)
     if not doomed:
-        return 0
+        return 0, 0
 
     tombstones = list(data.get("deletedSessionIds") or [])
     seen = set(tombstones)
@@ -482,14 +506,17 @@ def prune_sessions(paths, config: dict, *, now: datetime | None = None) -> int:
             tombstones.append(sid)
             seen.add(sid)
 
-    data["chatSessions"] = kept
+    data["chatSessions"] = kept + [s for s in data["chatSessions"] if not isinstance(s, dict)]
     data["deletedSessionIds"] = tombstones
     active = data.get("activeChatSessionId")
-    if active and any(s.get("id") == active for s in doomed):
+    if active and active in seen:
         data["activeChatSessionId"] = kept[0]["id"] if kept else None
 
     durable_io.atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
-    return len(doomed)
+    # Only a durable terminal deletion permits collection of independent
+    # diagnostic receipts. Keep unknown content and avoid following symlinks.
+    from .session_evidence import collect_deleted_receipts
+    return len(doomed), collect_deleted_receipts(path.parent, seen)
 
 
 #: Every table that carries a `prompt_run_id`. A run referenced by ANY of them is
@@ -512,75 +539,21 @@ def prune_sessions(paths, config: dict, *, now: datetime | None = None) -> int:
 #: capacity refusal and the resume, the run is referenced by that table ALONE.
 #: Delete it there and the resume writes `graph_entities.prompt_run_id` pointing
 #: at a row that no longer exists.
-_PROMPT_RUN_REFERENCES: tuple[tuple[str, str], ...] = (
-    ("knowledge_units", "prompt_run_id"),
-    ("graph_entities", "prompt_run_id"),
-    ("graph_relations", "prompt_run_id"),
-    ("community_reports", "prompt_run_id"),
-    ("curation_plans", "prompt_run_id"),
-    ("insight_candidates", "prompt_run_id"),
-    ("synthesis_nodes", "prompt_run_id"),
-    ("graph_batch_results", "trace_id"),
-    # Documented as "PTR- of model validation". No production caller wires a real
-    # trace id in yet, so this is pre-emptive — but the day formula recovery goes
-    # live, a scan keyed on column NAME would silently stop protecting it.
-    ("claim_supports", "validator_trace_id"),
-)
-
-
-def referenced_prompt_runs(conn) -> set[str]:
-    """Every prompt-run id an artifact still points at.
-
-    Includes `query_traces.prompt_trace_ids`, which is a JSON array rather than a
-    column, so a plain join would miss it.
-    """
-    import json
-
-    referenced: set[str] = set()
-    for table, column in _PROMPT_RUN_REFERENCES:
-        try:
-            rows = conn.execute(
-                f"SELECT DISTINCT {column} FROM {table} "
-                f"WHERE COALESCE({column},'') <> ''"
-            ).fetchall()
-        except sqlite3.OperationalError as exc:
-            # ONLY a table this schema version does not have. Anything else — a
-            # locked database, an I/O error, corruption — must propagate.
-            #
-            # A broad `except` here silently reports zero references for that
-            # table, and the caller then deletes prompt runs that ARE referenced,
-            # which is the exact silent breakage this scan exists to prevent.
-            # Failing the GC loudly is strictly better than deleting live data.
-            if "no such table" not in str(exc).lower():
-                raise
-            continue
-        referenced.update(str(r[0]) for r in rows)
-
-    try:
-        traces = conn.execute(
-            "SELECT prompt_trace_ids FROM query_traces "
-            "WHERE COALESCE(prompt_trace_ids,'[]') <> '[]'"
-        ).fetchall()
-    except sqlite3.OperationalError as exc:
-        if "no such table" not in str(exc).lower():
-            raise
-        traces = []
-    for row in traces:
-        try:
-            ids = json.loads(row[0] or "[]")
-        except (TypeError, ValueError):
-            continue
-        if isinstance(ids, list):
-            referenced.update(str(i) for i in ids if i)
-    return referenced
+_PROMPT_RUN_REFERENCES = PROMPT_RUN_REFERENCES + LOCAL_PROMPT_OWNERS
 
 
 def plan_prompt_run_cap(state_db: Path, keep: int) -> int:
-    """How many prompt runs the cap would delete. Read-only."""
+    """Conservative preview. Mirror reconciliation and its effects roll back."""
     if keep <= 0:
         return 0
-    with db.connect(state_db) as conn:
-        return len(_prompt_runs_over_cap(conn, keep))
+    from .session_evidence import session_guard
+
+    with session_guard(state_db) as guard, db.connect(state_db) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        guard.reconcile(conn)
+        count = len(_prompt_runs_over_cap(conn, keep))
+        conn.rollback()
+        return count
 
 
 def _prompt_runs_over_cap(conn, keep: int) -> list[str]:
@@ -599,30 +572,36 @@ def _prompt_runs_over_cap(conn, keep: int) -> list[str]:
 
 
 def apply_prompt_run_cap(state_db: Path, keep: int) -> int:
-    """Delete unreferenced prompt runs beyond the cap. Returns rows removed.
-
-    Writes a tombstone per deletion. `prompt_runs` is a synced table and exports
-    are full snapshots, so a delete without one is undone by the next import —
-    and a delete with one reaches every device. That is what a retention cap
-    means here; it is why the cap is off by default and why the CLI says so.
-    """
-    from . import db_sync
-
+    """Apply the unowned cap to a single, current snapshot of all owners."""
     if keep <= 0:
         return 0
-    with db.connect(state_db) as conn:
-        # Computed fresh inside this transaction rather than taken from a
-        # caller's earlier `plan_prompt_run_cap`, which ran on its own
-        # connection: a reference created in between must be honoured.
-        #
-        # An earlier draft ALSO re-scanned references here and called it a
-        # safety re-check. It was not one — `db.connect` commits at block exit,
-        # so both scans saw the identical snapshot. The comment claimed a
-        # protection the code did not provide.
+    from . import db_sync
+    from .session_evidence import session_guard
+
+    # Acquire the session lock first everywhere. SQLite's default deferred
+    # connection does not serialize the reference SELECTs ahead of DELETE.
+    with session_guard(state_db) as guard, db.connect(state_db) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        guard.reconcile(conn)
+        result = reap_dead_owners(conn, state_db)
+        for owner_id, reason in result.blocked:
+            _log.warning("Preserving prompt owner %s, recovery needed: %s", owner_id, reason)
         doomed = _prompt_runs_over_cap(conn, keep)
-        if not doomed:
-            return 0
+        # A recovered run may already carry an eviction from a peer with a
+        # later clock. Preserve that instant, even across UTC format variants.
+        now = datetime.now(timezone.utc)
+        stamp = now.isoformat(timespec="microseconds").replace("+00:00", "Z")
         for trace_id in doomed:
+            existing = conn.execute(
+                "SELECT evicted_at FROM prompt_retention_marks WHERE trace_id=?", (trace_id,),
+            ).fetchone()
+            if existing is None or db_sync._timestamp_key(db_sync._require_timestamp(
+                existing[0], context="prompt_retention_marks.evicted_at",
+            )) < now:
+                conn.execute(
+                    "INSERT INTO prompt_retention_marks(trace_id,evicted_at) VALUES (?,?) "
+                    "ON CONFLICT(trace_id) DO UPDATE SET evicted_at=excluded.evicted_at",
+                    (trace_id, stamp),
+                )
             conn.execute("DELETE FROM prompt_runs WHERE trace_id = ?", (trace_id,))
-            db_sync.record_tombstone_on_connection(conn, "prompt_runs", trace_id)
     return len(doomed)

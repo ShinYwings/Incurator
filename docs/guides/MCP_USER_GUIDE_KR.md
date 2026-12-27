@@ -561,3 +561,11 @@ typed conflict를 반환합니다. 확장된 handle은 같은 pack snapshot 안�
 - **파라미터**: `primary`(`claude-code`, `codex-cli`, `antigravity-cli`,
   `deepseek-api`, `ollama` 등의 backend key), `model`, `host`,
   `api_key_env`, `api_key`, `base_url`, `workspace_path` (`primary` 외에는 선택).
+
+### v0.88.0 저장된 채팅의 진단 정보
+
+데스크톱 채팅이 Incurator 도구를 호출하면 클라이언트가 요청 메타데이터에
+해당 턴의 식별자를 제공합니다. 전용 하위 프로세스를 실행하는 경우에는
+그 프로세스의 환경을 사용합니다. 도구의 공개 인자로 다른 채팅을 선택할 수
+없습니다. 저장된 채팅 외부에서 실행하는 대화형 MCP 호출에는 채팅 첨부를
+생성하지 않습니다. 업데이트 전에 [스키마 15 전환](PROMPT_MIGRATION_KR.md)을 확인하세요.

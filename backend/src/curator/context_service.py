@@ -1635,7 +1635,8 @@ class ContextService:
                     affected_nodes=affected_nodes,
                     recommended_action="create_insight_candidate",
                     reason="context_feedback new_insight",
-                    trace_id=feedback_id,
+                    # This event bypasses inference. Its feedback ID belongs
+                    # only to source_event_id, never to prompt evidence.
                     ok=True,
                 )
                 candidate_id = insight_lifecycle.create_insight_from_classification(

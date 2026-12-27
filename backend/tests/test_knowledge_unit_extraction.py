@@ -777,3 +777,34 @@ def test_discard_handles_more_kept_units_than_sqlites_variable_limit(vault) -> N
     surviving = {u["id"] for u in db.list_knowledge_units_for_source(dbp, 1)}
     assert keep <= surviving, "kept units were deleted"
     assert doomed not in surviving, "a unit outside the keep-set survived"
+
+
+def test_split_batch_owns_parent_and_siblings_until_publication(vault, monkeypatch):
+    from curator.gc import apply_prompt_run_cap
+
+    dbp, spans = vault
+    spans.append(_add_span(dbp, "The second span needs its own batch.", "Depth"))
+    client = FakeClient([
+        "not json", "still not json", _units_json(spans[0]["id"]), _units_json(spans[1]["id"]),
+    ])
+    persist = ku._persist_units
+    counts = []
+
+    def collect_then_persist(*args, **kwargs):
+        with db.connect(dbp) as conn:
+            pins = conn.execute("SELECT owner_id, trace_id FROM prompt_run_owners").fetchall()
+            assert len({row[0] for row in pins}) == 1
+            counts.append(len(pins))
+        assert apply_prompt_run_cap(dbp, 1) == 0
+        return persist(*args, **kwargs)
+
+    monkeypatch.setattr(ku, "_persist_units", collect_then_persist)
+    result = ku.extract_knowledge_units(dbp, client, source_id=1, source_title="T", spans=spans)
+    assert result.ok
+    assert counts and counts[-1] == 3
+    with db.connect(dbp) as conn:
+        assert not conn.execute("SELECT 1 FROM prompt_run_owners").fetchone()
+        assert conn.execute(
+            "SELECT count(DISTINCT u.prompt_run_id) FROM knowledge_units u "
+            "JOIN prompt_runs p ON p.trace_id=u.prompt_run_id"
+        ).fetchone()[0] == 2

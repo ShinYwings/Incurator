@@ -1,3 +1,4 @@
+import type { ChatDiagnosticContext } from "../types";
 import { logger } from "../utils/logger";
 import type {
   CuratorQueryResult,
@@ -27,7 +28,7 @@ import localBuildManifest from "../generated/buildManifest.json";
 import { joinVaultPath, resolveProfileAssetSpec } from "../zotero/assetLocalization";
 import { sanitizePathSegment } from "../zotero/templateRenderer";
 
-type BackendJsonRunner = (cmdArgs: string[], stdinData?: string, signal?: AbortSignal) => Promise<unknown>;
+type BackendJsonRunner = (cmdArgs: string[], stdinData?: string, signal?: AbortSignal, diagnostics?: ChatDiagnosticContext) => Promise<unknown>;
 
 export interface DbAutosyncResult {
   ok: boolean;
@@ -669,6 +670,7 @@ export class IncuratorClient {
     opts: {
       workspacePath?: string;
       forceNew?: boolean;
+      chatDiagnostics?: ChatDiagnosticContext;
       inputLanguage?: string;
       englishQuery?: string;
       finalOutputLanguage?: string;
@@ -685,7 +687,7 @@ export class IncuratorClient {
       ...(opts.finalOutputLanguage ? ["--final-output-language", opts.finalOutputLanguage] : []),
       ...(opts.workspacePath ? ["--workspace-path", opts.workspacePath] : []),
       ...(opts.forceNew ? ["--force-new"] : []),
-    ]);
+    ], undefined, undefined, opts.chatDiagnostics);
     return this.normalizeCuratorQueryResult(result, question, empty);
   }
 
@@ -694,6 +696,7 @@ export class IncuratorClient {
     opts: {
       signal?: AbortSignal;
       knowledgeMode?: KnowledgeMode;
+      chatDiagnostics?: ChatDiagnosticContext;
       workspacePath?: string;
       limitTokens?: number;
     } = {}
@@ -732,7 +735,7 @@ export class IncuratorClient {
       // fetch and project locally until a matching version is confirmed.
       ...(this.backendVersion === this.pluginVersion && this.checkedLauncher === this.launcherIdentity
         ? ["--max-items", String(INITIAL_EVIDENCE_ITEMS)] : []),
-    ], undefined, opts.signal);
+    ], undefined, opts.signal, opts.chatDiagnostics);
     return this.normalizeContextPack(result, empty);
   }
 
@@ -1081,11 +1084,13 @@ export class IncuratorClient {
     return { platform, roots: parsed };
   }
 
-  private async callBackendJson(cmdArgs: string[], stdinData?: string, signal?: AbortSignal): Promise<unknown | null> {
+  private async callBackendJson(cmdArgs: string[], stdinData?: string, signal?: AbortSignal, diagnostics?: ChatDiagnosticContext): Promise<unknown | null> {
     if (!this.backendJson) return null;
     try {
       signal?.throwIfAborted();
-      const result = await this.backendJson(cmdArgs, stdinData, signal);
+      const result = diagnostics
+        ? await this.backendJson(cmdArgs, stdinData, signal, diagnostics)
+        : await this.backendJson(cmdArgs, stdinData, signal);
       signal?.throwIfAborted();
       return result;
     } catch (err) {
