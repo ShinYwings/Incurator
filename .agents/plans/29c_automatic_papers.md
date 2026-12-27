@@ -60,3 +60,16 @@ changing retrieval routing. The graph reviewer requires original
 unit evidence. The independent minimum reviewer vetoes weakening
 count or noun matching. Verify exact nouns and counts, ambiguity,
 wrong units, and no implicit English equivalence.
+
+### Verification
+All seven pairs survived separate new desktop derivations in both
+modes. One lower-ranked ordinary hit concerned a different type of
+failure. It was not annotated as a related condition. All twenty pairs
+in both fixed replays passed, without the designated distractors.
+These checks used development cases. The textbook still misses the
+specified earlier locus. Whole-answer latency on the primary desktop
+run increased against the previous version despite cheaper graph work.
+Independent review reproduced long caption and generic phrase leakage.
+Both now have passing counterexamples. The requested review CLI again
+required login. Backend tests passed (3093), including the new probes,
+along with Ruff, mypy, earlier plugin type checks, test suite and build.
