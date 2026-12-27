@@ -44,3 +44,9 @@ remain subject to the usual evidence checks, including during peer exchange.
 
 When a standalone prompt initializes an absent database, it performs the
 same source path canonicalization as the CLI and MCP initialization paths.
+
+A failed first reservation has no pin or receipt to release. Cleanup closes
+the token without reopening an incompatible database, preserving its original
+migration error. Publication accepts decoded lists of diagnostic IDs for
+query traces and optional strings for scalar links. A pre-encoded array or
+numeric ID would produce invalid ownership after SQLite serialization.

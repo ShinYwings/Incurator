@@ -250,3 +250,21 @@ def test_first_standalone_prompt_uses_canonical_database_setup(tmp_path, monkeyp
     with prompt_operation():
         operation_owner(path)
     assert seen == [path]
+
+
+def test_refused_legacy_database_keeps_original_migration_error(tmp_path):
+    from curator import db
+    from curator.db.schema import MigrationRequired
+
+    path = tmp_path / "v14.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.executescript("CREATE TABLE schema_version(version); INSERT INTO schema_version VALUES (14);")
+    original = path.read_bytes()
+    with pytest.raises(MigrationRequired, match="14"):
+        with PromptLifetime(path, token_root=tmp_path / "tokens") as owner:
+            db.record_prompt_run(
+                path, prompt_id="fixture", prompt_version="v1", family="test",
+                input_hash="test", owner=owner,
+            )
+    assert not owner.token_path.exists()
+    assert path.read_bytes() == original

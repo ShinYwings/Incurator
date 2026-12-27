@@ -106,6 +106,7 @@ class PromptLifetime:
         self.owner_id = str(uuid.uuid4())
         self._pid = os.getpid()
         self._descriptor: int | None = None
+        self._reserved = False
         directory = _token_directory(self.db_path, token_root)
         directory.mkdir(parents=True, exist_ok=True)
         self.token_path = directory / self.owner_id
@@ -148,6 +149,29 @@ class PromptLifetime:
             "INSERT OR IGNORE INTO prompt_run_owners(owner_id,trace_id,db_binding) VALUES (?,?,?)",
             (self.owner_id, trace_id, self.db_binding),
         )
+        self._reserved = True
+
+    def _release_pins(self) -> None:
+        # The receipt writer locks the session before opening its database
+        # transaction. Keep every pin until the handoff has committed.
+        from .session_evidence import publish_receipt
+
+        publish_receipt(self.db_path, self.owner_id)
+        # mode=rw never recreates a deleted DB or runs application schema setup.
+        conn = sqlite3.connect(self.db_path.as_uri() + "?mode=rw", uri=True)
+        try:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                self.validate(conn)
+                bindings = conn.execute(
+                    "SELECT DISTINCT db_binding FROM prompt_run_owners WHERE owner_id=?",
+                    (self.owner_id,),
+                ).fetchall()
+                if any(row[0] != self.db_binding for row in bindings):
+                    raise PromptLifetimeError("registered prompt binding changed")
+                conn.execute("DELETE FROM prompt_run_owners WHERE owner_id=?", (self.owner_id,))
+        finally:
+            conn.close()
 
     def close(self) -> None:
         if os.getpid() != self._pid:
@@ -155,36 +179,17 @@ class PromptLifetime:
         if self._descriptor is None:
             return
         descriptor = self._descriptor
-        cleaned = False
         try:
             self.validate()
-            # The receipt writer locks the session before opening its database
-            # transaction. Keep every pin until the handoff has committed.
-            from .session_evidence import publish_receipt
-
-            publish_receipt(self.db_path, self.owner_id)
-            # mode=rw never recreates a deleted DB or runs application schema setup.
-            conn = sqlite3.connect(self.db_path.as_uri() + "?mode=rw", uri=True)
-            try:
-                with conn:
-                    conn.execute("BEGIN IMMEDIATE")
-                    self.validate(conn)
-                    bindings = conn.execute(
-                        "SELECT DISTINCT db_binding FROM prompt_run_owners WHERE owner_id=?",
-                        (self.owner_id,),
-                    ).fetchall()
-                    if any(row[0] != self.db_binding for row in bindings):
-                        raise PromptLifetimeError("registered prompt binding changed")
-                    conn.execute("DELETE FROM prompt_run_owners WHERE owner_id=?", (self.owner_id,))
-                cleaned = True
-            finally:
-                conn.close()
+            # A failed first reservation (e.g. an older schema) leaves no
+            # cleanup work. Reopening it would mask the original refusal.
+            if self._reserved:
+                self._release_pins()
         finally:
             self._descriptor = None
             _close(descriptor)
-        if cleaned:
-            # The transaction committed before handle release; UUIDs are never reused.
-            self.token_path.unlink(missing_ok=True)
+        # Only success reaches this point. Recovery needs the file on failure.
+        self.token_path.unlink(missing_ok=True)
 
     def __enter__(self) -> PromptLifetime:
         self.validate()
@@ -249,6 +254,8 @@ def require_prompt_runs(conn: sqlite3.Connection, *ids: str | None) -> None:
     INSERT. An existing transaction already holds the writer lock or must
     successfully upgrade its unchanged read snapshot before it can publish.
     """
+    if any(trace is not None and not isinstance(trace, str) for trace in ids):
+        raise ValueError("Expected a prompt trace string")
     if not any(ids):
         return
     if not conn.in_transaction:

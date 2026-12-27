@@ -105,3 +105,17 @@ def test_trace_identity_cannot_reuse_a_retention_or_deletion_marker(state, monke
     ids = iter(["PTR-first", "PTR-second", "PTR-new"])
     monkeypatch.setattr(_entities, "_new_id", lambda prefix: next(ids))
     assert start(state) == "PTR-new"
+
+
+def test_publication_rejects_pre_encoded_lists_and_non_string_scalars(state):
+    # The closure decoder also reads serialized SQL columns, but public
+    # writers encode once. Accepting a JSON string here would double-encode.
+    with pytest.raises(ValueError, match="prompt_trace_ids"):
+        db.insert_query_trace(state, route="r", question_hash="h", prompt_trace_ids="[]")
+    with pytest.raises(ValueError, match="string"):
+        db.create_insight_candidate(
+            state, statement="x", classification="derived_insight", prompt_run_id=0,
+        )
+    with db.connect(state) as conn:
+        assert conn.execute("SELECT count(*) FROM query_traces").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM insight_candidates").fetchone()[0] == 0

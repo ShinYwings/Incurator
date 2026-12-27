@@ -3665,6 +3665,10 @@ def insert_query_trace(
     ts = created_at or _now_iso()
     with _maybe_conn(db_path, conn) as conn:
         if prompt_trace_ids is not None:
+            # The shared decoder accepts stored JSON too. This writer must
+            # receive a list because it serializes the input exactly once.
+            if not isinstance(prompt_trace_ids, list):
+                raise ValueError("prompt_trace_ids must be a list")
             refs = row_reference_ids("query_traces", {"prompt_trace_ids": prompt_trace_ids})
             require_prompt_runs(conn, *refs)
         conn.execute(
