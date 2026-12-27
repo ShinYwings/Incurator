@@ -32,3 +32,7 @@ were correct via direct tools but neither delivered the targeted pair.
 Update paired guides and specs. Test negative scopes first. Patch and
 verify targeted passages on both fixed and live queries. Review and repeat
 local and remote checks on the new head before merging.
+
+Adversarial check. Original locator-first Korean phrases with optional
+punctuation must constrain the result even if the translation drops the
+number. Extend the same explicit scope check and its adversarial tests.
