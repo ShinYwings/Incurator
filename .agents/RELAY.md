@@ -15,3 +15,4 @@ reindexing Linux only, comparing retrieval across devices and checking
 sync. A production full text comparison found 345 shortened bodies.
 Plan 30. Keep both user workspaces intact. The current vector pass can
 continue while fixing hydration, then reuse only validated current rows.
+Review 30b in progress on PR #234. Verify source identity, anchors and short aliases.

@@ -8,7 +8,7 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.88.1 — active.** Recover verified Markdown on Unicode-equivalent paths during Linux reindex. Plan 30.
+- **v0.88.1 — active.** Recover verified Markdown on Unicode-equivalent paths during Linux reindex. Plans 30, 30a and 30b.
 
 - **v0.88.0 — DONE, PR #233 merged 1021d74f.** Schema 15 and
   diagnostic retention. Plan 09, Arena and recovery evidence at 7f82b7cc.
