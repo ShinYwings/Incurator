@@ -46,8 +46,12 @@ def _paragraphs(
         row = by_id.get(doc)
         if not row or not row["section_title"] or row["in_code"] or not row["body"]:
             continue
-        if policy and not all(policy.allows_source(normalize_relpath(row[p])) for p in ("relpath", "current_path")):
-            continue
+        if policy and (policy.source_include or policy.source_exclude):
+            # The final scope filter rejects historical paths. Do not let
+            # them occupy a nomination slot or evict a current result.
+            path = normalize_relpath(row["current_path"])
+            if path != normalize_relpath(row["relpath"]) or not policy.allows_source(path):
+                continue
         matched = terms & natural._concepts(row["body"])
         if len(matched) >= 3 or (len(matched) == 2 and (terms - matched) & natural._concepts(row["section_title"])):
             candidates.append((row, len(matched)))
