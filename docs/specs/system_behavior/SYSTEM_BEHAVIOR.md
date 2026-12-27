@@ -4982,3 +4982,11 @@ in one separate transaction, preserving their order, scores, individual
 `MPATH-` IDs and source spans. An empty list requires no write. If any
 insert fails, propagate the failure and roll back this entire batch.
 The subsequent query trace still has its own transaction.
+
+For Discovery on an identified paper with unrestricted page scope, the
+first original can also identify a bounded shortlist of projected
+method and concept descriptions. The projection supplies candidate
+IDs only. Use the current canonical row and require its entire citation
+set to resolve to that one permitted PDF. Ignore unknown or stale IDs
+and preserve the user's explicit reference scope. Do not promote paper
+titles merely because they repeat words from the question.
