@@ -1781,6 +1781,16 @@ community report or synthesis can appear next even in a two-item window.
 Relevant representatives of both layers take precedence over repeated
 graph paths. Open additional results using Expand.
 
+Discovery can also prioritize up to three distinct, relevant entity
+descriptions over bare relationship labels. They remain derived leads.
+Check the supporting passages before relying on a proposed connection.
+A previously proposed mechanism with a new name is still prior work.
+
+In a method lookup, a high-ranking qualification can bring a matching
+earlier claim from that PDF into the same evidence window. Each passage
+has its own source location. Only an independently verified condition
+link is labeled as such.
+
 If a PDF region was stored only as an image, the result explains how to
 read it. Research and Discovery still look for a readable original and
 warn when the selected evidence contains none.

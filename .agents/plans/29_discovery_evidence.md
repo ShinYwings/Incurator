@@ -34,3 +34,9 @@ cases before coding. Keep all personal evidence private.
    and verify no regression in policies, original terms or locators.
 3. Deploy, compare independent desktop sends and blind evaluations.
    Review and fix findings, complete all gates, merge and verify assets.
+
+### Runtime evidence
+Repeated frozen walks with twenty paths spent tens of milliseconds
+on separate SQLite transactions for each set of reads and writes.
+Keep one read snapshot per walk and one batch transaction per record
+group. Reject partial writes and keep input, order and empty behavior.
