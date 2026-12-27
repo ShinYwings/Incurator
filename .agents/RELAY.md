@@ -708,3 +708,5 @@ mutable commit proof and public source guidance cases. Plan 28a active.
 Desktop trials started in isolated chats, with launch policy verification.
 
 Plan 28a regression checks green. Plan 28b active for the newly verified appendix-first variant.
+
+Plan 28b complete. 28c addresses verified condition admission in small budgets.
