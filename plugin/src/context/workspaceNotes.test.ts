@@ -559,6 +559,7 @@ describe("project methods alongside the original paper", () => {
     {ok: true, items: [{...original, locator: {...original.locator, locator_status: "approximate"}}]},
     {ok: true, items: [{...original, detail: "phase delay phase delay"}]},
     {ok: true, items: [original, {...original, locator: {...original.locator, source_id: 8}}]},
+    {ok: true, items: [original, {...original, kind: "search_hit", locator: {...original.locator, source_id: 8}}]},
     {ok: true, items: [...Array(12).fill({kind: "synthesis"}), original]},
   ])("retains the question window for weak or inadmissible evidence %#", async pack => {
     const hits = await searchWorkspaceNotes(port(), WS, question, 4, question, "discovery", Promise.resolve(pack));
@@ -579,13 +580,39 @@ describe("project methods alongside the original paper", () => {
     expect(hits.every(hit => hit.snippet.includes(header))).toBe(true);
   });
 
-  it("keeps the requested operation when more of the paper's vocabulary occurs elsewhere", async () => {
+  it.each(["42mm", "42개", "13ns", "42도를", "10Hz"])("keeps an attached measurement %s", async unit => {
+    const q = "Sensor drift " + unit + " 결과 대조해줘";
+    const direct = "Sensor drift " + unit + " REJECTED";
+    const vault = vaultWith({[experiment]: direct, [method]: direct + "\n" + methodText});
+    const hits = await searchWorkspaceNotes(vault, WS, q, 4, q, "research", Promise.resolve({ok: true, items: [original]}));
+    expect(hits[1].snippet).toContain(direct);
+  });
+
+  it.each(["2D", "3D", "2DGS", "3dgs", "View42", "Scan8D"])("keeps %s searchable with a search_hit", async id => {
+    const q = id + " " + question;
+    const pack = Promise.resolve({ok: true, items: [{...original, kind: "search_hit"}]});
+    const hits = await searchWorkspaceNotes(port(), WS, q, 4, q, "research", pack);
+    expect(hits[1].snippet).toContain(passage);
+  });
+
+  it.each([true, false])("keeps the operation even if absent from the paper (%s)", async named => {
     const q = "Sensor drift: compare the fusion step";
     const direct = "Sensor drift needs the fusion step.";
     const vault = vaultWith({[experiment]: direct, [method]: direct + "\n" + methodText});
-    const pack = Promise.resolve({ok: true, items: [{...original, detail: "Fusion step. " + original.detail}]});
+    const pack = Promise.resolve({ok: true, items: [named ? {...original, detail: "Fusion step. " + original.detail} : original]});
     const hits = await searchWorkspaceNotes(vault, WS, q, 4, q, "research", pack);
     expect(hits[1].snippet).toContain(direct);
+  });
+
+  it.each([true, false])("keeps the original if equal gains disagree across passages in one file (%s)", async same => {
+    const accepted = methodText.replace(passage, passage + " ACCEPTED");
+    const rejected = methodText.replace(passage, passage + " REJECTED");
+    const files = same ? {[method]: accepted + "\n" + rejected} : {[method]: accepted, [WS + "/other.md"]: rejected};
+    const vault = vaultWith({[experiment]: header, ...files});
+    const hits = await searchWorkspaceNotes(vault, WS, question, 4, question, "discovery",
+      Promise.resolve({ok: true, items: [original]}));
+    expect(hits.length).toBe(same ? 2 : 3);
+    expect(hits.every(hit => hit.snippet.includes(header))).toBe(true);
   });
 });
 

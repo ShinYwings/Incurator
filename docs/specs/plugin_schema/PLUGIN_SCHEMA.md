@@ -3892,15 +3892,23 @@ may refocus one secondary undated note on the point where the project
 and paper overlap. The leading match, explicitly named files, dated
 experiments and numeric requests retain their original passages. Neither
 the selected files nor their order, scores and excerpt limits change.
+Numeric requests include measurements with attached units and counts
+with Korean counters. A dimensional label or a model identifier containing
+digits can still participate in the comparison.
 
 Use only fresh, source-supported original text with an exact PDF page
 and matching span identity from a single paper in this turn's initial
-evidence. Ignore graph descriptions, titles and source labels. A candidate
+evidence. Count both exact `source_span` and `search_hit` originals when
+checking for a single source. Ignore graph descriptions, titles and
+source labels. A candidate
 needs multiple distinct terms from the opening question and additional
 terms from the paper in the same window. Keep all terms shared by the
-question, previous excerpt and original paper. Require an increase in
+question, previous excerpt and original paper. Preserve requested phrases
+that appear only in the project, including names of operations absent
+from the paper. Require an increase in
 distinct matched terms over the existing excerpt. Preserve the existing
-excerpt when that support is absent or ambiguous. Report verbatim workspace
+excerpt when that support is absent or the best gain is tied across
+separate passages in one note or in different notes. Report verbatim workspace
 text and its own one-based line range. Shared terms are a reading aid
 and do not establish agreement, a contradiction or a new result.
 No second lookup runs and project text stays out of backend queries.

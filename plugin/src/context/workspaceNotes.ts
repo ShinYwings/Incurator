@@ -279,7 +279,8 @@ function focusComparisonPassage(
 ): void {
   if (!pack?.ok) return;
   const originals = pack.items?.slice(0, INITIAL_EVIDENCE_ITEMS).filter(item =>
-    item.kind === "source_span" && item.truth_state === "source_supported" && item.freshness_state === "ok" &&
+    (item.kind === "source_span" || item.kind === "search_hit") &&
+    item.truth_state === "source_supported" && item.freshness_state === "ok" &&
     /^SPAN-[0-9a-f]{8}$/.test(item.record_id) && item.source_span_ids?.length === 1 &&
     item.source_span_ids[0] === item.record_id && item.locator?.source_kind === "vault_pdf" &&
     item.locator.locator_status === "exact" && Number.isSafeInteger(item.locator.source_id) &&
@@ -301,8 +302,9 @@ function focusComparisonPassage(
   // Count each term once inside a sliding source window. Compare with the
   // existing excerpt so a weak match cannot displace a stronger one.
   // Keep room for both omission markers and preserve original offsets.
-  let best: {hit: WorkspaceNoteHit; note: string; anchor: string} | undefined;
+  let best: {hit: WorkspaceNoteHit; note: string; start: number; end: number} | undefined;
   let gain = 0;
+  let tied = false;
   for (const {hit, note} of candidates) {
     if (note.length <= SNIPPET_LIMIT) continue;
     const baseline = new Set((hit.snippet.match(tokens) ?? []).map(stem).filter(w => topic.has(w) || paper.has(w)));
@@ -323,17 +325,38 @@ function focusComparisonPassage(
         recent.delete(key);
         if (topic.has(key)) subjects--;
       }
-      if (subjects < 2 || recent.size - subjects < 4 || recent.size - baseline.size <= gain ||
+      if (subjects < 2 || recent.size - subjects < 4 || recent.size - baseline.size < gain ||
           direct.some(w => !recent.has(w))) continue;
+      // Overlapping windows can describe the same observation. A distinct
+      // passage with the same evidence gain might reverse its conclusion.
+      const start = recent.values().next().value!;
+      if (recent.size - baseline.size === gain) {
+        if (best && (best.hit !== hit || start >= best.end)) tied = true;
+        continue;
+      }
+      tied = false;
       gain = recent.size - baseline.size;
-      best = {hit, note, anchor: note.slice(recent.values().next().value, end)};
+      best = {hit, note, start, end};
     }
   }
-  if (!best) return;
+  if (!best || tied) return;
   const sourceRanges: Array<{start: number; end: number}> = [];
-  best.hit.snippet = selectNoteWindow(best.note, {
-    budget: SNIPPET_LIMIT, question: "", selection: best.anchor, sourceRanges,
+  const snippet = selectNoteWindow(best.note, {
+    budget: SNIPPET_LIMIT, question: "", selection: best.note.slice(best.start, best.end), sourceRanges,
   });
+  // A project may give an operation its own name. Keep adjacent words
+  // literally present in both question and excerpt, even when absent
+  // from the paper. Check the final window, including its margins.
+  const words = (s: string) => s.normalize("NFC").toLowerCase().match(tokens) ?? [];
+  const sequence = (s: string) => " " + words(s).join(" ") + " ";
+  const before = sequence(best.hit.snippet), after = sequence(snippet);
+  const requested = words(opening).slice(0, 64);
+  for (let i = 1; i < requested.length; i++) {
+    if (STOP_WORDS.has(requested[i - 1]) || STOP_WORDS.has(requested[i])) continue;
+    const phrase = " " + requested[i - 1] + " " + requested[i] + " ";
+    if (before.includes(phrase) && !after.includes(phrase)) return;
+  }
+  best.hit.snippet = snippet;
   best.hit.lines = sourceLines(best.note, sourceRanges);
 }
 
@@ -411,7 +434,10 @@ export async function searchWorkspaceNotes(
   hits.push(...body.filter(hit => !named.includes(hit.pageNum)).slice(0, topK - named.length));
   const candidates: Array<{hit: WorkspaceNoteHit; note: string}> = [];
   const numeric = /(?:^|[^\p{L}\p{N}\p{M}_])\d+(?![\p{L}\p{N}\p{M}_])/u;
-  const allowComparison = compare && evidencePending && !numeric.test(subject);
+  // A unit can touch its quantity. Require a unit boundary to avoid
+  // interpreting a model or dimensional identifier as a measurement.
+  const quantity = /(?:^|[^\p{L}\p{N}\p{M}_])\d+(?:[kmcdunµμp]?(?:m|s|g|hz|rad|pa|v|w)|px|개|건|도|회|번|명|장|초|분|시간)(?:에서|으로|은|는|이|가|을|를|에|의|과|와|로)?(?![\p{L}\p{N}\p{M}_])/iu;
+  const allowComparison = compare && evidencePending && !numeric.test(subject) && !quantity.test(subject);
   const excerpts = hits
     .map((hit, index) => {
       // A clipped preview ends in synthetic dots. Recover the index's
