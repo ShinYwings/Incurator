@@ -21,6 +21,9 @@ most 18 additional source candidates using exact English terms from a small
 local technical glossary. Require three distinct concepts, at least two
 in the paragraph itself. A section heading may provide the third but cannot
 increase the allowed size of a derivation. Count bilingual repetitions once.
+Count whole English words in the prose and heading. An attached Korean
+particle is allowed. Parts of identifiers such as `vector_count` and
+`rotation2` cannot supply glossary concepts.
 Require a unique best section and the usual current-source, policy, code
 and group checks. Keep the first ranked result and record these additions in
 `translated_section_items` while query derivation stays unset.

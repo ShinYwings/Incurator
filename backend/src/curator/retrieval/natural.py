@@ -403,6 +403,10 @@ _ENDING = re.compile(r"(?<=[가-힣]{2})(?:만으로도?|으로만|에서만|까
 
 
 def _concepts(text: str) -> set[str]:
+    # BM25 may have matched only the heading. Mask whole ASCII identifiers
+    # before _terms splits them into apparent English words. A Korean
+    # particle adjacent to an English word stays outside that token.
+    text = re.sub(r"[A-Za-z0-9_]+", lambda m: m[0] if m[0].isalpha() else " ", text)
     return {_GLOSSARY.get(term, term) for term in _terms(text)}
 
 

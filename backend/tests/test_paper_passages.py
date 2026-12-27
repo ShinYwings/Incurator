@@ -9,7 +9,7 @@ from curator.context_service import _locator_map
 from curator.pipeline.source_spans import _hash
 from curator.retrieval.materializer import pdf_page_revision
 from curator.retrieval.models import QueryRequest
-from curator.retrieval.paper import named_passages
+from curator.retrieval.paper import _paper, named_passages
 
 _TITLE = "refs/Polar Flux Tracking2022 - Smith.md"
 _REQUEST = QueryRequest(
@@ -160,3 +160,58 @@ def test_no_title_alias_or_caption_rescue(paper):
     assert not named_passages(path, request, None)
     request = replace(_REQUEST, question="Polar Flux Tracking의 모순을 비교해줘.")
     assert not named_passages(path, request, None)
+
+
+@pytest.mark.parametrize("question", [
+    "Polar Flux Tracking은 빼고 변위 오차를 설명해줘.",
+    "Polar Flux Tracking 대신 다른 방법을 설명해 줘.",
+    "Polar Flux Tracking과 Lunar Sampling의 변위 오차를 비교해줘.",
+    "Compare Polar Flux Tracking and Lunar Sampling drift displacement.",
+    "Polar Flux Tracking v2 논문 방법을 설명해 줘.",
+])
+def test_exclusion_or_unknown_comparison_subject_needs_normal_lookup(paper, question):
+    path, _, _ = paper
+    assert not named_passages(path, replace(_REQUEST, question=question), None)
+
+
+@pytest.mark.parametrize("variant", ["System++", "Systematic"])
+def test_partial_title_cannot_override_conflicting_suffix(paper, variant):
+    path, _, _ = paper
+    with db.connect(path) as conn:
+        conn.execute("UPDATE sources SET relpath='Polar Flux Tracking System.pdf' WHERE id=1")
+        query = f"Explain Polar Flux Tracking {variant} drift displacement."
+        assert _paper(conn, query, None) is None
+
+
+def test_comparatives_and_heading_cannot_supply_independent_prose(paper):
+    path, _, _ = paper
+    add(path, "Our method is better than those tested in previous work on closely related models.")
+    add(path, "This work is better than the methods and models proposed in previous research.")
+    req = replace(_REQUEST, question="How are the results of Polar Flux Tracking better than those of previous methods?",
+                  english_query="polar flux tracking")
+    assert not named_passages(path, req, None)
+    add(path, "**Field Tests:** The drift of the fitted path is corrected by taking the mean offset.")
+    req = replace(req, question="Explain Polar Flux Tracking field tests drift.")
+    assert not named_passages(path, req, None)
+
+
+def test_pair_of_local_terms_does_not_negate_paper_vs_workspace(paper):
+    path, first, _ = paper
+    req = replace(_REQUEST, question="내 Alpha와 Beta를 Polar Flux Tracking 논문과 비교해 줘.")
+    assert named_passages(path, req, None)[0].id == first
+
+
+def test_corroborating_topic_preserves_complete_explanation(paper):
+    path, first, second = paper
+    add(path, "consisting of the displacement of the fitted path corrected by taking the mean offset.")
+    full = add(path, "The displacement of the probe was limited by the physical size of the image.")
+    items = named_passages(path, _REQUEST, None)
+    assert {item.id for item in items} == {first, second, full}
+
+
+def test_lower_case_symbol_definition_keeps_its_page_priority(paper):
+    path, first, second = paper
+    definition = add(path, "where the displacement of the fitted path denotes the mean offset of all measurements.")
+    add(path, "This displacement was compared to the size of a single pixel in the image.")
+    items = named_passages(path, _REQUEST, None)
+    assert {item.id for item in items} == {first, second, definition}

@@ -64,6 +64,22 @@ def test_search_keeps_the_native_derivation_over_a_glossary_candidate(paths):
     assert native in pack.source_span_ids and other not in pack.source_span_ids
 
 
+@pytest.mark.parametrize("prose, expected", [
+    ("Identifiers vector_count rotation2 from an unrelated program.", False),
+    ("The vector_count changes under rotation.", False),
+    ("A vector under rotation2.", False),
+    ("rotation을 적용하면 vector를 얻습니다.", True),
+])
+def test_glossary_checks_whole_words_after_a_heading_hit(paths, prose, expected):
+    # A matching heading can nominate the row in FTS even when neither
+    # identifier in the paragraph matches a whole glossary word.
+    span(paths, prose, kind="paragraph")
+    display = span(paths, "$$u=Rx$$")
+    req = QueryRequest(question="벡터를 회전하면 모델은 어떻게 바뀌나?", knowledge_mode="search")
+    items = native_sections(paths.state_db, req, None, {}, [], {}, translated=True)
+    assert (display in {it.id for it in items}) == expected
+
+
 @pytest.mark.parametrize("fault", [
     "", "missing", "stale", "changed_body", "old_denied", "new_denied", "old_exists", "heading",
 ])

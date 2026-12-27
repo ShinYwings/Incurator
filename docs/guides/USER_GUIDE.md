@@ -1771,7 +1771,9 @@ questions about equations. When no display is found, it can use a small
 local glossary to find English or mixed-language Markdown passages. For
 example, a question about a vector, matrix and rotation can match two of
 those concepts in the paragraph and the third in the section heading.
-Each concept counts once across both languages. Tied sections are skipped.
+Each concept counts once across both languages. The glossary recognizes
+`vector` and `vector를` as the same word and skips identifiers such as
+`vector_count` and `vector2`. Tied sections are skipped.
 This lookup uses no translation model.
 
 In Discovery, a source passage comes first when available. A related

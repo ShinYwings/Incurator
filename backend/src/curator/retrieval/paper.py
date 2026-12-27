@@ -21,7 +21,7 @@ _CONSTRAINED = re.compile(
     r'(?:^|\s)-\S|["`]|\[\[|\b(?:papers|studies|versus|vs|except|excluding|figures?|tables?|pages?)\b'
     r'|\b(?:fig|tab|p)\.\s*\d|\d+\s*(?:쪽|페이지)|(?:그림|도표|표)\s*\d|논문들|다른\s*논문'
     r'|\b(?:contradict\w*|conflict\w*|survey|overview|without|ignore|exclude)\b'
-    r'|모순|상충|논문(?:은|을|만)?\s*(?:제외|빼고|말고)', re.I,
+    r'|모순|상충|(?:논문|[a-z0-9+#])(?:은|는|을|를|만)?\s*(?:제외|빼고|말고|대신)', re.I,
 )
 _NON_PROSE = re.compile(
     r'^(?:\||[-*]?\s*\[\d+\]|(?:fig(?:ure)?|table)\.?\s*(?:\d+|[IVX]+)\b)',
@@ -54,6 +54,13 @@ def _words(text: str) -> set[str]:
             for w in re.findall("[a-z]{3,}", text.lower())}
 
 
+_GENERIC = _words(
+    "paper study method research result experiment compare explain work model previous other using "
+    "can proposed new algorithm used better worse than those these earlier prior existing current "
+    "this that the which how when where with from for are and does have has their they more less"
+)
+
+
 def _paper(conn: sqlite3.Connection, question: str, policy: CurationPolicy | None) -> tuple[int, str] | None:
     # Only the user's original words can scope the lookup. PDF projections
     # may be named .md and have a separate Markdown note with the same title.
@@ -78,6 +85,15 @@ def _paper(conn: sqlite3.Connection, question: str, policy: CurationPolicy | Non
                     and min(map(len, title[-2:])) >= 4
                     and f" {words[-2]} {words[-1]} " in query)
                 or (len(title[0]) >= 5 and re.search("[a-z][A-Z]", title[0]) and title[0] in raw)):
+            # A matching prefix cannot disambiguate a conflicting edition.
+            # Refuse completion of the title by extending one of its tokens.
+            for a, b in zip(words, words[1:]):
+                if re.search(rf" {re.escape(a)} {re.escape(b)}[a-z0-9+#]", query):
+                    return None
+            # A pair of names elsewhere may be local experiment names.
+            # Only the resolved title can introduce the other subject here.
+            if re.search(rf" {re.escape(words[-1])} (?:v\d+ |(?:과|와) [a-z])", query):
+                return None
             found.append((sid, normalize_relpath(path)))
     if len(found) != 1:
         return None
@@ -112,7 +128,7 @@ def named_passages(
     # A second method can be absent from the index. Do not mistake its
     # absence for a uniquely scoped request.
     if (request.source_key or request.is_knowledge_question is False
-            or re.search(r"\bcompar\w*\b.*\b(?:with|to|against)\b", request.question, re.I | re.S)
+            or re.search(r"\b(?:compar|contrast)\w*\b.*\b(?:with|to|against|and)\b", request.question, re.I | re.S)
             or _CONSTRAINED.search(request.question) or _CONSTRAINED.search(request.working_query)):
         return []
     with db.connect(path) as conn:
@@ -122,10 +138,7 @@ def named_passages(
             return []
         sid, name = paper
         terms = " ".join(parse_query(f"{request.question} {request.working_query}").terms)
-        topics = _words(terms) - _words(Path(name).stem) - {
-            "paper", "study", "method", "research", "result", "experiment", "compare", "explain",
-            "work", "model", "previous", "other", "using", "can", "proposed", "new", "algorithm", "used",
-        }
+        topics = _words(terms) - _words(Path(name).stem) - _GENERIC
         if len(topics) < 2:
             return []
         # Keep code suppression and revision checks identical to other
@@ -156,12 +169,13 @@ def named_passages(
         head = topics & _words(heading[1]) if heading else set()
         direct = head if len(head & native) >= 2 else head & hits
         rank = (len(direct), len(hits), bool(heading), -page, len(text), row["id"])
-        ranked.append((rank, row, hits | direct, page))
+        ranked.append((rank, row, hits, page))
     ranked.sort(key=lambda item: item[0], reverse=True)
     if ranked and ranked[0][0][0]:
-        # A method definition often continues in the next paragraph.
-        # Require both an independently relevant passage on the same
-        # physical page and overlap in the actual explanatory prose.
+        # The definition and a separate explanation often share a page.
+        # Prefer a standalone passage to a lower-case column fragment.
+        # A "where" clause after a display often defines its variables.
+        # Break ties using overlap with the definition, then topic rank.
         _, anchor, _, page = ranked[0]
         context = _words(anchor["body"]) - {"the", "with", "for", "that", "from", "and", "are", "this"}
 
@@ -171,6 +185,7 @@ def named_passages(
             return len(shared) / len(context | terms) if len(shared) >= 2 else 0.0
 
         ranked[1:] = sorted(ranked[1:], key=lambda it: (
+            it[3] == page and not re.match(r"(?!where\b)[a-z]", it[1]["body"].lstrip()),
             overlap(it[1]["body"]) if it[3] == page else 0, it[0],
         ), reverse=True)
     best = ranked[:3]
