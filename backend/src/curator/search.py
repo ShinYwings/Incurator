@@ -273,7 +273,8 @@ def query(
 
     engine = HybridEngine(
         paths.state_db, search_config, embedder=embedder, reranker=reranker,
-        expander=expander,
+        # Apply workspace restrictions before inspecting any candidate source file.
+        expander=expander, policy=policy,
     )
     # Direct references are independent of translated query expansion. The
     # semantic ranker still runs once, even when a symbol has an exact match.
