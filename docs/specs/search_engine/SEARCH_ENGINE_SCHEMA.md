@@ -466,6 +466,15 @@ its resolved location. The immutable span and its dependency identity retain
 the original spelling. True moves, reference stubs and PDF page proofs keep
 their existing verification rules.
 
+For a spelling difference, parse the local Markdown directly and check
+the registered source digest. Never follow a reference stub on this path.
+Include short paragraphs and equations in location verification while
+retaining preview bytes, dependency keys and ranking titles. Reject an
+unproven alias as stale without a link, even when a second citation has
+the same owner. A verified text hash permits full text. Only a unique
+matching passage under the recorded heading permits that heading. Remove
+obsolete TOC data. Keep the file link if the text alone is verified.
+
 Single and batch hydration share the same local Markdown move checks as
 evidence recovery. A stale path cannot redirect a reader to another file.
 When the original path is absent and the registered destination passes

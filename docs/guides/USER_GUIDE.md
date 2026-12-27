@@ -664,6 +664,12 @@ spellings identify a single source and the passage hash matches. It leaves
 the note and its stored source history intact. If the spellings refer to
 different files, search does not choose between them.
 
+Search checks the registered file revision even for short passages. If
+the file changed, became an external reference or has conflicting owners,
+Search withholds the unverified link and marks the evidence as stale.
+When the file and text match but the heading is uncertain, the link
+opens the file without jumping to that heading.
+
 For a moved Markdown note, search can recover full text when the registered
 file, its contents and the original passage still match uniquely. If the
 parser now splits an unchanged note differently, a complete code or section
