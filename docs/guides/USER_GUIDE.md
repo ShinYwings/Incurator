@@ -1227,6 +1227,8 @@ The lightweight Search mode keeps its own ranking.
 The bundled Qwen3 reranker can reuse the shared part of a question while
 scoring its passages. It discards that state between requests. On Linux
 x86-64, a GPU-enabled llama.cpp installation can accelerate reranking.
+On Linux GPU, every candidate is evaluated with the complete question.
+Splitting the input on that device can change close scores.
 The CPU path remains available without GPU support. The new optimizations
 require the default model repository and the default file in the model
 cache. A matching filename in another location is insufficient.

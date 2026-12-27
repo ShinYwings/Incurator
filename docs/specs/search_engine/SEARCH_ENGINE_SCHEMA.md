@@ -550,6 +550,8 @@ scoring suffix and never reuse context across requests. Retain candidate
 count, token budget and one independent score per passage. When prefix
 reuse is unsupported, evaluate full pairs. A GPU-enabled Linux x86-64
 build may offload the bundled ranker with CPU initialization fallback.
+On successful Linux offload, always score full pairs. Prefix splitting
+can change logits and reorder close candidates on the same device.
 
 For unconstrained Korean questions, a dense result may nominate a small
 set of existing, individually embedded Markdown displays from one verified

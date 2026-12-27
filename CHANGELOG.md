@@ -11,7 +11,8 @@ All notable changes to Incurator are documented here.
   Markdown section. Preserve the lightweight Search ranking.
 - Reduce repeated work across Qwen3 passage scores. Reuse the shared
   question prefix only within the request and allow supported Linux
-  x86-64 runtimes to accelerate the bundled reranker.
+  x86-64 runtimes to accelerate the bundled reranker. Linux GPU
+  scoring keeps the full question for each candidate to avoid order drift.
 - Check moved Markdown sources before excluding a scoped L3 report.
   Both paths must be permitted. Unverified anchors stay stale. Existing
   indexes, source records and synced data need no migration.
