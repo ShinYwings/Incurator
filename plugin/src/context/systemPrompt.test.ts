@@ -194,6 +194,18 @@ describe("captured Knowledge guidance", () => {
     expect(prompt("search")).not.toContain("pdf_excerpt");
   });
 
+  it("compares competing mechanisms before choosing a candidate only in Discovery", () => {
+    const d = prompt("discovery");
+    expect(d).toContain("nearest recorded experiment or proposal");
+    expect(d).toContain("different mechanisms");
+    expect(d).toContain("vary only one factor");
+    expect(d).toContain("different predictions");
+    expect(d).not.toContain("stop when supported");
+    for (const other of [prompt("research"), prompt("search"), prompt("discovery", false)]) {
+      expect(other).not.toContain("different mechanisms");
+    }
+  });
+
   it("checks prior work and allows a negative discovery result without promotion", () => {
     const text = prompt("discovery");
     expect(text).toMatch(/already documented/);

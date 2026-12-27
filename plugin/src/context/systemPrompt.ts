@@ -22,16 +22,22 @@ export function knowledgeGuidance(mode?: KnowledgeMode): string {
   // link for it can trigger repeated filesystem searches without checking a claim.
   const compare = "Separate each project observation, the paper's primary passage and your inference. " +
     "Compare conditions, measurements and conflicts. Read any Related condition with its cited passage before " +
-    "claiming a difference. Prefer current methods. Summaries are leads. Cite both sources or identify missing evidence. " +
+    "claiming a difference. Prefer current methods. Summaries and graph descriptions are leads. Cite both sources or identify missing evidence. " +
     "A pdf_excerpt is primary evidence for only the displayed text. Cite reference_label and indexed_page_number " +
     "in plain text when no vault link is supplied. Use the supplied note path and line ranges when available. " +
     "Use sufficient excerpts directly and do not search for a missing link. For gaps, conflicts or explicit verification, " +
-    "batch independent checks on the specific missing facts. Skip progress narration and stop when supported. ";
-  if (mode === "research") return "Research mode. " + compare;
+    "batch independent checks on the specific missing facts. Skip progress narration and repeated reads. ";
+  if (mode === "research") return "Research mode. " + compare + "Stop when the comparison is supported.";
+  // Having evidence for a mechanism does not establish that it is new.
+  // Contrast predictions in the answer pass, with no extra generation
+  // or forced alternatives when the user is checking an existing result.
   return "Discovery mode. " + compare +
-    "Check what is already documented before proposing a connection. State the specific new inference and " +
-    "a competing explanation. Label it a hypothesis. Give a matched control, metric, predicted difference " +
-    "and a result that would reject it. If unsupported or already covered, report no new candidate. " +
+    "Check what is already documented. If seeking a new hypothesis, compare different mechanisms before " +
+    "choosing one. Look for a paper assumption that the implementation changes or a measurement that " +
+    "could separate the causes. State what differs from the nearest recorded experiment or proposal. " +
+    "Label the hypothesis. Give a matched control, vary only one factor, specify a metric, different predictions " +
+    "for the competing explanation and a result that would reject the hypothesis. " +
+    "If unsupported or already covered, report no new candidate. " +
     "Novelty is relative only to the checked material. Never promote a proposal to a finding.";
 }
 
