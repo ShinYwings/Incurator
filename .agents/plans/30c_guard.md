@@ -28,3 +28,11 @@ based on a truncated substring. No body or location is granted.
 
 Use the opening delimiter and length to recognize a closing line. Test
 closed, unfinished and longer examples, keeping every interior line.
+
+## 7. Review results
+The repository review command still failed OAuth. Two independent reviewers
+reproduced the YAML indentation issue. Both verified its closure. The
+unfinished fence finding was rechecked with six fresh synthetic traces.
+All 44 focused hydration tests pass. Linux rehearsal retained matching
+document IDs, titles, bodies and chunk inputs. Historical fragments are
+not treated as confirmed passages.
