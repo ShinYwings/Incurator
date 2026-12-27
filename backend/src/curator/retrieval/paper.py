@@ -161,6 +161,46 @@ def _method_terms(request: QueryRequest) -> str:
     return terms
 
 
+def _page_window(body: str, topics: set[str]) -> str:
+    # OCR can flatten captions, bibliography and prose into a single
+    # page. Resume after a caption only at an independent section.
+    # Never splice text or let a distant topic complete a weak window.
+    if (_CITATION_LABEL.search(body.lower()) or classify_span_loss(body)
+            or "Start of picture text" in body or "```" in body or "watermark" in body.lower()):
+        return ""
+    best = ""
+    score = (0, False, False)
+    tied = False
+    blocks = re.split(r"(?:^|(?<=[.!?]))\s*(?:figure|fig\.?|table)\s+(?:\d+|[IVX]+)[.:]",
+                      body, flags=re.I | re.M)
+    for index, block in enumerate(blocks):
+        if index:
+            heading = re.search(r"(?m)^\d+(?:\.\d+)+\s+[A-Z]", block)
+            if not heading:
+                continue
+            block = block[heading.start():]
+        # Overlap by half a window so a passage straddling a cut can
+        # still be returned intact. Include the end of the page.
+        for start in range(0, max(1, len(block) - 600), 600):
+            window = block[start:start + 1200]
+            # A cut through a word must not create a matching term.
+            if start and block[start - 1].isalnum():
+                window = re.sub(r"^\w+", "", window)
+            if len(block) > start + 1200 and block[start + 1200].isalnum():
+                window = re.sub(r"\w+$", "", window)
+            window = window.strip()
+            hits = topics & _words(window)
+            if (len(window) < 60 or len(hits) < 2 or secondary_passage(window)
+                    or any(_NON_PROSE.match(line.strip()) for line in window.splitlines())):
+                continue
+            rank = (len(hits), bool(_METHOD.search(window)), bool(_CONDITION.match(window.lower())))
+            if rank > score:
+                best, score, tied = window, rank, False
+            elif rank == score and window != best:
+                tied = True
+    return "" if tied else best
+
+
 def named_passages(
     path: Path, request: QueryRequest, policy: CurationPolicy | None,
 ) -> list[EvidenceItem]:
@@ -194,16 +234,23 @@ def named_passages(
                        src.content_hash AS source_hash, d.provenance_json
                 {_SOURCES} {_DOCUMENT}
                 WHERE s.source_id=? AND s.span_type='paragraph' AND d.doc_id='DOC-source_span-'||s.id
-                  AND length(d.body) BETWEEN 60 AND 1200 LIMIT 1025""", (sid,),
+                  AND length(d.body) BETWEEN 60 AND 8192
+                ORDER BY length(d.body)>1200 LIMIT 1025""", (sid,),
         ).fetchall()
     if len(rows) > 1024:
-        return []
+        # A partial scan of long pages cannot invalidate a complete
+        # short-paragraph ranking or produce a new OCR nomination.
+        rows = [row for row in rows if len(row["body"]) <= 1200]
+        if len(rows) > 1024:
+            return []
     native = _words(request.question)
     acronyms = _words(" ".join(re.findall(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])", request.question))) & topics
     phrases = _link_terms(request.working_query)[1] if acronyms else set()
     supported: set[str] = set()
     ranked = []
     for row in rows:
+        if len(row["body"]) > 1200:
+            continue
         text = row["body"].strip()
         if _NON_PROSE.match(text) or secondary_passage(text) or classify_span_loss(text):
             continue
@@ -222,6 +269,19 @@ def named_passages(
             acronyms & hits and len(hits) >= 3 and phrases & _link_terms(body)[1]
         )):
             supported.add(row["id"])
+    # Preserve an adequate short ranking. Prove the entire OCR source
+    # before using a literal substring under its original page locator.
+    if len(ranked) < 2 or len(set().union(*(r[2] for r in ranked))) < 2:
+        for row in rows:
+            if len(row["body"]) <= 1200 or not (page := _verified_page(row, policy)):
+                continue
+            if excerpt := _page_window(row["body"], topics):
+                hits = topics & _words(excerpt)
+                # A local method assertion outranks a mere list of the
+                # same words in the examples or the introduction.
+                method = bool(_METHOD.search(excerpt))
+                rank = (0, len(hits) + int(method), method, -page, len(excerpt), row["id"])
+                ranked.append((rank, {**row, "body": excerpt}, hits, page))
     ranked.sort(key=lambda item: item[0], reverse=True)
     # A translated heading can describe an evaluation metric. Prefer
     # explicit headings or prose explaining the user's acronym with an
@@ -475,6 +535,9 @@ def _counts(text: str) -> set[tuple[int, str]]:
     # Compare the entire counted phrase up to a clause boundary.
     # The first word alone can be a modifier of an unrelated unit.
     text = re.sub(r"(?:\b(?:section|sec|chapter|equation|eq)\.?|§)\s*\d+\b", "", text.lower())
+    # "Three or more sensors" and "at least three sensors" have
+    # the same lower bound. Preserve the complete phrase and modifiers.
+    text = re.sub(r"\s+or more\s+", " ", text)
     found = set()
     for match in _COUNT.finditer(text):
         n, phrase = match.groups()
@@ -490,6 +553,7 @@ def _counts(text: str) -> set[tuple[int, str]]:
 
 def _method_claim(
     body: str, topics: set[str], counts: set[tuple[int, str]], support: set[str],
+    witnesses: list[set[str]],
 ) -> tuple[tuple[bool, int, int], str] | None:
     # Most paragraphs do not describe an operation. Avoid an extra
     # pattern scan of every page in a long document for this case.
@@ -529,17 +593,24 @@ def _method_claim(
                 continue
         elif not _METHOD.search(sentence):
             continue
-        words = _link_terms(sentence)[0]
+        words, pairs, _ = _link_terms(sentence)
         local = words & topics
         shared = words & support
-        if len(shared) < 3 or not (local & support) or not (shared - topics):
+        if len(shared) < 3 or not (shared - topics):
             continue
         text = body.strip() if len(body) <= 900 else sentence.strip()
         terms = _link_terms(text)[0]
         # With just one topical word in the clause require two more in
         # its immediate context, or a matching quantity and counted noun.
-        if not minimum and len(local) < 2 and len(topics & terms) < 3:
-            continue
+        if not (local & support) or (not minimum and len(local) < 2 and len(topics & terms) < 3):
+            # Translation can keep the observation but paraphrase the
+            # method. Require independent technical phrases in this
+            # sentence, one unique to each on-topic primary paragraph.
+            if minimum or not any(
+                (pairs & (a - b)) and (pairs & (b - a))
+                for i, a in enumerate(witnesses) for b in witnesses[i+1:]
+            ):
+                continue
         score = (bool(minimum), len(local), len(terms & support))
         if best is None or score > best[0]:
             best = (score, text)
@@ -550,6 +621,30 @@ def _method_claim(
         return None
     # The same unreadable-text veto is needed only on actual nominations.
     return None if best and classify_span_loss(body) else best
+
+
+def _verified_rows(
+    conn: sqlite3.Connection, ids: list[str], policy: CurationPolicy | None,
+) -> dict[str, tuple[sqlite3.Row, int]]:
+    rows = conn.execute(
+        f"""SELECT {_FIELDS}, s.source_id, s.toc_id, s.page_number, s.section_title AS original_heading,
+                   src.content_hash AS source_hash, d.provenance_json
+            {_SOURCES} {_DOCUMENT}
+            WHERE s.id IN ({','.join('?' for _ in ids)}) AND src.file_type='pdf'
+              AND s.span_type='paragraph' AND d.doc_id='DOC-source_span-'||s.id""", tuple(ids),
+    )
+    found = {}
+    for row in rows:
+        if not (page := _verified_page(row, policy)):
+            continue
+        proof = _loads_obj(row["provenance_json"])
+        if (proof.get("source_span_ids") == [row["id"]]
+                and proof.get("record_id", row["id"]) == row["id"]
+                and proof.get("record_type", "source_span") == "source_span"
+                and proof.get("span_type", "paragraph") == "paragraph"
+                and proof.get("relpath", row["relpath"]) == row["relpath"]):
+            found[row["id"]] = row, page
+    return found
 
 
 def qualifying_passage(
@@ -568,30 +663,9 @@ def qualifying_passage(
         _register_code_guard(conn)
         conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
 
-        def verified(ids: list[str]) -> dict[str, tuple[sqlite3.Row, int]]:
-            rows = conn.execute(
-                f"""SELECT {_FIELDS}, s.source_id, s.toc_id, s.page_number, s.section_title AS original_heading,
-                           src.content_hash AS source_hash, d.provenance_json
-                    {_SOURCES} {_DOCUMENT}
-                    WHERE s.id IN ({','.join('?' for _ in ids)}) AND src.file_type='pdf'
-                      AND s.span_type='paragraph' AND d.doc_id='DOC-source_span-'||s.id""", tuple(ids),
-            )
-            found = {}
-            for row in rows:
-                if not (page := _verified_page(row, policy)):
-                    continue
-                proof = _loads_obj(row["provenance_json"])
-                if (proof.get("source_span_ids") == [row["id"]]
-                        and proof.get("record_id", row["id"]) == row["id"]
-                        and proof.get("record_type", "source_span") == "source_span"
-                        and proof.get("span_type", "paragraph") == "paragraph"
-                        and proof.get("relpath", row["relpath"]) == row["relpath"]):
-                    found[row["id"]] = row, page
-            return found
-
         # A clipped search hit must be an exact substring of this revision.
         # Keep work bounded to the leading paper, even on a mixed-source route.
-        proven = verified(list(direct))
+        proven = _verified_rows(conn, list(direct), policy)
         rules = {key: _link_terms(text) for key, text in direct.items()
                  if key in proven and text in proven[key][0]["body"]
                  and not _NON_PROSE.match(text) and not secondary_passage(text)}
@@ -636,7 +710,23 @@ def qualifying_passage(
             if proven[k][0]["source_id"] == source:
                 support.update(terms)
                 last_page = max(last_page, proven[k][1])
+        witnesses = [
+            pairs for key, (words, pairs, _) in rules.items()
+            if proven[key][0]["source_id"] == source and len(words & topics) >= 2
+        ]
         counts = _counts(query)
+        if not counts and not re.search(r"\d|\b(?:" + "|".join(_CARDINALS) + r")\b", query, re.I):
+            # If the translation omitted a quantity, a verified original
+            # may itself state it. Never infer it from a bare number,
+            # conflicting lower bounds or an unrelated paper.
+            bounds = {
+                unit for key in rules if proven[key][0]["source_id"] == source
+                for marker in _MINIMUM.finditer(direct[key])
+                if (counted := _COUNT.match(direct[key], marker.end()))
+                for unit in _counts(counted[0])
+            }
+            if len(bounds) == 1:
+                counts = bounds
         claims = []
         matches = []
         for n, (key, body) in enumerate(rows):
@@ -646,8 +736,8 @@ def qualifying_passage(
             # assertion. Only consider a single bounded, intact paragraph.
             if key in direct and (key not in rules or len(body) > 1200 or body.strip() == direct[key].strip()):
                 continue
-            if earlier is not None and last_page > 1 and len(topics) >= 2:
-                claim = _method_claim(body, topics, counts, support)
+            if earlier is not None and len(topics) >= 2:
+                claim = _method_claim(body, topics, counts, support, witnesses)
                 if claim and (key not in direct or claim[1] not in direct[key]):
                     claims.append((claim[0], key, body if key in direct else claim[1]))
             if key in direct:
@@ -677,33 +767,12 @@ def qualifying_passage(
                     # that repeats more of the method's vocabulary.
                     explicit = bool(_EXPLICIT.search(excerpt))
                     matches.append(((threshold, focus, explicit, phrase, shared), key, anchor, excerpt))
-        # Never label a method claim as an exception. Require a distinct
-        # earlier physical page and abstain on a tie or failed verification.
-        if earlier is not None and claims:
-            claims.sort(key=lambda hit: hit[0], reverse=True)
-            _, key, text = claims[0]
-            unique = len(claims) == 1 or claims[0][0] != claims[1][0]
-            if unique and (prior := verified([key]).get(key)):
-                row, page = prior
-                if row["source_id"] == source and page < last_page and text in row["body"]:
-                    existing = ranked.get(key) if ranked else None
-                    if existing and text in existing.text and existing.text in row["body"]:
-                        text = existing.text
-                    earlier.append(EvidenceItem(
-                        id=key, artifact_id=key, kind="source_span", source_span_ids=[key],
-                        title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],
-                        text=text,
-                    ))
-        if not matches:
-            return None
         # A tie between genuinely different passages cannot be resolved
         # by source order. Each accepted excerpt keeps its own physical page.
         best = sorted(matches, key=lambda item: item[0], reverse=True)[:9]
         if len(best) == 9:
             best = [item for item in best if item[0] > best[8][0]]
-            if not best:
-                return None
-        candidates = verified([key for _, key, _, _ in best])
+        candidates = _verified_rows(conn, [key for _, key, _, _ in best], policy) if best else {}
         winner = None
         for score, key, anchor, excerpt in best:
             if key not in candidates:
@@ -715,9 +784,37 @@ def qualifying_passage(
                 continue
             if winner:
                 if score == winner[0] and (key, excerpt) != (winner[1], winner[3]):
-                    return None
+                    winner = None
+                    break
                 continue
             winner = score, key, anchor, excerpt
+        # A verified later condition may be the first evidence outside
+        # the abstract. A tie supplies no usable page boundary.
+        if winner:
+            last_page = max(last_page, candidates[winner[1]][1])
+        # Never label a method claim as an exception. Require a distinct
+        # earlier physical page and abstain on a tie or failed verification.
+        if earlier is not None and claims and last_page > 1:
+            # A summary after the limitation is ineligible even if its
+            # vocabulary ranks first. Check page order before comparing
+            # scores and abstain when the bounded scan cuts through a tie.
+            claims.sort(key=lambda hit: hit[0], reverse=True)
+            if len(claims) > 8:
+                claims = [hit for hit in claims[:8] if hit[0] > claims[8][0]]
+            verified = _verified_rows(conn, [hit[1] for hit in claims], policy) if claims else {}
+            eligible = [hit for hit in claims if hit[1] in verified and verified[hit[1]][1] < last_page]
+            if eligible and (len(eligible) == 1 or eligible[0][0] != eligible[1][0]):
+                _, key, text = eligible[0]
+                row, page = verified[key]
+                if row["source_id"] == source and text in row["body"]:
+                    existing = ranked.get(key) if ranked else None
+                    if existing and text in existing.text and existing.text in row["body"]:
+                        text = existing.text
+                    earlier.append(EvidenceItem(
+                        id=key, artifact_id=key, kind="source_span", source_span_ids=[key],
+                        title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],
+                        text=text,
+                    ))
         if not winner:
             return None
         _, key, anchor, excerpt = winner
@@ -741,3 +838,106 @@ def qualifying_passage(
             title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],
             text=text, compact_condition=compact,
         )
+
+
+def named_limits(
+    path: Path, request: QueryRequest, policy: CurationPolicy | None, prefix: list[EvidenceItem],
+) -> list[EvidenceItem]:
+    """Recover independent original passages, never an inferred exception label."""
+    # An explicit question about failure can rank an implementation heading
+    # ahead of both the mitigation and its limits. A relaxed minimum needs
+    # stronger evidence: the same count and the complete unit in both rules.
+    fail = re.search(r"실패|\bfail(?:s|ure|ures)?\b", request.question, re.I)
+    counts = _counts(request.working_query)
+    if (request.source_key or request.is_knowledge_question is False
+            or request.knowledge_mode not in ("research", "discovery") or not allows_qualification(request)
+            or not (fail or counts and re.search(r"조건|최소|\b(?:fewer|minimum|conditions?)\b", request.question, re.I))):
+        return []
+    direct = {i.id: i.text for i in prefix if i.evidence_status == "ok" and i.truth_status != "derived"
+              and i.source_span_ids == [i.id] and i.text.strip()}
+    if not direct:
+        return []
+    with db.connect(path) as conn:
+        conn.execute("BEGIN")
+        paper = _paper(conn, request.question, policy)
+        if not paper:
+            return []
+        source, name = paper
+        title = _words(Path(name).stem)
+        topics = _link_terms(request.working_query)[0] - title - {"failure", "fail", "condition"}
+        _register_code_guard(conn)
+        conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
+        anchors = _verified_rows(conn, list(direct), policy)
+        visible = {k: direct[k] for k, (r, _) in anchors.items()
+                   if r["source_id"] == source and direct[k] in r["body"]}
+        if not visible:
+            return []
+        support = title | _link_terms(" ".join(visible.values()))[0]
+        # Score only short, complete assertions. A neighboring caption,
+        # table, or disconnected clause must not provide the missing terms.
+        rows = conn.execute(
+            """SELECT record_id,body FROM search_documents WHERE source_id=?
+               AND record_type='source_span' AND length(body) BETWEEN 40 AND 1200 LIMIT 1025""", (source,),
+        ).fetchall()
+        if len(rows) > 1024:
+            return []
+        methods: dict[str, set[str]] = {}
+        limits: dict[str, set[str]] = {}
+        pairs: list[tuple[str, str]] = []
+        for key, body in rows:
+            lower = body.lower()
+            if fail and "failure" not in lower and not _METHOD.search(body):
+                continue
+            if not fail and "requirement" not in lower:
+                continue
+            if (secondary_passage(body) or _NON_PROSE.match(body.strip()) or _CITATION_LABEL.search(body)
+                    or _COMPARISON.search(body) or "Start of picture text" in body or "~~~" in body
+                    or "```" in body or "watermark" in lower
+                    or re.search(r"\b(?:fig(?:ure)?|table)\.?\s+(?:\d+|[IVX]+)[.:]", body, re.I)):
+                continue
+            first, *rest = re.split(r"(?<=[.?!])\s+(?=[A-Z])", body, maxsplit=2)
+            if fail:
+                # The premise may precede the intervention by one sentence.
+                # The same requested cause must be in both premises and
+                # separately supported by the title or a visible primary.
+                focus = _link_terms(first)[0] & topics
+                nearby = first + " " + (rest[0] if rest else "")
+                corroboration = _link_terms(nearby)[0] & support
+                if not focus or not corroboration or len(corroboration | focus) < 2:
+                    continue
+                if (re.search(r"\b(?:induces?|causes?|leads? to|results? in) failures?\b", first, re.I)
+                        and not re.search(r"\b(?:no|not|never|cannot|unlikely)\b", first, re.I)):
+                    limits[key] = focus
+                elif _METHOD.search(first) or (
+                    rest and re.match(r"(?:To |Thus,|Hence,|Therefore,)", rest[0]) and _METHOD.search(rest[0])
+                ):
+                    methods[key] = focus
+            elif match := re.search(r"\b(?:overcome|relax) the minim(?:al|um) requirement of\s+", first, re.I):
+                # Compare only the quantity governed by the predicate.
+                count = _COUNT.match(first, match.end())
+                if count and (units := _counts(count[0])) and any(
+                    n == value and (query + " ").startswith(unit + " ")
+                    for n, query in counts for value, unit in units
+                ) and topics & _link_terms(first[:match.start()])[0]:
+                    for k, text in visible.items():
+                        for minimum in _MINIMUM.finditer(text):
+                            if (c := _COUNT.match(text, minimum.end())) and _counts(c[0]) == units:
+                                pairs.append((k, key))
+        pairs.extend((a, b) for a in methods for b in limits if methods[a] & limits[b])
+        if len(pairs) != 1:
+            return []
+        pair = pairs[0]
+        verified = _verified_rows(conn, list(pair), policy)
+        if len(verified) != 2 or verified[pair[0]][1] >= verified[pair[1]][1]:
+            return []
+        result = []
+        for key in pair:
+            row, page = verified[key]
+            if row["source_id"] != source or classify_span_loss(row["body"]):
+                return []
+            if key not in direct:
+                result.append(EvidenceItem(
+                    id=key, artifact_id=key, kind="source_span", source_span_ids=[key], text=row["body"],
+                    title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],
+                ))
+        return result

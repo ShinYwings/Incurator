@@ -29,7 +29,15 @@ from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
 from .natural import _ANNOTATION, interrupted_column, native_sections, natural_equations, plain_korean_fallback, ranked_display
 from .notation import _register_code_guard, _REGIONS
-from .paper import _link_terms, _title_phrase, allows_qualification, named_passages, qualifying_passage, secondary_passage
+from .paper import (
+    _link_terms,
+    _title_phrase,
+    allows_qualification,
+    named_limits,
+    named_passages,
+    qualifying_passage,
+    secondary_passage,
+)
 
 __all__ = ["build_evidence", "seed_terms"]
 
@@ -969,6 +977,12 @@ def _reserve_originals(
         existing = indexed.get(claim.id)
         if (existing is None or readable(existing)) and all(it.id != claim.id for it in prefix):
             prefix.append(claim)
+    # Preserve the ranking and the stale veto for the whole pair. An
+    # independently admitted paper passage has no new relationship label.
+    if defer and pack.retrieval_trace.get("named_pdf_items") and allows_qualification(request):
+        extra = named_limits(paths.state_db, request, policy, prefix)
+        if all(it.id not in indexed or readable(indexed[it.id]) for it in extra):
+            prefix.extend(extra)
     promoted = {item.id for item in prefix}
     pack.source_span_ids = sorted(set(pack.source_span_ids) | promoted)
     if request.knowledge_mode == "discovery" and pack.route == "explore":

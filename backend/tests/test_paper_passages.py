@@ -72,6 +72,48 @@ def test_heading_with_body_beats_title_labels_and_preserves_provenance(paper):
     assert locators[first].page_number == locators[second].page_number == 5
 
 
+@pytest.mark.parametrize("fault", ["", "code", "stale", "caption", "reference", "distant", "tie", "oversize"])
+def test_long_page_requires_local_proof_and_keeps_the_late_method(tmp_path, fault):
+    # Page OCR may conflate prose with an earlier figure. A caption cannot
+    # support a method, but an independent numbered section can restart it.
+    path = tmp_path / "state.sqlite"
+    db.init_db(path)
+    register(path, _TITLE)
+    padding = "We describe the experimental setup and the choice of monitoring equipment. " * 23
+    claim = "We derive a stable displacement from the measured drift along the observation path."
+    first = "Figure 2: Displacement drift in preliminary samples.\n" + padding + "\n3.1 Method\n" + claim
+    limit = "A displacement measurement fails if the sensor drift exceeds the calibration range."
+    conditions = {
+        "caption": "Figure 4: " + limit,
+        "reference": "[14] Fox et al. " + limit,
+        "distant": "The displacement was recorded. " + padding + "The drift was measured.",
+        "tie": limit + " " + padding + "\n4.1 Second set\n" + limit.replace("fails", "succeeds"),
+        "oversize": limit + padding * 6,
+    }
+    second = conditions.get(fault, limit) + "\n" + padding
+    a = add(path, first, page=2)
+    b = add(path, second, page=3, code=fault == "code")
+    if fault == "stale":
+        with db.connect(path) as conn:
+            conn.execute("UPDATE search_documents SET provenance_json='{}' WHERE record_id=?", (b,))
+    items = named_passages(path, _REQUEST, None)
+    if fault:
+        assert not items
+        return
+    shown = {it.id: it.text for it in items}
+    assert set(shown) == {a, b}
+    assert claim in shown[a] and shown[a] in first and "Figure" not in shown[a]
+    assert limit in shown[b] and shown[b] in second
+    assert all(len(text) <= 1200 for text in shown.values())
+    assert {key: loc.page_number for key, loc in _locator_map(path, items).items()} == {a: 2, b: 3}
+
+
+def test_long_pages_preserve_a_supported_short_ranking(paper):
+    path, first, second = paper
+    add(path, "We derive a displacement from the observed drift and estimate the camera pose. " * 24)
+    assert [it.id for it in named_passages(path, _REQUEST, None)] == [first, second]
+
+
 @pytest.mark.parametrize("question", [
     "Explain the drift displacement method.",  # a translation cannot choose a paper
     "Explain Polar Flux Tracking and Lunar Sampling drift displacement.",

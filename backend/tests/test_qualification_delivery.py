@@ -378,3 +378,76 @@ def test_same_id_claim_keeps_verified_compact_condition(path):
     assert pack.items[1].compact_condition == (original.id, condition)
     tight, _, _ = context_service._apply_budget(pack.items, limit_tokens=80)
     assert [it.text for it in tight] == [original.text, condition]
+
+
+@pytest.mark.parametrize("support", ["independent", "duplicate", "elsewhere", "other paper"])
+def test_corroborating_phrases_must_belong_to_the_same_method_sentence(path, support):
+    # The translated question may name the measurement, while two
+    # independent primary passages name different parts of the method.
+    first = passage(path, "The sensor obtains range measurements from partially visible targets.", 6)
+    second = passage(path, "The range measurements vary with the nominal camera pose.", 7,
+                     owner=2 if support == "other paper" else 1)
+    if support == "duplicate":
+        second = passage(path, first.text + " See the other figure.", 7)
+    text = "We develop a simple model for partially visible targets given a nominal camera pose."
+    if support == "elsewhere":
+        text = text.replace(" given a", ". We later evaluate the")
+    prior = passage(path, text, 1)
+    extra = []
+    evidence.qualifying_passage(path, [first, second], None, "range measurements sensor", earlier=extra)
+    assert [p.id for p in extra] == ([prior.id] if support == "independent" else [])
+
+
+@pytest.mark.parametrize("wording,expected", [
+    ("three or more images", True), ("three or more cameras", False),
+    ("twenty three or more images", False), ("three or fewer images", False),
+])
+def test_lower_bound_preserves_unit_with_intervening_words(path, wording, expected):
+    prior = passage(path, "The local calibration solver uses at least three images for reconstruction.", 3)
+    rule = passage(path, "The calibration solver fails to reconstruct the scene from noisy images.", 6)
+    extra = []
+    evidence.qualifying_passage(path, [rule], None, f"calibration {wording} motion", earlier=extra)
+    assert [p.id for p in extra] == ([prior.id] if expected else [])
+
+
+@pytest.mark.parametrize("fault", ["none", "unit", "number", "later", "missing condition", "query conflict"])
+def test_repeated_minimum_needs_a_later_proven_condition_and_an_exact_unit(path, fault):
+    # An abstract can be the only ranked text. A verified qualification
+    # supplies the far side of the page interval for locating its derivation.
+    earlier = passage(path, "The local calibration solver uses at least three images for stable reconstruction.",
+                      19 if fault == "later" else 3)
+    unit = {"unit": "three cameras", "number": "four images"}.get(fault, "three images")
+    lead = passage(path, f"For stable reconstruction, a local calibration solver uses at least {unit}. "
+                   + _RULE, 1)
+    if fault != "missing condition":
+        passage(path, _EXCEPTION, 9)
+    extra = []
+    query = "local calibration images integrated signal"
+    if fault == "query conflict":
+        query += " four images"
+    evidence.qualifying_passage(path, [lead], None, query, earlier=extra)
+    assert [p.id for p in extra] == ([earlier.id] if fault == "none" else [])
+
+
+def test_later_summary_cannot_mask_the_earlier_verified_method(path):
+    lead = passage(path, "A calibration solver uses at least three images for stable reconstruction. " + _RULE, 1)
+    prior = passage(path, "The calibration solver is stable with at least three images for reconstruction.", 3)
+    passage(path, _EXCEPTION, 9)
+    passage(path, "The accurate calibration solver is stable with at least three images for reconstruction.", 10)
+    extra = []
+    evidence.qualifying_passage(path, [lead], None, "accurate calibration three images integrated signal", earlier=extra)
+    assert [p.id for p in extra] == [prior.id]
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_supplementary_method_retains_stale_veto_and_distinct_locators(paths, monkeypatch, blocked):
+    main, earlier, exception = [_hit(paths, s) for s in ("sensor", "calibration", "failure")]
+    pack = EvidencePack("local", items=[main, replace(exception, evidence_status="stale")] if blocked else [main])
+    req = QueryRequest(question="Explain sensor failure.", knowledge_mode="research")
+    monkeypatch.setattr(evidence, "named_passages", lambda *a: [main])
+    monkeypatch.setattr(evidence, "named_limits", lambda *a: [earlier, exception])
+    evidence._reserve_originals(paths, req, pack, None)
+    assert [it.id for it in pack.items if it.evidence_status == "ok"] == (
+        [main.id] if blocked else [main.id, earlier.id, exception.id]
+    )
+    assert pack.qualification is None
