@@ -44,3 +44,9 @@ Agents must check this document and triage the received items into the `To-Do (Q
 - Query "3 beacons" must not accept 1,003 beacons, 1/3 beacons or
   twenty three beacons. An earlier explanation that includes the short
   condition in the same ID can preserve both via compact_condition.
+- Plan 29b further examples. "Sensor drift: check 10fps result" loses
+  "Measured 10fps FAIL" without the adjacent query phrase, likewise for
+  42dB, 12GB, 4프레임. "깊이 보정을" must protect "깊이 보정은 FAIL".
+- Plan 29b. "A study of Polar Flux Tracking" and publication metadata
+  are still promoted when the title occurs in body prose. Keep real
+  explanations containing "presented in [19]" and require extra terms.

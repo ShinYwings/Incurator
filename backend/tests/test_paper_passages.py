@@ -363,7 +363,7 @@ def test_long_title_does_not_override_requested_experiment_heading(paper, monkey
     assert named_passages(path, request, None)[0].id == first
 
 
-@pytest.mark.parametrize("case", ["paper", "title", "citation", "positive", "bad_unicode", "nested"])
+@pytest.mark.parametrize("case", ["paper", "title", "citation", "positive", "bad_unicode", "nested", "repeat", "inline"])
 def test_discovery_projection_requires_a_mechanism_and_valid_support(paper, case):
     from types import SimpleNamespace
 
@@ -376,8 +376,12 @@ def test_discovery_projection_requires_a_mechanism_and_valid_support(paper, case
     db.upsert_graph_entity(path, canonical_name="Drift", entity_type="concept",
                            description="General topic.", source_span_ids=[first])
     extra = add(path, "The sensor offset depends on the mean of the displacement.", page=24)
+    if case in {"repeat", "inline"}:
+        add(path, "In Polar Flux Tracking, the sign of the displacement identifies the direction of drift.", page=9)
     name = "Mean offset of the fitted path"
     description = {
+        "repeat": "A study of Polar Flux Tracking",
+        "inline": "The initial method, presented in [19], estimates displacement with mean offset.",
         "paper": "The Polar Flux Tracking paper on drift was published in 2022.",
         "title": name, "citation": "[19] Fox, J. Polar Flux Tracking: drift displacement. Science, 2022.",
     }.get(case, "Polar Flux Tracking estimates displacement with the mean offset [19].")
@@ -394,4 +398,4 @@ def test_discovery_projection_requires_a_mechanism_and_valid_support(paper, case
             conn.execute("UPDATE graph_entities SET source_span_ids=? WHERE id=?", (raw, eid))
     pack = evidence.build_evidence(SimpleNamespace(state_db=path), _REQUEST, "explore")
     assert first in pack.source_span_ids
-    assert (eid in [item.id for item in pack.items[:3]]) == (case == "positive")
+    assert (eid in [item.id for item in pack.items]) == (case in {"positive", "inline"})

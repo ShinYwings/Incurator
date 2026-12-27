@@ -31,3 +31,5 @@ See USER_REPORT and the regression tests for the precise inputs.
 3. Repeat the locked comparisons, verification and release gates.
 Decline separated equal-score windows and descriptions consisting only of a repeated title.
 Reject compound cardinal fragments and retain co-located method and condition if they fit.
+Check requested digit-bearing tokens in the visible result and normalize Korean particles before comparing operations.
+Exclude pure named-title matches even on a repeated term, retaining actual method explanations with inline citations.

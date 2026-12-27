@@ -822,9 +822,12 @@ def _discovery_leads(
             phrases.update(pairs)
     if named:
         # A search for a named method can repeat every word of a paper
-        # title. Require a match beyond the title or in the primary prose.
+        # title, including inside a passage. Require independent terms
+        # from its mechanism even when the prose repeats the paper name.
         for path in papers:
-            terms -= _link_terms(_title_phrase(path))[0] - focus
+            title_terms = _link_terms(_title_phrase(path))[0]
+            terms -= title_terms
+            focus -= title_terms
     ranked = []
     for it in entities:
         if it.title.endswith((" (person)", " (organization)", " (other)", " (dataset)")):
@@ -835,11 +838,11 @@ def _discovery_leads(
         # Favor the actual cited paragraph, then other passages in its source.
         words = _link_terms(it.text)[0]
         name = it.title.rsplit(" (", 1)[0]
-        if (not words - _link_terms(name)[0]
-                or re.match(r"^\s*(?:[-*]\s+)?\[\d+\]", it.text)
-                or re.search(r"\b(?:published|presented|authored) (?:by|in|at)\b", it.text, re.I)):
-            continue
         shared = len(focus & words)
+        publication = re.search(r"\b(?:published|presented|authored) (?:by|in|at)\b", it.text, re.I)
+        if (not words - _link_terms(name)[0] or (publication and shared < 2)
+                or re.match(r"^\s*(?:[-*]\s+)?\[\d+\]", it.text)):
+            continue
         overlap = len(words & terms)
         same = any(locations[s] in papers for s in it.source_span_ids)
         anchored = bool(originals.intersection(it.source_span_ids))

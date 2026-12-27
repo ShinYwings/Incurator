@@ -4994,3 +4994,6 @@ Decline malformed citation lists, reference-only descriptions, publication
 claims and descriptions that repeat only the entity name. A match against
 the paper title alone is insufficient. Explicit page ranges keep their
 scope in both the question and the translated search terms.
+The named paper's words still need independent subject support even if
+the body repeats its title. An inline reference can accompany a genuine
+method explanation.
