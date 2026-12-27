@@ -238,3 +238,59 @@ def test_a_real_query_failure_is_never_swallowed(tmp_path: Path) -> None:
     with db.connect(path) as conn:
         with pytest.raises(_sqlite3.OperationalError, match="locked"):
             referenced_prompt_runs(_Locked())
+
+
+def test_retention_marks_are_not_owners_and_eviction_preserves_later_mark(tmp_path: Path):
+    path = _db(tmp_path)
+    _run(path, "PTR-recovered", "2020-01-01T00:00:00Z")
+    _run(path, "PTR-latest", "2021-01-01T00:00:00Z")
+    future = "2099-01-01T00:00:00Z"
+    with db.connect(path) as conn:
+        conn.execute("INSERT INTO prompt_retention_marks VALUES (?,?)", ("PTR-recovered", future))
+        assert referenced_prompt_runs(conn) == set()
+    assert apply_prompt_run_cap(path, 1) == 1
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT evicted_at FROM prompt_retention_marks").fetchone()[0] == future
+
+
+def test_corrupt_query_rolls_back_destructive_cap(tmp_path: Path):
+    path = _db(tmp_path)
+    for i in range(2):
+        _run(path, f"PTR-{i}", f"2025-01-0{i+1}T00:00:00Z")
+    with db.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO query_traces(trace_id,question_hash,route,prompt_trace_ids,created_at) "
+            "VALUES ('QTR-corrupt','h','local','[1]',datetime('now'))"
+        )
+    with pytest.raises(ValueError, match="prompt_trace_ids"):
+        apply_prompt_run_cap(path, 1)
+    assert _ids(path) == {"PTR-0", "PTR-1"}
+
+
+def test_conservative_preview_and_dead_owner_recovery_share_no_partial_commit(tmp_path: Path):
+    import sqlite3
+
+    path = _db(tmp_path)
+    owner = PromptLifetime(path)
+    trace = db.record_prompt_run(path, prompt_id="t", prompt_version="v1", family="test",
+                                 input_hash="h", owner=owner)
+    _run(path, "PTR-newest", "2099-01-01T00:00:00Z")
+    with db.connect(path) as conn:
+        conn.execute("CREATE TRIGGER stop_cleanup BEFORE DELETE ON prompt_run_owners "
+                     "BEGIN SELECT RAISE(ABORT, 'stop cleanup'); END")
+    with pytest.raises(sqlite3.IntegrityError, match="stop cleanup"):
+        owner.close()
+    with db.connect(path) as conn:
+        conn.execute("DROP TRIGGER stop_cleanup")
+        conn.execute("CREATE TRIGGER stop_mark BEFORE INSERT ON prompt_retention_marks "
+                     "BEGIN SELECT RAISE(ABORT, 'stop mark'); END")
+    assert plan_prompt_run_cap(path, 1) == 0
+    with pytest.raises(sqlite3.IntegrityError, match="stop mark"):
+        apply_prompt_run_cap(path, 1)
+    with db.connect(path) as conn:
+        assert conn.execute("SELECT trace_id FROM prompt_run_owners").fetchone()[0] == trace
+        assert trace in {row[0] for row in conn.execute("SELECT trace_id FROM prompt_runs")}
+        conn.execute("DROP TRIGGER stop_mark")
+    assert apply_prompt_run_cap(path, 1) == 1
+    assert _ids(path) == {"PTR-newest"}
+    owner.token_path.unlink(missing_ok=True)

@@ -72,3 +72,24 @@ def test_owner_reservation_failure_rolls_back_creation(state):
         start(state, owner=Owner())
     with db.connect(state) as conn:
         assert conn.execute("SELECT count(*) FROM prompt_runs").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("publish", [
+    lambda path, tid: db.upsert_knowledge_unit(path, unit_type="claim", canonical_name="a",
+        statement="x", source_span_ids=[], prompt_run_id=tid),
+    lambda path, tid: db.upsert_graph_entity(path, canonical_name="a", entity_type="concept",
+        prompt_run_id=tid),
+    lambda path, tid: db.upsert_community_report(path, community_key="a", dependency_hash="d",
+        prompt_run_id=tid),
+    lambda path, tid: db.upsert_synthesis_node(path, title="a", statement="x", dependency_hash="d",
+        prompt_run_id=tid),
+    lambda path, tid: db.record_curation_plan(path, workspace_id="a", curate_spec_hash="c", route="r",
+        source_policy={}, retrieval_policy={}, prompt_run_id=tid),
+    lambda path, tid: db.create_insight_candidate(path, statement="x", classification="derived_insight",
+        prompt_run_id=tid),
+    lambda path, tid: db.insert_query_trace(path, route="r", question_hash="h", prompt_trace_ids=[tid]),
+    lambda path, tid: db.put_graph_batch_result(path, source_id=1, input_hash="h", trace_id=tid, payload="{}"),
+])
+def test_local_publication_rejects_missing_diagnostics(state, publish):
+    with pytest.raises(ValueError, match="PTR-gone"):
+        publish(state, "PTR-gone")
