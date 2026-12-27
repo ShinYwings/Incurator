@@ -673,6 +673,11 @@ recovered block without a verified heading links to the file, and text
 inside a code fence stays out of exact equation results. Reindexing leaves
 your Markdown files intact.
 
+If a passage repeats in a moved note or its heading has changed, Search
+can still link to the verified current file. The link opens the note
+without jumping to a section. The passage stays marked as stale until its
+exact location can be verified.
+
 In a restricted workspace, Search can recover equations from a moved
 Markdown section only when both paths are allowed, the old file is gone
 and the current note and its passages can be verified. Recovered citations
