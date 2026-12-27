@@ -72,3 +72,10 @@ consequence, and withhold weaker generic links when the visible anchor
 already states a specific exception. Test each case before the change,
 then repeat the frozen corpus and deep-mode projection. No changes to
 stored data, interfaces, or the control arm.
+
+### Workspace follow-up
+The independent plugin reviewer reproduced loss of a second requested
+term when a method name contains digits. Preserve the measurement
+optimization only for numeric tokens delimited from identifiers. Test
+the same two-term note with a mixed alphanumeric method name and
+recheck numeric table rows, original answer prompts and line ranges.
