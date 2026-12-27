@@ -53,6 +53,59 @@ def _local_id(path: Path, relpath: str) -> int:
         )
 
 
+@pytest.mark.parametrize("second_tables", [None, ["sources"]])
+def test_late_sources_extend_local_projection_in_capture_order(device, tmp_path, second_tables):
+    a = device("a", ["paper.md", "other.md"])
+    b = device("b", ["other.md", "unrelated.md"])
+    keys = [_local_id(a, "paper.md"), _local_id(a, "other.md")]
+    other = _local_id(b, "other.md")
+    # The sender's 99 is permanently unresolved. The duplicate first source
+    # must return on both sides of the already projected second source.
+    traces = [
+        db.record_prompt_run(a, prompt_id="extract", prompt_version="v1", family="extract",
+                             input_hash="h", source_ids=ids)
+        for ids in (keys + [99, keys[0]], keys[:1])
+    ]
+    file = tmp_path / "peer.jsonl"
+    export_knowledge(a, file, tables=["prompt_runs"])
+    import_knowledge(b, file)
+    assert [db.get_prompt_run(b, t)["source_ids"] for t in traces] == [[other], []]
+
+    export_knowledge(a, file, tables=second_tables)
+    import_knowledge(b, file, dry_run=True)
+    assert [db.get_prompt_run(b, t)["source_ids"] for t in traces] == [[other], []]
+    import_knowledge(b, file)
+    paper = _local_id(b, "paper.md")
+    assert [db.get_prompt_run(b, t)["source_ids"] for t in traces] == [
+        [paper, other, paper], [paper],
+    ]
+    assert import_knowledge(b, file).updated == 0
+    for trace in traces:
+        assert db.get_prompt_run(b, trace)["provenance_json"] == db.get_prompt_run(a, trace)["provenance_json"]
+
+
+def test_distinct_legacy_capture_cannot_rewrite_existing_local_order(device, tmp_path):
+    a = device("a", ["paper.md", "other.md"])
+    b = device("b", ["other.md", "paper.md"])
+    trace = db.record_prompt_run(a, prompt_id="extract", prompt_version="v1", family="extract",
+                                 input_hash="h", source_ids=[1, 2])
+    file = tmp_path / "peer.jsonl"
+    export_knowledge(a, file)
+    import_knowledge(b, file)
+    # An independent legacy observation sees more resolved positions, but
+    # the two sources are reversed. It is evidence, not a better projection.
+    from curator.prompt_evidence import capture_provenance
+
+    with db.connect(a) as conn:
+        capture = capture_provenance(conn, [2, 2, 1], [], "legacy-peer", "another-capture")
+        conn.execute("UPDATE prompt_runs SET source_ids='[2,2,1]',provenance_json=?", (capture,))
+    export_knowledge(a, file)
+    import_knowledge(b, file)
+    run = db.get_prompt_run(b, trace)
+    assert run["source_ids"] == [2, 1]
+    assert len(run["provenance_json"]["observations"]) == 2
+
+
 def test_a_prompt_runs_source_array_is_remapped_to_local_ids(
     device, tmp_path: Path
 ) -> None:

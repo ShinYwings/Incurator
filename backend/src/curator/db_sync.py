@@ -1178,6 +1178,38 @@ def _missing_prompt_owners(
     return gaps
 
 
+def _project_prompt_sources(
+    conn: db.sqlite3.Connection, provenance: str, current: list[int] | None = None,
+) -> tuple[list[int], int]:
+    """Resolve one ordered observation, retaining earlier local identities."""
+    # Only portable keys identify a source on this device. A partial snapshot
+    # may initially resolve just the middle of a capture, including duplicates.
+    best = current
+    unresolved = 0
+    for observation in json.loads(provenance)["observations"]:
+        identities = observation["source_identities"]
+        if best is not None and len(identities) <= len(best):
+            continue
+        projection = []
+        for identity in identities:
+            if "sync_key" in identity:
+                source = conn.execute(
+                    "SELECT id FROM sources WHERE sync_key=?", (identity["sync_key"],)
+                ).fetchone()
+                if source:
+                    projection.append(source[0])
+        # A different legacy capture can be longer but incompatible. Consume
+        # matches from left to right so even repeated IDs retain their order.
+        if current is not None:
+            candidates = iter(projection)
+            if any(item not in candidates for item in current):
+                continue
+        if best is None or len(projection) > len(best):
+            best = projection
+            unresolved = len(identities) - len(best)
+    return best or [], unresolved
+
+
 def merge_prompt_evidence(
     conn: db.sqlite3.Connection, row: Mapping[str, Any], *,
     stats: ImportStats | None = None,
@@ -1196,39 +1228,20 @@ def merge_prompt_evidence(
         return "skipped"
 
     existing = conn.execute("SELECT * FROM prompt_runs WHERE trace_id=?", (trace,)).fetchone()
-    if existing is not None:
-        local = validate_evidence(dict(existing))
-        if local == incoming:
-            return "skipped"
-        merged = merge_evidence(local, incoming)
-        if local == merged:
-            return "skipped"
-        _do_upsert(conn, "prompt_runs", merged)
-        return "updated"
-
-    # An integer on a peer has no meaning here. Resolve ordered identities
-    # by the captured portable key, even for a session or partial snapshot
-    # without a sources table. Keep *all* observations intact for later hops.
-    observations = json.loads(incoming["provenance_json"])["observations"]
-    best: list[int] = []
-    unresolved = 0
-    for observation in observations:
-        projection = []
-        for identity in observation["source_identities"]:
-            if "sync_key" in identity:
-                source = conn.execute(
-                    "SELECT id FROM sources WHERE sync_key=?", (identity["sync_key"],)
-                ).fetchone()
-                if source:
-                    projection.append(source[0])
-        if len(projection) > len(best) or observation is observations[0]:
-            best = projection
-            unresolved = len(observation["source_identities"]) - len(best)
+    local = validate_evidence(dict(existing)) if existing is not None else None
+    # Identical diagnostics can acquire new local source IDs since the last
+    # import. Reconsider the combined captures before deciding this is a no-op.
+    merged = merge_evidence(local, incoming) if local and local != incoming else incoming
+    best, unresolved = _project_prompt_sources(
+        conn, merged["provenance_json"], json.loads(local["source_ids"]) if local else None,
+    )
+    merged["source_ids"] = json.dumps(best, separators=(",", ":"))
     if stats is not None:
         stats.provenance_dropped += unresolved
-    incoming["source_ids"] = json.dumps(best, separators=(",", ":"))
-    _do_upsert(conn, "prompt_runs", incoming)
-    return "inserted"
+    if merged == local:
+        return "skipped"
+    _do_upsert(conn, "prompt_runs", merged)
+    return "updated" if local else "inserted"
 
 
 def _apply_prompt_closure(
@@ -1348,6 +1361,7 @@ def import_knowledge(
             }
             source_id_map: dict[int, int | None] = {}
             source_sync_keys: dict[int, str] = {}
+            source_inserted = False
             # Peer id -> the id this device already uses for the same row.
             # Only convergences land here; a row the peer alone has maps to
             # itself and is left out, so an empty map means nothing to repair.
@@ -1424,6 +1438,7 @@ def import_knowledge(
                         if result == "rejected":
                             rejected_source_ids.add(remote_id)
                     if result == "inserted":
+                        source_inserted = True
                         stats.inserted += 1
                     elif result == "updated":
                         stats.updated += 1
@@ -1548,6 +1563,23 @@ def import_knowledge(
                     spans = json.loads(value["source_span_ids"])
                     value["source_span_ids"] = json.dumps([span_id_map.get(s, s) for s in spans])
             _apply_prompt_closure(conn, prompts, historical, stats, guard.unresolved_links)
+            if source_inserted:
+                # A source-only incremental file may omit the earlier prompt.
+                # Scan once per import that adds identities, skipping captures
+                # without keys and rows already projected by the merge above.
+                updates = []
+                for trace, ids, provenance in conn.execute(
+                    """SELECT trace_id,source_ids,provenance_json FROM prompt_runs
+                       WHERE instr(provenance_json, '"sync_key"') > 0"""
+                ):
+                    if trace in prompts:
+                        continue
+                    current_ids = json.loads(ids)
+                    projected, _ = _project_prompt_sources(conn, provenance, current_ids)
+                    if projected != current_ids:
+                        updates.append((json.dumps(projected, separators=(",", ":")), trace))
+                conn.executemany("UPDATE prompt_runs SET source_ids=? WHERE trace_id=?", updates)
+                stats.updated += len(updates)
             if dry_run:
                 conn.rollback()
 
