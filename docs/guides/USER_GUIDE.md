@@ -643,6 +643,15 @@ PDF registration indexes the extracted text page by page, including the abstract
 
 On Apple Silicon, supported llama.cpp builds accelerate the default Qwen3 reranker with Metal. The same model can load on the CPU if Metal initialization fails. No index rebuild is needed.
 
+On Linux x86-64 the bundled Qwen3 reranker also uses a GPU when the
+installed llama.cpp runtime reports offload support. A CPU-only wheel
+still uses the CPU even on a machine with a GPU. A CUDA build must match
+the machine's GPU and driver. Check the service environment with
+`.venv/bin/python -c "import llama_cpp as l; print(l.llama_supports_gpu_offload())"`.
+A positive result indicates runtime capability. Model initialization can
+still fall back to CPU. Query embeddings stay on CPU in either case.
+The default setup keeps an existing working runtime.
+
 On supported Apple Silicon Macs, `wiki build` and `wiki reindex --embed`
 can also use Metal to embed document chunks with the default Qwen3 0.6B
 Q8_0 model. Query embeddings stay on the CPU. If Metal fails or returns
@@ -1208,6 +1217,28 @@ Without `--route`, `auto` runs. Search is DB-native in v0.3.2: FTS5 lexical
 retrieval, chunk-level vectors, typed query expansion (`lex`/`vec`/`hyde`), RRF,
 and configured reranking over best chunks. `--mode` (hybrid|lex|vec) selects the
 lower-level retrieval mode and is a separate axis from `--route`.
+
+For a Korean question, a formula may be indexed separately from its
+explanation. Vector retrieval can use highly ranked paragraphs
+to find related formulas in the same Markdown section.
+It uses existing embeddings. Vector mode does not run a keyword search.
+The lightweight Search mode keeps its own ranking.
+
+The bundled Qwen3 reranker can reuse the shared part of a question while
+scoring its passages. It discards that state between requests. On Linux
+x86-64, a GPU-enabled llama.cpp installation can accelerate reranking.
+On Linux GPU, every candidate is evaluated with the complete question.
+Splitting the input on that device can change close scores.
+The CPU path remains available without GPU support. The new optimizations
+require the default model repository and the default file in the model
+cache. A matching filename in another location is insufficient.
+
+Research and Discovery can retain an L3 report after a Markdown note moves.
+In a restricted workspace, both paths must be allowed and the original
+source and passage must be verified. A repeated passage or a changed
+heading can still leave an uncertain citation. Check the passage in the source note
+before citing it. For a moved note, the original and normalized names
+must identify a single file. The original location must be empty.
 
 Tier-2 LLM/HyDE query expansion is enabled as a recovery mechanism by default:
 Incurator first checks raw lexical/vector confidence, then uses configured

@@ -44,7 +44,7 @@ _ANNOTATION = re.compile(r"\\(?:text[a-z]*|mbox|operatorname|label|tag)\*?\s*\{(
 def _usable(row: sqlite3.Row, policy: CurationPolicy | None, moved: dict[str, EvidenceItem]) -> bool:
     path = normalize_relpath(row["current_path"])
     proof = moved.get(row["id"])
-    verified = proof and proof.locator and proof.locator.relpath == path
+    verified = proof and proof.locator and normalize_relpath(proof.locator.relpath or "") == path
     return bool(path and (normalize_relpath(row["relpath"]) == path or verified)
                 and (policy is None or policy.allows_source(path))
                 and row["body"] and not row["in_code"] and (verified or _current(dict(row))))

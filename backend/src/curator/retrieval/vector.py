@@ -172,7 +172,7 @@ def vector_search(
 
 def _rank_rows(
     projection: _Projection, query_vec, families: set[str] | None, limit: int,
-    *, diagnostics: list[str] | None = None,
+    *, diagnostics: list[str] | None = None, sources: dict[str, str] | None = None,
 ) -> list[VectorHit]:
     # Compute exactly the same float32 cosine on both paths. The engine's
     # embedding validator already rejects an empty query before scoring.
@@ -239,8 +239,12 @@ def _rank_rows(
         elif message not in diagnostics:
             diagnostics.append(message)
 
-    ranked = sorted(best.items(), key=lambda kv: kv[1][0], reverse=True)[:limit]
+    ranked = sorted(best.items(), key=lambda kv: kv[1][0], reverse=True)
+    if sources is not None:
+        # Preserve the raw top-k. A section can only borrow the best chunk
+        # of another eligible source document from this same cosine pass.
+        sources.update((doc, chunk) for doc, (_, chunk, kind) in ranked if kind == "source_span")
     return [
         VectorHit(doc_id=doc_id, chunk_id=chunk_id, record_type=record_type, score=score, rank=i)
-        for i, (doc_id, (score, chunk_id, record_type)) in enumerate(ranked, start=1)
+        for i, (doc_id, (score, chunk_id, record_type)) in enumerate(ranked[:limit], start=1)
     ]

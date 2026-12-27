@@ -273,7 +273,11 @@ def query(
 
     engine = HybridEngine(
         paths.state_db, search_config, embedder=embedder, reranker=reranker,
-        expander=expander,
+        # Apply workspace restrictions before inspecting any candidate source file.
+        expander=expander, policy=policy,
+        # Korean fallback handles its own sections after primary displays.
+        # Its private claim page must never fund a larger visible group.
+        allow_dense_sections=_equation_reserve is None,
     )
     # Direct references are independent of translated query expansion. The
     # semantic ranker still runs once, even when a symbol has an exact match.

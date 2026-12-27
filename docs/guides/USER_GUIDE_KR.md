@@ -711,6 +711,14 @@ PDF를 등록할 때는 첫 책갈피 앞에 있는 초록과 본문까지 포�
 
 Apple Silicon에서는 GPU를 지원하는 llama.cpp가 기본 Qwen3 재순위화 모델을 Metal로 실행합니다. Metal 초기화가 실패하면 CPU로 같은 모델을 불러옵니다. 색인을 다시 만들 필요는 없습니다.
 
+Linux x86-64에서도 설치한 llama.cpp가 GPU 연산을 지원하면 기본 Qwen3
+재순위화 모델이 GPU를 사용합니다. GPU가 있는 기기라도 CPU 전용 패키지를
+설치하면 CPU로 작동합니다. CUDA 빌드는 해당 GPU와 드라이버에 맞아야 합니다.
+`.venv/bin/python -c "import llama_cpp as l; print(l.llama_supports_gpu_offload())"`로
+서비스 환경의 지원 여부를 확인할 수 있습니다. 지원된다고 표시돼도 모델
+초기화에 실패하면 CPU로 돌아갑니다. 어느 경우든 질의 임베딩은 CPU에서
+계산합니다. 기본 설치 과정은 기존 런타임이 작동하면 그대로 유지합니다.
+
 Metal을 지원하는 Apple Silicon Mac에서는 `wiki build`와 `wiki reindex --embed`가
 기본 Qwen3 0.6B Q8_0 모델로 문서 청크를 임베딩할 때도 Metal을 사용할 수 있습니다.
 질의 임베딩은 계속 CPU에서 실행합니다. Metal 실행에 실패하거나 유효하지 않은
@@ -1142,6 +1150,26 @@ FTS5 lexical retrieval, chunk-level vector, typed query expansion(`lex`/`vec`/
 `hyde`), RRF, best chunk에 대한 configured reranking을 사용합니다.
 `--mode`(hybrid|lex|vec)는 lower-level retrieval mode이며, `--route`와는 별개의
 축입니다.
+
+한국어 질문에 필요한 수식과 설명이 따로 색인된 경우 벡터 검색은 상위에 오른
+문단을 이용해 같은 마크다운 섹션의 관련 수식을 찾습니다. 기존
+임베딩을 사용하며 벡터 모드에서는 키워드 검색을 실행하지 않습니다. 가벼운
+Search 모드는 기존 순위를 유지합니다.
+
+기본 Qwen3 재정렬 모델은 구절마다 반복되는 질문 부분의 연산을 재사용할 수
+있습니다. 요청이 끝나면 이 상태를 버립니다. Linux x86-64에서는 GPU를 지원하는
+llama.cpp를 설치하면 재정렬을 가속할 수 있습니다. GPU가 없어도 CPU로 작동합니다.
+Linux GPU에서는 입력을 나누면 비슷한 점수의 순서가 바뀔 수 있으므로 모든
+후보에 질문 전체를 넣어 계산합니다.
+새 최적화는 기본 모델 저장소와 캐시의 기본 파일을 사용할 때 적용됩니다.
+다른 경로의 파일은 이름이 같아도 제외됩니다.
+
+Research와 Discovery는 마크다운 노트를 이동한 뒤에도 L3 보고서를 찾을 수
+있습니다. 검색 범위가 제한된 작업공간에서는 이전 경로와 현재 경로가 모두
+허용되고 원본 파일과 구절이 검증돼야 합니다. 반복된 구절이나 바뀐 제목으로
+위치가 불확실할 때는 원문 노트에서 구절을 확인한 뒤 인용하세요.
+이동한 노트의 원래 표기와 정규화된 표기는 같은 파일 하나를 가리켜야 하고,
+이동 전 위치는 비어 있어야 합니다.
 
 Tier-2 LLM/HyDE query expansion은 기본적으로 recovery mechanism으로 켜져
 있습니다. Incurator는 먼저 raw lexical/vector confidence를 확인한 뒤 lexical hit이

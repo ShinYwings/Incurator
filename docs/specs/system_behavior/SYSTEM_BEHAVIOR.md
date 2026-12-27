@@ -4320,6 +4320,15 @@ policy), every record is in scope and behavior is unchanged.
 For restricted source policies, global and explore check L3 and L4 membership
 before taking their respective limits. Each record needs at least one cited
 span and every declared span must resolve to its current, permitted source.
+
+A scoped L3 report in global or explore may prove a historical Markdown
+move separately from its clickable location. Require both paths to pass
+the same policy, the former path to be vacant, one local source with the
+registered revision and every cited passage to match. Check this before
+ranking and before release of the report. Do not grant access from a
+file link alone. A duplicate occurrence or changed heading can verify
+source membership without proving an exact anchor. Keep the report stale
+in that case. Never share this permission with L4, entities or traversal.
 For L4, the list of all report inputs describes the generation dependency.
 The node's own declared spans determine citation scope. This rule leaves the
 existing local handling of entities without spans unchanged. Explore checks
@@ -5016,3 +5025,10 @@ Limit supporting method and limitation retrieval to locally supported
 statements. Require corroboration beyond title repetition, retain units
 on counted requirements, and reject ambiguous matches. Independent
 passages imply no new verified connection. Keep the normal fallback.
+
+#### Moved Markdown source spelling
+
+Verify the registered, NFC and NFD forms of both paths. Reject an
+occupied former location, competing files, symbolic paths and malformed
+names. Use the proven on-disk spelling for reading and navigation.
+Retain normalized ownership and policy checks.
