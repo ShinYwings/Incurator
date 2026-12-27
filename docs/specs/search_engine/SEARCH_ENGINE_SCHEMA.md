@@ -554,8 +554,10 @@ build may offload the bundled ranker with CPU initialization fallback.
 For unconstrained Korean questions, a dense result may nominate a small
 set of existing, individually embedded Markdown displays from one verified
 section through a high-ranking paragraph. Reserve one result for the
-leader and admit only complete groups within both caps. Ignore any
-private second page when budgeting for these groups. Give extra
+leader and admit only complete groups within both caps. The private
+two-page Korean fallback keeps its own primary formula priority and
+section recovery. Skip extra dense promotion there and for queries with
+an explicit positive score floor. Give extra
 section members no first-place bonus. A missing or failed ranker
 returns the original support-adjusted RRF results. Keep raw vector
 diagnostics. Respect family restrictions, current index membership, source
