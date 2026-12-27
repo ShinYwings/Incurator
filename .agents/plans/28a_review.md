@@ -28,3 +28,8 @@ standing alternative independent reviews without changing authentication.
 ## 7. Execution Phases (Follow TDD and CI at each phase)
 Update docs, add regression fixtures and reproduce failures. Fix, re-review
 and repeat local and remote gates. Rebuild and verify the installed bundle.
+
+The same literal-path rule covers real vault names with trailing spaces.
+Obsidian supplies a filesystem value, never trim it as a settings string.
+When supplying location guidance, request only available note locators so
+the shared Quick Query instructions work when line ranges are absent.
