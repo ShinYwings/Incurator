@@ -9,3 +9,5 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
+
+- PR #231 → plans/28d_requests.md. Locator-first original “페이지 번호 4” or “쪽수 4–6” with an omitted number in a page numbers translation must still reject unrelated page selection. Cover punctuation variants.
