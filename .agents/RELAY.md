@@ -756,3 +756,13 @@ The running Obsidian bundle matched the installed build and the plugin's
 backend reported the same clean v0.87.5 commit. No settings or vault data
 changed. The separate lifetime worktree still has an unfinished merge in
 three agent files. Left that worktree and output.md untouched.
+
+### Update (2026-12-27, Codex, lifetime merge recovery)
+
+The interrupted PR #209 merge in Incurator-lifetime-dev is resolved in
+local merge fbce213f. Its parents are the lifetime checkpoint 52783718
+and the shipped PDF fix f184c99d. Only the three conflicting agent files
+needed manual edits. The user requested conflict resolution. Integration
+flows from master into the local development worktree. Keep its unfinished
+schema 15 work off master and out of the installed runtime. The historical
+branch name release/v0.83.0 is separate from the release shipped as #216.
