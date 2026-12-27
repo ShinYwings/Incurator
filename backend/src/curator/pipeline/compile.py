@@ -515,8 +515,15 @@ def _alias_passages(
         # example. Its inner hash can veto inference, never supply text.
         if record.span_type == "code":
             lines = record.text.strip().splitlines()
-            if len(lines) >= 3:
-                fenced_bodies.add(source_spans._hash("\n".join(lines[1:-1]).strip()))
+            # The parser also emits fences left open through EOF. Only
+            # trim a closing run of the same marker at least as long.
+            opener = re.match(r"`{3,}|~{3,}", lines[0]) if lines else None
+            if opener and len(lines) > 1:
+                marker = opener.group()
+                end = lines[-1].strip()
+                if end.startswith(marker) and not end.strip(marker[0]):
+                    lines.pop()
+                fenced_bodies.add(source_spans._hash("\n".join(lines[1:]).strip()))
     missing = [
         row for row in rows if row["content_hash"] not in matches
         and row["span_type"] in ("heading_section", "code") and not row["metadata"]
