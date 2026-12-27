@@ -552,7 +552,10 @@ build may offload the bundled ranker with CPU initialization fallback.
 
 For unconstrained Korean questions, a dense result may nominate a small
 set of existing, individually embedded Markdown displays from one verified
-section through a passage or its direct references. Keep raw vector
+section through a high-ranking paragraph. Reserve one result for the
+leader and admit only complete groups within both caps. Give extra
+section members no first-place bonus. A missing or failed ranker
+returns the original support-adjusted RRF results. Keep raw vector
 diagnostics. Respect family restrictions, current index membership, source
 identity and the original result limit. Do not query FTS for these results.
 Skip explicit references, notation, phrases and exclusions. Do not use

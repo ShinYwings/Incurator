@@ -1219,8 +1219,8 @@ and configured reranking over best chunks. `--mode` (hybrid|lex|vec) selects the
 lower-level retrieval mode and is a separate axis from `--route`.
 
 For a Korean question, a formula may be indexed separately from its
-explanation. Vector retrieval can use highly ranked passages and their
-direct citations to find related formulas in the same Markdown section.
+explanation. Vector retrieval can use highly ranked paragraphs
+to find related formulas in the same Markdown section.
 It uses existing embeddings. Vector mode does not run a keyword search.
 The lightweight Search mode keeps its own ranking.
 
@@ -1232,8 +1232,8 @@ The CPU path remains available without GPU support.
 Research and Discovery can retain an L3 report after a Markdown note moves.
 In a restricted workspace, both paths must be allowed and the original
 source and passage must be verified. A repeated passage or a changed
-heading can still leave an uncertain citation. Follow the file link and
-check the passage before citing it.
+heading can still leave an uncertain citation. Check the passage in the source note
+before citing it.
 
 Tier-2 LLM/HyDE query expansion is enabled as a recovery mechanism by default:
 Incurator first checks raw lexical/vector confidence, then uses configured

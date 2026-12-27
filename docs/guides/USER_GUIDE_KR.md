@@ -1152,7 +1152,7 @@ FTS5 lexical retrieval, chunk-level vector, typed query expansion(`lex`/`vec`/
 축입니다.
 
 한국어 질문에 필요한 수식과 설명이 따로 색인된 경우 벡터 검색은 상위에 오른
-구절과 직접 인용을 이용해 같은 마크다운 섹션의 관련 수식을 찾습니다. 기존
+문단을 이용해 같은 마크다운 섹션의 관련 수식을 찾습니다. 기존
 임베딩을 사용하며 벡터 모드에서는 키워드 검색을 실행하지 않습니다. 가벼운
 Search 모드는 기존 순위를 유지합니다.
 
@@ -1163,7 +1163,7 @@ llama.cpp를 설치하면 재정렬을 가속할 수 있습니다. GPU가 없어
 Research와 Discovery는 마크다운 노트를 이동한 뒤에도 L3 보고서를 찾을 수
 있습니다. 검색 범위가 제한된 작업공간에서는 이전 경로와 현재 경로가 모두
 허용되고 원본 파일과 구절이 검증돼야 합니다. 반복된 구절이나 바뀐 제목으로
-위치가 불확실할 때는 파일 링크를 열어 구절을 확인한 뒤 인용하세요.
+위치가 불확실할 때는 원문 노트에서 구절을 확인한 뒤 인용하세요.
 
 Tier-2 LLM/HyDE query expansion은 기본적으로 recovery mechanism으로 켜져
 있습니다. Incurator는 먼저 raw lexical/vector confidence를 확인한 뒤 lexical hit이
