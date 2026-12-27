@@ -2,6 +2,18 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.87.5] - 2026-12-27
+
+### Fixed
+
+- Recover earlier method claims alongside separately verified qualifications
+  in deep paper lookups, including statements late in long paragraphs.
+- Use original paper text to locate a corresponding project passage and
+  distinguish a proposed experiment from the closest existing attempt.
+  Prefer supported method descriptions over repeated graph labels.
+- Reuse a single read snapshot for each graph walk and seed group.
+  Record a complete group of paths in one transaction.
+
 ## [0.87.4] - 2026-12-27
 
 ### Fixed
