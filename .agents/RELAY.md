@@ -720,3 +720,9 @@ PR #232 active on fix/discovery-evidence. Authorized desktop runs underway.
 Plans 29 and 29a. Code review CLI required login. Standing independent
 review in progress. Paired primary and qualification clauses recovered on
 both frozen rankings. Verify the full app and restore settings before merge.
+
+### Update (2026-12-27, Codex #232 automatic paper verification)
+Completed 39 isolated desktop questions. Answer model restored. Hold the
+merge on Plan 29c. A supplementary test drawing new query derivations for
+the seven papers reproduced missed original paragraphs despite passing
+fixed-rank tests. Keep the previous evidence and compare both routes.
