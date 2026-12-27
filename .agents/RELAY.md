@@ -732,3 +732,16 @@ A generic discussion of an unrelated failure remained lower in one local
 ranking. Restored original answer model and backend settings. The user
 changed the active note and selected Off after the answer trial. Preserve
 the live desktop state, do not restore the earlier tab over new activity.
+
+### Update (2026-12-27, Codex, #232 closed)
+
+Merged 6d8f8a93 and returned to master. Pruned the merged branch and
+temporary build worktree. Deployed clean 0.87.5 and verified installed
+assets, model, backend, current note, mode and chat. No rebuild of the
+vault or change to personal notes. The review CLI still needs login.
+Independent review findings addressed. All local gates and six remote
+checks passed. Private evaluation in .cache/insight/REPORT_KR.md.
+Automatic retrieval recovered all seven paper pairs on both deep routes.
+Graph time improved but prior end-to-end latency was not beaten and
+hypothesis novelty varied. Do not claim a uniform Discovery advantage.
+Independent lifetime branch and output.md untouched.

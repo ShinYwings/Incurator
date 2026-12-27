@@ -8,10 +8,11 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.87.5 — ACTIVE on fix/discovery-evidence.** Repair missed primary
-  passages, reduce repeated metadata and source reads in deep modes and
-  compare the resulting hypotheses against direct reading. Plans 29–29c in
-  progress with automatic paper lookups under review. No contract or storage changes.
+- **v0.87.5 — DONE, PR #232 merged 6d8f8a93.** Plans 29–29b archived
+  at 3bcba969, 29c at a0b7806c. Verified both fixed primary rankings,
+  fresh desktop paper lookups and paired answer comparisons. Graph
+  traversal improved. End-to-end latency grew versus the prior release.
+  All six remote checks passed. No schema change or index rebuild.
 
 - **v0.87.4 — DONE, PR #231 merged 6c77525c.** Plans 28–28c archived
   at eff90595 and 28d at dd803105. Protected native Codex reads, merged
