@@ -36,3 +36,14 @@ Fresh query terms are not stored as text. Use independent wording variants.
 ## 7. Execution Phases
 Pair docs, red tests, implement and replay. Rerun directly in Obsidian,
 review, local CI and remote checks. Keep the raw measurements private.
+
+### Admission review
+The short-passage review predicted loss of topical support to one
+unrelated textbook hit. The long-page review confirmed the second OCR
+window can be the caveat. Automatic desktop verification exhibited
+three named hits but a missing original in local mode. Preserve all
+previously selected early passages and independent-source diversity.
+When a newly verified named result has no entry of its own in the
+ordinary ranking, keep it after the verified prefix under the existing
+item and token limits. Do not override stale, competing or previously
+ranked versions of the same ID. Recheck primary and condition replay.
