@@ -143,8 +143,12 @@ def gc_run(
 
     paths, plan, config = _build()
     sessions_n, _bytes = gc_mod.plan_session_prune(paths, config)
-    runs_n = gc_mod.plan_prompt_run_cap(paths.state_db, gc_mod.prompt_runs_keep(config))
-    if not plan.reclaimable and not sessions_n and not runs_n:
+    keep = gc_mod.prompt_runs_keep(config)
+    runs_n = gc_mod.plan_prompt_run_cap(paths.state_db, keep)
+    # Preview treats all pins as live. A dead process can therefore be the
+    # only reason there is anything to reclaim, even with a zero preview.
+    check_pins = keep > 0 and gc_mod._row_count(paths.state_db, "prompt_run_owners") > 0
+    if not plan.reclaimable and not sessions_n and not runs_n and not check_pins:
         if json_output:
             _print_json({"removed": 0, "bytes_freed": 0})
         else:
@@ -165,9 +169,10 @@ def gc_run(
                 f"Removing them takes effect on EVERY device you sync with, not "
                 f"just this one, and cannot be undone."
             )
-        if runs_n:
+        if runs_n or check_pins:
             _warn(
                 f"{runs_n:,} unreferenced LLM call record(s) are over your cap. "
+                f"Recovery of abandoned calls can increase this count. "
                 f"Removing them applies to EVERY device you sync with. Runs still "
                 f"referenced by an artifact are kept regardless."
             )
@@ -183,7 +188,7 @@ def gc_run(
         # destroy whatever it holds, and the cache sweep above is unrelated.
         pruned = 0
         _warn(f"Chat store left untouched: sessions.json is unreadable ({exc}).")
-    runs_removed = gc_mod.apply_prompt_run_cap(paths.state_db, gc_mod.prompt_runs_keep(config))
+    runs_removed = gc_mod.apply_prompt_run_cap(paths.state_db, keep)
     if json_output:
         _print_json({"removed": removed, "bytes_freed": freed, "sessions_pruned": pruned, "prompt_runs_pruned": runs_removed})
     else:

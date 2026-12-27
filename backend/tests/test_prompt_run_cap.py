@@ -182,7 +182,9 @@ def test_reference_scan_covers_every_column_that_holds_a_run_id(tmp_path: Path) 
     scanned = set(_PROMPT_RUN_REFERENCES)
     # `query_traces` is scanned separately: its ids live in a JSON array, and its
     # own `trace_id` is the QTR- identity rather than a run reference.
-    holders = {(t, c) for (t, c) in holders if t != "query_traces"}
+    # Marks are eviction metadata, never ownership. Counting one as an
+    # owner would leak every restored row after its final owner disappears.
+    holders -= {("query_traces", "trace_id"), ("prompt_retention_marks", "trace_id")}
 
     missing = holders - scanned
     assert not missing, (
@@ -195,8 +197,8 @@ def test_referenced_set_is_empty_on_a_fresh_db(tmp_path: Path) -> None:
         assert referenced_prompt_runs(conn) == set()
 
 
-def test_a_missing_reference_table_is_tolerated(tmp_path: Path) -> None:
-    """An older schema simply lacks a table; that is not an error."""
+def test_a_missing_reference_table_aborts_the_scan(tmp_path: Path) -> None:
+    """Schema 15 requires adoption before GC, so a missing table is damage."""
     import sqlite3 as _sqlite3
 
     from curator.gc import referenced_prompt_runs
@@ -210,7 +212,8 @@ def test_a_missing_reference_table_is_tolerated(tmp_path: Path) -> None:
             return conn.execute(sql, *args)
 
     with db.connect(path) as conn:
-        assert referenced_prompt_runs(_NoTable()) == set()
+        with pytest.raises(_sqlite3.OperationalError, match="insight_candidates"):
+            referenced_prompt_runs(_NoTable())
 
 
 def test_a_real_query_failure_is_never_swallowed(tmp_path: Path) -> None:

@@ -20,9 +20,11 @@ PROMPT_RUN_REFERENCES: tuple[tuple[str, str], ...] = (
     ("graph_batch_results", "trace_id"),
     ("claim_supports", "validator_trace_id"),
 )
-_COLUMNS = dict(PROMPT_RUN_REFERENCES) | {
-    "prompt_run_owners": "trace_id", "prompt_session_owners": "trace_id",
-}
+LOCAL_PROMPT_OWNERS = (
+    ("prompt_run_owners", "trace_id"),
+    ("prompt_session_owners", "trace_id"),
+)
+_COLUMNS = dict(PROMPT_RUN_REFERENCES + LOCAL_PROMPT_OWNERS)
 
 
 def row_reference_ids(table: str, row: Mapping[str, Any]) -> set[str]:
@@ -49,10 +51,8 @@ def row_reference_ids(table: str, row: Mapping[str, Any]) -> set[str]:
 
 def referenced_prompt_runs(conn: sqlite3.Connection, *, include_local: bool = True) -> set[str]:
     """Read accepted owners; schema/JSON errors abort destructive decisions."""
-    columns = dict(PROMPT_RUN_REFERENCES)
-    if include_local:
-        columns.update(prompt_run_owners="trace_id", prompt_session_owners="trace_id")
-    else:
+    columns = dict(_COLUMNS if include_local else PROMPT_RUN_REFERENCES)
+    if not include_local:
         columns.pop("graph_batch_results")
     columns["query_traces"] = "prompt_trace_ids"
     referenced: set[str] = set()
