@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from curator import curate_yml, db
-from curator.retrieval import embedding, evidence, lexical
+from curator.retrieval import dense_sections, embedding, evidence, lexical
 from curator.retrieval.engine import HybridEngine
 
 from .test_natural_evidence import paths as paths, span
@@ -69,6 +69,9 @@ def test_dense_section_keeps_leader_and_scores_every_candidate(paths, monkeypatc
     leader = "leader" if mode == "vec" else "runner"
     assert [hit.record_id for hit in result.hits] == [leader, paragraph, display]
     assert all(hit.chunk_id and hit.contributions for hit in result.hits)
+    weight = result.retrieval_trace["weights"]["vec_section"]
+    assert result.retrieval_trace["lists"]["vec_section"] == {"weight": weight, "count": 2}
+    assert result.hits[1].rrf_score == pytest.approx(weight / 61)
     if mode == "hybrid":
         assert len(scored) == 40
         assert all(any(text.endswith(body) for text in scored) for body in (_BODY, _DISPLAY))
@@ -109,3 +112,57 @@ def test_dense_section_cannot_bypass_constraints(paths, monkeypatch, fault):
     )
     assert all(hit.family == "knowledge_unit" for hit in result.hits)
     assert result.hits[0].record_id == "leader"
+
+
+@pytest.mark.parametrize("fault", ["limit", "cap", "floor", "missing", "failed"])
+def test_ineligible_section_or_failed_rerank_preserves_original_fusion(paths, monkeypatch, fault):
+    # Both section members fall below the ordinary candidate cut. An extra
+    # rank-one bonus would even displace the support-adjusted raw winner.
+    monkeypatch.setattr("curator.retrieval.engine._CANDIDATE_CAP", 4)
+    encoder, _, _ = corpus(paths)
+    with db.connect(paths.state_db) as conn:
+        conn.execute(
+            "UPDATE search_documents SET provenance_json=? WHERE record_id='leader'",
+            ('{"support_status":"failed"}',),
+        )
+    attempts = []
+
+    class Ranker:
+        def score(self, query, passages):
+            attempts.append(passages)
+            raise RuntimeError("failed")
+
+    engine = HybridEngine(
+        paths.state_db, {"fuse_cap": 2 if fault == "cap" else 4}, embedder=encoder,
+        reranker=Ranker() if fault == "failed" else None,
+    )
+
+    def query():
+        return engine.search(
+            _QUERY, mode="hybrid" if fault in ("missing", "failed") else "vec",
+            limit=2 if fault == "limit" else 3, min_score=0.001 if fault == "floor" else 0, persist=False,
+        )
+
+    result = query()
+    if fault == "failed":
+        assert len(attempts) == 1 and any(text.endswith(_DISPLAY) for text in attempts[0])
+    # Compare with the identical raw ranking and no section nominations.
+    monkeypatch.setattr(dense_sections, "sections", lambda *a: [])
+    baseline = query()
+    assert result.hits == baseline.hits
+    assert result.fallback_mode == baseline.fallback_mode
+    assert result.warnings == baseline.warnings
+    for trace in (result.retrieval_trace, baseline.retrieval_trace):
+        trace.pop("latency_ms")
+    assert result.retrieval_trace == baseline.retrieval_trace
+
+
+def test_second_group_cannot_spend_the_leader_slot(paths, monkeypatch):
+    monkeypatch.setattr("curator.retrieval.engine._CANDIDATE_CAP", 4)
+    sibling = [span(paths, _BODY, kind="paragraph", source=2), span(paths, _DISPLAY, source=2)]
+    encoder, paragraph, display = corpus(paths)
+    engine = HybridEngine(paths.state_db, {"fuse_cap": 4}, embedder=encoder)
+    result = engine.search(_QUERY, mode="vec", limit=4, persist=False)
+    assert result.retrieval_trace["lists"]["vec_section"]["count"] == 2
+    assert [hit.record_id for hit in result.hits[1:3]] in (sibling, [paragraph, display])
+    assert result.hits[-1].record_id == "runner"
