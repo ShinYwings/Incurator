@@ -9,6 +9,7 @@ import sqlite3
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -227,12 +228,29 @@ def _apply_budget(
     available = max(0, limit - reserved)
     selected: list[EvidenceItem] = []
     omitted: list[EvidenceItem] = []
+
+    def current(it: EvidenceItem) -> bool:
+        return (it.source_span_ids == [it.id] and it.evidence_status == "ok"
+                and it.truth_status in ("", "source_supported") and bool(it.text.strip()))
+
     used = 0
     for item in items:
+        if max_items is not None and len(selected) >= max_items:
+            omitted.append(item)
+            continue
         cost = _estimate_tokens(item.text)
+        # A longer ranked quote may no longer fit beside its rule. Only
+        # project a verified alternative when the rule survived admission.
+        # Keep the original intact for expansion if neither version fits.
+        if used + cost > available and item.compact_condition and current(item):
+            anchor, excerpt = item.compact_condition
+            if (excerpt and excerpt in item.text and any(it.id == anchor and current(it) for it in selected)
+                    and used + (short_cost := _estimate_tokens(excerpt)) <= available):
+                item = replace(item, text=excerpt, compact_condition=None)
+                cost = short_cost
         # Only constrain admission after ranking. The original omitted order
         # and full payloads belong to this snapshot for later expansion.
-        if used + cost <= available and (max_items is None or len(selected) < max_items):
+        if used + cost <= available:
             selected.append(item)
             used += cost
         else:
@@ -943,8 +961,6 @@ class ContextService:
         # Imported here, not at module scope: `query` reaches `retrieval` and
         # this module is reached from `retrieval.orchestrator`, which is the
         # cycle the rest of this codebase also breaks with a local import.
-        from dataclasses import replace
-
         from . import query as query_mod
 
         # Derive here, in the one place every surface passes through.

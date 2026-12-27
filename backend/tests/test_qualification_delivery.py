@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from curator import context_service
+from curator import context_service, db
 from curator.retrieval import evidence
 from curator.retrieval.models import EvidenceItem, EvidencePack, QueryRequest
 
@@ -57,6 +57,63 @@ def test_qualifier_keeps_only_verified_longer_ranked_context(path, mode, preview
     assert pack.qualification == (rule.id, extra.id)
     assert [it.id for it in pack.items] == [rule.id, extra.id]
     assert pack.items[1].text == (full if preview == "complete" else _EXCEPTION)
+
+
+@pytest.mark.parametrize("mode", ["research", "discovery"])
+@pytest.mark.parametrize("limit,slots,form", [
+    (200, 2, "full"), (100, 2, "compact"), (70, 2, "omitted"), (100, 1, "omitted"),
+    (38, 2, "no anchor"),
+])
+def test_budget_uses_verified_condition_only_when_full_preview_would_be_lost(
+    path, monkeypatch, mode, limit, slots, form,
+):
+    rule = passage(path, _RULE, 4)
+    full = _EXCEPTION + " The detector records the residual delay to correct the following frame."
+    extra = passage(path, full, 17)
+    paths = SimpleNamespace(state_db=path, root=path.parent)
+    req = QueryRequest(question="Explain the integrated signal threshold.", mode="local", knowledge_mode=mode)
+    pack = EvidencePack("local", items=[rule, extra])
+    evidence._reserve_originals(paths, req, pack, None, ranked=[rule])
+    monkeypatch.setattr(evidence, "build_evidence", lambda *a, **kw: pack)
+    result = context_service.ContextService(paths, config={}).context_fetch(req, limit_tokens=limit, max_items=slots)
+    trace = db.get_query_trace(path, result["trace_id"])
+    snapshot = trace["retrieval_trace"]["context_service"]
+    assert "compact_condition" not in str(trace) and "compact_condition" not in str(result)
+    assert pack.items[1].text == full
+    expected = [] if form == "no anchor" else [rule.id]
+    if form in ("full", "compact"):
+        expected.append(extra.id)
+        last = result["items"][-1]
+        assert last["detail"] == (full if form == "full" else _EXCEPTION)
+        assert last["locator"]["page_number"] == 17 and rule.id in last["summary"]
+        assert not result["next"]
+    else:
+        assert snapshot["omitted_items"][-1]["detail"] == full
+        assert result["next"][-1]["item_id"] == extra.id
+    assert [row["record_id"] for row in result["items"]] == expected
+    assert snapshot["selected_items"] == result["items"]
+    assert result["budget"]["used_tokens"] == sum(row["token_cost"] for row in result["items"])
+
+
+@pytest.mark.parametrize("fault", ["stale rule", "stale condition", "derived", "different text", "other source"])
+def test_compact_fallback_never_reuses_invalidated_proof(path, fault):
+    rule = passage(path, _RULE, 4)
+    extra = passage(path, _EXCEPTION + " More contextual explanation." * 4, 17)
+    pack = EvidencePack("local", items=[rule, extra])
+    req = QueryRequest(question="Explain the integrated signal threshold.", knowledge_mode="research")
+    evidence._reserve_originals(SimpleNamespace(state_db=path), req, pack, None, ranked=[rule])
+    if fault == "stale rule":
+        pack.items[0].evidence_status = "stale"
+    elif fault == "stale condition":
+        pack.items[1].evidence_status = "stale"
+    elif fault == "derived":
+        pack.items[1].truth_status = "derived"
+    elif fault == "different text":
+        pack.items[1].text = "Different observation. " * 10
+    else:
+        pack.items[1].source_span_ids = [rule.id]
+    selected, omitted, _ = context_service._apply_budget(pack.items, limit_tokens=100)
+    assert selected == [rule] and omitted == [pack.items[1]]
 
 
 @pytest.mark.parametrize("mode,question", [

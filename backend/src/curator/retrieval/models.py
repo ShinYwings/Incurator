@@ -177,6 +177,9 @@ class EvidenceItem:
     # A preview can omit a changed prefix or suffix. Keep the complete
     # search body's fingerprint only in internal trace diagnostics.
     artifact_body_hash: str = ""
+    # Transient (anchor ID, verified condition) for admission only. Omit
+    # this alternative from stored evidence and provider payloads.
+    compact_condition: tuple[str, str] | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass

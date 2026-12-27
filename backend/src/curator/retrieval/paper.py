@@ -536,10 +536,12 @@ def qualifying_passage(
         # against this revision. A clipped hit can miss the actual exception.
         text = _with_premise(row["body"], excerpt)
         existing = ranked.get(key) if ranked else None
-        if existing and text in existing.text and existing.text in row["body"]:
+        compact = None
+        if existing and text != existing.text and text in existing.text and existing.text in row["body"]:
+            compact = (anchor, text)
             text = existing.text
         return anchor, EvidenceItem(
             id=key, artifact_id=key, kind="source_span", source_span_ids=[key],
             title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],
-            text=text,
+            text=text, compact_condition=compact,
         )

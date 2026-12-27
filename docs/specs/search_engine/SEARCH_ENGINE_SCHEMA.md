@@ -863,6 +863,11 @@ budget, expansion handles and verification path serve all profiles.
   an already ranked longer excerpt containing the condition when the
   entire excerpt matches the verified paragraph. A preview that misses
   the condition or contains unverified additions cannot replace it.
+  If the longer excerpt exceeds the remaining token budget, admit the
+  verified condition with its premise when the rule is already selected,
+  both originals are current and an item slot remains. Charge only the
+  admitted text. If neither fits, keep the longer quotation available for
+  expansion. The compact alternative stays internal to this retrieval.
   If other ranked text already describes a limitation, still check for a
   rule split across adjacent pages. Require the visible rule to end its
   source paragraph inside a parenthesis and the next paragraph to start
