@@ -726,3 +726,9 @@ Completed 39 isolated desktop questions. Answer model restored. Hold the
 merge on Plan 29c. A supplementary test drawing new query derivations for
 the seven papers reproduced missed original paragraphs despite passing
 fixed-rank tests. Keep the previous evidence and compare both routes.
+
+Final 29c verification passed on seven fresh paper lookups in each mode.
+A generic discussion of an unrelated failure remained lower in one local
+ranking. Restored original answer model and backend settings. The user
+changed the active note and selected Off after the answer trial. Preserve
+the live desktop state, do not restore the earlier tab over new activity.
