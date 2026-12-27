@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "fs";
 import { homedir } from "os";
-import { dirname, join } from "path";
+import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "path";
 import { buildSandboxPlan } from "../sandboxWrapper";
 import { CliAnswerStream } from "./cliAnswerStream";
 import { promisify, TextDecoder } from "util";
@@ -1027,7 +1027,8 @@ export class LLMClient {
     vaultRoot: string = "",
     persistSettings?: () => Promise<void>,
     mcpManager?: MCPManager,
-    beforeProviderLaunch?: () => void | Promise<void>
+    beforeProviderLaunch?: () => void | Promise<void>,
+    private readonly obsidianDirs?: { configDir: string; pluginDir?: string },
   ) {
     this.settings = settings;
     this.auth = auth;
@@ -2890,8 +2891,9 @@ export class LLMClient {
   /** Realpath-resolve + dedupe a set of path candidates, dropping empties. */
   private resolveRoots(candidates: string[]): string[] {
     const out: string[] = [];
-    for (const raw of candidates) {
-      const p = expandPath((raw || "").trim());
+    // Obsidian supplies literal filesystem names. Trimming a trailing space
+    // or expanding "$HOME" can grant writes to a completely different vault.
+    for (const p of candidates) {
       if (!p) continue; // SECURITY: drop empty/undefined BEFORE use (never --add-dir "")
       try {
         out.push(realpathSync(p));
@@ -2909,11 +2911,11 @@ export class LLMClient {
    * regardless; this is the visibility set, NOT the writable set.
    */
   private allowedRoots(): string[] {
-    const z = (this.settings.zoteroBasePath || "").trim();
+    const z = expandPath((this.settings.zoteroBasePath || "").trim());
     return this.resolveRoots([
       this.vaultRoot,
       z,
-      z ? join(expandPath(z), "storage") : "",
+      z ? join(z, "storage") : "",
     ]);
   }
 
@@ -2957,12 +2959,27 @@ export class LLMClient {
       ]),
       join(literal(cwd), "codex-output-*"), join(literal(cwd), "agy-*.log"),
     ];
+    // A device may choose its own config name or link the plugin elsewhere.
+    // Re-resolve both each launch. A narrower workspace grant inside a private
+    // directory would reopen it, so reject that overlap before spawning.
+    const configDirs = this.resolveRoots(vaults.flatMap(vault => [
+      resolvePath(vault, this.obsidianDirs?.configDir ?? ".obsidian"),
+      this.obsidianDirs?.pluginDir ? resolvePath(vault, this.obsidianDirs.pluginDir) : "",
+    ]));
+    for (const dir of configDirs) {
+      for (const root of [...roots, cwd]) {
+        const path = relative(dir, root);
+        if (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`)) {
+          throw new Error("Obsidian configuration overlaps a Codex workspace root.");
+        }
+      }
+    }
     // Nested "." means an exact directory even if its name contains glob
     // syntax. A glob covering the whole cache would block the active run too.
-    const privateDirs = this.resolveRoots([
+    const privateDirs = new Set([...configDirs, ...this.resolveRoots([
       dirname(cwd), join(cwd, "chat_images"),
       join(homedir(), ".codex"), process.env.CODEX_HOME || "",
-    ]);
+    ])]);
     // Keep profile configuration in argv. The CLI and concurrent vaults
     // share the obsidian settings file, so it must never carry turn state.
     const access = ephemeral ? "read" : "write";
@@ -2970,7 +2987,7 @@ export class LLMClient {
       '":root"="read"', "glob_scan_max_depth=6",
       `":workspace_roots"={"."="${access}",${deny(privateFiles)}}`,
       deny(patterns),
-      ...privateDirs.map(dir => `${JSON.stringify(dir)}={"."="deny"}`),
+      ...Array.from(privateDirs, dir => `${JSON.stringify(dir)}={"."="deny"}`),
     ];
     return [
       "-c", `default_permissions="${profile}"`,

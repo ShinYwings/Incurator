@@ -1140,6 +1140,33 @@ describe("Codex native vault access", () => {
     const pattern = '/연구 "lab" \\[2026\\]/.curator/*sessions*';
     expect(fs).toContain(`${JSON.stringify(pattern)}="deny"`);
   });
+
+  it("preserves a trailing space in the vault and blocks linked custom config and plugin roots", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "incurator-privacy-")));
+    try {
+      const vault = join(root, "notes $HOME ");
+      const config = join(root, "config [lab]");
+      const plugin = join(root, "linked plugin");
+      for (const dir of [vault, vault.trim(), config, plugin]) mkdirSync(dir);
+      symlinkSync(config, join(vault, ".desktop"), "dir");
+      symlinkSync(plugin, join(config, "incurator"), "dir");
+      const client = new LLMClient(DEFAULT_SETTINGS, {} as never, vault, undefined, undefined, undefined,
+        { configDir: ".desktop", pluginDir: ".desktop/incurator" }) as any;
+      client.getCliCwd = () => join(root, "repo/.cache/cli");
+      const args = () => client.codexPermissions(false, null);
+      const { fs, roots } = permissions(args());
+      expect(roots).toContain(`${JSON.stringify(vault)}=true`);
+      expect(roots).not.toContain(`${JSON.stringify(vault.trim())}=true`);
+      expect(fs).toContain(`${JSON.stringify(config)}={"."="deny"}`);
+      expect(fs).toContain(`${JSON.stringify(plugin)}={"."="deny"}`);
+      // A link may change between two launches of the same plugin instance.
+      rmSync(join(vault, ".desktop"));
+      symlinkSync(root, join(vault, ".desktop"), "dir");
+      expect(args).toThrow(/overlap/i);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("CLI tool-scope sandbox source contract (v0.23.0)", () => {
