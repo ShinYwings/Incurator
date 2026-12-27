@@ -416,14 +416,17 @@ def test_alias_keeps_fenced_equation_out_of_prose(vault):
     assert db.get_source_spans_by_ids(vault.state_db, [sid])[0]["span_type"] == "heading_section"
 
 
-def test_alias_vetoes_an_old_equation_inside_a_new_code_fence(vault):
+@pytest.mark.parametrize(("ending", "veto"), [
+    ("\n```", True), ("\n````", True), ("", True), ("\nmore code", False), ("\n~~~", False),
+])
+def test_alias_vetoes_an_old_equation_inside_a_new_code_fence(vault, ending, veto):
     import unicodedata
 
     # The whole original equation is now a code example. The veto does
     # not establish an exact passage, a link or an authoritative body.
     note = vault.root / "수식.md"
     text = "$$ gradient = alpha + beta $$"
-    note.write_text(f"# Model\n\n```text\n{text}\n```")
+    note.write_text(f"# Model\n\n```text\n{text}{ending}")
     _register(vault, note)
     sid = db.upsert_source_span(
         vault.state_db, source_id=1, relpath=unicodedata.normalize("NFD", note.name),
@@ -431,6 +434,7 @@ def test_alias_vetoes_an_old_equation_inside_a_new_code_fence(vault):
     )
     locations = {}
     assert compiler.hydrate_spans(vault.state_db, [sid], locations) == {}
-    assert locations == {sid: {"span_type": "code"}}
+    assert locations == ({sid: {"span_type": "code"}} if veto else {})
     materializer.materialize_search_documents(vault.state_db)
-    assert db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")["provenance"]["span_type"] == "code"
+    role = db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")["provenance"]["span_type"]
+    assert role == ("code" if veto else "equation")
