@@ -29,6 +29,7 @@ from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
 from .natural import _ANNOTATION, interrupted_column, native_sections, natural_equations, plain_korean_fallback, ranked_display
 from .notation import _register_code_guard, _REGIONS
+from .paper import named_passages, secondary_passage
 
 __all__ = ["build_evidence", "seed_terms"]
 
@@ -728,22 +729,11 @@ def _method_question(question: str) -> bool:
             r'\[\[|\[\s*\d+(?:\s*[,;–—-]\s*\d+)*\s*\]|"'
             r"|\b(?:references?|bibliograph\w*|citations?|cite|doi|authors?|titles?|venues?|"
             r"publishers?|published|(?:publication|what|which)\s+year)\b"
+            r"|\b(?:figs?|figures?|captions?)\b|그림|캡션|도표"
             r"|참고\s*문헌|인용|서지|저자|논문명|제목|학회|학술지|출판|(?:발표|게재)\s*[연년]도",
             question, re.I,
         )
         and not has_notation(question)
-    )
-
-
-def _bibliography_entry(text: str) -> bool:
-    # An inferred reference heading can label the paper's actual conclusion.
-    # Require an isolated author list, publication year and venue or pages.
-    line = text.strip()
-    return bool(
-        "\n" not in line
-        and re.match(r"^-\s+(?:\[\d+\]\s+)?[A-Z][\w .'-]{1,60},\s+[A-Z][\w .'-]{1,60},", line)
-        and re.search(r"\b(?:19|20)\d{2}\b", line)
-        and re.search(r"_[A-Z][^_]+_|\bpp\.\s*\d+", line)
     )
 
 
@@ -761,10 +751,16 @@ def _reserve_originals(
         return (item.source_span_ids == [item.id] and item.evidence_status == "ok"
                 and item.truth_status != "derived" and bool(item.text.strip()))
 
-    # Graph routes have no primary ranking. For a hybrid lookup, reuse that
-    # ranking first, supplementing lexically only when no primary text remains.
-    # Never promote a graph component's first citation as a query match.
+    # A graph has no primary ranking. An unambiguous paper with corroborating
+    # prose can supply it directly. Keep a completed ranking and require the
+    # ordinary lookup whenever the graph is empty or the proof fails.
+    defer = _method_question(request.question)
     candidates = [it for it in ranked or [] if readable(it)]
+    if defer and pack.items:
+        named = named_passages(paths.state_db, request, policy)
+        if named:
+            pack.retrieval_trace["named_pdf_items"] = len(named)
+            candidates = named + candidates
     if not candidates:
         candidates, trace = _search_hits(
             paths, request.working_query, 8, pack.warnings, literal_question=request.question,
@@ -797,16 +793,15 @@ def _reserve_originals(
             pack.source_span_ids = sorted(set(pack.source_span_ids) | {item.id})
     # Diversify within each group. A bibliography hit from another paper
     # must not displace a second method passage from the relevant paper.
-    defer = _method_question(request.question)
     body: list[EvidenceItem] = []
-    references: list[EvidenceItem] = []
+    secondary: list[EvidenceItem] = []
     for item in originals.values():
-        if defer and _bibliography_entry(item.text):
-            references.append(item)
+        if defer and secondary_passage(item.text):
+            secondary.append(item)
         else:
             body.append(item)
     prioritized: dict[str, EvidenceItem] = {}
-    for group in (body, references):
+    for group in (body, secondary):
         distinct: dict[str, EvidenceItem] = {}
         for item in group:
             distinct.setdefault(locations[item.id], item)
