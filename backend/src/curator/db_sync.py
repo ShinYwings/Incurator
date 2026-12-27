@@ -1236,6 +1236,7 @@ def _apply_prompt_closure(
     prompts: dict[str, dict],
     historical: set[tuple[str, str, tuple]],
     stats: ImportStats,
+    unresolved_links: set[tuple[str, str, str]],
 ) -> None:
     # Only accepted final rows may protect a marked record. Local session,
     # graph and process pins count here but never cross the transport.
@@ -1243,6 +1244,9 @@ def _apply_prompt_closure(
     unowned = {
         row[0] for row in conn.execute("SELECT trace_id FROM prompt_retention_marks")
     } - required
+    # A saved link can precede its evidence. Let a matching diagnostic compete
+    # with ordinary tombstones even when retention previously evicted it.
+    unowned.difference_update(trace for _, _, trace in unresolved_links)
     for trace, row in prompts.items():
         if trace in unowned:
             stats.skipped += 1
@@ -1254,6 +1258,13 @@ def _apply_prompt_closure(
             stats.updated += 1
         else:
             stats.skipped += 1
+    # Only surviving diagnostics can acquire local owners. A text-only link
+    # without evidence must neither fabricate a row nor abort unrelated imports.
+    conn.executemany(
+        "INSERT OR IGNORE INTO prompt_session_owners(session_id,turn_id,trace_id) "
+        "SELECT ?,?,trace_id FROM prompt_runs WHERE trace_id=?",
+        unresolved_links,
+    )
     if unowned:
         stats.deleted += conn.executemany(
             "DELETE FROM prompt_runs WHERE trace_id=?", ((trace,) for trace in unowned)
@@ -1536,7 +1547,7 @@ def import_knowledge(
                 for value in prompts.values():
                     spans = json.loads(value["source_span_ids"])
                     value["source_span_ids"] = json.dumps([span_id_map.get(s, s) for s in spans])
-            _apply_prompt_closure(conn, prompts, historical, stats)
+            _apply_prompt_closure(conn, prompts, historical, stats, guard.unresolved_links)
             if dry_run:
                 conn.rollback()
 

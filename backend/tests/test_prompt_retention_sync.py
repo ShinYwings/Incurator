@@ -67,6 +67,54 @@ def test_stale_ownerless_snapshot_cannot_undo_retention(tmp_path):
     assert db.get_prompt_run(a, trace) is None
 
 
+def test_delayed_chat_links_restore_only_accepted_evidence(tmp_path):
+    from curator.config import WikiPaths
+
+    paths = WikiPaths(tmp_path / "vault")
+    paths.internal.mkdir(parents=True)
+    local, peer = paths.state_db, database(tmp_path, "peer")
+    db.init_db(local)
+    trace, deleted, blocked = (prompt(peer) for _ in range(3))
+    db.finish_prompt_run(peer, trace, output_hash="complete")
+    transfer(peer, local, tmp_path)
+    for key in (trace, deleted, blocked):
+        evict(local, key)
+    with db.connect(local) as conn:
+        conn.execute("INSERT INTO deleted_records VALUES ('prompt_runs', ?, '2099-01-01T00:00:00Z')",
+                     (blocked,))
+
+    # These chats arrived without capsules. A link becomes a local owner only
+    # once the matching evidence survives the ordinary deletion checks.
+    store = {"chatSessions": [
+        {"id": "chat", "updatedAt": 10, "messages": [
+            {"id": "first", "role": "user", "content": f"inspect {trace}"},
+            {"id": "second", "role": "assistant", "turnId": "turn", "content": "",
+             "promptTraceIds": [trace, blocked, "PTR-unknown"]},
+        ]},
+        {"id": "gone", "updatedAt": 10, "messages": [
+            {"id": "third", "role": "assistant", "content": deleted},
+        ]},
+    ], "deletedSessionIds": ["gone"]}
+    (paths.internal / "sessions.json").write_text(json.dumps(store))
+    snapshot = tmp_path / "peer.jsonl"
+    export_knowledge(peer, snapshot, tables=["prompt_runs"])
+    preview = import_knowledge(local, snapshot, dry_run=True)
+    with db.connect(local) as conn:
+        assert not conn.execute("SELECT * FROM prompt_session_owners").fetchall()
+        assert not conn.execute("SELECT * FROM prompt_runs").fetchall()
+    result = import_knowledge(local, snapshot)
+    assert preview.inserted == result.inserted == 1
+    assert db.get_prompt_run(local, trace)["output_hash"] == "complete"
+    assert db.get_prompt_run(local, deleted) is None
+    assert db.get_prompt_run(local, blocked) is None
+    with db.connect(local) as conn:
+        assert set(map(tuple, conn.execute("SELECT * FROM prompt_session_owners"))) == {
+            ("chat", "first", trace), ("chat", "turn", trace),
+        }
+        assert conn.execute("SELECT count(*) FROM prompt_retention_marks").fetchone()[0] == 3
+        assert conn.execute("SELECT record_id FROM deleted_records").fetchone()[0] == blocked
+
+
 def test_partial_incremental_export_includes_only_selected_owner_closure(tmp_path):
     a, b = database(tmp_path, "a"), database(tmp_path, "b")
     trace, unrelated = prompt(a), prompt(a)
