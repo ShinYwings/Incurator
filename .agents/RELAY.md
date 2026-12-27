@@ -17,3 +17,5 @@ existing index, source policy, and production settings.
 Review 31a protects small budgets and failed neural reranks.
 
 31b covers source spelling, provider identity and the private reserve.
+
+31c aligns dense nominations with strict path filtering and checks lexical parity.
