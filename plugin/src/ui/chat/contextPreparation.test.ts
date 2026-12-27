@@ -1230,6 +1230,44 @@ describe("durable, interruptible sidebar Send", () => {
     expect(view.inputEl.value).toBe(question);
   });
 
+  it.each(["send", "continue", "stream"])("rejects stale %s after an unrelated save accepts a newer revision of the open chat", async stage => {
+    const {view, session, save, question, fetchContext} = sender();
+    session.messages.push({id:"partial", role:"assistant", turnId:"old", content:"old answer", truncated:true});
+    view.plugin.sessionData.chatSessions.push({id:"B", messages:[]});
+    view.activateChatSession(session);
+    view.runContinuationRounds = vi.fn();
+    const peer = {id:"A", createdAt:1, updatedAt:Date.now() + 3600000, revisionId:"peer", title:"peer",
+      messages:[{id:"answer", role:"assistant" as const, timestamp:1, turnId:"new", content:"peer answer"}]};
+    // Deleting B merges all sessions, including A. The visible A still
+    // refers to the old conversation until this view detects that change.
+    const mergePeer = async () => {
+      save.mockImplementationOnce(() => {
+        view.plugin.sessionData = mergeSessionData(view.plugin.sessionData, {chatSessions:[peer]});
+      });
+      await view.deleteChatSessionById("B");
+    };
+    if (stage === "stream") {
+      view.streamAssistantWithContinuation.mockImplementationOnce(async (_: unknown, answer: any) => {
+        await mergePeer();
+        answer.content = "late answer";
+        view.inputEl.value = "next draft";
+      });
+      await view.handleSend();
+    } else {
+      await mergePeer();
+      if (stage === "send") await view.handleSend();
+      else await view.continueTruncatedMessage(view.messages[0]);
+      expect(fetchContext).not.toHaveBeenCalled();
+      expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+      expect(view.runContinuationRounds).not.toHaveBeenCalled();
+    }
+    expect(save).toHaveBeenCalledTimes(stage === "stream" ? 2 : 1);
+    expect(view.plugin.sessionData.chatSessions[0]).toMatchObject(peer);
+    expect(view.messages[0].content).toBe("peer answer");
+    expect(view.inputEl.value).toBe(stage === "stream" ? "next draft" : question);
+    expect(notice).toHaveBeenCalledWith(expect.stringMatching(/conversation.*changed/i));
+  });
+
   it("does not switch back after a manual activation during the first save", async () => {
     const {view, save, question} = sender();
     save.mockImplementationOnce(() => view.activateChatSession({id: "B", messages: [{role: "assistant", content: "B"}]}));

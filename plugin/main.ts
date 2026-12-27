@@ -1657,8 +1657,24 @@ export default class ObsidianAIAgent extends Plugin {
 
   async loadSessionData(): Promise<void> {
     this.vaultRoot = (this.app.vault.adapter as any).getBasePath?.() || "";
+    // The old three-file updater can leave the entire native payload
+    // missing. No chat bytes have been inspected at this point.
+    let native: ReturnType<typeof loadNativeRuntime>;
+    try {
+      native = this.sessionNative ??= loadNativeRuntime(this.getInstalledPluginDir());
+    } catch (error) {
+      this.sessionStoreExists = false;
+      this.sessionStoreWritable = false;
+      this.sessionData = { ...DEFAULT_SESSION_DATA };
+      logger.error("Native session runtime unavailable", error);
+      new Notice(
+        "Native session runtime unavailable. Reinstall the complete Incurator plugin and reload Obsidian. " +
+          "Chat saving is disabled. Leave .curator/sessions.json intact."
+      );
+      return;
+    }
     const canonical = await desktopSessionCommit(this.vaultRoot,
-      () => this.sessionNative ??= loadNativeRuntime(this.getInstalledPluginDir()),
+      () => native,
       async attach => {
         const state = await readSessionStore(this.app.vault.adapter, this._sessionsPath);
         if (state.kind === "valid") state.value = attach(state.value);

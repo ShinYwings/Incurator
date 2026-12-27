@@ -126,7 +126,7 @@ import {
   normalizePluginModelEffort,
 } from "../../types";
 import { RenameJournal } from "../../utils/renameJournal";
-import { sessionReceipt, type SessionReceipt } from "../../utils/sessionData";
+import { revisionKey, sessionReceipt, type SessionReceipt } from "../../utils/sessionData";
 import { resolveWorkspacePath, workspaceRelpathForFile } from "../../context/workspaceScope";
 import {
   buildWorkspaceNotesBlock,
@@ -152,6 +152,11 @@ const CUSTOM_MODEL_VALUE = "__custom__";
 const RULES_CONTEXT_LIMIT = 12000;
 const INTERRUPTED_ANSWER = "Stopped before the answer was ready.";
 
+// Match the session merge order without keeping another copy of the chat.
+// A receipt-only edit pins the same revision key and remains compatible.
+function transcriptRevision(session: ChatSession): string {
+  return `${session.updatedAt ?? session.createdAt ?? 0}:${session.messages.length}:${revisionKey(session)}`;
+}
 
 export class ChatSidebarView extends ItemView {
   /** Where vault files moved to, so historical chat paths still resolve. */
@@ -160,6 +165,7 @@ export class ChatSidebarView extends ItemView {
   private plugin: ObsidianAIAgent;
   private messages: ChatMessage[] = [];
   private transcriptOwner?: string;
+  private loadedRevision?: string;
   private messagesContainer!: HTMLElement;
   private inputEl!: HTMLTextAreaElement;
   private inputRevision = 0;
@@ -1454,6 +1460,7 @@ export class ChatSidebarView extends ItemView {
    */
   private async continueTruncatedMessage(assistantMsg: ChatMessage): Promise<void> {
     if (this.request || this.isGenerating || assistantMsg.isStreaming) return;
+    if (this.rebindStaleTranscript()) return;
     const session = this.messages;
     const idx = session.indexOf(assistantMsg);
     if (idx < 0) return;
@@ -5270,6 +5277,7 @@ export class ChatSidebarView extends ItemView {
     }
     this.plugin.sessionData.activeChatSessionId = session.id;
     this.transcriptOwner = session.id;
+    this.loadedRevision = transcriptRevision(session);
     this.messages = this.cloneMessages(session.messages);
   }
 
@@ -5372,15 +5380,24 @@ export class ChatSidebarView extends ItemView {
     new Notice("Conversation changed during sync. Review the active chat before sending again.");
   }
 
+  // A save in another view or deletion of a sibling can merge a newer
+  // revision without changing the active ID. Never give its timestamp to
+  // this older transcript. Activation aborts the request and keeps the draft.
+  private rebindStaleTranscript(session?: ChatSession): boolean {
+    if (!this.transcriptOwner) return false;
+    const data = this.plugin.sessionData;
+    const active = session ?? data.chatSessions.find(item => item.id === data.activeChatSessionId);
+    if (active?.id === this.transcriptOwner && transcriptRevision(active) === this.loadedRevision) return false;
+    this.showSyncedSession();
+    return true;
+  }
+
   private async persistCurrentSession(starting = false): Promise<void> {
     const transcript = this.messages;
     const activeId = this.plugin.sessionData.activeChatSessionId;
     const sessions = this.plugin.sessionData.chatSessions ?? [];
     const session = sessions.find((item) => item.id === activeId);
-    if (this.transcriptOwner && (this.transcriptOwner !== activeId || !session)) {
-      this.showSyncedSession();
-      return;
-    }
+    if (this.rebindStaleTranscript(session)) return;
     if (!activeId || !session) {
       if (starting) throw new Error("Active conversation is unavailable.");
       return;
@@ -5393,6 +5410,9 @@ export class ChatSidebarView extends ItemView {
     session.messages = snapshot;
     session.updatedAt = Math.max(Date.now(), (session.updatedAt || 0) + 1);
     session.revisionId = randomUUID();
+    // A queued edit can start before the previous commit returns. Advance
+    // the binding now and roll it back only while this snapshot owns it.
+    this.loadedRevision = transcriptRevision(session);
     session.title = this.getSessionTitle(session);
     // See the note in newSession: the 30-session cap was a no-op that a merge
     // undid immediately, and making it real would delete history everywhere.
@@ -5405,12 +5425,16 @@ export class ChatSidebarView extends ItemView {
       proof = await this.plugin.saveSessionData();
     } catch (err) {
       // A newer operation can take ownership while the writer is busy.
-      if (previous && session.messages === snapshot) Object.assign(session, previous);
+      if (previous && session.messages === snapshot) {
+        Object.assign(session, previous);
+        if (previous.revisionId === undefined) delete session.revisionId;
+        if (this.messages === transcript) this.loadedRevision = transcriptRevision(session);
+      }
       throw err;
     }
     // A successful write can still have selected a remote winner. Never
     // acknowledge a missing Send or undo an intentional switch while saving.
-    if (this.messages !== transcript) return;
+    if (this.messages !== transcript || this.rebindStaleTranscript()) return;
     // A queued edit can keep live state ahead of disk. Validate this batch's
     // own commit, retaining compatibility with older void-returning adapters.
     const { activeChatSessionId, messages } = proof ?? sessionReceipt(this.plugin.sessionData);
