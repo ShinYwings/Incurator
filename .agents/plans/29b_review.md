@@ -34,3 +34,21 @@ Reject compound cardinal fragments and retain co-located method and condition if
 Check requested digit-bearing tokens in the visible result and normalize Korean particles before comparing operations.
 Exclude pure named-title matches even on a repeated term, retaining actual method explanations with inline citations.
 Normalize count token whitespace in the comparison only. Match embedded Roman numeral labels under the existing OCR guard.
+
+### Verification
+The forced numeric split, modifier, caption, repeated-title, invalid term,
+same-ID expansion, partial-page, ambiguous-window and cross-paper cases
+are covered. The CLI review command required login on both invocations.
+The standing independent review procedure covered project instructions,
+git history and prior guidance, bugs and code comments. The lexical
+benchmark was not repeated. An independent check confirmed graph-only
+changes to four functions in the shared helper file, leaving the measured
+path and original results intact.
+
+Local gates passed with 3022 backend tests and 1919 plugin tests, plus
+lint, type checking, production build and testbed smoke tests. Frozen
+hybrid and lexical evidence covered all paired paper passages while
+preserving previous quotations and rejecting the known distractors.
+An unrelated long textbook still lacked the designated earlier claim.
+The desktop sends compare accuracy and time separately. Personal records
+stay outside the repository. Do not infer guaranteed recall or novelty.
