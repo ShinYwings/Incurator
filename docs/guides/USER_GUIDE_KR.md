@@ -1204,6 +1204,13 @@ wiki db export --compress                   # gzip 압축 (.jsonl.gz)
 
 ### `wiki db import`
 
+먼저 `--dry-run --json`으로 수신 DB를 확인합니다.
+`missing_prompt_references`는 기존 진단 기록이 없었던 로컬 참조 중 변경되지
+않은 항목의 수입니다. 새로 채택되는 레코드에 필요한 진단 기록이 없으면
+가져오기 전체가 중단됩니다. 송신 기기에서 온전한 내보내기 파일을 복구한 뒤
+다시 시도합니다. 같은 프롬프트의 완료 기록은 진행 중 기록보다 우선합니다.
+서로 호환되지 않는 완료 기록 두 건이 있으면 확인을 위해 가져오기를 중단합니다.
+
 ```bash
 wiki db import ~/Desktop/kb.jsonl          # 가져오기 후 자동 reindex
 wiki db import ~/Desktop/kb.jsonl --dry-run # 실제 변경 없이 미리 보기
@@ -1283,11 +1290,12 @@ source가 없는 첫 가져오기의 source-scoped 행도 같은 방식으로 �
   **v0.73.1 이전에는 이 remap이 id 컬럼에만 닿았고 JSON 배열 안의 id에는 닿지
   않았습니다.** `prompt_runs.source_ids`는 어떤 LLM 호출이 어떤 소스를 참조했는지
   기록하는데, 상대 기기의 번호를 그대로 들고 도착했습니다 — 각 항목이 이 기기에서
-  그 번호를 차지한 무관한 소스를 가리켰습니다. 이제 같은 맵으로 번역합니다. 이
-  기기가 식별할 수 없는 참조는 잘못된 파일을 가리킨 채 남기지 않고 제거하며, 그
-  개수를 출력합니다. 이 수치가 보인다면 보통 `wiki db export --since` 증분
-  스냅샷이 이미 갖고 있는 소스를 생략했기 때문이고, `--since` 없이 다시 export하면
-  복구됩니다.
+  그 번호를 차지한 무관한 소스를 가리켰습니다. 이제 기기 간 공통 소스 키로 변환합니다.
+  스키마 15는 `wiki db export --since`에서 소스를 생략해도 원래 배열과 수집
+  시점의 식별 정보를 `provenance_json`에 보관합니다. 식별할 수 없는 항목은
+  로컬 조회용 배열에서 제외하며 `provenance_dropped`에 그 수를 표시합니다.
+  송신 측에 해당 소스가 남아 있다면 `--since` 없이 다시 내보내 누락된 소스를
+  전달할 수 있습니다.
 - **Last-Write-Wins 병합.** 레코드는 monotonic revision 기준으로 병합되고,
   삭제는 tombstone으로 전파됩니다. 동시 읽기와 서로 다른 source 편집은
   안전합니다. 의도적인 로컬 재삽입은 다른 기기의 clock-skew 삭제를

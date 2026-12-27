@@ -1268,6 +1268,13 @@ wiki db export --compress                   # gzip output (.jsonl.gz)
 
 ### `wiki db import`
 
+Use `--dry-run --json` to check the receiving database first. The
+`missing_prompt_references` count covers unchanged local references whose
+diagnostics were already absent. A newly accepted record with missing
+evidence stops the entire import. Recover an intact export on the sending
+device before retrying. A completed prompt takes precedence over its pending
+copy. Two incompatible completions stop the import for investigation.
+
 ```bash
 wiki db import ~/Desktop/kb.jsonl          # import and auto-reindex
 wiki db import ~/Desktop/kb.jsonl --dry-run # preview changes without writing
@@ -1352,11 +1359,11 @@ How it stays safe across devices:
   arrays.** `prompt_runs.source_ids` records which sources an LLM call drew on,
   and it arrived carrying the other device's numbering — so each entry named
   whatever unrelated source happened to occupy that row number here. It is now
-  translated with the same map. A reference this device cannot identify is
-  dropped rather than left pointing at the wrong file, and the count is printed;
-  if you see one it usually means the file was an incremental
-  `wiki db export --since` snapshot that omitted a source you already hold, and
-  re-exporting without `--since` restores it.
+  translated by portable source key. Schema 15 retains the original array
+  and capture identities in `provenance_json`, even when `wiki db export --since`
+  omits a source. An unresolved entry stays out of the local lookup array.
+  The `provenance_dropped` count reports these projection gaps. Re-exporting
+  without `--since` can supply a missing source if the sender still has it.
 - **Last-Write-Wins merge.** Records merge row-by-row by monotonic revision;
   deletes propagate via tombstones. Concurrent reads and edits to different
   source records are safe. An intentional local reinsert advances past the
