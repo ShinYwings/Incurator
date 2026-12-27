@@ -1137,12 +1137,17 @@ adapter fails before the callback runs, diagnose invalid state with a typed
 read. A vanished file must never be recreated from stale in-memory history.
 Initial creation and migration retain directory setup and the typed preflight.
 
-Each dispatched save owns one immutable JSON snapshot. If a newer request
-is queued, keep the newer local changes in memory for that batch, including
-when another edit arrives or a subsequent write fails. Only a commit with
-no queued successor replaces live state. Each batch merges against the
-then-current disk state. Send checks the result of its own batch before
-consuming the draft. A later local edit cannot stand in for that result.
+Each dispatched save owns one immutable JSON snapshot. Reconcile a pending
+batch with the completed commit before notifying the view. Apply tombstones
+from both sides, keep newer sessions and prefer a surviving local active id.
+Keep winning local objects intact so a failed queued Send can roll back its
+own message. The next batch still merges against current disk state.
+
+Send checks a detached receipt of its own batch before consuming the draft.
+The receipt captures only the active id and the ordered message ids, roles
+and contents of that conversation. Joined callers share the same immutable
+receipt. Later edits to live state cannot change it. The receipt stays in
+memory and adds no fields to the synced file.
 
 ```typescript
 interface SessionData {
@@ -2950,7 +2955,12 @@ Direct shell reads are independent of Knowledge retrieval. Apply the same
 denials to Off, Search, Research and Discovery, including calls from transient
 surfaces. Deny the vault's `.curator/sessions.json`, temporary and conflict
 copies, sync version directories, `.curator/runtime` and `.obsidian` storage
-including device variants. Exclude provider transcript storage, previous
+including device variants. Also deny the actual `Vault.configDir` and the
+installed plugin directory, resolving linked targets at launch. Treat
+Obsidian paths literally, preserving spaces and avoiding environment
+substitution. Refuse a configuration that contains a granted workspace
+root, since a narrower grant could reopen private files.
+Exclude provider transcript storage, previous
 repository cache artifacts, CLI answers, diagnostics and sibling image runs.
 The active conversation travels through the assembled prompt and active
 image directory. Ordinary notes, `.curator/Collections`, `index.md` and

@@ -113,7 +113,12 @@ import {
   collectBackendProcess,
 } from "./src/utils/backendProcess";
 import { createCoalescedWriter } from "./src/utils/coalescedWriter";
-import { normalizeSessionData } from "./src/utils/sessionData";
+import {
+  normalizeSessionData,
+  reconcileSessionData,
+  sessionReceipt,
+  type SessionReceipt,
+} from "./src/utils/sessionData";
 import { vaultMachineCacheDir } from "./src/utils/machineCache";
 import {
   mergeDeviceRegistry,
@@ -200,7 +205,8 @@ export default class ObsidianAIAgent extends Plugin {
       this.vaultRoot,
       () => this.persistSettings(),
       this.mcpManager,
-      () => this.assertActivePluginBundle()
+      () => this.assertActivePluginBundle(),
+      { configDir: this.app.vault.configDir, pluginDir: this.manifest.dir }
     );
     this.llmClient.setLocalPdfToolRunner(this.buildLocalPdfToolRunner());
     this.incuratorClient = new IncuratorClient(
@@ -1714,16 +1720,16 @@ export default class ObsidianAIAgent extends Plugin {
   // See createCoalescedWriter for the ordering guarantee.
   // Serialize once, before any asynchronous I/O. Each batch returns its own
   // commit so Send never verifies against a newer, still-pending local edit.
-  private readonly sessionWriter = createCoalescedWriter<string, SessionData>(
+  private readonly sessionWriter = createCoalescedWriter<string, SessionReceipt>(
     () => JSON.stringify(this.sessionData),
     (snapshot) => this.writeSessionData(snapshot)
   );
 
-  async saveSessionData(): Promise<SessionData> {
+  async saveSessionData(): Promise<SessionReceipt> {
     return this.sessionWriter.save();
   }
 
-  private async writeSessionData(snapshot: string): Promise<SessionData> {
+  private async writeSessionData(snapshot: string): Promise<SessionReceipt> {
     if (!this.sessionStoreWritable) {
       throw new Error("canonical session store is read-only this session");
     }
@@ -1740,10 +1746,12 @@ export default class ObsidianAIAgent extends Plugin {
         this.sessionStoreExists
       );
       this.sessionStoreExists = true;
-      // An in-flight edit owns the next snapshot. Let its atomic disk merge
-      // pick up this commit without reverting live edits in the meantime.
-      if (!this.sessionWriter.pending()) this.sessionData = committed;
-      return committed;
+      // Rebind the view to peer winners immediately, preserving local edits
+      // and tombstones queued during this commit for the next atomic merge.
+      this.sessionData = this.sessionWriter.pending()
+        ? reconcileSessionData(this.sessionData, committed)
+        : committed;
+      return sessionReceipt(committed);
     } catch (error) {
       if (error instanceof SessionStoreBlockedError) {
         this.sessionStoreWritable = false;
