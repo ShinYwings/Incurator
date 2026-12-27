@@ -4921,7 +4921,9 @@ SQLite remains the sole authority for membership, order and freshness.
 
 Keep the original method ranking, independent same-page repairs and
 relevant graph context. A single verified qualifier can follow the
-primary prefix in Research and Discovery. Give the qualifier its own
+primary prefix in Research and Discovery. Use the existing working
+query to check relevance, without another model call or requiring the
+question to name an unanticipated exception. Give the qualifier its own
 span, page and budget. In the initial pack, label its summary with the
 anchor ID only if both exact, same-document citations were selected.
 The relationship is a retrieval cue. Never attribute a comparison,

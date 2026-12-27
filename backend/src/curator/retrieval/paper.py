@@ -47,12 +47,15 @@ def secondary_passage(text: str) -> bool:
     )
 
 
-def _words(text: str) -> set[str]:
+def _stem(w: str) -> str:
     # Fold regular plurals and adverbs in titles, terms and body alike.
-    return {w[:-2] if len(w) >= 7 and w.endswith("ally") else
+    return (w[:-2] if len(w) >= 7 and w.endswith("ally") else
             w[:-3] + "y" if w.endswith("ies") and len(w) > 4 else
-            w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
-            for w in re.findall("[a-z]{3,}", text.lower())}
+            w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w)
+
+
+def _words(text: str) -> set[str]:
+    return {_stem(w) for w in re.findall("[a-z]{3,}", text.lower())}
 
 
 _GENERIC = _words(
@@ -209,27 +212,38 @@ def named_passages(
 # the section title. Bare years, page numbers and citation numbers do not
 # identify a decision boundary.
 _CONDITION = re.compile(
-    r"\b(?:if|unless|otherwise|except(?:ion)?|only when|in which case|fails? to|cannot|"
-    r"not (?:reach|meet|exceed|hold|exist|converge|satisfy|apply)|"
-    r"special case|degenerate case|outside|undefined)\b",
+    r"\b(?:if|unless|otherwise|except(?:ion)?|only (?:if|when|include|keep)|in which case|fails?|cannot|"
+    r"not (?:reach|meet|exceed|hold|exist|converge|satisfy|apply|enough)|"
+    r"special case|degenerate case|degeneracy|undefined|limitations|limitation (?:of|is)|difficulty|drawback|"
+    r"may (?:lead|cause)|must be .{1,50} to|leads? to overly|results? in significant)\b",
 )
-_COMPARISON = re.compile(r"\bexcept(?:ion)?\b.*?(?:et al\.|\[\d+\])|\[\d+\].*?\bexception\b", re.I)
-_EXPLICIT = re.compile(r"\b(?:unless|except(?:ion)?|otherwise|only when|special case|degenerate case)\b", re.I)
+_COMPARISON = re.compile(
+    r"\bexcept(?:ion)?\b.*?(?:et al\.|\[\d+\])|\[\d+\].*?\bexception\b|^compared (?:with|to)\b", re.I,
+)
+_EXPLICIT = re.compile(
+    r"\b(?:unless|except(?:ion)?|only (?:if|when)|special case|degeneracy|degenerate case|limitations?|"
+    r"results? in significant|leads? to overly)\b", re.I,
+)
+_REFERENCE = re.compile(
+    r"(?:\b(?:fig(?:ure)?|tab(?:le)?|sec(?:tion)?|chapter|eq(?:uation)?|algorithm|result)\.?|§)\s*\(?\d+\.\d+"
+    r"|\d+\.\d+\s*[-–(]\s*_?p_?\.?\s*\d+|[\[(]\d+\.\d+[\])]", re.I,
+)
 _DECIMAL = re.compile(r"(?<![\w.])[-+]?\d+\.\d+%?(?!\w|\.\d)")
-_FILLER = _GENERIC | _words(
+_FILLER = (_GENERIC - _words("previous")) | _words(
     "applicable approach calculation case consider different each equation example figure given "
     "instead into its last must not only same section since should then there thus use value will "
-    "let may one two three our also due problem first second following number"
+    "let may one two three our also due problem first second following number shown however tab but"
 )
 
 
 def _link_terms(text: str) -> tuple[set[str], set[str], set[str]]:
     # Keep a phrase only if its words are adjacent in the actual paragraph.
     # Splitting a hyphenated compound should not erase the phrase.
-    words = re.findall(r"[a-z]+", text.lower())
-    terms = _words(text) - _FILLER
+    words = [_stem(w) for w in re.findall(r"[^\W_]+", text.lower())]
+    terms = {w for w in words if len(w) >= 3 and not w.isdecimal()} - _FILLER
     phrases = {a + " " + b for a, b in zip(words, words[1:]) if a in terms and b in terms}
-    return terms, phrases, set(_DECIMAL.findall(text))
+    numbers = set(_DECIMAL.findall(_REFERENCE.sub("", text))) if _DECIMAL.search(text) else set()
+    return terms, phrases, numbers
 
 
 def _condition_excerpts(body: str) -> Iterator[str]:
@@ -245,20 +259,46 @@ def _condition_excerpts(body: str) -> Iterator[str]:
         return
     for sentence in re.split(r"(?<=[.?!])\s+(?=[A-Z])", body):
         text = sentence.strip()
-        if (40 <= len(text) <= 1200 and _CONDITION.search(text.lower()) and not _COMPARISON.search(text)
+        if not 40 <= len(text) <= 640:
+            continue
+        lower = text.lower()
+        # A trailing "if" often describes an ordinary processing step.
+        # Require a leading condition or an independent limitation cue.
+        cue = _CONDITION.search(lower)
+        if not cue or (cue[0] == "if" and not lower.startswith(("if ", "when "))
+                       and not _CONDITION.search(lower, cue.end())):
+            continue
+        if (not _COMPARISON.search(text) and "if and only if" not in lower
+                and text.count("=") < 3 and not re.search(r"[a-z]-\s+[a-z]", text)
                 and not any(_NON_PROSE.match(line.strip()) for line in text.splitlines())
                 and not secondary_passage(text)):
             yield text
 
 
+def _with_premise(body: str, excerpt: str) -> str:
+    # An anaphoric explanation can omit what failed. Retain only adjacent
+    # source prose, without scoring that context as part of the match.
+    start = body.find(excerpt)
+    if start and re.match(r"(?:Because|Unless|Analogously|However, this)\b", excerpt):
+        prev = re.split(r"(?<=[.?!])\s+(?=[A-Z])", body[:start].rstrip())[-1]
+        if prev and not _NON_PROSE.match(prev) and not secondary_passage(prev):
+            start = body.rfind(prev, 0, start)
+    end = body.find(excerpt) + len(excerpt)
+    if body[end:].lstrip().startswith(("Therefore,", "Consequently,")):
+        end = len(body)
+    return body[start:end] if end - start <= 640 else excerpt
+
+
 def qualifying_passage(
-    path: Path, anchors: list[EvidenceItem], policy: CurationPolicy | None,
+    path: Path, anchors: list[EvidenceItem], policy: CurationPolicy | None, query: str = "",
 ) -> tuple[str, EvidenceItem] | None:
     """Find a single independently citable qualification of a ranked PDF passage."""
     direct = {it.id: it.text for it in anchors[:3] if it.source_span_ids == [it.id]
               and it.evidence_status == "ok" and it.truth_status != "derived" and it.text.strip()}
     if not direct:
         return None
+    topics = _link_terms(query)[0]
+    displayed = [re.sub(r"[\s_*]+", "", it.text.lower()) for it in anchors]
     with db.connect(path) as conn:
         conn.execute("BEGIN")
         _register_code_guard(conn)
@@ -299,6 +339,10 @@ def qualifying_passage(
         except ValueError:
             return None
         source = first["source_id"]
+        # A complete threshold exception is already present in some
+        # rankings. Do not dilute it with a generic limitation elsewhere.
+        covered = any(numbers and _CONDITION.search(direct[key].lower())
+                      for key, (_, _, numbers) in rules.items() if proven[key][0]["source_id"] == source)
         # The correlated code check for every row would scale quadratically
         # on books. Nominate with cheap text reads, then prove the finalists
         # under this same snapshot. Do not infer uniqueness on partial scans.
@@ -315,23 +359,32 @@ def qualifying_passage(
                 continue
             for excerpt in _condition_excerpts(body):
                 terms, phrases, numbers = _link_terms(excerpt)
+                focus = len(topics & terms)
                 for anchor, (words, pairs, thresholds) in rules.items():
                     shared = len(words & terms)
                     if proven[anchor][0]["source_id"] != source or shared < 3:
                         continue
                     threshold = bool(numbers & thresholds)
                     phrase = len(phrases & pairs)
-                    if not threshold and (not phrase or (numbers and thresholds)):
+                    if not threshold and (covered or not phrase or (numbers and thresholds)
+                                          or focus < min(len(topics), 2)):
+                        continue
+                    clean = re.sub(r"[\s_*]+", "", excerpt.lower())
+                    if any(clean in shown for shown in displayed):
                         continue
                     # A direct exception outranks a descriptive limitation
                     # that repeats more of the method's vocabulary.
                     explicit = bool(_EXPLICIT.search(excerpt))
-                    matches.append(((threshold, explicit, phrase, shared), key, anchor, excerpt))
+                    matches.append(((threshold, focus, explicit, phrase, shared), key, anchor, excerpt))
         if not matches:
             return None
         # A tie between genuinely different passages cannot be resolved
         # by source order. Each accepted excerpt keeps its own physical page.
-        best = sorted(matches, key=lambda item: item[0], reverse=True)[:8]
+        best = sorted(matches, key=lambda item: item[0], reverse=True)[:9]
+        if len(best) == 9:
+            best = [item for item in best if item[0] > best[8][0]]
+            if not best:
+                return None
         candidates = verified([key for _, key, _, _ in best])
         winner = None
         for score, key, anchor, excerpt in best:
@@ -353,5 +406,5 @@ def qualifying_passage(
         return anchor, EvidenceItem(
             id=key, artifact_id=key, kind="source_span", source_span_ids=[key],
             title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],
-            text=excerpt,
+            text=_with_premise(row["body"], excerpt),
         )

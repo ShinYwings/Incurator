@@ -829,7 +829,12 @@ budget, expansion handles and verification path serve all profiles.
   one separate verbatim passage with its own ID and locator under the same
   budget. Defer ambiguous matches. Validate both excerpts against their
   current source, page revision, workspace and code guards. For long pages,
-  score a condition in its local sentences, never the whole page. Bound the
+  score a condition in its local sentences, never the whole page. A short
+  paragraph can preserve an adjacent premise. Use the question's topic
+  words to distinguish limitations of different operations. A matching
+  threshold remains eligible when the question omits the exception's
+  vocabulary. Exclude numbered literature and section references as
+  thresholds, noisy column fragments and repeat extractions. Bound the
   probe to one paper, at most 10,000 paragraphs of up to 8,192 characters
   each, and skip the probe when the scan exceeds the row bound.
 * For Discovery exploration only, keep the strongest preferred original first.

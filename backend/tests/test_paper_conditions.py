@@ -148,3 +148,109 @@ def test_conflicting_projection_identity_is_not_evidence(path, field, value):
         conn.execute("UPDATE search_documents SET provenance_json=json_set(provenance_json, ?, ?) WHERE record_id=?",
                      ("$." + field, value, target.id))
     assert paper.qualifying_passage(path, [anchor], None) is None
+
+
+@pytest.mark.parametrize("ref", ["Algorithm 4.2(p109)", "(4.2–p89)", "Section 4.2"])
+def test_cross_references_are_not_thresholds(path, ref):
+    anchor = passage(path, f"See {ref} for an envelope of the baseline in the camera.", 6)
+    passage(path, f"If the camera fails at the baseline, see the envelope in {ref}.", 9)
+    assert paper.qualifying_passage(path, [anchor], None) is None
+
+
+def test_absent_query_terms_do_not_mask_a_verified_threshold(path):
+    anchor = passage(path, _RULE, 3)
+    target = passage(path, _EXCEPTION, 19)
+    pair = paper.qualifying_passage(path, [anchor], None, "calibration uncertainty")
+    assert pair and pair[1].id == target.id
+
+
+def test_specific_limitation_requires_topic_and_preserves_premise(path):
+    anchor = passage(path, "The algorithm reconstructs the focal envelopes of the alignment baseline.", 3)
+    body = ("The baseline may move during capture. "
+            "Because in these cases the focal envelope may fail, repeat baseline calibration.")
+    target = passage(path, body, 8)
+    assert not paper.qualifying_passage(path, [anchor], None, "camera latency")
+    pair = paper.qualifying_passage(path, [anchor], None, "focal envelope alignment")
+    assert pair and pair[1].id == target.id and pair[1].text == body
+
+
+@pytest.mark.parametrize("body", [
+    "If the integrated signal (x = y, y = z, z = 3, q = 0.72), discard the first crossing.",
+    "If the integrated signal fails to reach 0.72, choose the last cross-\ning instead.",
+])
+def test_equation_and_column_noise_do_not_create_new_links(path, body):
+    anchor = passage(path, _RULE, 3)
+    passage(path, body, 12)
+    assert paper.qualifying_passage(path, [anchor], None) is None
+
+
+def test_no_repeated_markdown_extraction_across_ranked_pages(path):
+    anchor = passage(path, _RULE, 3)
+    existing = passage(path, _EXCEPTION.replace("integrated", "**integrated**"), 8)
+    passage(path, _EXCEPTION, 9)
+    assert paper.qualifying_passage(path, [anchor, existing], None) is None
+
+
+@pytest.mark.parametrize("unrelated", [
+    "Compared with our detector, the estimated alignment gives a better focal envelope except on dataset B.",
+    "We present our non-degenerate alignment of the baseline and the focal envelope.",
+    "A focal envelope and baseline must be initialized simultaneously.",
+])
+def test_generic_description_not_a_method_exception(path, unrelated):
+    anchor = passage(path, "The estimator reconstructs the focal envelope from the alignment baseline.", 3)
+    passage(path, unrelated, 9)
+    assert paper.qualifying_passage(path, [anchor], None) is None
+
+
+def test_shared_temporal_phrase_and_plural_forms(path):
+    anchor = passage(path, "Each marker is one that existed at some point in the previous frames.", 3)
+    rule = passage(path, "For speed, we only include every marker that existed in the previous frame.", 9)
+    pair = paper.qualifying_passage(path, [anchor], None)
+    assert pair and pair[1].id == rule.id
+
+
+def test_ranked_threshold_exception_is_not_followed_by_weaker_limitations(path):
+    rule = passage(path, _RULE, 3)
+    existing = passage(path, _EXCEPTION, 8)
+    passage(path, "One limitation of the detector is that integrated signal needs processing.", 10)
+    assert not paper.qualifying_passage(path, [rule, existing], None, "integrated signal crossing")
+
+
+def test_explicit_failure_takes_priority_over_generic_alternative(path):
+    anchor = passage(path, "The integrated signal, focal envelope and density baseline determine the crossing.", 2)
+    body = ("The focal envelope and integrated signal in the density baseline may otherwise change. "
+            "Skipping the focal envelope results in significant errors in the integrated signal.")
+    passage(path, "Additional notes on this process. " * 40 + body, 9)
+    result = paper.qualifying_passage(path, [anchor], None)
+    assert result and "Skipping" in result[1].text
+
+
+def test_anaphor_keeps_adjacent_condition_in_long_paragraph(path):
+    anchor = passage(path, "The integrated signal, focal envelope and density baseline determine the crossing.", 2)
+    premise = "The baseline is valid only if the sensor remains fixed."
+    body = premise + " Analogously, the focal envelope fails unless the baseline is stable."
+    passage(path, "Some background on this process. " * 40 + body, 10)
+    result = paper.qualifying_passage(path, [anchor], None)
+    assert result and result[1].text == body
+
+
+def test_low_rank_tie_does_not_hide_clear_winner(path):
+    anchor = passage(path, _RULE, 3)
+    target = passage(path, _EXCEPTION, 19)
+    for n in range(10):
+        passage(path, f"The integrated signal cannot be used to detect the crossing in sample {n}.", 4+n)
+    result = paper.qualifying_passage(path, [anchor], None)
+    assert result and result[1].id == target.id
+
+
+def test_unrelated_mid_sentence_if_is_not_a_limitation(path):
+    anchor = passage(path, "A marker pair contributes to trajectory overlap measured as the distance between points.", 4)
+    passage(path, "We add a marker pair to the graph if the distance between points is small.", 15)
+    assert not paper.qualifying_passage(path, [anchor], None, "marker pair trajectory distance")
+
+
+def test_incomplete_tie_at_proof_cutoff_abstains(path):
+    anchor = passage(path, _RULE, 3)
+    for n in range(9):
+        passage(path, f"If the integrated signal fails to reach 0.72, use crossing n{n}.", 6+n)
+    assert not paper.qualifying_passage(path, [anchor], None)

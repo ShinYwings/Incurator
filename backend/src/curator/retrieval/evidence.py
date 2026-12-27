@@ -820,7 +820,7 @@ def _reserve_originals(
     # Reserve one separately verifiable passage after the primary evidence.
     # A lower ranked preview can omit the conditional sentence, while a
     # stale copy of the same ID must still veto promotion.
-    if defer and (pair := qualifying_passage(paths.state_db, prefix, policy)):
+    if defer and (pair := qualifying_passage(paths.state_db, prefix, policy, request.working_query)):
         anchor, condition = pair
         existing = indexed.get(condition.id)
         if (existing is None or readable(existing)) and all(it.id != condition.id for it in prefix):

@@ -24,9 +24,14 @@ def test_condition_delivery_preserves_originals_and_graph(paths, monkeypatch, mo
     pack = EvidencePack("explore", items=[report])
     if existing != "missing":
         pack.items.append(extra if existing == "duplicate" else replace(extra, evidence_status="stale"))
-    req = QueryRequest(question="How does flux tracking work?", knowledge_mode=mode)
+    req = QueryRequest(question="How does flux tracking work?", knowledge_mode=mode, english_query="flux tracking")
     monkeypatch.setattr(evidence, "named_passages", lambda *a: [main, second, third])
-    monkeypatch.setattr(evidence, "qualifying_passage", lambda *a: (main.id, extra))
+
+    def check_query(path, anchors, policy, query):
+        assert query == "flux tracking"
+        return main.id, extra
+
+    monkeypatch.setattr(evidence, "qualifying_passage", check_query)
     evidence._reserve_originals(paths, req, pack, None)
     assert [it.id for it in pack.items if it != report] == [main.id, second.id, third.id, extra.id]
     assert pack.items.index(report) == (1 if mode == "discovery" else 3 if existing == "stale" else 4)
