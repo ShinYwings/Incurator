@@ -33,3 +33,20 @@ def test_init_installs_complete_plugin_only_after_successful_build(
     monkeypatch.setattr(subprocess, "run", fail)
     core._install_plugin(source, dest)
     assert not dest.exists()
+
+
+def test_init_ignores_unrelated_plugin_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+    from typer.testing import CliRunner
+    from curator.cli import app
+
+    source = tmp_path / "plugin"
+    source.mkdir()
+    install = Mock()
+    monkeypatch.setattr(core, "_PLUGIN_SOURCE", source)
+    monkeypatch.setattr(core, "_install_plugin", install)
+    result = CliRunner().invoke(app, ["init", str(tmp_path / "vault"), "--no-interactive"])
+    assert result.exit_code == 0, result.output
+    install.assert_not_called()

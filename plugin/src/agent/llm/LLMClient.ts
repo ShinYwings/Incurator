@@ -3173,6 +3173,7 @@ export class LLMClient {
     
     const processedEnv: Record<string, string> = {};
     for (const [k, v] of Object.entries(server.env || {})) {
+      if (k === CHAT_CONTEXT) continue;
       processedEnv[k] = typeof v === 'string' ? replaceVars(v) : String(v);
     }
 

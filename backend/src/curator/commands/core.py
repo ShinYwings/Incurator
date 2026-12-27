@@ -165,7 +165,7 @@ def init(
         _ok("Created Obsidian vault marker: .obsidian/")
 
     # A site-packages install has no adjacent frontend checkout.
-    if _PLUGIN_SOURCE.is_dir() and (
+    if (_PLUGIN_SOURCE / "install-native.cjs").is_file() and (
         not interactive or typer.confirm(
             "Build and install the Obsidian plugin for this vault?", default=True,
         )

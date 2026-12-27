@@ -85,9 +85,13 @@ export class MCPClient {
         reject(error);
       };
       try {
+        // This process is shared by many independent turns. Never let a
+        // launcher or persisted MCP profile supply a default chat identity.
+        const env = { ...process.env, ...this.config.env };
+        delete env.INCURATOR_CHAT_DIAGNOSTIC_CONTEXT;
         child = spawn(this.config.command, this.config.args, {
           stdio: ["pipe", "pipe", "pipe"],
-          env: { ...process.env, ...this.config.env },
+          env,
         });
         this.process = child;
 

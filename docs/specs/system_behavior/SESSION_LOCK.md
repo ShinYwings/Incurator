@@ -117,3 +117,10 @@ the complete evidence codec, collects the associated files following a
 durable deletion. A failed or merely queued save cannot trigger cleanup.
 Recovery from unreadable inputs disables writes and preserves the source
 data. Native lock failures never fall back to an unlocked save.
+
+Long-lived direct MCP connections discard any inherited or configured
+`INCURATOR_CHAT_DIAGNOSTIC_CONTEXT`. A per-call metadata object is their only
+source of saved-turn identity. Generated provider configurations also strip
+the reserved variable before binding an individual launch. The optional
+`wiki init` build requires the source checkout's `plugin/install-native.cjs`
+entry point. An unrelated directory named `plugin` is insufficient.

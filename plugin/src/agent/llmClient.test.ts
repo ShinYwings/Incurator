@@ -1620,7 +1620,7 @@ describe("per-launch chat identity", () => {
       const key = "INCURATOR_CHAT_DIAGNOSTIC_CONTEXT";
       const settings = {...DEFAULT_SETTINGS, provider, incuratorRepoPath:root,
         mcpServers:[{name:"incurator", command:"wiki", args:["mcp"], enabled:true},
-          {name:"other", command:"other", args:[], enabled:true}]};
+          {name:"other", command:"other", args:[], enabled:true, env:{[key]:"stale"}}]};
       const client = new LLMClient(settings, {} as never, root) as any;
       client.syncAgyMcpConfig = vi.fn();
       client.syncCodexMcpConfig = vi.fn();

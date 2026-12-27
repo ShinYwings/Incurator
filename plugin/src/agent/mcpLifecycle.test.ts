@@ -211,3 +211,20 @@ it("binds chat metadata to its individual Incurator tool call only", async () =>
   await mcp.callTool("query", {}, b);
   expect(rpc).toHaveBeenLastCalledWith("tools/call", {name:"query", arguments:{}});
 });
+
+it("excludes launch metadata from a persistent MCP process", async () => {
+  vi.useFakeTimers();
+  const key = "INCURATOR_CHAT_DIAGNOSTIC_CONTEXT";
+  vi.stubEnv(key, "inherited");
+  try {
+    processMocks.spawn.mockReturnValue(new FakeMcpProcess());
+    const mcp = new MCPClient({name:"test", command:"wiki", args:["mcp"], enabled:true,
+      env:{[key]:"stale",VAULT_ROOT:"/vault"}});
+    const start = mcp.start();
+    await vi.advanceTimersByTimeAsync(500);
+    await start;
+    const env = processMocks.spawn.mock.calls[0][2].env;
+    expect(env[key]).toBeUndefined();
+    expect(env.VAULT_ROOT).toBe("/vault");
+  } finally { vi.unstubAllEnvs(); }
+});
