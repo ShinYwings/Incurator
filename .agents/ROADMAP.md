@@ -10,8 +10,8 @@ phase, order is free; across phases it is not.
 
 - **v0.87.5 — ACTIVE on fix/discovery-evidence.** Repair missed primary
   passages, reduce repeated metadata and source reads in deep modes and
-  compare the resulting hypotheses against direct reading. Plan 29 in
-  progress. No contract or storage changes.
+  compare the resulting hypotheses against direct reading. Plans 29–29c in
+  progress with automatic paper lookups under review. No contract or storage changes.
 
 - **v0.87.4 — DONE, PR #231 merged 6c77525c.** Plans 28–28c archived
   at eff90595 and 28d at dd803105. Protected native Codex reads, merged

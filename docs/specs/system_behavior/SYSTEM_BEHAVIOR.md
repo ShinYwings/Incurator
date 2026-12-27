@@ -4997,3 +4997,11 @@ scope in both the question and the translated search terms.
 The named paper's words still need independent subject support even if
 the body repeats its title. An inline reference can accompany a genuine
 method explanation.
+
+For an unambiguously named paper with insufficient short prose, verify
+long page text under the same source, scope, revision and loss checks.
+Return only contiguous original windows within the existing preview cap.
+Limit supporting method and limitation retrieval to locally supported
+statements. Require corroboration beyond title repetition, retain units
+on counted requirements, and reject ambiguous matches. Independent
+passages imply no new verified connection. Keep the normal fallback.

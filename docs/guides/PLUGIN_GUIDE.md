@@ -2442,6 +2442,13 @@ When the same PDF also contains a matching statement of the method,
 the lookup can include that passage separately. Check each page. Two
 excerpts from one paper do not by themselves establish an exception.
 
+A named paper may contain a whole page of text in one paragraph.
+For a method question, deep retrieval can take a short continuous
+excerpt from that page when shorter paragraphs provide too little
+evidence. A change in the wording of a condition can also bring in
+separate passages describing a method, a failure or a relaxed minimum.
+Check the exact wording and the scope of each passage.
+
 Discovery can use an original paper excerpt to find the corresponding
 implementation details in an already selected workspace note. It gives
 topical descriptions priority over repeated graph labels. These are

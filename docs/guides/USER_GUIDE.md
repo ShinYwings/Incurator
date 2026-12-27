@@ -1791,6 +1791,13 @@ earlier claim from that PDF into the same evidence window. Each passage
 has its own source location. Only an independently verified condition
 link is labeled as such.
 
+A named paper may contain a whole page of text in one paragraph.
+For a method question, deep retrieval can take a short continuous
+excerpt from that page when shorter paragraphs provide too little
+evidence. A change in the wording of a condition can also bring in
+separate passages describing a method, a failure or a relaxed minimum.
+Check the exact wording and the scope of each passage.
+
 If a PDF region was stored only as an image, the result explains how to
 read it. Research and Discovery still look for a readable original and
 warn when the selected evidence contains none.

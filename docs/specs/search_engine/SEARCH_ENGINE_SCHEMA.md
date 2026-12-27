@@ -947,3 +947,11 @@ When comparing counted units, keep modifiers and their nouns together
 across PDF line breaks. Recognize embedded Roman numeral table and
 figure labels before splitting the candidate into sentences. Apply
 normalization only during comparison. Preserve the original citation.
+
+For an unambiguously named paper with insufficient short prose, verify
+long page text under the same source, scope, revision and loss checks.
+Return only contiguous original windows within the existing preview cap.
+Limit supporting method and limitation retrieval to locally supported
+statements. Require corroboration beyond title repetition, retain units
+on counted requirements, and reject ambiguous matches. Independent
+passages imply no new verified connection. Keep the normal fallback.
