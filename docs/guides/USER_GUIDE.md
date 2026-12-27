@@ -643,6 +643,15 @@ PDF registration indexes the extracted text page by page, including the abstract
 
 On Apple Silicon, supported llama.cpp builds accelerate the default Qwen3 reranker with Metal. The same model can load on the CPU if Metal initialization fails. No index rebuild is needed.
 
+On Linux x86-64 the bundled Qwen3 reranker also uses a GPU when the
+installed llama.cpp runtime reports offload support. A CPU-only wheel
+still uses the CPU even on a machine with a GPU. A CUDA build must match
+the machine's GPU and driver. Check the service environment with
+`.venv/bin/python -c "import llama_cpp as l; print(l.llama_supports_gpu_offload())"`.
+A positive result indicates runtime capability. Model initialization can
+still fall back to CPU. Query embeddings stay on CPU in either case.
+The default setup keeps an existing working runtime.
+
 On supported Apple Silicon Macs, `wiki build` and `wiki reindex --embed`
 can also use Metal to embed document chunks with the default Qwen3 0.6B
 Q8_0 model. Query embeddings stay on the CPU. If Metal fails or returns

@@ -711,6 +711,14 @@ PDF를 등록할 때는 첫 책갈피 앞에 있는 초록과 본문까지 포�
 
 Apple Silicon에서는 GPU를 지원하는 llama.cpp가 기본 Qwen3 재순위화 모델을 Metal로 실행합니다. Metal 초기화가 실패하면 CPU로 같은 모델을 불러옵니다. 색인을 다시 만들 필요는 없습니다.
 
+Linux x86-64에서도 설치한 llama.cpp가 GPU 연산을 지원하면 기본 Qwen3
+재순위화 모델이 GPU를 사용합니다. GPU가 있는 기기라도 CPU 전용 패키지를
+설치하면 CPU로 작동합니다. CUDA 빌드는 해당 GPU와 드라이버에 맞아야 합니다.
+`.venv/bin/python -c "import llama_cpp as l; print(l.llama_supports_gpu_offload())"`로
+서비스 환경의 지원 여부를 확인할 수 있습니다. 지원된다고 표시돼도 모델
+초기화에 실패하면 CPU로 돌아갑니다. 어느 경우든 질의 임베딩은 CPU에서
+계산합니다. 기본 설치 과정은 기존 런타임이 작동하면 그대로 유지합니다.
+
 Metal을 지원하는 Apple Silicon Mac에서는 `wiki build`와 `wiki reindex --embed`가
 기본 Qwen3 0.6B Q8_0 모델로 문서 청크를 임베딩할 때도 Metal을 사용할 수 있습니다.
 질의 임베딩은 계속 CPU에서 실행합니다. Metal 실행에 실패하거나 유효하지 않은

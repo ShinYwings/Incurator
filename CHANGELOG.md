@@ -2,6 +2,20 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.88.2] - 2026-12-28
+
+### Fixed
+
+- Recover relevant indexed displays when the strongest Korean vector
+  matches describe the formula in a separate paragraph of the same
+  Markdown section. Preserve the lightweight Search ranking.
+- Reduce repeated work across Qwen3 passage scores. Reuse the shared
+  question prefix only within the request and allow supported Linux
+  x86-64 runtimes to accelerate the bundled reranker.
+- Check moved Markdown sources before excluding a scoped L3 report.
+  Both paths must be permitted. Unverified anchors stay stale. Existing
+  indexes, source records and synced data need no migration.
+
 ## [0.88.1] - 2026-12-27
 
 ### Fixed
