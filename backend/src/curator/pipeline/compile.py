@@ -398,14 +398,40 @@ def hydrate_span_text(db_path: Path, span_id: str) -> str:
     return text
 
 
+def _markdown_spelling(root: Path, current: str, stored: str) -> str | None:
+    """Resolve equivalent spellings only if they identify one regular file."""
+    from stat import S_ISREG
+    from ..path_refs import _validate_relative
+
+    # Prefer the registered form on normalization-insensitive volumes. A
+    # Linux vault may instead have only the historical entry, or two files
+    # sharing one NFC name. Never let a matching paragraph choose between them.
+    found: Path | None = None
+    try:
+        for name in (current, stored):
+            _validate_relative(name)
+            target = root / name
+            if target.resolve() != target:
+                return None
+            try:
+                info = target.stat()
+            except FileNotFoundError:
+                continue
+            if not S_ISREG(info.st_mode) or (found and not found.samefile(target)):
+                return None
+            found = found or target
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return found.relative_to(root).as_posix() if found else None
+
+
 def _unchanged_blocks(
-    paths: cfg.WikiPaths, rows: list[Any], locations: dict[str, dict],
+    paths: cfg.WikiPaths, relpath: str, rows: list[Any], locations: dict[str, dict],
 ) -> dict[str, str]:
     """Recover exact Markdown blocks if the parser now splits them differently."""
     # A changed heading/fence boundary can leave the entire original passage
     # intact. Require one complete block in the unchanged registered source.
     # The preview checks identity only. Return the exact parsed block.
-    relpath = rows[0]["current_path"]
     root = paths.root.resolve()
     target = root / relpath
     if (target.suffix.lower() != ".md" or Path(relpath).is_absolute()
@@ -481,6 +507,7 @@ def hydrate_spans(
             )
     paths = _paths_from_state_db(db_path)
     by_relpath: dict[str, list[Any]] = {}
+    aliases: dict[tuple[str, str], list[Any]] = {}
     moved: list[str] = []
     for row in rows:
         # An old section start is not proof of a physical location. Clear
@@ -495,8 +522,26 @@ def hydrate_spans(
         if (row["current_path"] and row["file_type"] == "md"
                 and normalize_relpath(row["relpath"]) != normalize_relpath(row["current_path"])):
             moved.append(row["id"])
+        elif (row["file_type"] == "md" and not row["is_reference"]
+              and row["current_path"] and row["current_path"] != row["relpath"]):
+            aliases.setdefault((row["current_path"], row["relpath"]), []).append(row)
         else:
             by_relpath.setdefault(row["relpath"], []).append(row)
+
+    # SQLite uniqueness is bytewise. Verify normalized ownership once for
+    # this batch and resolve each alias pair once, before parsing any spans.
+    if aliases:
+        owners: dict[str, list[int]] = {}
+        with db.connect(db_path) as conn:
+            for owner, path in conn.execute("SELECT id, relpath FROM sources"):
+                owners.setdefault(normalize_relpath(path), []).append(owner)
+        root = paths.root.resolve()
+        for (current, stored), group in aliases.items():
+            if owners.get(normalize_relpath(current)) != [group[0]["source_id"]]:
+                continue
+            spelling = _markdown_spelling(root, current, stored)
+            if spelling:
+                by_relpath.setdefault(spelling, []).extend(group)
     out: dict[str, str] = {}
     if moved and paths.state_db.resolve() == db_path.resolve():
         from ..retrieval.evidence import _moved_passages
@@ -517,7 +562,7 @@ def hydrate_spans(
                 and not row["metadata"]
             ]
             if missing and paths.state_db.resolve() == db_path.resolve():
-                out.update(_unchanged_blocks(paths, missing, locations))
+                out.update(_unchanged_blocks(paths, relpath, missing, locations))
         except Exception as e:
             # KEEP broad: best-effort batch hydration — a source that is missing
             # or unparseable just omits its spans (caller flags them); now logged
@@ -536,6 +581,10 @@ def hydrate_spans(
                     if (location["page_number"] and (row["section_title"] or row["toc_id"])
                             and index.anchors.get(row["content_hash"]) != [row["section_title"], row["toc_id"]]):
                         location["file_only"] = True
+            # A navigation spelling is a result of this verification, never
+            # a change to the historical span or an upgrade of its heading.
+            if row["id"] in out and (row["current_path"], row["relpath"]) in aliases:
+                locations.setdefault(row["id"], {})["relpath"] = relpath
     return out
 
 

@@ -277,7 +277,7 @@ def test_unicode_alias_keeps_legacy_block_fallback_file_only(vault, monkeypatch)
     note = vault.root / "기하학.md"
     stored = unicodedata.normalize("NFD", note.name)
     block = ("The original section boundary was different. " * 10).strip()
-    note.write_text("# Current\n\n"+block+"\n\nAdditional content.")
+    note.write_text("# Current\n\n" + block + "\n\nAdditional content.")
     _register(vault, note)
     sid = db.upsert_source_span(
         vault.state_db, source_id=1, relpath=stored, span_type="heading_section",

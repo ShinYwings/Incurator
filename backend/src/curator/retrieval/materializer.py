@@ -546,6 +546,9 @@ def materialize_search_documents(
             if file_only:
                 navigation.update(file_only=True, toc_id=None)
             navigation["page_number"] = page
+        # An equivalent navigation spelling must not invalidate a vector
+        # computed from the same text. A genuine move is still a dependency.
+        recorded = row["relpath"]
         row = {**row, **location}
         title = str(row.get("section_title") or sources.get(source_id, {}).get("relpath") or "")
         span_id = str(row["id"])
@@ -573,7 +576,8 @@ def materialize_search_documents(
             source_span_ids=[str(row["id"])],
             dependency_parts={
                 "content_hash": row.get("content_hash"),
-                "relpath": row.get("relpath"),
+                "relpath": (recorded if normalize_relpath(recorded) == normalize_relpath(row["relpath"])
+                            else row["relpath"]),
                 "start_char": row.get("start_char"),
                 "end_char": row.get("end_char"),
             },
