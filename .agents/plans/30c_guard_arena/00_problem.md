@@ -9,3 +9,6 @@
   can then look invalid. Nested metadata.type can mask a top-level
   reference or turn a local note into an apparent reference. Inspect raw
   frontmatter from the same revision. Test nested example fences.
+
+A historical equation can match only the body inside a new code fence,
+not the entire code span. Do not use such a preview as a math candidate.
