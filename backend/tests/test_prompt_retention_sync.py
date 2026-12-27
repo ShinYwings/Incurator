@@ -1,7 +1,6 @@
 """Delayed canonical owners recover complete diagnostics across retention eviction."""
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -243,3 +242,45 @@ def test_malformed_retention_mark_cannot_trigger_deletion(tmp_path, trace, stamp
                     }}) + "\n")
     with pytest.raises(ValueError, match="retention"):
         import_knowledge(a, file)
+
+
+def test_incoming_mark_aborts_if_witnessed_session_disappeared(tmp_path):
+    a, b = database(tmp_path, "a"), database(tmp_path, "b")
+    trace = prompt(a)
+    transfer(a, b, tmp_path)
+    with db.connect(b) as conn:
+        conn.execute("INSERT INTO prompt_session_witnesses VALUES ('lost', '[1,1,\"a\"]', 0)")
+    evict(a, trace)
+    with pytest.raises(ValueError, match="Missing previously witnessed chat"):
+        transfer(a, b, tmp_path)
+    assert db.get_prompt_run(b, trace)
+
+
+def test_completion_after_since_is_exported_and_advances_auto_export_clock(tmp_path):
+    from curator.db_sync import _local_max_ts
+
+    a, b = database(tmp_path, "a"), database(tmp_path, "b")
+    trace = prompt(a)
+    transfer(a, b, tmp_path)
+    db.finish_prompt_run(a, trace, output_hash="done")
+    with db.connect(a) as conn:
+        conn.execute("UPDATE prompt_runs SET finished_at = '2099-01-01T00:00:00Z'")
+    assert _local_max_ts(a) == "2099-01-01T00:00:00Z"
+    transfer(a, b, tmp_path, since="2098-01-01T00:00:00Z")
+    assert db.get_prompt_run(b, trace)["output_hash"] == "done"
+
+
+def test_cli_reports_unchanged_historical_gaps(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from curator.commands import db as commands
+
+    a, b = database(tmp_path, "a"), database(tmp_path, "b")
+    owner(a, "PTR-unresolved")
+    file = tmp_path / "empty.jsonl"
+    export_knowledge(b, file)
+    result = {}
+    monkeypatch.setattr(commands, "_resolve_root_or_die", lambda: SimpleNamespace(state_db=a))
+    monkeypatch.setattr(commands, "_print_json", result.update)
+    commands.db_import(file, dry_run=True, skip_reindex=True, json_output=True)
+    assert result["missing_prompt_references"] == 1

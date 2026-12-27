@@ -82,6 +82,7 @@ def db_import(
         "rejected": stats.rejected,
         "remapped": stats.remapped,
         "provenance_dropped": stats.provenance_dropped,
+        "missing_prompt_references": stats.missing_prompt_references,
     }
 
     if json_output:
@@ -100,10 +101,13 @@ def db_import(
         )
         if stats.provenance_dropped:
             console.print(
-                f"[yellow]{stats.provenance_dropped} source reference(s) were "
-                f"dropped from provenance records[/yellow] because this file did "
-                f"not identify them. If it was an incremental export "
-                f"(--since), re-export without it to restore them."
+                f"[yellow]{stats.provenance_dropped} source reference(s) could not "
+                "be resolved locally.[/yellow] Original provenance remains recorded."
+            )
+        if stats.missing_prompt_references:
+            console.print(
+                f"[yellow]{stats.missing_prompt_references} existing reference(s) "
+                "still lack prompt diagnostics.[/yellow] Recover an intact peer export."
             )
         if stats.remapped:
             # Say it rather than repair in silence. A non-zero count means the
@@ -158,6 +162,9 @@ def db_autosync(
         "provenance_dropped": sum(
             s.provenance_dropped for s in res.imported.values()
         ),
+        "missing_prompt_references": next(
+            (s.missing_prompt_references for s in reversed(res.imported.values())), 0
+        ),
         "updated": sum(s.updated for s in res.imported.values()),
         "deleted": sum(s.deleted for s in res.imported.values()),
         "conflicts": res.conflicts,
@@ -182,8 +189,12 @@ def db_autosync(
         if summary["provenance_dropped"]:
             console.print(
                 f"[yellow]{summary['provenance_dropped']} source reference(s) "
-                f"were dropped from provenance records[/yellow] because a peer "
-                f"file did not identify them."
+                "could not be resolved locally.[/yellow] Original provenance remains recorded."
+            )
+        if summary["missing_prompt_references"]:
+            console.print(
+                f"[yellow]{summary['missing_prompt_references']} existing reference(s) "
+                "still lack prompt diagnostics.[/yellow] Recover an intact peer export."
             )
         if summary["remapped"]:
             # Same reasoning as `rejected` below, and the same omission it was
