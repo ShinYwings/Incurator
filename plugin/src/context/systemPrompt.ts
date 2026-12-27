@@ -18,9 +18,11 @@ export function knowledgeGuidance(mode?: KnowledgeMode): string {
       "Avoid further lookup unless requested. A miss can reflect wording or language. " +
       "For insufficient evidence, identify the gap and suggest Research.";
   }
-  const compare = "Distinguish each project observation from the cited paper's primary passage and your inference. " +
-    "Compare conditions, measurements and conflicting evidence. Prefer current methods over historical proposals. " +
-    "Treat summaries as leads. Cite each side at its actual location. If either is missing, say so. ";
+  const compare = "Separate each project observation, the paper's primary passage and your inference. " +
+    "Compare conditions, measurements and conflicts. Read any Related condition with its cited passage before " +
+    "claiming a difference. Prefer current methods. Summaries are leads. Cite both sources or identify missing evidence. " +
+    "Use sufficient excerpts directly. For gaps or explicit verification, batch independent checks and " +
+    "avoid reopening material already verified. ";
   if (mode === "research") return "Research mode. " + compare;
   return "Discovery mode. " + compare +
     "Check what is already documented before proposing a connection. State the specific new inference and " +

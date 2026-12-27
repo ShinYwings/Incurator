@@ -342,6 +342,45 @@ describe("searchWorkspaceNotes", () => {
     expect(hit.snippet).toContain(result);
   });
 
+  it("reports the original one-based lines even for CRLF, blank lines and a terminal newline", async () => {
+    const text = "## Scope\r\n\r\n🌱 Delta\r\n";
+    const hits = await searchWorkspaceNotes(vaultWith({ [WS + "/short.md"]: text }), WS, "Delta");
+    expect(buildWorkspaceNotesBlock(hits)).toContain('lines="1-3">\n' + text);
+  });
+
+  it("reports each separated source range without counting omission markers as lines", async () => {
+    const text = "Beacon\n" + "123456789\n".repeat(300) + "RemoteIdentifier";
+    const hits = await searchWorkspaceNotes(vaultWith({ [WS + "/split.md"]: text }), WS, "Beacon RemoteIdentifier");
+    expect(hits[0].snippet).toContain("[... omitted ...]");
+    const [first, second] = hits[0].snippet.split("\n[... omitted ...]\n");
+    const end = first.trimEnd().split("\n").length;
+    const start = 303 - second.split("\n").length;
+    expect(buildWorkspaceNotesBlock(hits)).toContain(`lines="1-${end},${start}-302"`);
+  });
+
+  it.each(["search", "research", "discovery"] as const)(
+    "preserves measurements next to a strong match before distant output instructions in %s", async mode => {
+      const text = "CitationTemplate author link title year format source\n" + "draft ".repeat(800)
+        + "\n## Run\n\nComparison: 18.52 → 12.91 ms\n" + "method ".repeat(52)
+        + "\nDelta Alpha\nOmega Benchmark\n" + "more ".repeat(700);
+      const q = "Compare Delta Alpha Omega Benchmark.\nCitationTemplate author link title year format source.";
+      const [hit] = await searchWorkspaceNotes(vaultWith({ [WS + "/log.md"]: text }), WS, q, 4, q, mode);
+      expect(hit.snippet).toContain("Comparison: 18.52 → 12.91 ms");
+      expect(hit.snippet).toContain("Delta Alpha\nOmega Benchmark");
+      expect(hit.snippet.length).toBeLessThanOrEqual(1200);
+      expect(buildWorkspaceNotesBlock([hit])).toContain('lines="2-9"');
+    }
+  );
+
+  it("keeps a second requested term when the nearby terms occur in prose", async () => {
+    const text = "Initial recovery disabled.\n" + "notes ".repeat(400)
+      + "\nMerge alpha\nBeta gamma.\n" + "draft ".repeat(400);
+    const q = "Compare recovery with merge alpha beta gamma. Cite the exact source.";
+    const [hit] = await searchWorkspaceNotes(vaultWith({ [WS + "/log.md"]: text }), WS, q, 4, q, "research");
+    expect(hit.snippet).toContain("Initial recovery disabled.");
+    expect(hit.snippet).toContain("Merge alpha\nBeta gamma.");
+  });
+
   it("keeps the current question searchable after a long selection", async () => {
     const selected = Array.from({ length: 20 }, (_, i) => "token" + i).join(" ");
     const vault = vaultWith({ [WS + "/loss.md"]: "draft ".repeat(2500) + "손실함수 unique proof" });
@@ -451,6 +490,19 @@ describe("deep project comparisons", () => {
     const q = `named.md ${date} 기하학 비교`;
     const hits = await searchWorkspaceNotes(vault, WS, q, 3, q, "research");
     expect(hits.map(h => h.path)).toEqual([WS + "/named.md", dated(6), dated(1)]);
+  });
+
+  it.each(["최근", "latest"])("looks beyond sixteen comparable hits only when explicitly asked for %s", async when => {
+    const vault = vaultWith({
+      ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [dated(i + 1), "optical geometry"])),
+      [dated(21)]: "geometry " + "noise ".repeat(500),
+    });
+    const q = when + " optical geometry";
+    const first = async (query: string, mode: "search" | "research") =>
+      (await searchWorkspaceNotes(vault, WS, query, 2, query, mode)).map(h => h.path);
+    expect(await first(q, "research")).toEqual([dated(1), dated(20)]);
+    expect(await first(q, "search")).toEqual([dated(1), dated(2)]);
+    expect(await first("optical geometry", "research")).toEqual([dated(1), dated(16)]);
   });
 
   it("does not treat a date from a prior turn as an explicit date or invent an unmatched record", async () => {

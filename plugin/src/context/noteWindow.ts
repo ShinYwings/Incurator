@@ -27,6 +27,8 @@ export interface NoteWindowOptions {
   selection?: string;
   /** Original 1-based line of an explicit sidebar range, if still present. */
   lineStart?: number;
+  /** Optional output for citations. Capture half-open source offsets before rendering omissions. */
+  sourceRanges?: Span[];
 }
 
 interface Section {
@@ -200,7 +202,10 @@ function selectionOffset(text: string, selection: string, opts: NoteWindowOption
 export function selectNoteWindow(markdown: string, opts: NoteWindowOptions): string {
   const budget = Math.floor(opts.budget);
   if (budget <= 0) return "";
-  if (markdown.length <= budget) return markdown;
+  if (markdown.length <= budget) {
+    if (markdown.length) opts.sourceRanges?.push({ start: 0, end: markdown.length });
+    return markdown;
+  }
   const selection = opts.selection ?? "";
   const at = selectionOffset(markdown, selection, opts);
 
@@ -211,6 +216,7 @@ export function selectNoteWindow(markdown: string, opts: NoteWindowOptions): str
   const bulk = editing && at <= budget / 2 && (selection.length > budget ||
     (at + selection.length === markdown.length && !/^ {0,3}#{1,6}[ \t]/m.test(markdown)));
   if (editing && (at < 0 || at + selection.length <= budget || bulk)) {
+    opts.sourceRanges?.push({ start: 0, end: budget });
     return `${markdown.slice(0, budget)}\n[...truncated]`;
   }
 
@@ -239,10 +245,12 @@ export function selectNoteWindow(markdown: string, opts: NoteWindowOptions): str
       const leftSize = Math.max(a.end - a.start, Math.min(Math.floor(splitRoom / 2), maxLeft));
       const left = around(markdown, a, leftSize);
       const right = around(markdown, b, splitRoom - leftSize);
+      opts.sourceRanges?.push(left, right);
       return (left.start ? head : "") + markdown.slice(left.start, left.end)
         + gap + markdown.slice(right.start, right.end) + (right.end < markdown.length ? tail : "");
     }
   }
+  opts.sourceRanges?.push(passage);
   return (passage.start ? head : "") + markdown.slice(passage.start, passage.end)
     + (passage.end < markdown.length ? tail : "");
 }
