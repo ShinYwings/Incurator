@@ -25,3 +25,6 @@ passage verified. Never edit source documents or historical types.
 An exact full interior block may only veto an unverified preview's
 equation role. Check the content hash inside the fence, never infer
 based on a truncated substring. No body or location is granted.
+
+Use the opening delimiter and length to recognize a closing line. Test
+closed, unfinished and longer examples, keeping every interior line.

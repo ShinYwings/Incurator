@@ -12,3 +12,6 @@
 
 A historical equation can match only the body inside a new code fence,
 not the entire code span. Do not use such a preview as a math candidate.
+
+30c review. An unfinished code example extends through EOF. Its final
+ordinary line is part of the interior, never an assumed closing marker.

@@ -9,6 +9,3 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
-
-30c review. An unfinished code example extends through EOF. Its final
-ordinary line is part of the interior, never an assumed closing marker.
