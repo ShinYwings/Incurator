@@ -40,3 +40,7 @@ number. Extend the same explicit scope check and its adversarial tests.
 Use the downstream numeric consistency guard for early repeated-claim
 promotion too. Retain the original ranking when both candidates specify
 different thresholds. Test before changing the ranking.
+
+Preserve explicit section requests when a complete title happens to have
+a repeated objection. Restrict early promotion to a request for the
+appendix or limiting conditions, then retest the corpus.
