@@ -679,3 +679,8 @@ No active release task. Preserve output.md and the separate lifetime tree.
   the affected method lookup, and restored the saved and running settings.
   A separated appendix qualification can still require manual checking.
   No index rebuild. Unrelated worktrees and untracked material preserved.
+
+### Update (2026-12-27, Codex, distant conditions)
+
+- On fix/distant-conditions, v0.87.3. Plan 27 active. Audit and
+  in-app replay records stay local. Preserve separate worktree and user files.

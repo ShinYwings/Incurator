@@ -8,6 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **v0.87.3 — ACTIVE, plan 27, fix/distant-conditions.** Link separated paper
+  qualifications, audit the registered corpus, improve response latency
+  and compare the two desktop suites against disabled retrieval.
+
 - **v0.87.2 — DONE, PR #229 merged 8902025b.** Plan 26 archived at
   0fa127f6. Six remote checks passed. Verified both scoped and open
   retrieval in the app, paired desktop comparisons and one focused repeat.
