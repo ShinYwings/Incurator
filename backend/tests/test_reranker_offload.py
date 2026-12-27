@@ -42,7 +42,7 @@ def test_rank_device(monkeypatch, system, arch, probe, failed_load, model, expec
     monkeypatch.setitem(sys.modules, 'llama_cpp', fake)
     monkeypatch.setattr(platform, 'system', lambda: system)
     monkeypatch.setattr(platform, 'machine', lambda: arch)
-    ranker = LlamaCppReranker(model, constants.DEFAULT_RERANK_GGUF_FILE)
+    ranker = LlamaCppReranker(model, constants.DEFAULT_RERANK_GGUF_FILE, bundled=True)
     assert ranker.score('q', ['match', 'irrelevant'] * 20) == [1.0, 0.0] * 20
     assert layers == expected
 
@@ -166,7 +166,7 @@ def causal_ranker(monkeypatch):
         Llama=lambda **kw: runtime, LLAMA_POOLING_TYPE_RANK=4,
         llama_get_embeddings_seq=lambda ctx, i: ctx.ptr(i),
     ))
-    return LlamaCppReranker(constants.DEFAULT_RERANK_MODEL, constants.DEFAULT_RERANK_GGUF_FILE), runtime
+    return LlamaCppReranker(constants.DEFAULT_RERANK_MODEL, constants.DEFAULT_RERANK_GGUF_FILE, bundled=True), runtime
 
 
 def test_rank_shared_prefix_preserves_every_pair_and_clears_between_queries(causal_ranker):

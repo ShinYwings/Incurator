@@ -368,7 +368,9 @@ class LlamaCppReranker:
     # (about 2x the score gap in practice), which keeps ranking stable.
     _INSTRUCTION = "Given a web search query, retrieve relevant passages that answer the query"
 
-    def __init__(self, model: str, model_path: str, *, n_ctx: int | None = None) -> None:
+    def __init__(
+        self, model: str, model_path: str, *, n_ctx: int | None = None, bundled: bool = False,
+    ) -> None:
         from llama_cpp import Llama  # lazy: optional dependency
 
         self.provider = "llama-cpp"
@@ -391,8 +393,7 @@ class LlamaCppReranker:
                 n_gpu_layers=layers,
             )
 
-        self._bundled = (model == consts.DEFAULT_RERANK_MODEL and n_ctx == 512
-                         and Path(model_path).name == consts.DEFAULT_RERANK_GGUF_FILE)
+        self._bundled = bundled and model == consts.DEFAULT_RERANK_MODEL and n_ctx == 512
         # Preserve the existing Metal profile. Linux CPU wheels expose
         # the same Python API, so probe the actual build before offloading.
         metal = (model == consts.DEFAULT_RERANK_MODEL and platform.system() == "Darwin"
@@ -500,21 +501,26 @@ def build_reranker(search_config: dict) -> Reranker | None:
     provider, model = provider.strip(), model.strip()
     model_path = str(config.get("reranker_model_path") or "").strip()
     if provider == "llama-cpp":
-        if not model_path:
-            # Fall back to the host model cache populated by `wiki models ensure`
-            # (so a global GGUF download works without per-vault config).
-            from ..model_setup import models_cache_dir
+        from ..model_setup import models_cache_dir
 
-            cached = models_cache_dir() / str(
-                config.get("reranker_gguf_file") or consts.DEFAULT_RERANK_GGUF_FILE
-            )
+        filename = config.get("reranker_gguf_file") or consts.DEFAULT_RERANK_GGUF_FILE
+        cache = models_cache_dir()
+        if not model_path:
+            # Fall back to the host cache populated by `wiki models ensure`.
+            cached = cache / str(filename)
             if not (cached.exists() and cached.stat().st_size > 0):
                 return None
             model_path = str(cached)
         elif not Path(model_path).exists():
             return None
         try:
-            return LlamaCppReranker(model or "reranker", model_path)
+            # A different repository can populate an identically named file.
+            # Match explicit and implicit default paths, excluding symlink overrides.
+            repo = config.get("reranker_gguf_repo") or consts.DEFAULT_RERANK_GGUF_REPO
+            bundled = (repo == consts.DEFAULT_RERANK_GGUF_REPO and filename == consts.DEFAULT_RERANK_GGUF_FILE
+                       and Path(model_path) == cache / consts.DEFAULT_RERANK_GGUF_FILE
+                       and not Path(model_path).is_symlink())
+            return LlamaCppReranker(model or "reranker", model_path, bundled=bundled)
         except Exception:
             return None  # llama-cpp missing / model load failure → degrade
     # Other reranker providers plug in here later.
