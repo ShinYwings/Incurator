@@ -7,3 +7,11 @@ verified recovery rehearsals. Both retain private backups under
 Obsidian was closed after its pre-upgrade auto-sync. Syncthing resumed.
 Linux had no local search index before adoption. No reindex was performed.
 Keep the user’s local files and current settings. See ROADMAP.md for F6.
+
+### Update (2026-12-27, Codex, Linux reindex)
+
+Active fix/unicode-index in Incurator-unicode-index. The user approved
+reindexing Linux only, comparing retrieval across devices and checking
+sync. A production full text comparison found 345 shortened bodies.
+Plan 30. Keep both user workspaces intact. The current vector pass can
+continue while fixing hydration, then reuse only validated current rows.
