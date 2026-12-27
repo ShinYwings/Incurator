@@ -253,6 +253,9 @@ def _condition_excerpts(body: str) -> Iterator[str]:
     lower = body.lower()
     if not _CONDITION.search(lower) or classify_span_loss(body):
         return
+    # Reject citation labels before splitting off the title from its authors.
+    if re.match(r"^\s*[-*]?\s*\[[a-z][\w .,-]{0,50}\d{2,4}[a-z]?\]", lower):
+        return
     if len(body) <= 1200 and (_NON_PROSE.match(body.strip()) or secondary_passage(body)):
         return
     if "watermark" in lower or "Start of picture text" in body or "```" in body:

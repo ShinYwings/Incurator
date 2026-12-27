@@ -834,7 +834,8 @@ budget, expansion handles and verification path serve all profiles.
   words to distinguish limitations of different operations. A matching
   threshold remains eligible when the question omits the exception's
   vocabulary. Exclude numbered literature and section references as
-  thresholds, noisy column fragments and repeat extractions. Bound the
+  thresholds. Suppress citation-labeled bibliography entries (including
+  author-year labels), noisy column fragments and repeat extractions. Bound the
   probe to one paper, at most 10,000 paragraphs of up to 8,192 characters
   each, and skip the probe when the scan exceeds the row bound.
 * For Discovery exploration only, keep the strongest preferred original first.

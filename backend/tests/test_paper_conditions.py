@@ -113,6 +113,7 @@ def test_conditional_exception_beats_unrelated_negative_assertion(path):
     "The estimator and focal envelope are not independent of the alignment baseline.",
     "An exception is the focal envelope alignment baseline by Pei et al. [3].",
     "In contrast to earlier work ([25] being an exception), the focal envelope uses a baseline.",
+    "- [Lee-98] J. Lee. On degeneracy of the focal envelope at a broad baseline. Proceedings, 1998.",
     "If camera speed exceeds its limit, shorten the exposure. The focal envelope uses a baseline.",
 ])
 def test_affirmative_comparisons_citations_and_disjoint_sentences_are_not_qualifiers(path, noise):
