@@ -389,3 +389,63 @@ def test_report_move_proof_dies_if_an_owner_changes_during_parsing(moved, monkey
     anchors = {}
     evidence._moved_passages(paths, ids, policy, report_anchors=anchors)
     assert not anchors
+
+
+@pytest.mark.parametrize("registered", ["NFD", "NFC"])
+@pytest.mark.parametrize("exact", [True, False])
+def test_moved_note_uses_the_only_physical_spelling_across_all_readers(moved, registered, exact):
+    from curator import context_service
+    from curator.retrieval import natural
+
+    # NFC and NFD may open the same inode on macOS. On Linux expose
+    # only NFD, even when the registry received a canonical name.
+    stored = unicodedata.normalize(registered, NEW)
+    paths, ids = moved(new=stored)
+    disk = paths.root / unicodedata.normalize("NFD", NEW)
+    if not disk.exists():
+        (paths.root / NEW).rename(disk)
+    expected = stored if (paths.root / stored).exists() else disk.name
+    if not exact:
+        with db.connect(paths.state_db) as conn:
+            conn.execute("UPDATE source_spans SET section_title='Old'")
+    report = db.upsert_community_report(paths.state_db, community_key="demo", summary=PROSE, source_span_ids=ids)
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=(OLD, NEW))
+    pack = evidence.build_evidence(paths, QUESTION, "explore", policy=policy)
+    assert pack.community_report_ids == [report]
+    direct, = evidence._span_items(paths.state_db, ids)
+    indirect = context_service._locator_map(paths.state_db, pack.items)[ids[0]]
+    assert direct.locator.relpath == indirect.relpath == expected
+    assert direct.evidence_status == pack.items[0].evidence_status == ("ok" if exact else "stale")
+    assert indirect.locator_status == ("exact" if exact else "fallback_file")
+    if exact:
+        proof = evidence._moved_passages(paths, ids, policy)
+        row = dict(id=ids[0], current_path=stored, relpath=OLD, body=PROSE, in_code=False)
+        assert natural._usable(row, policy, proof)
+
+
+@pytest.mark.parametrize("fault", ["two_files", "old_nfd", "old_nul", "new_symlink"])
+def test_rejected_move_never_restores_the_historical_locator(moved, monkeypatch, fault):
+    from curator import context_service
+
+    paths, ids = moved(old=unicodedata.normalize("NFC", OLD))
+    if fault == "old_nul":
+        with db.connect(paths.state_db) as conn:
+            conn.execute("UPDATE source_spans SET relpath=?", ("bad\0.md",))
+    if fault == "old_nfd":
+        (paths.root / OLD).write_text("Unrelated note")
+    if fault == "two_files":
+        other = paths.root / unicodedata.normalize("NFD", NEW)
+        if other.exists():
+            pytest.skip("requires a filesystem with distinct Unicode spellings")
+        other.write_text("Unrelated note")
+    if fault == "new_symlink":
+        (paths.root / NEW).rename(paths.root / "real.md")
+        (paths.root / NEW).symlink_to("real.md")
+    monkeypatch.setattr(parsers, "parse", lambda _: pytest.fail("not safe to read"))
+    anchors = {}
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=("**",))
+    evidence._moved_passages(paths, ids, policy, report_anchors=anchors)
+    assert not anchors
+    item, = evidence._span_items(paths.state_db, ids)
+    assert item.evidence_status == "stale" and item.locator is None
+    assert not context_service._locator_map(paths.state_db, [item])
