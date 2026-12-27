@@ -232,7 +232,7 @@ describe("Quick Query PDF reference fetch", () => {
 describe("Session sync path hygiene", () => {
   it("uses the typed fail-closed atomic session store", () => {
     const src = mainSource();
-    const methodStart = src.indexOf("async saveSessionData(): Promise<void>");
+    const methodStart = src.indexOf("async saveSessionData(): Promise<SessionData>");
     const methodEnd = src.indexOf("  private async syncDeviceRegistryFromSyncthing", methodStart);
     const body = src.slice(methodStart, methodEnd);
 

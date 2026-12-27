@@ -104,6 +104,7 @@ import {
 import {
   type ChatMessage,
   type ChatSession,
+  type SessionData,
   type CodexReasoningEffort,
   type ContextRef,
   type CuratorQueryResult,
@@ -5343,8 +5344,9 @@ export class ChatSidebarView extends ItemView {
       session,
       ...sessions.filter((item) => item.id !== activeId),
     ];
+    let proof: SessionData | undefined;
     try {
-      await this.plugin.saveSessionData();
+      proof = await this.plugin.saveSessionData();
     } catch (err) {
       // A newer operation can take ownership while the writer is busy.
       if (previous && session.messages === snapshot) Object.assign(session, previous);
@@ -5353,9 +5355,12 @@ export class ChatSidebarView extends ItemView {
     // A successful write can still have selected a remote winner. Never
     // acknowledge a missing Send or undo an intentional switch while saving.
     if (this.messages !== transcript) return;
-    const data = this.plugin.sessionData;
+    // A queued edit can keep live state ahead of disk. Validate this batch's
+    // own commit, retaining compatibility with older void-returning adapters.
+    const data = proof ?? this.plugin.sessionData;
     const committed = data.chatSessions.find(s => s.id === activeId);
-    if (data.activeChatSessionId !== activeId || !committed ||
+    if (this.plugin.sessionData.activeChatSessionId !== activeId ||
+        data.activeChatSessionId !== activeId || !committed ||
         committed.messages.length !== snapshot.length ||
         snapshot.some((msg, i) => msg.id !== committed.messages[i].id ||
           msg.content !== committed.messages[i].content || msg.role !== committed.messages[i].role)) {

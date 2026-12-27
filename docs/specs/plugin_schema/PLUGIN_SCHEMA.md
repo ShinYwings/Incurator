@@ -1137,11 +1137,12 @@ adapter fails before the callback runs, diagnose invalid state with a typed
 read. A vanished file must never be recreated from stale in-memory history.
 Initial creation and migration retain directory setup and the typed preflight.
 
-Each dispatched save owns one immutable JSON snapshot. A request arriving
-during a write retains the newer local changes for the next batch, even if
-the earlier commit replaces the plugin's in-memory history before dispatch.
-That batch merges against the then-current disk state. No caller receives a
-success indication before its own batch commits.
+Each dispatched save owns one immutable JSON snapshot. If a newer request
+is queued, keep the newer local changes in memory for that batch, including
+when another edit arrives or a subsequent write fails. Only a commit with
+no queued successor replaces live state. Each batch merges against the
+then-current disk state. Send checks the result of its own batch before
+consuming the draft. A later local edit cannot stand in for that result.
 
 ```typescript
 interface SessionData {
