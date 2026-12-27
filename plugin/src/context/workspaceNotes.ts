@@ -41,6 +41,8 @@ export interface WorkspaceNoteHit {
   path: string;
   score: number;
   snippet: string;
+  /** One-based source lines for each verbatim portion, before omission markers. */
+  lines?: string;
 }
 
 /**
@@ -205,8 +207,7 @@ function nearbyTerms(text: string, question: string, line: string): string {
     ? word.toLowerCase()
     : withoutKoreanParticle(word.normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g, "").normalize("NFC"));
   // The date can identify a note while matching unrelated log metadata.
-  // Focus on the question before trailing instructions about citations.
-  const topic = question.split(/[?？]/, 1)[0].replace(/\d{4}년|\d{1,2}월\s*\d{1,2}일|\d{4}-\d{2}-\d{2}/gu, " ");
+  const topic = question.replace(/\d{4}년|\d{1,2}월\s*\d{1,2}일|\d{4}-\d{2}-\d{2}/gu, " ");
   const terms = new Set((topic.match(tokens) ?? []).slice(0, 64).map(stem).filter(word => !STOP_WORDS.has(word)));
   if (terms.size < 3) return "";
   const recent = new Map<string, number>();
@@ -255,13 +256,32 @@ function comparisonOrder<T extends { pageNum: number; score: number }>(
     });
     return [...new Set([...matches, ...ranked])];
   }
-  const close = ranked.slice(0, 16).filter(hit => hit.score >= ranked[0].score / 2);
+  // A requested recent experiment can be outranked by many older reports.
+  // Widen only the date slot, never the score band or reference selection.
+  const recentRequested = /(?:^|[^\p{L}\p{N}])(?:최근[에의]?|최신의?|latest|recent)(?=$|[^\p{L}\p{N}])/iu.test(question);
+  const close = (recentRequested ? ranked : ranked.slice(0, 16)).filter(hit => hit.score >= ranked[0].score / 2);
   const preferred = new Set([ranked[0]]);
   const recent = close.filter(date).sort((a, b) => date(b)!.localeCompare(date(a)!))[0];
-  const reference = close.find(hit => !date(hit));
+  const reference = close.slice(0, 16).find(hit => !date(hit));
   if (recent) preferred.add(recent);
   if (reference) preferred.add(reference);
   return [...new Set([...preferred, ...ranked])];
+}
+
+/** Source ranges arrive in document order. Walk newlines only once and
+ * count the last included character, so a trailing LF adds no empty line.
+ * Searching for the rendered text would mislocate repeated tables. */
+function sourceLines(text: string, ranges: Array<{ start: number; end: number }>): string {
+  let line = 1;
+  let next = text.indexOf("\n");
+  const lineAt = (offset: number) => {
+    while (next !== -1 && next < offset) {
+      line++;
+      next = text.indexOf("\n", next + 1);
+    }
+    return line;
+  };
+  return ranges.map(({ start, end }) => `${lineAt(start)}-${lineAt(end - 1)}`).join(",");
 }
 
 /**
@@ -300,6 +320,9 @@ export async function searchWorkspaceNotes(
   const suffix = originalQuestion.trim();
   const hint = input.endsWith(suffix) ? input.slice(0, input.length - suffix.length).trim() : "";
   const subject = finalParagraphFirst(resolved.topic);
+  // Only passage clustering uses the opening question. Keep trailing
+  // instructions and later questions available to ranking and fallback.
+  const opening = subject.split(/[?？]|[.!。！](?=\s)/, 1)[0];
   const topics = [subject, hint].filter(Boolean);
   const terms = bodyTerms(query);
   const question = finalParagraphFirst(query);
@@ -324,7 +347,7 @@ export async function searchWorkspaceNotes(
       const text = service.getPage(workspaceRelpath, hit.pageNum)?.text;
       const focusTerms = hit.snippetQuery ?? terms;
       // Explicit filenames already have their own topic and hint priority.
-      const cluster = mode && text && !named.includes(hit.pageNum) ? nearbyTerms(text, subject, hit.snippet) : "";
+      const cluster = mode && text && !named.includes(hit.pageNum) ? nearbyTerms(text, opening, hit.snippet) : "";
       let anchor = cluster || hit.snippet;
       let lineStart: number | undefined;
       if (text && anchor.endsWith("...") && !text.includes(anchor)) {
@@ -352,13 +375,21 @@ export async function searchWorkspaceNotes(
           if (anchor) break;
         }
       }
+      // Protect a numerical cluster from losing its result or table header
+      // to a remote word. In prose, the opening may name two distant terms.
+      // Digits inside an identifier do not establish a measurement.
+      const measured = /(?:^|[^\p{L}\p{N}\p{M}_])\d+(?![\p{L}\p{N}\p{M}_])/u.test(cluster);
+      const focus = cluster ? (measured ? "" : opening) : undefined;
+      const sourceRanges: Array<{ start: number; end: number }> = [];
+      const snippet = text ? selectNoteWindow(text, {
+        budget: SNIPPET_LIMIT, question: focus ?? (hit.snippetQuery ? topics.join("\n") : question),
+        selection: anchor, lineStart, sourceRanges,
+      }) : hit.snippet;
       return {
         path: paths[hit.pageNum] ?? "",
         score: hit.score,
-        snippet: text ? selectNoteWindow(text, {
-          budget: SNIPPET_LIMIT, question: hit.snippetQuery ? topics.join("\n") : question,
-          selection: anchor, lineStart,
-        }) : hit.snippet,
+        snippet,
+        lines: text && sourceLines(text, sourceRanges),
       };
     })
     .filter((hit) => hit.path);
@@ -405,7 +436,8 @@ export function buildWorkspaceNotesBlock(hits: WorkspaceNoteHit[]): string {
       const text = hit.snippet.length > SNIPPET_LIMIT
         ? `${hit.snippet.slice(0, SNIPPET_LIMIT)}…`
         : hit.snippet;
-      return `<note path="${escapeAttribute(hit.path)}">\n${text}\n</note>`;
+      const location = hit.lines ? ` lines="${escapeAttribute(hit.lines)}"` : "";
+      return `<note path="${escapeAttribute(hit.path)}"${location}>\n${text}\n</note>`;
     })
     .join("\n");
   return (

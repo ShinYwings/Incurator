@@ -165,6 +165,16 @@ describe("captured Knowledge guidance", () => {
     expect(prompt("research")).not.toContain("Discovery mode");
   });
 
+  it("uses sufficient evidence directly while comparing exceptions before any claim of difference", () => {
+    for (const mode of ["research", "discovery"] as const) {
+      expect(prompt(mode)).toContain("Related condition");
+      expect(prompt(mode)).toContain("independent checks");
+      expect(prompt(mode)).toContain("explicit verification");
+    }
+    expect(prompt("search")).not.toContain("Related condition");
+    expect(prompt("research", false)).not.toContain("Related condition");
+  });
+
   it("checks prior work and allows a negative discovery result without promotion", () => {
     const text = prompt("discovery");
     expect(text).toMatch(/already documented/);

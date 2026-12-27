@@ -381,8 +381,12 @@ The popup follows the selection even if focus changes before you click Ask AI.
   particles when choosing a line to quote. The original text is preserved.
   In all three modes, a long project note can show a passage where several
   question terms occur together, including measurements across neighboring
-  table rows. This changes only the excerpt. The note order, four-note
-  limit and 1,200-character allowance per note stay the same.
+  table rows. The excerpt keeps clustered numbers together and can show
+  separate passages for distant terms in prose. Each passage includes
+  its original Markdown line range, counted from 1. In Research and Discovery, if you ask
+  for recent records, a dated note beyond the first 16 matches can fill
+  the recent slot if it scores at least half as high as the top match.
+  The limit stays at four notes and 1,200 characters per note.
 
   Three things about how it is scoped:
 
@@ -2395,6 +2399,15 @@ indexed paragraphs directly. It favors passages that explain the requested
 topic under a matching heading. This saves a second search across the vault
 when the passages provide enough evidence. Ambiguous titles, comparisons
 between papers and weak matches still use the broader search.
+A method may have a separate condition in an appendix or another section.
+Research and Discovery can provide one related passage with its own page
+and a reference to the primary excerpt. Check both passages before drawing
+a contrast. A missing match does not establish that no exception exists.
+When excerpts answer the question, the model can cite them directly.
+Independent missing details can be checked together. A request for
+verification, uncertain evidence or an unresolved conflict still needs a
+source check.
+
 A report is a lead. Check the underlying passage before relying on its
 assumptions. Discovery results stay in the conversation until you choose
 to act. They are neither validated experiments nor claims of publication

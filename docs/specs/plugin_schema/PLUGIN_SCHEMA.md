@@ -3312,7 +3312,9 @@ mechanisms MUST NOT be conflated.
   (ISO or Korean month/day). Otherwise keep the strongest content match
   and make room for a recent dated match and a complementary undated
   match within the top 16 candidates scoring at least half the strongest
-  remaining BM25 score. Fill open slots by relevance. Reorder before line
+  remaining BM25 score. When the reader explicitly asks for recent or
+  latest evidence (including 최근에, 최근의 and 최신의), consider dated hits beyond the first 16 for that one
+  slot, retaining the same score floor. Fill open slots by relevance. Reorder before line
   previews. File modification time serves only cache invalidation.
   Korean questions in these two modes retain exact and particle-stripped
   terms for preview line matching. Return the original lines. This leaves
@@ -3323,6 +3325,16 @@ mechanisms MUST NOT be conflated.
   from the original text even when a combining mark changes the length of
   a normalized word. Keep the existing window when evidence is sparse. Preserve original text,
   named-note focus, per-note allowance and BM25 scores.
+  In a multi-sentence request, prefer a cluster in the opening question
+  before instructions about output or citations. Keep surrounding text
+  together for a strong cluster containing standalone numbers so that a remote incidental
+  word cannot replace half a measurement table. Digits within method names
+  and other identifiers are not measurements. In prose keep the existing
+  second window available for a distinct term from that opening question.
+  Include one-based Markdown line ranges
+  on each consulted note, computed from source offsets before adding any
+  omission markers. Report disjoint excerpts separately. These are
+  locations in the consulted snapshot and are not edit targets.
   Retrieved project notes stay out of backend search queries.
 
 - **The block says whose words these are.** `<workspace_notes>` carries a note

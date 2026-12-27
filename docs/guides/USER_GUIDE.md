@@ -1791,6 +1791,13 @@ If a second verified paragraph on that same page and in that section
 matches the interrupted phrase unambiguously, the answer model can
 receive it as a separate citation. The original text stays unchanged.
 
+Research and Discovery also check for a condition on another page of
+the same PDF. A strong connection to the retrieved passage can supply
+one additional citation. The original passage keeps its own position
+and text. The link appears only when both passages fit and their pages
+are verified. Coverage depends on the indexed text and shared terminology.
+Check the full paper if a boundary case remains unclear.
+
 ### PDF coverage when the outline is missing
 
 New imports of PDFs without a table of contents keep the text before

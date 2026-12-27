@@ -2,6 +2,17 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.87.3] - 2026-12-27
+
+### Fixed
+
+- Research and Discovery check for a qualifying passage on a different
+  page of the same paper. Keep both page references and verify the
+  exception against the source before presenting it alongside the method.
+- Keep measurements together, supply original line ranges and consider
+  eligible recent notes beyond the first sixteen matches when requested.
+  Encourage reuse of verified excerpts and batch independent checks.
+
 ## [0.87.2] - 2026-12-27
 
 ### Fixed
