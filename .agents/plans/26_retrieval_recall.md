@@ -36,3 +36,15 @@ to restore rank but that crosses the global search boundary. Prefer the
 existing verified move resolver only at the independent Search nomination
 and retain the admitted primary prefix. Neither generic filters nor graph
 authorization change. Test both paths, identity, hash and locator.
+
+### PR #229 review follow-up from USER_REPORT.md (fbaa4332)
+Three independent reviewers reproduced unintended matches from title
+extensions, excluded papers, unknown comparison subjects, generic words,
+heading-only evidence and partial lexical identifiers. Preserve the exact
+synthetic controls in the inbox commit. Counterexamples include the
+legitimate paper versus workspace comparison and irrelevant exclusions.
+Use local title context for those controls and count whole lexical terms
+or distinct prose words only. Keep a heading for ranking only. Normalize
+stop words by the same rule as candidate terms. Protect strong existing
+evidence in the fixed replay. Test negative cases first and repeat the
+desktop controls for any affected positive decisions.
