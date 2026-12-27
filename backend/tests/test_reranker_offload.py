@@ -261,4 +261,31 @@ def test_rank_fast_path_requires_default_cache_identity(monkeypatch, tmp_path, c
     assert ranker.score("q", ["match", "other"]) == [1.0, 0.0]
     default = case in ("default", "implicit")
     assert layers == ([-1] if default else [0])
-    assert (runtime.offsets[1] > 0) == default
+    assert runtime.offsets == [0, 0]
+
+
+@pytest.mark.parametrize("device", ["linux_gpu", "load_failure", "cpu", "metal"])
+def test_rank_prefix_depends_on_loaded_device(monkeypatch, device):
+    runtime = _CausalRankRuntime()
+    loads = []
+
+    def load(**kwargs):
+        layers = kwargs["n_gpu_layers"]
+        loads.append(layers)
+        if layers and device == "load_failure":
+            raise ValueError("device unavailable")
+        return runtime
+
+    monkeypatch.setitem(sys.modules, "llama_cpp", SimpleNamespace(
+        Llama=load, LLAMA_POOLING_TYPE_RANK=4, llama_supports_gpu_offload=lambda: device != "cpu",
+        llama_get_embeddings_seq=lambda ctx, i: ctx.ptr(i),
+    ))
+    monkeypatch.setattr(platform, "system", lambda: "Darwin" if device == "metal" else "Linux")
+    monkeypatch.setattr(platform, "machine", lambda: "arm64" if device == "metal" else "x86_64")
+    ranker = LlamaCppReranker(constants.DEFAULT_RERANK_MODEL, constants.DEFAULT_RERANK_GGUF_FILE, bundled=True)
+    assert ranker.score("q", ["match", "other"] * 20) == [1.0, 0.0] * 20
+    assert loads == {"load_failure": [-1, 0], "cpu": [0]}.get(device, [-1])
+    if device == "linux_gpu":
+        assert runtime.offsets == [0] * 40
+    else:
+        assert runtime.offsets[0] == 0 and min(runtime.offsets[1:]) > 0
