@@ -36,3 +36,7 @@ local and remote checks on the new head before merging.
 Adversarial check. Original locator-first Korean phrases with optional
 punctuation must constrain the result even if the translation drops the
 number. Extend the same explicit scope check and its adversarial tests.
+
+Use the downstream numeric consistency guard for early repeated-claim
+promotion too. Retain the original ranking when both candidates specify
+different thresholds. Test before changing the ranking.
