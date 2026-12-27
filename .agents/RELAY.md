@@ -706,3 +706,5 @@ PR #231 open. Review launch returned Not logged in. Prior waiver applied.
 Independent cross-review found custom configuration, queued remote winner,
 mutable commit proof and public source guidance cases. Plan 28a active.
 Desktop trials started in isolated chats, with launch policy verification.
+
+Plan 28a regression checks green. Plan 28b active for the newly verified appendix-first variant.

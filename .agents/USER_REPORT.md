@@ -9,5 +9,3 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
-
-- PR #231 → plans/28b_rule.md. A named multi-part method query that also names the threshold definition can return three excerpts from the appendix, including a generic ablation, dropping the separately requested main rule. Retain the condition and the defining passage. Ensure a repeated number alone cannot select an unrelated heading. Recheck the complete corpus and current translations.
