@@ -20,7 +20,7 @@ from .notation import _register_code_guard
 
 _CONSTRAINED = re.compile(
     r'(?:^|\s)-\S|["`]|\[\[|\b(?:papers|studies|versus|vs|except|excluding|figures?|tables?|pages?)\b'
-    r'|\b(?:fig|tab|p)\.\s*\d|\d+\s*(?:쪽|페이지)|(?:그림|도표|표)\s*\d|논문들|다른\s*논문'
+    r'|\b(?:fig|tab|pp?)\.\s*\d|\d+\s*(?:쪽|페이지)|(?:그림|도표|표)\s*\d|논문들|다른\s*논문'
     r'|\b(?:contradict\w*|conflict\w*|survey|overview|without|ignore|exclude)\b'
     r'|(?:쪽수|페이지(?:\s*번호)?)\s*(?:은|는)?\s*[:：#=]?\s*\d'
     r'|모순|상충|(?:논문|[a-z0-9+#])(?:은|는|을|를|만)?\s*(?:제외|빼고|말고|대신)', re.I,
@@ -464,15 +464,25 @@ _METHOD = re.compile(
 )
 _MINIMUM = re.compile(r"\b(?:at least|minimum(?: number)? of(?: just)?)\s+", re.I)
 _CARDINALS = "zero one two three four five six seven eight nine ten eleven twelve".split()
-_COUNT = re.compile(r"(?<![.\w+-])(\d+|" + "|".join(_CARDINALS) + r")\s+([a-z]{3,})\b", re.I | re.ASCII)
+_COUNT = re.compile(r"(?<![.,/\w+-])(\d+|" + "|".join(_CARDINALS) + r")\s+([a-z]{3,}(?:[ -][a-z]+)*)", re.I | re.ASCII)
+_COMPOUND_NUMBER = re.compile(
+    r"(?:\d[ ,./]+|\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
+    r"\s+(?:and\s+)?)$", re.I,
+)
 
 
 def _counts(text: str) -> set[tuple[int, str]]:
-    # Keep a cardinal attached to its noun. Section numbers and bare
-    # values must not turn a similar minimum on another unit into a hit.
+    # Compare the entire counted phrase up to a clause boundary.
+    # The first word alone can be a modifier of an unrelated unit.
     text = re.sub(r"(?:\b(?:section|sec|chapter|equation|eq)\.?|§)\s*\d+\b", "", text.lower())
-    return {(int(n) if n.isdecimal() else _CARDINALS.index(n), _stem(noun))
-            for n, noun in _COUNT.findall(text) if len(n) <= 12}
+    found = set()
+    for match in _COUNT.finditer(text):
+        n, phrase = match.groups()
+        if len(n) > 12 or _COMPOUND_NUMBER.search(text[:match.start()]):
+            continue
+        unit = re.split(r"\s+(?:for|to|of|on|from|in|with|are|is|can|must|and|or|fewer|more|than)\b", phrase)[0]
+        found.add((int(n) if n.isdecimal() else _CARDINALS.index(n), unit))
+    return found
 
 
 def _method_claim(
@@ -490,7 +500,16 @@ def _method_claim(
     # Require support inside the assertion itself. A short paragraph can
     # retain a premise or the operation's purpose. For OCR page dumps keep
     # just the local statement and any formula it introduces.
+    # A figure may precede a real section in OCR page dumps. Only
+    # resume after a numbered heading, and never include caption text.
+    captions = list(re.finditer(r"(?:^|(?<=[.?!]))\s*(?:fig(?:ure)?|table)\.?\s+\d+[.:]", body, re.I | re.M))
+    if captions:
+        heading = re.search(r"(?m)^\d+(?:\.\d+)+\s+[A-Z]", body[captions[-1].end():])
+        if not heading:
+            return None
+        body = body[captions[-1].end() + heading.start():]
     best = None
+    tied = False
     for sentence in re.split(r"(?<=[.?!])\s+(?=[A-Z0-9])", body):
         if (not 40 <= len(sentence) <= 900 or _NON_PROSE.match(sentence.strip())
                 or re.search(r"-\s*\n|•", sentence) or _COMPARISON.search(sentence)):
@@ -498,7 +517,12 @@ def _method_claim(
         minimum = _MINIMUM.search(sentence)
         if minimum:
             count = _COUNT.match(sentence, minimum.end())
-            if not count or not counts.intersection(_counts(count[0])):
+            # Search terms may continue past the unit. The full unit
+            # in the paper must occur before those extra query terms.
+            if not count or not any(
+                n == value and (query + " ").startswith(unit + " ")
+                for value, unit in _counts(count[0]) for n, query in counts
+            ):
                 continue
         elif not _METHOD.search(sentence):
             continue
@@ -516,6 +540,11 @@ def _method_claim(
         score = (bool(minimum), len(local), len(terms & support))
         if best is None or score > best[0]:
             best = (score, text)
+            tied = False
+        elif score == best[0] and text != best[1]:
+            tied = True
+    if tied:
+        return None
     # The same unreadable-text veto is needed only on actual nominations.
     return None if best and classify_span_loss(body) else best
 
@@ -610,12 +639,16 @@ def qualifying_passage(
         for n, (key, body) in enumerate(rows):
             if n >= 10000:
                 return None
-            if key in direct:
+            # A current but clipped primary can itself omit the earlier
+            # assertion. Only consider a single bounded, intact paragraph.
+            if key in direct and (key not in rules or len(body) > 1200 or body.strip() == direct[key].strip()):
                 continue
             if earlier is not None and last_page > 1 and len(topics) >= 2:
                 claim = _method_claim(body, topics, counts, support)
-                if claim:
-                    claims.append((claim[0], key, claim[1]))
+                if claim and (key not in direct or claim[1] not in direct[key]):
+                    claims.append((claim[0], key, body if key in direct else claim[1]))
+            if key in direct:
+                continue
             for excerpt in _condition_excerpts(body):
                 terms, phrases, numbers = _link_terms(excerpt)
                 focus = len(topics & terms)
@@ -694,6 +727,12 @@ def qualifying_passage(
         if existing and text != existing.text and text in existing.text and existing.text in row["body"]:
             compact = (anchor, text)
             text = existing.text
+        # The earlier claim may share this exact source span with the
+        # condition. Keep both under one locator and fall back to the
+        # condition if the combined contiguous quote does not fit.
+        if earlier and earlier[0].id == key and text != earlier[0].text and text in earlier[0].text:
+            compact = compact or (anchor, text)
+            text = earlier[0].text
         return anchor, EvidenceItem(
             id=key, artifact_id=key, kind="source_span", source_span_ids=[key],
             title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],

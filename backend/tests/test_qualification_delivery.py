@@ -295,3 +295,83 @@ def test_preserve_long_verified_method_preview_and_its_formula(path):
     evidence._reserve_originals(SimpleNamespace(state_db=path), request, pack, None, ranked=[original])
     assert [it.id for it in pack.items] == [original.id, prior.id]
     assert pack.items[1].text == rule + formula
+
+
+@pytest.mark.parametrize("count,phrase,expected", [
+    ("3 calibrated cameras", "three calibrated beacons", False),
+    ("3 calibrated beacons", "three calibrated beacons", True),
+    ("3 beacons", "1,003 beacons", False), ("1,003 beacons", "three beacons", False),
+    ("1/3 beacons", "three beacons", False), ("twenty three beacons", "three beacons", False),
+    ("twenty-three beacons", "three beacons", False),
+])
+def test_counted_phrase_must_match_as_a_whole(path, count, phrase, expected):
+    prior = passage(path, f"The local solver requires a minimum of {phrase} for stable triangulation.", 1)
+    original = passage(path, "The local solver fails to ensure stable triangulation using calibrated beacons.", 7)
+    request = QueryRequest(question="Explain the local solver.", knowledge_mode="research",
+                           english_query=count + " fewer observations fallback")
+    pack = EvidencePack("local", items=[original])
+    evidence._reserve_originals(SimpleNamespace(state_db=path), request, pack, None, ranked=[original])
+    assert (prior.id in pack.source_span_ids) is expected
+
+
+_CLAIM = "We have developed a sparse beacon solver for stable triangulation."
+_SUPPORT = "The sparse beacon solver relies on stable triangulation for each observation."
+
+
+@pytest.mark.parametrize("caption", ["Figure 1.", "Table 1.", "Fig. 2:"])
+def test_earlier_claim_cannot_come_from_embedded_caption(path, caption):
+    passage(path, f"We compare baseline runs.\n{caption} {_CLAIM}", 1)
+    original = passage(path, _SUPPORT, 7)
+    pack = EvidencePack("local", items=[original])
+    request = QueryRequest(question="Explain the sparse beacon solver.", knowledge_mode="research")
+    evidence._reserve_originals(SimpleNamespace(state_db=path), request, pack, None, ranked=[original])
+    assert pack.items == [original]
+
+
+def test_tied_separate_claim_windows_abstain(path):
+    padding = "This other observation does not help. " * 40
+    passage(path, f"{_CLAIM[:-1]} ACCEPTED. {padding}{_CLAIM[:-1]} REJECTED.", 1)
+    original = passage(path, _SUPPORT, 7)
+    pack = EvidencePack("local", items=[original])
+    request = QueryRequest(question="Explain the sparse beacon solver.", knowledge_mode="research")
+    evidence._reserve_originals(SimpleNamespace(state_db=path), request, pack, None, ranked=[original])
+    assert pack.items == [original]
+
+
+@pytest.mark.parametrize("tail", [" pp. 5–6 only.", " pp.5–6 only.", ""])
+def test_clipped_original_uses_only_surplus_budget_and_preserves_scope(path, tail):
+    preview = "The following section introduces the first algorithm in detail."
+    prior = passage(path, preview + " " + _CLAIM, 2)
+    original = passage(path, _SUPPORT, 7)
+    clipped = replace(prior, text=preview)
+    pack = EvidencePack("local", items=[original, clipped])
+    request = QueryRequest(question="Explain the sparse beacon solver" + tail, knowledge_mode="research")
+    evidence._reserve_originals(SimpleNamespace(state_db=path), request, pack, None, ranked=[original, clipped])
+    enough, _, _ = context_service._apply_budget(pack.items, limit_tokens=500)
+    assert enough[1].text == (preview if tail else prior.text)
+    # With no reliable heading the citation title falls back to the
+    # file, and the provider still receives only the admitted text.
+    loc = context_service._locator_map(path, enough)
+    loc[prior.id] = replace(loc[prior.id], heading=None)
+    payload = context_service._item_payload(enough[1], loc)
+    assert payload["detail"] == enough[1].text and payload["title"] == "Experiment1.md"
+    assert "expanded_claim" not in payload
+    tight, _, budget = context_service._apply_budget(pack.items, limit_tokens=80)
+    assert [it.text for it in tight] == [original.text, preview]
+    assert "expanded_claim" not in context_service._item_payload(tight[1], loc)
+    assert _CLAIM not in str(context_service._item_payload(tight[1], loc))
+    assert budget["used_tokens"] == sum(context_service._estimate_tokens(it.text) for it in tight)
+
+
+def test_same_id_claim_keeps_verified_compact_condition(path):
+    condition = "If the sparse beacon solver fails to converge, we repeat the triangulation."
+    prior = passage(path, _CLAIM + " " + condition, 2)
+    original = passage(path, _SUPPORT, 7)
+    pack = EvidencePack("local", items=[original])
+    request = QueryRequest(question="Explain the sparse beacon solver.", knowledge_mode="research")
+    evidence._reserve_originals(SimpleNamespace(state_db=path), request, pack, None, ranked=[original])
+    assert pack.qualification == (original.id, prior.id)
+    assert [it.text for it in pack.items] == [original.text, prior.text]
+    assert pack.items[1].compact_condition == (original.id, condition)
+    tight, _, _ = context_service._apply_budget(pack.items, limit_tokens=80)
+    assert [it.text for it in tight] == [original.text, condition]

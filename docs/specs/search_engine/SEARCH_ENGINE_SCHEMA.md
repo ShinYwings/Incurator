@@ -896,6 +896,16 @@ budget, expansion handles and verification path serve all profiles.
   preview stops before it. Verify the text and physical page under the
   same source revision. Apply the usual budget and give the claim its
   own locator without asserting an additional condition or causal link.
+  Compare the complete counted phrase, including any modifiers. Decline
+  fragments of fractions, grouped digits or compound number words and
+  exclude captions embedded after introductory prose. Page ranges such
+  as `pp. 5–6` constrain the entire lookup. Distinct equal-scoring
+  windows cannot win on position. If a verified earlier paragraph is
+  already a clipped original, admit its expanded text of at most 1,200
+  characters only with tokens left after normal selection. Retain the
+  exact preview and all selected items otherwise. A condition in that
+  same method paragraph can share its single locator and keep its
+  compact condition as the fallback. Alternative text is transient.
 * For Discovery exploration only, keep the strongest preferred original first.
   Reserve a second slot for a relevant report or synthesis and admit up to
   one of each ahead of repetitive paths. Eligibility requires a shared
