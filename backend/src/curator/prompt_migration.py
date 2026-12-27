@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import sqlite3
@@ -13,7 +14,7 @@ from .config import WikiPaths
 from .db.schema import SCHEMA_SQL, SCHEMA_VERSION
 from .prompt_evidence import capture_provenance, validate_evidence
 from .session_evidence import SessionGuard, vault_lock
-from .prompt_references import repair_legacy_feedback
+from .prompt_references import referenced_prompt_runs, repair_legacy_feedback
 
 _NEW_TABLES = (
     "prompt_run_owners",
@@ -151,6 +152,15 @@ def _adopt(conn: sqlite3.Connection, model: sqlite3.Connection, root: Path) -> d
     repaired = repair_legacy_feedback(conn)
     guard = SessionGuard(root)
     guard.reconcile(conn)
+    # An upgrade that immediately fails the next export is not a valid
+    # handoff. Malformed owner arrays and incomplete closure both abort.
+    missing = referenced_prompt_runs(conn) - {
+        row[0] for row in conn.execute("SELECT trace_id FROM prompt_runs")
+    }
+    if missing:
+        raise ValueError(
+            f"Missing prompt evidence for {len(missing)} references: {sorted(missing)[:5]}"
+        )
     _verify(conn)
     if (
         conn.execute("UPDATE schema_version SET version=15 WHERE version=14").rowcount
@@ -166,6 +176,20 @@ def _adopt(conn: sqlite3.Connection, model: sqlite3.Connection, root: Path) -> d
             "SELECT count(*) FROM prompt_session_owners"
         ).fetchone()[0],
     )
+
+
+def _session_inventory(directory: Path) -> dict[Path, bytes]:
+    # Cooperating writers hold the lock. A file sync tool can still replace
+    # the canonical file or deliver new receipts while adoption is running.
+    files = [
+        *directory.glob("sessions.json"),
+        *directory.glob("sessions.sync-conflict-*.json"),
+        *(directory / "session-evidence").glob("*/*/*.json"),
+    ]
+    return {
+        item.relative_to(directory): hashlib.sha256(item.read_bytes()).digest()
+        for item in files
+    }
 
 
 def migrate(paths: WikiPaths, backup_dir: Path, *, apply: bool = False) -> dict:
@@ -188,8 +212,11 @@ def migrate(paths: WikiPaths, backup_dir: Path, *, apply: bool = False) -> dict:
         conn.execute("BEGIN IMMEDIATE")
         _check_source(conn, model)
         _snapshot(state, paths.internal, backup)
+        inventory = _session_inventory(backup)
         if apply:
             summary = _adopt(conn, model, root)
+            if _session_inventory(paths.internal) != inventory:
+                raise ValueError("Session files changed during schema adoption")
             conn.commit()
         else:
             # The untouched backup remains a usable recovery point. Use a
@@ -203,6 +230,10 @@ def migrate(paths: WikiPaths, backup_dir: Path, *, apply: bool = False) -> dict:
                     clone.execute("PRAGMA foreign_keys=ON")
                     clone.execute("BEGIN IMMEDIATE")
                     summary = _adopt(clone, model, root)
+                    if _session_inventory(paths.internal) != inventory:
+                        raise ValueError(
+                            "Session files changed during schema rehearsal"
+                        )
                     clone.commit()
             finally:
                 trial.unlink(missing_ok=True)

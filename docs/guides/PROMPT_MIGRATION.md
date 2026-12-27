@@ -31,3 +31,10 @@ The report counts legacy feedback events that also used the same generated
 event ID as a nonexistent LLM call. The conversion retains the feedback event
 and clears only that redundant link. Other missing historical links remain
 unresolved. No synthetic prompt records are created.
+
+Migration stops if an artifact has an invalid or missing diagnostic, a peer
+conflict lacks its canonical chat store, or session bytes change during adoption.
+Resolve the mismatch using the original device and rehearse again. Deleting
+a chat ends its ownership. The next confirmed `wiki gc run` can reclaim its
+verified receipt files even with age-based pruning off. Preview the bytes
+with `wiki gc plan`. Unknown files and receipts for existing chats are kept.

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import uuid
 import os
 import re
 import sqlite3
@@ -93,7 +95,11 @@ def revision(session: dict) -> tuple[float, int, str]:
         ]
         text = _json([session.get("title") or "", projection])
         rev = hashlib.sha256(text.encode()).hexdigest()
-    if not isinstance(rev, str) or not isinstance(stamp, (float, int)):
+    if (
+        not isinstance(rev, str)
+        or type(stamp) not in (float, int)
+        or not math.isfinite(stamp)
+    ):
         raise ValueError("Invalid session revision")
     return stamp, len(messages), rev
 
@@ -132,7 +138,9 @@ def accepted_store(internal: Path, *, preserve_invalid: bool = False) -> dict:
             order = revision(session)
             if sid not in sessions or order > revision(sessions[sid]):
                 sessions[sid] = session
-    canonical["chatSessions"] = [s for k, s in sessions.items() if k not in deleted] + unknown
+    canonical["chatSessions"] = [
+        s for k, s in sessions.items() if k not in deleted
+    ] + unknown
     canonical["deletedSessionIds"] = list(deleted)
     return canonical
 
@@ -170,21 +178,35 @@ def _matches(message: dict, ctx: dict) -> bool:
     )
 
 
+def _receipt(path: Path, sid: str) -> dict:
+    """Validate the complete shape before trusting or reclaiming stored bytes."""
+    receipt = json.loads(_safe(path).read_text(encoding="utf-8"))
+    if (
+        not isinstance(receipt, dict)
+        or set(receipt) != {*_IDS, "contractVersion", "promptEvidence"}
+        or type(receipt["contractVersion"]) is not int
+        or receipt["contractVersion"] != 1
+        or receipt["sessionId"] != sid
+        or receipt["turnId"] != path.parent.name
+        or not isinstance(receipt["promptEvidence"], dict)
+        or not receipt["promptEvidence"]
+    ):
+        raise ValueError("Invalid session receipt")
+    for key in _IDS:
+        _id(receipt[key])
+    for trace, row in receipt["promptEvidence"].items():
+        if not isinstance(row, dict) or validate_evidence(row)["trace_id"] != trace:
+            raise ValueError("Invalid session receipt evidence")
+    return receipt
+
+
 def _receipts(internal: Path, sid: str, message: dict) -> Iterator[dict]:
     if not message.get("turnId") or message.get("role") != "assistant":
         return
     tid = _id(message["turnId"])
     root = _safe(_safe(_safe(internal / "session-evidence") / sid) / tid)
     for path in sorted(root.glob("*.json")):
-        receipt = json.loads(_safe(path).read_text(encoding="utf-8"))
-        if (
-            not isinstance(receipt, dict)
-            or receipt.get("contractVersion") != 1
-            or receipt.get("sessionId") != sid
-            or receipt.get("turnId") != tid
-            or not isinstance(receipt.get("promptEvidence"), dict)
-        ):
-            raise ValueError("Invalid session receipt")
+        receipt = _receipt(path, sid)
         if receipt.get("assistantMessageId") == message.get("id"):
             yield receipt["promptEvidence"]
 
@@ -236,6 +258,12 @@ class SessionGuard:
                 store = accepted_store(internal)
                 self.sessions = {s["id"]: s for s in store["chatSessions"]}
                 self.deleted = set(store["deletedSessionIds"])
+            elif any(internal.glob("sessions.sync-conflict-*.json")) or any(
+                (internal / "session-evidence").glob("*/*/*.json")
+            ):
+                raise ValueError(
+                    "Missing canonical chat store with surviving peer evidence"
+                )
 
     def reconcile(self, conn: sqlite3.Connection) -> None:
         if not conn.in_transaction:
@@ -321,10 +349,12 @@ def publish_receipt(state: Path, owner_id: str) -> None:
             guard.reconcile(conn)
             sid, tid = ctx["sessionId"], ctx["turnId"]
             session = guard.sessions.get(sid)
+            if sid in guard.deleted:
+                return
             if session is None or not any(
                 _matches(m, ctx) for m in session.get("messages", [])
             ):
-                return
+                raise ValueError("Saved assistant turn is not current")
             rows = conn.execute(
                 "SELECT p.* FROM prompt_runs p JOIN prompt_run_owners o ON o.trace_id=p.trace_id "
                 "WHERE o.owner_id=?",
@@ -350,22 +380,56 @@ def publish_receipt(state: Path, owner_id: str) -> None:
             )
 
 
-def collect_deleted_receipts(internal: Path, deleted: set[str]) -> int:
-    """Called under the shared lock after a terminal tombstone is durable."""
+def collect_deleted_receipts(
+    internal: Path, deleted: set[str], *, apply: bool = True
+) -> int:
+    """Only reclaim a complete, recognized receipt after terminal deletion."""
     reclaimed = 0
     root = _safe(internal / "session-evidence")
     for sid in deleted:
         for item in _safe(root / _id(sid)).glob("*/*.json"):
-            _safe(item.parent)
-            receipt = json.loads(_safe(item).read_text(encoding="utf-8"))
-            if (
-                isinstance(receipt, dict)
-                and receipt.get("contractVersion") == 1
-                and receipt.get("sessionId") == sid
-                and receipt.get("turnId") == item.parent.name
-                and isinstance(receipt.get("promptEvidence"), dict)
-            ):
-                size = item.stat().st_size
+            try:
+                _safe(item.parent)
+                if str(uuid.UUID(item.stem)) != item.stem:
+                    continue
+                _receipt(item, sid)
+            except (ValueError, OSError):
+                # Unknown or corrupt bytes do not qualify for reclamation.
+                continue
+            size = item.stat().st_size
+            if apply:
                 item.unlink()
-                reclaimed += size
+            reclaimed += size
     return reclaimed
+
+
+def terminal_receipt_bytes(root: Path, *, apply: bool = False) -> int:
+    """A manual deletion is independent of the optional age limit."""
+    internal = _safe(root / ".curator")
+    if not (internal / "session-evidence").exists():
+        return 0
+    with vault_lock(root):
+        try:
+            deleted = set(accepted_store(internal)["deletedSessionIds"])
+        except (ValueError, OSError):
+            return 0
+        return collect_deleted_receipts(internal, deleted, apply=apply)
+
+
+def current_witnesses(root: Path) -> dict[str, tuple]:
+    """Read the committed witness without initializing or migrating a DB."""
+    from contextlib import closing
+    from .config import get_vault_cache_dir
+
+    state = get_vault_cache_dir(root) / "state.sqlite"
+    if not state.exists():
+        return {}
+    with closing(
+        sqlite3.connect(state.resolve().as_uri() + "?mode=ro", uri=True)
+    ) as conn:
+        return {
+            sid: tuple(json.loads(rev))
+            for sid, rev in conn.execute(
+                "SELECT session_id,revision_json FROM prompt_session_witnesses WHERE deleted=0"
+            )
+        }

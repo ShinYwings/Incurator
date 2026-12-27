@@ -198,3 +198,41 @@ def test_migration_preserves_feedback_but_detaches_non_prompt_id(legacy, tmp_pat
                 "SELECT source_event_id,prompt_run_id FROM insight_candidates"
             ).fetchone()
         ) == ("FBK-001122aabbcc", None)
+
+
+@pytest.mark.parametrize("ids", ["not-json", '["PTR-10000000"]'])
+def test_broken_artifact_cannot_become_an_unexportable_upgrade(legacy, tmp_path, ids):
+    with closing(sqlite3.connect(legacy.state_db)) as c:
+        c.execute(
+            "INSERT INTO query_traces(trace_id,question_hash,route,created_at,prompt_trace_ids) VALUES('q','h','r','d',?)",
+            (ids,),
+        )
+        c.commit()
+        with pytest.raises(ValueError, match="prompt"):
+            migrate(legacy, tmp_path / "backup", apply=True)
+        assert c.execute("SELECT version FROM schema_version").fetchone() == (14,)
+
+
+def test_peer_replaces_store_during_adoption(legacy, tmp_path, monkeypatch):
+    from curator import prompt_migration as m
+
+    adopt = m._adopt
+
+    def replace(*args):
+        result = adopt(*args)
+        (legacy.internal / "sessions.json").write_text('{"chatSessions":[]}')
+        return result
+
+    monkeypatch.setattr(m, "_adopt", replace)
+    with pytest.raises(ValueError, match="changed"):
+        migrate(legacy, tmp_path / "backup", apply=True)
+    with closing(sqlite3.connect(legacy.state_db)) as c:
+        assert c.execute("SELECT version FROM schema_version").fetchone() == (14,)
+
+
+def test_no_canonical_session_with_conflicting_peer_file(legacy, tmp_path):
+    (legacy.internal / "sessions.json").rename(
+        legacy.internal / "sessions.sync-conflict-peer.json"
+    )
+    with pytest.raises(ValueError, match="canonical"):
+        migrate(legacy, tmp_path / "backup", apply=True)

@@ -235,3 +235,26 @@ as an LLM trace. Remove only the redundant prompt field for the exact
 recognized legacy event spelling and classification, in the absence of
 an actual prompt. Preserve the event, report repair count and leave ambiguous
 links for inspection. Include cases with an actual same-name run.
+
+### P5 migration and session cross-review
+
+Fleet reproduced malformed and dangling query owners passing adoption but
+breaking the next export, a Syncthing replacement during migration and a
+conflict file with no canonical session. Validate DB owner closure and
+session consistency before commit. Keep non-resolvable historical text
+links visible without inventing a prompt. Producer review also found late
+publication silently returning when an older store replaced the launch
+turn. Suppress terminally deleted receipts and reject an unverifiable turn
+explicitly. Exercise both failure modes and restore pre-migration stamps.
+
+### P5 terminal receipt cleanup
+
+Independent verification found unrelated JSON with matching path keys could
+be unlinked after deletion. Restrict reclamation to complete, validated
+receipts named by a canonical operation UUID. Preserve unknown bytes and
+malformed entries. Include receipts of manually deleted chats in explicit
+GC preview and confirmed GC, with byte counts distinct from logical deletion.
+
+The pruning adversary replaced a recent accepted chat with an old peer
+copy. Compare the stored witness before issuing a terminal tombstone.
+Reject boolean and nonfinite timestamps rather than treating them as age.

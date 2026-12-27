@@ -160,7 +160,9 @@ def test_concurrent_metadata_isolation_and_reset(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
-def test_mcp_uses_request_metadata_without_exposing_a_model_argument(tmp_path, monkeypatch):
+def test_mcp_uses_request_metadata_without_exposing_a_model_argument(
+    tmp_path, monkeypatch
+):
     from mcp.shared.memory import create_connected_server_and_client_session
     from curator.mcp.server import DiagnosticMCP
 
@@ -175,9 +177,99 @@ def test_mcp_uses_request_metadata_without_exposing_a_model_argument(tmp_path, m
         async with create_connected_server_and_client_session(server) as client:
             tools = await client.list_tools()
             assert tools.tools[0].inputSchema.get("properties", {}) == {}
-            res = await client.call_tool("observe", {}, meta={"incurator/chat-diagnostics": launch(paths)})
+            res = await client.call_tool(
+                "observe", {}, meta={"incurator/chat-diagnostics": launch(paths)}
+            )
             assert not res.isError and res.content[0].text == "l"
             plain = await client.call_tool("observe", {})
             assert plain.content[0].text == "none"
 
     asyncio.run(run())
+
+
+def test_stale_view_cannot_silently_acknowledge_a_receipt(tmp_path, monkeypatch):
+    paths = vault(tmp_path, monkeypatch)
+    write(paths, timestamp=20)
+    seed(paths.state_db)
+    owners(paths.state_db)
+    write(paths, timestamp=1)
+    with diagnostic_context(launch(paths)), pytest.raises(ValueError, match="turn"):
+        publish_receipt(paths.state_db, "owner")
+    assert not (paths.internal / "session-evidence").exists()
+
+
+def test_prune_reclaims_only_verified_receipts(tmp_path, monkeypatch):
+    import uuid
+
+    paths = vault(tmp_path, monkeypatch)
+    seed(paths.state_db)
+    write(paths, timestamp=1)
+    owner = str(uuid.uuid4())
+    with db.connect(paths.state_db) as c:
+        c.execute("UPDATE prompt_run_owners SET owner_id=?", (owner,))
+    with diagnostic_context(launch(paths)):
+        publish_receipt(paths.state_db, owner)
+    directory = paths.internal / "session-evidence/s/t"
+    receipt = directory / f"{owner}.json"
+    other = directory / (str(uuid.uuid4()) + ".json")
+    other.write_text(
+        json.dumps({**json.loads(receipt.read_text()), "extra": "preserve"})
+    )
+    assert gc.prune_sessions(paths, {"gc": {"sessions_retention_days": 1}}) == 1
+    assert other.exists() and not receipt.exists()
+
+
+def test_manual_deletion_only_collects_receipts_after_explicit_gc(
+    tmp_path, monkeypatch
+):
+    import uuid
+    from typer.testing import CliRunner
+    from curator.cli import app
+
+    paths = vault(tmp_path, monkeypatch)
+    paths.config_file.write_text("testbed: true\n")
+    monkeypatch.setenv("VAULT_ROOT", str(paths.root))
+    monkeypatch.setattr(
+        "curator.commands.gc._repo_cache_root", lambda: tmp_path / "empty"
+    )
+    seed(paths.state_db)
+    write(paths)
+    owner = str(uuid.uuid4())
+    with db.connect(paths.state_db) as c:
+        c.execute("UPDATE prompt_run_owners SET owner_id=?", (owner,))
+    with diagnostic_context(launch(paths)):
+        publish_receipt(paths.state_db, owner)
+    receipt = paths.internal / "session-evidence/s/t" / (owner + ".json")
+    size = receipt.stat().st_size
+    write(paths, deleted=True)
+    runner = CliRunner()
+    plan = runner.invoke(app, ["gc", "plan", "--json"])
+    assert json.loads(plan.stdout)["deleted_receipt_bytes"] == size
+    assert receipt.exists()
+    result = runner.invoke(app, ["gc", "run", "--yes", "--json"])
+    assert (
+        result.exit_code == 0
+        and json.loads(result.stdout)["receipt_bytes_freed"] == size
+    )
+    assert not receipt.exists()
+
+
+def test_older_peer_cannot_prune_recent_session(tmp_path, monkeypatch):
+    paths = vault(tmp_path, monkeypatch)
+    write(paths, timestamp=9000000000000)
+    owners(paths.state_db)
+    write(paths, timestamp=1)
+    config = {"gc": {"sessions_retention_days": 1}}
+    assert gc.plan_session_prune(paths, config)[0] == 0
+    assert gc.prune_sessions(paths, config) == 0
+    assert (
+        json.loads((paths.internal / "sessions.json").read_text())["deletedSessionIds"]
+        == []
+    )
+
+
+@pytest.mark.parametrize("timestamp", [True, float("-inf")])
+def test_invalid_clocks_are_not_eligible(tmp_path, monkeypatch, timestamp):
+    paths = vault(tmp_path, monkeypatch)
+    write(paths, timestamp=timestamp)
+    assert gc.plan_session_prune(paths, {"gc": {"sessions_retention_days": 1}})[0] == -1

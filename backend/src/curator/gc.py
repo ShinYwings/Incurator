@@ -437,10 +437,19 @@ def _split_sessions(
     reference = now or datetime.now(timezone.utc)
     cutoff_ms = (reference - timedelta(days=days)).timestamp() * 1000.0
     data = _load_session_store(path)
+    from .session_evidence import current_witnesses, revision
+    try:
+        witnesses = current_witnesses(path.parent.parent)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        raise UnreadableSessionStore(str(exc)) from exc
     sessions = [s for s in (data.get("chatSessions") or []) if isinstance(s, dict)]
     doomed: list[dict] = []
     kept: list[dict] = []
     for session in sessions:
+        # Never turn a stale peer snapshot into a permanent fleet deletion.
+        if revision(session) < witnesses.get(session["id"], ()):
+            kept.append(session)
+            continue
         stamp = session.get("updatedAt") or session.get("createdAt") or 0
         try:
             stamp = float(stamp)
