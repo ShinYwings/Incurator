@@ -8,7 +8,7 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.87.4 — ACTIVE.** Plan 28 on fix/knowledge-isolation. Restore distant
+- **v0.87.4 — ACTIVE.** Plans 28 and 28a on fix/knowledge-isolation. Restore distant
   conditions across both rankings, protect private conversations during
   direct reads and reduce session and deep-answer latency without data loss.
 

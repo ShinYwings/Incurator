@@ -701,3 +701,8 @@ original app state, avoid source changes in the vault and use private
 fixtures. Keep independent lifetime work and untracked files unchanged.
 
 Plan 28 active. Parallel proposals and review complete. Executing docs and regression tests.
+
+PR #231 open. Review launch returned Not logged in. Prior waiver applied.
+Independent cross-review found custom configuration, queued remote winner,
+mutable commit proof and public source guidance cases. Plan 28a active.
+Desktop trials started in isolated chats, with launch policy verification.
