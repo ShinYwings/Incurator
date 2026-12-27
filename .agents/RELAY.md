@@ -19,3 +19,5 @@ Review 30b in progress on PR #234. Verify source identity, anchors and short ali
 
 Plans 30, 30a and 30b archived at 3a7dd0db. Verify both device builds,
 Linux reindex, sync and comparative retrieval after merge.
+
+Review 30c on PR #234 covers Markdown metadata isolation and code roles.
