@@ -220,19 +220,18 @@ def test_the_merge_reaches_inside_json_source_id_arrays(tmp_path) -> None:
     with db.connect(db_path) as conn:
         keep = _seed(conn, NFC)
         drop = _seed(conn, NFD)
-        conn.execute(
-            "INSERT INTO prompt_runs (trace_id, prompt_id, prompt_version, family,"
-            " role, source_ids, input_hash, output_hash, model_provider,"
-            " model_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            ("t1", "p1", "1", "f", "r", json.dumps([drop, 99]), "i", "o", "p", "m", "2026-01-01"),
-        )
-        # A row already naming the survivor must not end up naming it twice.
-        conn.execute(
-            "INSERT INTO prompt_runs (trace_id, prompt_id, prompt_version, family,"
-            " role, source_ids, input_hash, output_hash, model_provider,"
-            " model_name, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            ("t2", "p1", "1", "f", "r", json.dumps([keep, drop]), "i", "o", "p", "m", "2026-01-01"),
-        )
+        from curator.prompt_evidence import capture_provenance
+
+        # The local projection may collapse duplicate ids. The recorded
+        # observation must still name both original positions in their order.
+        for trace, sources in (("t1", [drop, 99]), ("t2", [keep, drop])):
+            conn.execute(
+                "INSERT INTO prompt_runs (trace_id, prompt_id, prompt_version, family,"
+                " role, source_ids, input_hash, output_hash, model_provider,"
+                " model_name, created_at, provenance_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (trace, "p1", "1", "f", "r", json.dumps(sources), "i", "o", "p", "m",
+                 "2026-01-01", capture_provenance(conn, sources, [], "test", trace)),
+            )
 
         plan = si.merge_relpath_collision(
             conn, si.relpath_collisions(conn)[0], apply=True
@@ -248,3 +247,7 @@ def test_the_merge_reaches_inside_json_source_id_arrays(tmp_path) -> None:
         assert rows[0] == [keep, 99], "the removed id was not repointed"
         assert rows[1] == [keep], "the survivor was named twice"
         assert not any(drop in ids for ids in rows)
+        assert [
+            json.loads(r[0])["observations"][0]["source_ids"]
+            for r in conn.execute("SELECT provenance_json FROM prompt_runs ORDER BY trace_id")
+        ] == [[drop, 99], [keep, drop]]

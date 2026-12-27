@@ -64,13 +64,10 @@ def test_a_prompt_runs_source_array_is_remapped_to_local_ids(
     a_paper, b_paper = _local_id(a, "03_Notes/paper.md"), _local_id(b, "03_Notes/paper.md")
     assert a_paper != b_paper, "the fixture must give the same file different ids"
 
-    with db.connect(a) as conn:
-        conn.execute(
-            "INSERT INTO prompt_runs (trace_id, prompt_id, prompt_version, family,"
-            " input_hash, source_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            ("PTR-11111111", "extract", "v1", "extract", "h",
-             json.dumps([a_paper]), "2026-01-01T00:00:00Z"),
-        )
+    trace_id = db.record_prompt_run(
+        a, prompt_id="extract", prompt_version="v1", family="extract",
+        input_hash="h", source_ids=[a_paper],
+    )
 
     export_path = tmp_path / "a.json"
     export_knowledge(a, export_path)
@@ -78,7 +75,7 @@ def test_a_prompt_runs_source_array_is_remapped_to_local_ids(
 
     with db.connect(b) as conn:
         row = conn.execute(
-            "SELECT source_ids FROM prompt_runs WHERE trace_id = 'PTR-11111111'"
+            "SELECT source_ids FROM prompt_runs WHERE trace_id = ?", (trace_id,)
         ).fetchone()
     assert row is not None, "the prompt run did not arrive"
     got = json.loads(row["source_ids"])
@@ -95,14 +92,10 @@ def test_an_id_for_a_source_this_device_lacks_is_dropped_not_left_dangling(
     silently names an unrelated local source rather than nothing."""
     a = device("a", ["03_Notes/paper.md"])
     b = device("b", ["03_Notes/other.md"])
-    with db.connect(a) as conn:
-        conn.execute(
-            "INSERT INTO prompt_runs (trace_id, prompt_id, prompt_version, family,"
-            " input_hash, source_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            ("PTR-22222222", "extract", "v1", "extract", "h",
-             json.dumps([_local_id(a, "03_Notes/paper.md"), 99]),
-             "2026-01-01T00:00:00Z"),
-        )
+    trace_id = db.record_prompt_run(
+        a, prompt_id="extract", prompt_version="v1", family="extract",
+        input_hash="h", source_ids=[_local_id(a, "03_Notes/paper.md"), 99],
+    )
 
     export_path = tmp_path / "a.json"
     export_knowledge(a, export_path)
@@ -110,7 +103,7 @@ def test_an_id_for_a_source_this_device_lacks_is_dropped_not_left_dangling(
 
     with db.connect(b) as conn:
         row = conn.execute(
-            "SELECT source_ids FROM prompt_runs WHERE trace_id = 'PTR-22222222'"
+            "SELECT source_ids FROM prompt_runs WHERE trace_id = ?", (trace_id,)
         ).fetchone()
         live = {int(r["id"]) for r in conn.execute("SELECT id FROM sources")}
     got = json.loads(row["source_ids"])
@@ -134,19 +127,18 @@ def test_dropping_a_source_reference_is_reported_not_silent(device, tmp_path: Pa
     for the same condition; staying quiet here would be the one inconsistency."""
     a = device("a", ["03_Notes/paper.md"])
     b = device("b", ["03_Notes/other.md"])
-    with db.connect(a) as conn:
-        conn.execute(
-            "INSERT INTO prompt_runs (trace_id, prompt_id, prompt_version, family,"
-            " input_hash, source_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            ("PTR-33333333", "extract", "v1", "extract", "h",
-             json.dumps([_local_id(a, "03_Notes/paper.md"), 99]),
-             "2026-01-01T00:00:00Z"),
-        )
+    trace_id = db.record_prompt_run(
+        a, prompt_id="extract", prompt_version="v1", family="extract",
+        input_hash="h", source_ids=[_local_id(a, "03_Notes/paper.md"), 99],
+    )
 
     export_path = tmp_path / "a.json"
     export_knowledge(a, export_path)
     stats = import_knowledge(b, export_path)
 
+    observation = db.get_prompt_run(b, trace_id)["provenance_json"]["observations"][0]
+    assert observation["source_ids"] == [_local_id(a, "03_Notes/paper.md"), 99]
+    assert observation["source_identities"][1] == {"position": 1, "unresolved": True}
     assert stats.provenance_dropped >= 1, (
         "a provenance reference was dropped and nothing said so"
     )
