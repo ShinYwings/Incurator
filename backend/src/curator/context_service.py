@@ -346,7 +346,13 @@ def _selected_refs_from_payloads(items: list[dict[str, Any]]) -> dict[str, list[
     }
 
 
-def _locator_from_span(span: dict[str, Any], source: dict[str, Any] | None) -> StructuredLocator:
+class _FileOnlyMove(StructuredLocator):
+    """A verified destination whose original passage is still unverified."""
+
+
+def _locator_from_span(
+    span: dict[str, Any], source: dict[str, Any] | None, *, file_only_move: bool = False,
+) -> StructuredLocator:
     # Single identity authority (SYSTEM_BEHAVIOR §29.6): is_reference and the
     # authoritative external open target (abs_path) come from one place.
     ident = asset_identity.from_source_row(source)
@@ -380,7 +386,8 @@ def _locator_from_span(span: dict[str, Any], source: dict[str, Any] | None) -> S
     else:
         locator_status = "fallback_file"
 
-    return StructuredLocator(
+    locator = _FileOnlyMove if file_only_move else StructuredLocator
+    return locator(
         source_id=span.get("source_id"),
         source_kind=source_kind,
         relpath=relpath,
@@ -450,15 +457,23 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
             or normalize_relpath(s["relpath"]) != normalize_relpath(src["relpath"])
         )
     ]
-    if candidates:
-        evidence_mod._hydrate_full_texts(db_path, candidates, locations)
-    return {
-        span["id"]: _locator_from_span(
-            {**span, **locations.get(span["id"], {})}, sources.get(int(span["source_id"]))
-        )
-        for span in spans
-        if span.get("id") is not None and span.get("source_id") is not None
-    }
+    full = evidence_mod._hydrate_full_texts(db_path, candidates, locations) if candidates else {}
+    result = {}
+    for span in spans:
+        sid = span["id"]
+        source = sources[span["source_id"]]
+        location = locations.get(sid, {})
+        # A file-only move differs from an ordinary headingless passage.
+        # The source was checked after the snapshot. Reject a concurrent
+        # reassignment instead of mixing two sources in one citation.
+        moved = location.get("file_only") is True and sid not in full
+        if moved and (
+            source["file_type"] != "md" or source["is_reference"] or source["id"] != location.get("source_id")
+            or normalize_relpath(source["relpath"]) != location.get("relpath")
+        ):
+            continue
+        result[sid] = _locator_from_span({**span, **location}, source, file_only_move=moved)
+    return result
 
 
 def _locator_payload(locator: StructuredLocator | None) -> dict[str, Any] | None:
@@ -491,6 +506,12 @@ def _item_locator(
         ))
         for sid in item.source_span_ids
     ):
+        # A cached exact anchor cannot override a fresh file-only proof
+        # for that source, even when a report cites several of its spans.
+        for sid in item.source_span_ids:
+            ref = locators_by_span.get(sid)
+            if isinstance(ref, _FileOnlyMove) and ref.source_id == item.locator.source_id:
+                return ref
         return item.locator
     for span_id in item.source_span_ids:
         locator = locators_by_span.get(span_id)
@@ -520,7 +541,8 @@ def _item_payload(
     # summary as a heading. Keep it only when the anchor is still valid.
     # Reference filenames have a separate, validated citation channel.
     title = item.title
-    if (locator and locator["source_kind"] == "vault_pdf" and not locator["heading"]
+    unverified_move = any(isinstance(locators_by_span.get(sid), _FileOnlyMove) for sid in item.source_span_ids)
+    if (locator and (locator["source_kind"] == "vault_pdf" or unverified_move) and not locator["heading"]
             and item.source_span_ids == [item.id] and item.kind in {"source_span", "search_hit"}):
         title = item.id if locator["external_uri"] else Path(locator["relpath"] or item.id).name
     # A representative link serves navigation only. Every declared span
@@ -536,7 +558,7 @@ def _item_payload(
         truth_state = "derived"
     else:
         truth_state = item.truth_status or ("source_supported" if item.source_span_ids else "derived")
-    freshness_state = "stale" if orphaned_support else item.evidence_status
+    freshness_state = "stale" if orphaned_support or unverified_move else item.evidence_status
     return {
         "item_id": item.id,
         "record_id": item.id,
@@ -1302,16 +1324,16 @@ class ContextService:
                 {
                     "id": item.id,
                     "kind": item.kind,
-                    "title": item.title,
+                    "title": payload["title"] if isinstance(locators_by_span.get(item.id), _FileOnlyMove) else item.title,
                     "text": item.text,
                     "score": item.score,
                     "source_span_ids": item.source_span_ids,
                     "community_report_id": item.community_report_id,
                     "synthesis_node_id": item.synthesis_node_id,
                     "memory_path_id": item.memory_path_id,
-                    "locator": _locator_payload(_item_locator(item, locators_by_span)),
+                    "locator": payload["locator"],
                 }
-                for item in selected_items
+                for item, payload in zip(selected_items, selected_payloads)
             ],
             "source_span_ids": selected_refs["source_span_ids"],
             "community_report_ids": selected_refs["community_report_ids"],

@@ -91,7 +91,8 @@ def test_moved_file_opens_without_promoting_a_stale_passage(synced_note, cause):
     old = f"archive/{current}"
     note = paths.root / current
     if cause == "repeated":
-        note.write_text(note.read_text() + "\n\n# Other\n\nCalibrated displacement.")
+        # Keep both occurrences as paragraphs under multi-block headings.
+        note.write_text(note.read_text() + "\n\n# Other\n\nCalibrated displacement.\n\nMore detail.")
     with db.connect(path) as conn:
         conn.execute("UPDATE sources SET content_hash=?", (parsers.parse(note).content_hash,))
         conn.execute("UPDATE source_spans SET relpath=?", (old,))
@@ -108,6 +109,8 @@ def test_moved_file_opens_without_promoting_a_stale_passage(synced_note, cause):
     assert all(locator[field] is None for field in ("heading", "block_id", "toc_id", "page_number"))
     assert hit["freshness_state"] == "stale"
     assert hit["summary"] == current
+    legacy = next(item for item in pack["evidence"] if item["id"] == ids[0])
+    assert legacy["locator"] == locator and legacy["title"] == current
     verified = service.context_verify(
         pack_id=pack["pack_id"], verification_handle=hit["verification_handle"],
         expected_snapshot_id=pack["snapshot"]["snapshot_id"],
@@ -129,3 +132,29 @@ def test_moved_file_opens_without_promoting_a_stale_passage(synced_note, cause):
     assert payload["truth_state"] == "derived" and payload["freshness_state"] == "stale"
     assert report.locator == stale and report.evidence_status == "ok"
     assert locators[ids[1]].relpath == current and locators[ids[1]].heading == "Model"
+
+
+@pytest.mark.parametrize("fault", ["owner", "path", "reference"])
+def test_rejects_file_proof_for_a_reassigned_note(synced_note, monkeypatch, fault):
+    paths, ids, _, current = synced_note
+    path = paths.state_db
+    with db.connect(path) as conn:
+        conn.execute("UPDATE source_spans SET relpath='old.md'")
+        if fault == "reference":
+            conn.execute("UPDATE sources SET is_reference=1")
+
+    def changed_registration(_path, requested, locations):
+        # Simulate two different registry snapshots across verification.
+        locations[requested[0]] = {
+            "source_id": 2 if fault == "owner" else 1,
+            "relpath": "other.md" if fault == "path" else current, "file_only": True,
+            "section_title": None, "toc_id": None, "page_number": None,
+        }
+        return {}
+
+    monkeypatch.setattr(evidence, "_hydrate_full_texts", changed_registration)
+    report = EvidenceItem("REP", "community_report", "Report", "Summary", source_span_ids=ids[:1])
+    locators = context_service._locator_map(path, [report])
+    payload = context_service._item_payload(report, locators)
+    assert payload["locator"]["locator_status"] == "unavailable"
+    assert payload["freshness_state"] == "stale"
