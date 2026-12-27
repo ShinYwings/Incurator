@@ -191,3 +191,23 @@ it("reads a Korean MCP tool response split into individual UTF-8 bytes", async (
   }
   await expect(request).resolves.toEqual(result);
 });
+
+it("binds chat metadata to its individual Incurator tool call only", async () => {
+  const mcp = client() as any;
+  const rpc = vi.fn(async () => ({serverInfo:{name:"incurator"}, content:[]}));
+  mcp.sendRequest = rpc;
+  mcp.sendNotification = vi.fn();
+  await mcp.initialize();
+  const a = {sessionId:"first", turnId:"turn-1"}, b = {sessionId:"second", turnId:"turn-2"};
+  await Promise.all([mcp.callTool("query", {}, a), mcp.callTool("query", {}, b)]);
+  await mcp.callTool("query", {});
+  expect(rpc.mock.calls.slice(1)).toEqual([
+    ["tools/call", {name:"query", arguments:{}, _meta:{"incurator/chat-diagnostics": a}}],
+    ["tools/call", {name:"query", arguments:{}, _meta:{"incurator/chat-diagnostics": b}}],
+    ["tools/call", {name:"query", arguments:{}}],
+  ]);
+  rpc.mockResolvedValueOnce({serverInfo:{name:"not-incurator"},content:[]});
+  await mcp.initialize();
+  await mcp.callTool("query", {}, b);
+  expect(rpc).toHaveBeenLastCalledWith("tools/call", {name:"query", arguments:{}});
+});

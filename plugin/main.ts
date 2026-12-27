@@ -1,3 +1,4 @@
+import type { ChatDiagnosticContext } from "./src/types";
 
 import { logger } from "./src/utils/logger";
 import { promises as fs } from "fs";
@@ -119,7 +120,8 @@ import {
   sessionReceipt,
   type SessionReceipt,
 } from "./src/utils/sessionData";
-import { installPluginArtifacts } from "./src/utils/nativeRuntime";
+import { desktopSessionCommit } from "./src/utils/sessionEvidence";
+import { installPluginArtifacts, loadNativeRuntime } from "./src/utils/nativeRuntime";
 import { vaultMachineCacheDir } from "./src/utils/machineCache";
 import {
   mergeDeviceRegistry,
@@ -1032,6 +1034,7 @@ export default class ObsidianAIAgent extends Plugin {
     cmdArgs: string[],
     stdinData?: string,
     signal?: AbortSignal,
+    diagnostics?: ChatDiagnosticContext,
   ): Promise<{ ok: boolean; output?: string; error?: string }> {
     const cwd = this.vaultRoot || (this.app.vault.adapter as any).getBasePath?.() || "";
     if (!cwd) return { ok: false, error: "Not a local vault" };
@@ -1051,12 +1054,17 @@ export default class ObsidianAIAgent extends Plugin {
       // Keep secrets out of argv. The default spawn stdio is already piped for
       // ordinary commands; make it explicit when a caller provides private
       // stdin so the value can be written and closed before collection starts.
+      // One launch owns one saved turn. Inherited context can never turn
+      // an unrelated command into a producer on behalf of a previous turn.
+      const env = {...process.env};
+      delete env.INCURATOR_CHAT_DIAGNOSTIC_CONTEXT;
+      if (diagnostics) env.INCURATOR_CHAT_DIAGNOSTIC_CONTEXT = JSON.stringify(diagnostics);
       const cp = spawn(
         command,
         [...prefixArgs, ...cmdArgs],
         stdinData === undefined
-          ? { cwd, env: process.env, detached }
-          : { cwd, env: process.env, detached, stdio: ["pipe", "pipe", "pipe"] },
+          ? { cwd, env, detached }
+          : { cwd, env, detached, stdio: ["pipe", "pipe", "pipe"] },
       );
       if (stdinData !== undefined) cp.stdin?.end(stdinData);
       return await collectBackendProcess(cp, backendCommandPolicy(cmdArgs), signal, detached);
@@ -1068,8 +1076,8 @@ export default class ObsidianAIAgent extends Plugin {
     }
   }
 
-  async runBackendJsonCommand(cmdArgs: string[], stdinData?: string, signal?: AbortSignal): Promise<any> {
-    const result = await this.runBackendCommand(cmdArgs, stdinData, signal);
+  async runBackendJsonCommand(cmdArgs: string[], stdinData?: string, signal?: AbortSignal, diagnostics?: ChatDiagnosticContext): Promise<any> {
+    const result = await this.runBackendCommand(cmdArgs, stdinData, signal, diagnostics);
     signal?.throwIfAborted();
     const text = (result.output || "").trim();
     if (!text) {
@@ -1644,11 +1652,24 @@ export default class ObsidianAIAgent extends Plugin {
     return ".curator/sessions.json";
   }
 
+  // The installed addon is content-addressed. Resolve once per activation.
+  private sessionNative?: ReturnType<typeof loadNativeRuntime>;
+
   async loadSessionData(): Promise<void> {
-    const canonical = await readSessionStore(
-      this.app.vault.adapter,
-      this._sessionsPath
-    );
+    this.vaultRoot = (this.app.vault.adapter as any).getBasePath?.() || "";
+    const canonical = await desktopSessionCommit(this.vaultRoot,
+      () => this.sessionNative ??= loadNativeRuntime(this.getInstalledPluginDir()),
+      async attach => {
+        const state = await readSessionStore(this.app.vault.adapter, this._sessionsPath);
+        if (state.kind === "valid") state.value = attach(state.value);
+        return state;
+      }).catch((error: unknown) => {
+        // Keep the rest of Obsidian usable even when a runtime or a synced
+        // receipt needs repair. Do not re-create sessions from legacy data.
+        logger.error("Chat session guard failed", error);
+        return {kind:"unreadable" as const, error};
+      });
+
     this.sessionStoreExists = canonical.kind === "valid";
     if (canonical.kind === "valid") {
       this.sessionData = canonical.value;
@@ -1726,17 +1747,16 @@ export default class ObsidianAIAgent extends Plugin {
       throw new Error("canonical session store is read-only this session");
     }
 
-    if (!this.sessionStoreExists && !(await this.app.vault.adapter.exists(".curator"))) {
-      await this.app.vault.adapter.mkdir(".curator");
-    }
-
     try {
-      const committed = await writeMergedSessionStore(
-        this.app.vault.adapter,
-        this._sessionsPath,
-        snapshot,
-        this.sessionStoreExists
-      );
+      const committed = await desktopSessionCommit(this.vaultRoot,
+        () => this.sessionNative ??= loadNativeRuntime(this.getInstalledPluginDir()),
+        async attach => {
+          if (!this.sessionStoreExists && !(await this.app.vault.adapter.exists(".curator"))) {
+            await this.app.vault.adapter.mkdir(".curator");
+          }
+          return writeMergedSessionStore(this.app.vault.adapter, this._sessionsPath,
+            snapshot, this.sessionStoreExists, attach);
+        });
       this.sessionStoreExists = true;
       // Rebind the view to peer winners immediately, preserving local edits
       // and tombstones queued during this commit for the next atomic merge.

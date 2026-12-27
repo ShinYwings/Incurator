@@ -97,3 +97,23 @@ the saved identities and complete diagnostic rows keyed by trace ID. Read
 the accepted session before indexing a receipt. Missing session state never
 authorizes GC of its known owners. Session revision order compares the time,
 message count and revision ID, with a deterministic legacy message digest.
+
+### Desktop launch and cleanup
+
+For saved Antigravity chats the desktop probes the resolved executable's
+`--help` within the existing OS sandbox. A successful probe advertising
+`--no-server` enables an isolated language server for that launch. Cache by
+executable identity and timestamps, invalidate on upgrade and keep the old
+command for older versions or failed probes. Popovers and unscoped calls do
+not run this probe. Codex shell access denies the evidence subtree as well as
+session files with Knowledge both on and off. Only IDs are linked from
+messages. A saved diagnostic expands as plain text in the UI without adding
+its contents to any future model prompt.
+
+Receipt adoption preserves the prior revision key and timestamp. A label
+alone cannot extend chat retention or regress the accepted DB witness. A
+manual deletion commits a terminal tombstone. Only the backend, which owns
+the complete evidence codec, collects the associated files following a
+durable deletion. A failed or merely queued save cannot trigger cleanup.
+Recovery from unreadable inputs disables writes and preserves the source
+data. Native lock failures never fall back to an unlocked save.

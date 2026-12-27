@@ -1,3 +1,5 @@
+import type { ChatDiagnosticContext } from "../../types";
+import { randomUUID } from "node:crypto";
 import { logger } from "../../utils/logger";
 import { formatOpenList, openListLanguage } from "../../context/localDocumentList";
 import {
@@ -178,7 +180,7 @@ export class ChatSidebarView extends ItemView {
   private activeContextExcludedKeys: Set<string> = new Set();
   private activeContextIncludedKeys: Set<string> = new Set();
   private isGenerating = false;
-  private request?: { controller: AbortController; provider: LLMProvider; checkRecipient: () => void; question: string };
+  private request?: { controller: AbortController; provider: LLMProvider; checkRecipient: () => void; question: string; assistant?: ChatMessage };
   private originalReplies?: WeakMap<LLMMessage, string>;
   // Only an unfinished reply owns this bounded provider input. Session
   // clones deliberately cannot inherit a different turn's temporary evidence.
@@ -1216,20 +1218,19 @@ export class ChatSidebarView extends ItemView {
     const contextRefs = [...autoRefs, ...pendingForSend];
     const expectedPdf = this.localPdfDocumentId(capturedActiveCtx.openTabs, contextRefs);
     if (contextRefs.length) userMsg.contextRefs = contextRefs;
-    if (!await saveStart() || this.messages !== session || signal.aborted) return;
+    // One atomic save captures both identities before any backend can issue
+    // a receipt. Keep isStreaming in the view and persist only the turn.
+    const assistantMsg: ChatMessage = {
+      id: this.generateId(), turnId: randomUUID(), role: "assistant",
+      content: "", timestamp: Date.now(), isStreaming: true,
+    };
+    if (!await saveStart(assistantMsg) || this.messages !== session || signal.aborted) return;
+    if (this.request) this.request.assistant = assistantMsg;
     this.pendingContextRefs = this.pendingContextRefs.filter((ref) => ref.isPinned || !atSend.has(ref));
     // Do NOT reset activeContextExcludedKey or pinned includeInPrompt here — user's
     // eye-off state should persist across sends (bug fix: preserve eye-off after send).
     this.renderContextChips();
 
-    const assistantMsg: ChatMessage = {
-      id: this.generateId(),
-      role: "assistant",
-      content: "",
-      timestamp: Date.now(),
-      isStreaming: true,
-    };
-    this.messages.push(assistantMsg);
     // Render the thinking indicator NOW, before the deferred materialize await,
     // so Send is instant. Reset prepareStatusText so the "Thinking… (Ns)" timer
     // starts fresh even if a prior send errored out with a stale status.
@@ -1327,6 +1328,7 @@ export class ChatSidebarView extends ItemView {
     if (this.messages === session) {
       try {
         await this.persistCurrentSession();
+        if (this.messages === session && assistantMsg.promptTraceIds?.length) this.renderMessages(false);
       } catch (err) {
         new Notice(`Could not save conversation: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -1466,6 +1468,15 @@ export class ChatSidebarView extends ItemView {
     assistantMsg.isStreaming = true;
     let completed = false;
     try {
+      // Legacy replies can be continued. Commit the turn binding once
+      // before allowing a new provider launch to attach diagnostics.
+      if (!assistantMsg.turnId) {
+        assistantMsg.turnId = randomUUID();
+        try { await this.persistCurrentSession(true); }
+        catch (error) { delete assistantMsg.turnId; throw error; }
+        if (this.messages !== session || this.request !== request) return;
+      }
+      this.checkTurn().assistant = assistantMsg;
       // Scope the request to the truncated reply. Never publish a partial
       // history to a session switch or save while waiting for evidence.
       const refs = includedContextRefs(user?.contextRefs);
@@ -1512,6 +1523,15 @@ export class ChatSidebarView extends ItemView {
    * the live view de-duplicates the seam. Returns whether THIS round ended on a
    * truncation. Never flips `isStreaming` (the caller owns finalization).
    */
+  private chatDiagnostics(msg: ChatMessage | undefined): ChatDiagnosticContext | undefined {
+    if (!msg?.turnId || this.plugin.settings.incuratorEnabled === false) return;
+    const sessionId = this.transcriptOwner ?? this.plugin.sessionData?.activeChatSessionId;
+    const vaultId = (this.app?.vault?.adapter as FileSystemAdapter | undefined)?.getBasePath?.();
+    if (!sessionId || !vaultId) return;
+    return {contractVersion:1, vaultId, sessionId, assistantMessageId:msg.id,
+      turnId:msg.turnId, launchId:randomUUID()};
+  }
+
   private async streamOneRound(
     messages: LLMMessage[],
     assistantMsg: ChatMessage,
@@ -1535,7 +1555,7 @@ export class ChatSidebarView extends ItemView {
         }
       }
       this.renderAssistantMessage(assistantMsg);
-    }, { expectedLocalPdfDocumentId, signal });
+    }, { expectedLocalPdfDocumentId, signal, chatDiagnostics:this.chatDiagnostics(assistantMsg) });
     signal.throwIfAborted();
     return this.messages === session && truncated;
   }
@@ -2170,6 +2190,7 @@ export class ChatSidebarView extends ItemView {
     const evidencePending = lookupRequested && client.available
       ? this.timedContextCall("curator_context_fetch", wsPath || "default", () => client.fetchContext(searchQuery, {
           signal,
+          chatDiagnostics: this.chatDiagnostics(this.request?.assistant),
           knowledgeMode,
           workspacePath: wsPath,
           limitTokens: packLimit,
@@ -3423,8 +3444,35 @@ export class ChatSidebarView extends ItemView {
 
     if (msg.isStreaming && !msg.content) {
       contentEl.createSpan({ cls: "ai-agent-thinking", text: "Thinking..." });
+    } else if (!msg.isStreaming) {
+      this.renderSavedDiagnostics(msgEl, msg);
     }
+  }
 
+  // The source document of a receipt is the accepted chat, not model prose.
+  // Avoid injecting full diagnostics into Markdown, model input or a tooltip.
+  private renderSavedDiagnostics(el: HTMLElement, msg: ChatMessage): void {
+    const ids = new Set([...(msg.promptTraceIds ?? []), ...(msg.content.match(/\bPTR-[0-9a-fA-F]{8}\b/g) ?? [])]);
+    if (!ids.size) return;
+    const session = this.plugin.sessionData.chatSessions.find(s => s.id === this.transcriptOwner);
+    for (const id of ids) {
+      const row = session?.promptEvidence?.[id];
+      const details = el.createEl("details");
+      const summary = details.createEl("summary", {text: row ? id : id + " (not attached)"});
+      const text = details.createEl("pre");
+      if (row) {
+        text.setText(JSON.stringify(row, null, 2));
+        continue;
+      }
+      // Legacy links can point to an existing local run. A brief lookup
+      // is useful for inspection but cannot stand in for a saved capsule.
+      details.addEventListener("toggle", async () => {
+        if (!details.open || text.textContent) return;
+        const found = await this.getIncuratorClient().getPromptTrace(id);
+        summary.setText(id + (found.ok ? " (local)" : " (unresolved)"));
+        text.setText(found.ok ? JSON.stringify(found, null, 2) : "No recorded diagnostic available.");
+      });
+    }
   }
 
   /**
@@ -5339,11 +5387,12 @@ export class ChatSidebarView extends ItemView {
     }
 
     const previous = starting ? {...session} : undefined;
-    // Thinking indicators belong to this view only. A concurrent save
-    // or session switch must not turn one into a durable empty answer.
-    const snapshot = this.cloneMessages(this.messages.filter(m => !(m.isStreaming && !m.content)));
+    // A saved turn with a durable ID may already own hidden tool results.
+    // Transient indicators with no turn identity remain view-only.
+    const snapshot = this.cloneMessages(this.messages.filter(m => m.turnId || !m.isStreaming || m.content));
     session.messages = snapshot;
-    session.updatedAt = Date.now();
+    session.updatedAt = Math.max(Date.now(), (session.updatedAt || 0) + 1);
+    session.revisionId = randomUUID();
     session.title = this.getSessionTitle(session);
     // See the note in newSession: the 30-session cap was a no-op that a merge
     // undid immediately, and making it real would delete history everywhere.
@@ -5369,9 +5418,15 @@ export class ChatSidebarView extends ItemView {
         activeChatSessionId !== activeId || !messages ||
         messages.length !== snapshot.length ||
         snapshot.some((msg, i) => msg.id !== messages[i].id ||
-          msg.content !== messages[i].content || msg.role !== messages[i].role)) {
+          msg.content !== messages[i].content || msg.role !== messages[i].role || msg.turnId !== messages[i].turnId)) {
       this.showSyncedSession();
       return;
+    }
+    // Only this accepted turn can receive the result of the committed merge.
+    for (const [i, message] of messages.entries()) {
+      if (message.promptTraceIds && transcript[i]?.id === message.id) {
+        transcript[i].promptTraceIds = [...message.promptTraceIds];
+      }
     }
     this.syncSessionControls();
   }
@@ -5536,7 +5591,7 @@ export class ChatSidebarView extends ItemView {
   private createSession(): ChatSession {
     const now = Date.now();
     return {
-      id: this.generateId(),
+      id: this.generateId(), revisionId: randomUUID(),
       title: "New chat",
       createdAt: now,
       updatedAt: now,

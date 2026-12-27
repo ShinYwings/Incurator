@@ -1,3 +1,4 @@
+import type { ReconcileSessionAttachments } from "./sessionEvidence";
 import type { SessionData } from "../types";
 import {
   atomicWriteVaultText,
@@ -22,7 +23,7 @@ export type SessionStoreState =
 const adapterQueues = new WeakMap<object, Map<string, Promise<void>>>();
 
 // Validate the parsed object once. Normalization also sanitizes sync fields.
-function validatedSessionData(parsed: unknown): SessionData {
+export function validatedSessionData(parsed: unknown): SessionData {
   if (
     typeof parsed !== "object" ||
     parsed === null ||
@@ -31,7 +32,26 @@ function validatedSessionData(parsed: unknown): SessionData {
   ) {
     throw new TypeError("session store must contain a chatSessions array");
   }
-  return normalizeSessionData(parsed as Partial<SessionData>);
+  // Never silently normalize a malformed tombstone into a live session.
+  // Canonical and conflict copies must agree with the backend guard.
+  const data = parsed as SessionData;
+  const isId = (id: unknown) => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id);
+  if (data.deletedSessionIds !== undefined &&
+      (!Array.isArray(data.deletedSessionIds) || !data.deletedSessionIds.every(isId))) {
+    throw new TypeError("Invalid terminal session list");
+  }
+  for (const session of data.chatSessions) {
+    if (!isId(session?.id) || !Array.isArray(session.messages) ||
+        !Number.isFinite(session.updatedAt ?? session.createdAt ?? 0) ||
+        (session.revisionId !== undefined && !isId(session.revisionId)) ||
+        session.messages.some(m => !m || typeof m !== "object" || Array.isArray(m) ||
+          (m.turnId !== undefined && !isId(m.turnId)) ||
+          (m.promptTraceIds !== undefined && (!Array.isArray(m.promptTraceIds) ||
+            !m.promptTraceIds.every(id => typeof id === "string" && !!id))))) {
+      throw new TypeError("Invalid saved chat");
+    }
+  }
+  return normalizeSessionData(data);
 }
 
 function queueFor(adapter: VaultTextAdapter): Map<string, Promise<void>> {
@@ -73,7 +93,8 @@ export function writeMergedSessionStore(
   adapter: VaultTextAdapter,
   path: string,
   local: SessionData | string,
-  knownExisting = false
+  knownExisting = false,
+  attach: ReconcileSessionAttachments = state => state,
 ): Promise<SessionData> {
   const queues = queueFor(adapter);
   const previous = queues.get(path) ?? Promise.resolve();
@@ -87,7 +108,7 @@ export function writeMergedSessionStore(
     .catch(() => undefined)
     .then(async () => {
       if (!knownExisting && await checkCanonicalStore(adapter, path) === "missing") {
-        result = localSnapshot;
+        result = attach(localSnapshot);
         await atomicWriteVaultText(adapter, path, JSON.stringify(result, null, 2));
         return;
       }
@@ -105,7 +126,7 @@ export function writeMergedSessionStore(
         } catch {
           throw new SessionStoreBlockedError("corrupt");
         }
-        merged = mergeSessionData(localSnapshot, current);
+        merged = attach(mergeSessionData(localSnapshot, current));
         candidate = JSON.stringify(merged, null, 2);
         return candidate;
       }).catch(async (error: unknown) => {

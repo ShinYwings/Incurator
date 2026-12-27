@@ -9,6 +9,12 @@ import {
 } from "./sessionStore";
 import type { VaultTextAdapter } from "./durableJsonStore";
 
+// This suite uses an in-memory vault without a filesystem directory.
+// Real lock contention and sidecar replay have separate filesystem tests.
+vi.mock("./sessionEvidence", () => ({
+  desktopSessionCommit: (_vault: string, _native: unknown, run: any) => run((data: SessionData) => data),
+}));
+
 // Exercise the real load, coalescer and commit installation without a vault.
 vi.mock("obsidian", () => ({
   Plugin: class {
@@ -178,6 +184,21 @@ describe("session save dispatch", () => {
     const disk = JSON.parse(adapter.files.get(path)!) as SessionData;
     expect(disk.deletedSessionIds?.sort()).toEqual(state === "deleted" ? ["local", "removed"] : ["removed"]);
     expect(disk.chatSessions.some(s => s.id === "removed")).toBe(false);
+  });
+
+  it("does not accept another turn with the same rendered reply", async () => {
+    const {adapter,plugin} = await loaded();
+    const view = sidebar(plugin);
+    const assistant = {id:"assistant", role:"assistant" as const, content:"", timestamp:1, turnId:"first", isStreaming:true};
+    view.messages = [assistant];
+    adapter.beforeProcess = () => {
+      const peer = data("local", Number.MAX_SAFE_INTEGER);
+      peer.chatSessions[0].messages = [{...assistant,turnId:"second"}];
+      adapter.files.set(path,JSON.stringify(peer));
+    };
+    await view.persistCurrentSession(true);
+    expect(view.messages[0].turnId).toBe("second");
+    expect(view.renderMessages).toHaveBeenCalledOnce();
   });
 
   it("keeps both joined receipts independent of live message and active id edits", async () => {

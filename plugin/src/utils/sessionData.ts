@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ChatMessage, ChatSession, ContextRef, SessionData } from "../types";
 
 export function normalizeSessionData(raw: Partial<SessionData> | null | undefined): SessionData {
@@ -12,11 +13,21 @@ function sessionSortValue(session: ChatSession): number {
   return Number.isFinite(session.updatedAt) ? session.updatedAt : session.createdAt || 0;
 }
 
+// Both implementations use the same compact Unicode projection to
+// break equal-time ties on legacy sessions without revision identifiers.
+export function revisionKey(session: ChatSession): string {
+  if (session.revisionId) return session.revisionId;
+  const messages = session.messages.map(m =>
+    [m.id || "", m.role || "", m.content || "", m.turnId || "", m.promptTraceIds || []]);
+  return createHash("sha256").update(JSON.stringify([session.title || "", messages])).digest("hex");
+}
+
 function preferNewerSession(a: ChatSession, b: ChatSession): ChatSession {
   if (sessionSortValue(a) !== sessionSortValue(b)) {
     return sessionSortValue(a) > sessionSortValue(b) ? a : b;
   }
-  return (a.messages?.length || 0) >= (b.messages?.length || 0) ? a : b;
+  if (a.messages.length !== b.messages.length) return a.messages.length > b.messages.length ? a : b;
+  return revisionKey(a) >= revisionKey(b) ? a : b;
 }
 
 // Coalesced callers share a result. Detach only the fields Send verifies,
@@ -25,8 +36,9 @@ export function sessionReceipt(data: SessionData) {
   const active = data.chatSessions.find(s => s.id === data.activeChatSessionId);
   return Object.freeze({
     activeChatSessionId: active?.id,
-    messages: active && Object.freeze(active.messages.map(({ id, role, content }) =>
-      Object.freeze({ id, role, content })
+    messages: active && Object.freeze(active.messages.map(({ id, role, content, turnId, promptTraceIds }) =>
+      Object.freeze({ id, role, content, turnId,
+        promptTraceIds: promptTraceIds && Object.freeze([...promptTraceIds]) })
     )),
   });
 }

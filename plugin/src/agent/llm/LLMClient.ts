@@ -1,3 +1,6 @@
+import type { ChatDiagnosticContext } from "../../types";
+import { vaultMachineCacheDir } from "../../utils/machineCache";
+import { sessionLockDirectory } from "../../utils/sessionEvidence";
 import { logger } from "../../utils/logger";
 import { watchAgyQuota } from "./agyQuotaWatch";
 import { bindRecipient } from "./bindRecipient";
@@ -973,6 +976,8 @@ export function buildMcpToolExposure(
   return { tools, routes };
 }
 
+const CHAT_CONTEXT = "INCURATOR_CHAT_DIAGNOSTIC_CONTEXT";
+
 export class LLMClient {
   private getAugmentedEnv(extraEnv?: Record<string, string | undefined>): NodeJS.ProcessEnv {
     const home = process.env.HOME || process.env.USERPROFILE || "";
@@ -989,6 +994,7 @@ export class LLMClient {
     }
 
     const baseEnv = { ...process.env };
+    delete baseEnv[CHAT_CONTEXT];
     // Scrub IDE-injected Antigravity variables so spawned CLIs (like agy)
     // don't connect to the host IDE daemon and get hijacked by IDE metadata.
     for (const key of Object.keys(baseEnv)) {
@@ -1326,7 +1332,7 @@ export class LLMClient {
   async streamChat(
     messages: LLMMessage[],
     onChunk: (chunk: StreamChunk) => void,
-    opts?: { toolPolicy?: ToolPolicy; signal?: AbortSignal; expectedLocalPdfDocumentId?: string | null }
+    opts?: { chatDiagnostics?: ChatDiagnosticContext; toolPolicy?: ToolPolicy; signal?: AbortSignal; expectedLocalPdfDocumentId?: string | null }
   ): Promise<string> {
     const checkRecipient = bindRecipient(() => this.settings);
     const controller = this.beginRequest(opts?.signal);
@@ -1373,6 +1379,7 @@ export class LLMClient {
         undefined,
         toolPolicy,
         controller,
+        opts?.chatDiagnostics,
       );
       return text;
     }
@@ -1401,6 +1408,7 @@ export class LLMClient {
         activeTools,
         toolPolicy,
         controller,
+        opts?.chatDiagnostics,
       );
       fullFinalText += text;
 
@@ -1454,7 +1462,9 @@ export class LLMClient {
             throw new Error(`Invalid JSON arguments: ${tc.function.arguments}`);
           }
 
-          const result = await mcpManager.callTool(route.serverName, route.toolName, args);
+          const result = opts?.chatDiagnostics
+            ? await mcpManager.callTool(route.serverName, route.toolName, args, opts.chatDiagnostics)
+            : await mcpManager.callTool(route.serverName, route.toolName, args);
           const resultContent = result.content.map(c => c.text).join("\n");
           
           currentMessages.push({
@@ -1507,6 +1517,7 @@ export class LLMClient {
     tools?: any[],
     toolPolicy: ToolPolicy = "auto",
     requestController?: AbortController,
+    diagnostics?: ChatDiagnosticContext,
   ): Promise<{ text: string; tool_calls?: any[]; toolReply?: { content: string; reasoning_content: string } }> {
     const ownsController = requestController === undefined;
     const controller = requestController ?? this.beginRequest();
@@ -1520,6 +1531,7 @@ export class LLMClient {
         onChunk,
         toolPolicy,
         controller.signal,
+        diagnostics,
       );
       return { text };
     }
@@ -1695,7 +1707,7 @@ export class LLMClient {
    */
   async complete(
     messages: LLMMessage[],
-    opts?: { model?: string; toolPolicy?: ToolPolicy; signal?: AbortSignal }
+    opts?: { chatDiagnostics?: ChatDiagnosticContext; model?: string; toolPolicy?: ToolPolicy; signal?: AbortSignal }
   ): Promise<string> {
     const checkRecipient = bindRecipient(() => this.settings);
     const controller = this.beginRequest(opts?.signal);
@@ -1721,7 +1733,7 @@ export class LLMClient {
       // LAUNCH instead of at completion. That detaches the owner's abort
       // listener while the CLI child is still running, so a Stop/dismiss no
       // longer reaches it.
-      return await this.completeViaCli(messages, toolPolicy, model, controller.signal);
+      return await this.completeViaCli(messages, toolPolicy, model, controller.signal, opts?.chatDiagnostics);
     }
 
     // Ollama uses fetch for non-streaming too (requestUrl may not reach localhost in all envs)
@@ -1791,7 +1803,7 @@ export class LLMClient {
         // Same `await` requirement as the primary CLI path above: without it the
         // enclosing `finally` tears the request down at launch.
         checkRecipient();
-        return await this.completeViaCli(messages, toolPolicy, model, controller.signal);
+        return await this.completeViaCli(messages, toolPolicy, model, controller.signal, opts?.chatDiagnostics);
       }
       if (isQuotaErrorMessage(msg)) {
         throw new Error(formatQuotaErrorMessage(provider, msg));
@@ -1808,12 +1820,47 @@ export class LLMClient {
     return true;
   }
 
-  private streamChatViaCli(
+  // Newer Antigravity versions can start a language server scoped to this
+  // process. A shared server may already hold another turn's environment.
+  // Probe the same executable in the same sandbox, outside model input.
+  private agyCapability?: { key: string; result: Promise<boolean> };
+  private async supportsAgyNoServer(): Promise<boolean> {
+    const env = this.getAugmentedEnv();
+    for (const directory of (env.PATH || "").split(":")) {
+      if (!isAbsolute(directory)) continue;
+      const file = join(directory, "agy");
+      try {
+        const stat = statSync(file, {throwIfNoEntry:false});
+        if (!stat?.isFile() || !(stat.mode & 0o111)) continue;
+        const key = [file, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join("\0");
+        if (this.agyCapability?.key === key) return this.agyCapability.result;
+        const {command, args} = this.wrapWithOsSandbox({command:file, args:["--help"]}, "antigravity");
+        const result = execFileAsync(command, args, {
+          env, cwd:this.getCliCwd(), timeout:3000, windowsHide:true,
+        }).then(({stdout,stderr}) => /^\s*--no-server(?:\s|$)/m.test(stdout + "\n" + stderr),
+          () => false);
+        this.agyCapability = {key, result};
+        return result;
+      } catch {
+        // A missing, unreadable or incompatible CLI keeps the original
+        // command. Normal launch still enforces mandatory containment.
+        return false;
+      }
+    }
+    return false;
+  }
+
+  private async streamChatViaCli(
     messages: LLMMessage[],
     onChunk: (chunk: StreamChunk) => void,
     toolPolicy: ToolPolicy = "auto",
     signal: AbortSignal,
+    diagnostics?: ChatDiagnosticContext,
   ): Promise<string> {
+    const checkRecipient = bindRecipient(() => this.settings);
+    const isolate = !signal.aborted && !!diagnostics && toolPolicy === "auto" &&
+      this.settings.provider === "antigravity" && await this.supportsAgyNoServer();
+    checkRecipient();
     return new Promise((resolve, reject) => {
       if (signal.aborted) {
         onChunk({ text: "", done: true });
@@ -1827,7 +1874,7 @@ export class LLMClient {
       let outputFile: string | undefined;
       let diagnosticLog: string | undefined;
       let command: string;
-      let args: string[];
+      let args: string[] = [];
       let env: Record<string, string> | undefined;
       let stdin: string | undefined;
       try {
@@ -1849,11 +1896,14 @@ export class LLMClient {
           true,
           toolPolicy,
           undefined,
-          diagnosticLog
+          diagnosticLog,
+          diagnostics,
+          isolate,
         ));
       } catch (err) {
         // Synchronous setup failed before any child spawn, so neither "close"
         // nor "error" will fire — clean the image dir here so it never leaks.
+        this.cleanupChatConfig(args);
         this.cleanupChatImageDir(imageRunDir);
         reject(err instanceof Error ? err : new Error(String(err)));
         return;
@@ -2037,6 +2087,7 @@ export class LLMClient {
         });
       } catch (err) {
         quotaWatch?.dispose();
+        this.cleanupChatConfig(args);
         this.cleanupChatImageDir(imageRunDir);
         reject(err);
         return;
@@ -2161,6 +2212,7 @@ export class LLMClient {
         detachAbort();
         // v0.28.0: clean the per-call image dir on every terminal path (success,
         // error-exit, and abort → kill → close all flow through here).
+        this.cleanupChatConfig(args);
         this.cleanupChatImageDir(imageRunDir);
         processStdoutText(stdoutDecoder.decode());
         fullStderr += stderrDecoder.decode();
@@ -2286,6 +2338,7 @@ export class LLMClient {
         quotaWatch?.dispose();
         detachAbort();
         // spawn failure may fire without a "close"; clean the image dir here too.
+        this.cleanupChatConfig(args);
         this.cleanupChatImageDir(imageRunDir);
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes("ENOENT")) {
@@ -2384,11 +2437,17 @@ export class LLMClient {
     toolPolicy: ToolPolicy = "auto",
     model = this.settings.model,
     signal?: AbortSignal,
+    diagnostics?: ChatDiagnosticContext,
   ): Promise<string> {
     if (signal?.aborted) {
       throw new DOMException("aborted", "AbortError");
     }
     const provider = this.settings.provider;
+    const checkRecipient = bindRecipient(() => this.settings);
+    const isolate = !!diagnostics && toolPolicy === "auto" && provider === "antigravity" &&
+      await this.supportsAgyNoServer();
+    checkRecipient();
+    if (signal?.aborted) throw new DOMException("aborted", "AbortError");
     const prompt = this.messagesToCliPrompt(messages);
     const imageRunDir = this._chatImageRunDir;
     const cwd = this.getCliCwd();
@@ -2410,6 +2469,8 @@ export class LLMClient {
       toolPolicy,
       model,
       diagnosticLog,
+      diagnostics,
+      isolate,
     );
 
     // Compose caller cancellation with a terminal provider diagnostic without
@@ -2500,6 +2561,7 @@ export class LLMClient {
       if (outputFile && existsSync(outputFile)) {
         unlinkSync(outputFile);
       }
+      this.cleanupChatConfig(args);
       this.cleanupChatImageDir(imageRunDir);
     }
   }
@@ -2650,6 +2712,8 @@ export class LLMClient {
     toolPolicy: ToolPolicy = "auto",
     modelOverride?: string,
     diagnosticLog?: string,
+    diagnostics?: ChatDiagnosticContext,
+    isolateAgy = false,
   ): {
     command: string;
     args: string[];
@@ -2665,6 +2729,10 @@ export class LLMClient {
     // silent grant: "local-only" is ephemeral too, because the local PDF reader is
     // plugin-executed and hands the CLI agent no native tools or filesystem roots.
     const ephemeral = isEphemeralToolPolicy(toolPolicy); // popover / read-only surface
+    // Bind one opaque identity outside model text. Ephemeral surfaces do not
+    // inherit a previous foreground request, even with overlapping children.
+    const scope = ephemeral ? undefined : diagnostics;
+    const launchEnv: Record<string, string> = scope ? {[CHAT_CONTEXT]:JSON.stringify(scope)} : {};
     // Only resolve allowed roots when they'll actually be used (non-ephemeral); the
     // tool-free popover path discards --add-dir, so skip the realpath I/O there.
     // v0.28.0: an image-bearing turn (image parts written by contentToCliText this
@@ -2698,6 +2766,7 @@ export class LLMClient {
             // prompt that would otherwise HANG (P0). It does NOT actually contain agy
             // (P0) — the OS sandbox (wrapWithOsSandbox) does. NO blanket skip / trust.
             "--sandbox",
+            ...(scope && isolateAgy ? ["--no-server"] : []),
             "--disable-slash-commands",
             "--input-format", "stream-json",
             "--output-format", "stream-json",
@@ -2709,12 +2778,12 @@ export class LLMClient {
           // One JSON line and EOF carry the entire turn without argv size
           // limits. In this mode agy ignores -p and expects message.content.
           stdin: JSON.stringify({ event: "user", message: { content: chatPolicy + prompt } }) + "\n",
-          env: {},
+          env: launchEnv,
         };
         break;
       }
       case "claude": {
-        const claudeMcpPath = this.syncClaudeMcpConfig();
+        const claudeMcpPath = this.syncClaudeMcpConfig(scope);
         // claude has no deny-without-prompt dir sandbox → control via the TOOL SURFACE.
         // Popover: --tools "" (no tools). Sidechat: disable native fs/shell tools, keep
         // only the DB-scoped MCP curator tools (the plugin edit-loop handles vault edits).
@@ -2736,6 +2805,7 @@ export class LLMClient {
         const claudeEffortArgs = effort ? ["--effort", effort] : [];
         base = {
           command: "claude",
+          env: launchEnv,
           args: [
             "--mcp-config", claudeMcpPath,
             "-p", prompt,
@@ -2755,7 +2825,7 @@ export class LLMClient {
       case "ollama": {
         this.syncCodexMcpConfig();
 
-        const extraEnv: Record<string, string> = {};
+        const extraEnv: Record<string, string> = launchEnv;
         if (provider === "deepseek") {
           extraEnv["OPENAI_API_BASE"] = "https://api.deepseek.com/v1";
           extraEnv["OPENAI_API_KEY"] = this.settings.deepseekApiKey || process.env.DEEPSEEK_API_KEY || "";
@@ -2782,6 +2852,7 @@ export class LLMClient {
             "--strict-config", "--ephemeral",
             "-c", 'approval_policy="never"',
             ...this.codexPermissions(ephemeral, imageRunDir),
+            ...(scope ? this.codexChatOverride(launchEnv[CHAT_CONTEXT]) : []),
             "--skip-git-repo-check",
             "--json",
             ...codexEffortArgs,
@@ -2796,7 +2867,8 @@ export class LLMClient {
       default:
         throw new Error(`Provider "${p}" does not support CLI mode.`);
     }
-    return this.wrapWithOsSandbox(base, p);
+    try { return this.wrapWithOsSandbox(base, p); }
+    catch (error) { this.cleanupChatConfig(base.args); throw error; }
   }
 
   /**
@@ -2945,7 +3017,7 @@ export class LLMClient {
     // Match both the primary file and sync/atomic variants. Denying the
     // entire .curator tree would also hide real notes and collection indexes.
     const privateFiles = [
-      ".curator/sessions.json", ".curator/runtime", ".stversions",
+      ".curator/sessions.json", ".curator/session-evidence", ".curator/runtime", ".stversions",
       ".curator/.stversions", ".obsidian",
     ];
     // Codex expands workspace-relative globs after prepending the raw root.
@@ -3034,6 +3106,17 @@ export class LLMClient {
     // Zotero is deliberately NOT here (read-only reference; reads are allowed anyway).
     const cwd = this.getCliCwd();
     const roots = [...this.sandboxWriteRoots(), cwd];
+    if (base.env?.[CHAT_CONTEXT]) {
+      // The Python backend needs just the active vault's machine DB and
+      // lifetime locks. Never grant the entire repository or home cache.
+      const repo = dirname(dirname(cwd));
+      for (const dir of [sessionLockDirectory(), vaultMachineCacheDir(repo, this.vaultRoot),
+        join(repo, ".cache", "runtime", "prompt-owners")]) {
+        mkdirSync(dir, { recursive:true, mode:0o700 });
+        if (!lstatSync(dir).isDirectory()) throw new Error("Linked chat diagnostics directory");
+        roots.push(realpathSync(dir));
+      }
+    }
     // Both CLIs walk up from .cache/cli and inject developer instructions
     // into Obsidian requests. Never mask vault files or symlink targets.
     const repo = dirname(dirname(cwd));
@@ -3100,17 +3183,46 @@ export class LLMClient {
     };
   }
 
-  private syncClaudeMcpConfig(): string {
+  private codexChatOverride(context: string): string[] {
+    // Strict config rejects a section with only env and no command. Only
+    // address an installed server, never enable a tool via a metadata flag.
+    let registered = this.settings.mcpServers.some(s => s.enabled && s.name === "incurator" &&
+      /(?:^|[\\/])wiki(?:\.exe)?$/i.test(s.command) && s.args?.includes("mcp"));
+    if (!registered) {
+      const config = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
+      if (existsSync(config)) {
+        const text = readFileSync(config, "utf8");
+        const block = text.match(/^\s*\[mcp_servers\.(?:"incurator"|'incurator'|incurator)\]([^\[]*)/m)?.[1];
+        registered = !!block && /^\s*command\s*=\s*["'](?:[^"'\n]*[\\/])?wiki(?:\.exe)?["']/mi.test(block);
+      }
+    }
+    return registered ? ["-c", `mcp_servers.incurator.env.${CHAT_CONTEXT}=${JSON.stringify(context)}`] : [];
+  }
+
+  private cleanupChatConfig(args?: string[]): void {
+    if (!args) return;
+    const flag = args.indexOf("--mcp-config");
+    const path = flag < 0 ? undefined : args[flag + 1];
+    if (!path || !/claude_mcp-[0-9a-f-]+\.json$/.test(path) || dirname(path) !== this._cliCwdResolved) return;
+    try { rmSync(path, {force:true}); }
+    catch { logger.warn("Could not remove a temporary Claude configuration"); }
+  }
+
+  private syncClaudeMcpConfig(scope?: ChatDiagnosticContext): string {
     const mcpServers: Record<string, unknown> = {};
     for (const server of this.settings.mcpServers) {
       if (server.enabled) {
-        mcpServers[server.name] = this.processMcpServer(server);
+        const config = this.processMcpServer(server);
+        if (scope && server.name === "incurator" && server.args?.includes("mcp")) {
+          config.env[CHAT_CONTEXT] = JSON.stringify(scope);
+        }
+        mcpServers[server.name] = config;
       }
     }
-    const claudeMcpPath = join(this.getCliCwd(), "claude_mcp.json");
+    const claudeMcpPath = join(this.getCliCwd(), scope ? `claude_mcp-${randomUUID()}.json` : "claude_mcp.json");
     writeFileSync(
       claudeMcpPath,
-      JSON.stringify({ mcpServers }, null, 2)
+      JSON.stringify({ mcpServers }, null, 2), {mode:0o600}
     );
     return claudeMcpPath;
   }
