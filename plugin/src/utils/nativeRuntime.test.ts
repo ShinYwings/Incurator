@@ -42,3 +42,11 @@ it("preserves existing runtime bytes and refuses a corrupt installed directory",
   expect(() => runtime.installPluginArtifacts(source, dest)).toThrow();
   expect(readFileSync(target, "utf8")).toBe("corrupt");
 });
+it("packages transitive dependencies even when ./package.json is private", () => {
+  const { source } = fixture();
+  const manifest = runtime.verifyNativeRuntime(source);
+  for (const name of ["require-addon", "bare-addon-resolve", "bare-module-resolve", "bare-semver", "which-runtime"]) {
+    expect(manifest.files[`node_modules/${name}/package.json`]).toMatch(/^[a-f0-9]{64}$/);
+  }
+  expect(runtime.buildNativeRuntime(source).id).toBe(manifest.id);
+});

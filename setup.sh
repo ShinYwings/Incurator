@@ -58,10 +58,7 @@ if command -v npm &> /dev/null; then
         VAULT_ROOT="$(cat "$LAST_ROOT_FILE" | tr -d '\r\n')"
         PLUGIN_DEST="$VAULT_ROOT/.obsidian/plugins/incurator-obsidian-agent"
         if [ -d "$VAULT_ROOT" ]; then
-            mkdir -p "$PLUGIN_DEST"
-            for f in main.js manifest.json styles.css; do
-                [ -f "$ROOT_DIR/plugin/$f" ] && cp "$ROOT_DIR/plugin/$f" "$PLUGIN_DEST/$f"
-            done
+            node "$ROOT_DIR/plugin/install-native.cjs" "$ROOT_DIR/plugin" "$PLUGIN_DEST"
             echo "✓ Plugin deployed to $PLUGIN_DEST"
             echo "⚠️  RELOAD REQUIRED: Obsidian is still running the previous Incurator bundle until you reload the app."
         else

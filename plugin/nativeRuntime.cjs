@@ -5,7 +5,7 @@ const { createHash, randomBytes } = require("node:crypto");
 const { createRequire } = require("node:module");
 const targets = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
-const inventoryId = files => sha(JSON.stringify(Object.entries(files).sort(([a], [b]) => a.localeCompare(b))));
+const inventoryId = files => sha(JSON.stringify(Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)));
 
 function checkedFile(root, relative) {
   if (!relative || relative.includes("\\") || path.posix.isAbsolute(relative) || relative.split("/").some(p => !p || p === "." || p === "..")) throw new Error("Unsafe native runtime path");
@@ -90,6 +90,19 @@ function installPluginArtifacts(source, destination) {
   return manifest;
 }
 
+// An export map may allow the package entry while hiding ./package.json.
+// Resolve each dependency from its actual parent, then walk up from that
+// entry to the matching manifest. Do not execute dependency code to find it.
+function packageManifest(parent, name) {
+  let dir = path.dirname(createRequire(parent).resolve(name));
+  while (dir !== path.dirname(dir)) {
+    const file = path.join(dir, "package.json");
+    if (fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")).name === name) return file;
+    dir = path.dirname(dir);
+  }
+  throw new Error(`Missing native dependency manifest: ${name}`);
+}
+
 function buildNativeRuntime(pluginDir, packageJson = require.resolve("fs-native-extensions/package.json")) {
   fs.mkdirSync(pluginDir, { recursive: true });
   const staging = fs.mkdtempSync(path.join(pluginDir, ".native-build-"));
@@ -104,7 +117,7 @@ function buildNativeRuntime(pluginDir, packageJson = require.resolve("fs-native-
     const root = path.dirname(jsonPath);
     const output = path.join(staging, "node_modules", metadata.name);
     fs.cpSync(root, output, { recursive: true, dereference: false, filter: candidate => path.relative(root, candidate).split(path.sep)[0] !== "node_modules" });
-    for (const name of Object.keys(metadata.dependencies || {})) copyPackage(createRequire(jsonPath).resolve(`${name}/package.json`));
+    for (const name of Object.keys(metadata.dependencies || {})) copyPackage(packageManifest(jsonPath, name));
   }
   try {
     if (JSON.parse(fs.readFileSync(packageJson, "utf8")).version !== "1.4.0") throw new Error("Native lock package must be exactly 1.4.0");

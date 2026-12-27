@@ -119,6 +119,7 @@ import {
   sessionReceipt,
   type SessionReceipt,
 } from "./src/utils/sessionData";
+import { installPluginArtifacts } from "./src/utils/nativeRuntime";
 import { vaultMachineCacheDir } from "./src/utils/machineCache";
 import {
   mergeDeviceRegistry,
@@ -1419,16 +1420,7 @@ export default class ObsidianAIAgent extends Plugin {
         return false;
       }
       const destDir = this.getInstalledPluginDir();
-      const fsSync = require("fs") as typeof import("fs");
-      const artifacts = ["main.js", "manifest.json", "styles.css"];
-      for (const fname of artifacts) {
-        const src = `${repoPath}/plugin/${fname}`;
-        fsSync.accessSync(src);
-      }
-      for (const fname of artifacts) {
-        const src = `${repoPath}/plugin/${fname}`;
-        fsSync.copyFileSync(src, `${destDir}/${fname}`);
-      }
+      installPluginArtifacts(join(repoPath, "plugin"), destDir);
       new Notice("Plugin updated. Reload Obsidian to apply the changes.");
       return true;
     } catch (e: any) {

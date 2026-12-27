@@ -6,6 +6,10 @@ main.js
 dist/
 build/
 src/generated/buildManifest.json
+native-runtime/
+native-runtime.json
+.native-build-*/
+.native-manifest-*
 
 # Local/Test data files
 data.json

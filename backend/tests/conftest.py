@@ -8,6 +8,10 @@ from curator import config as cfg
 @pytest.fixture(autouse=True)
 def isolate_global_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep CLI tests from writing repo-local .cache/config state."""
+    # An isolated CLI fixture must not install npm dependencies, overwrite
+    # the developer's main.js or deploy a real plugin in unrelated tests.
+    from curator.commands import core
+    monkeypatch.setattr(core, "_PLUGIN_SOURCE", tmp_path / "no-plugin-checkout")
     monkeypatch.setattr(cfg, "get_global_config_dir", lambda: tmp_path / "global_config")
 
 

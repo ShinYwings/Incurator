@@ -1,5 +1,6 @@
 import { config } from "dotenv";
-import { copyFileSync, existsSync, mkdirSync } from "fs";
+import { existsSync } from "fs";
+import nativeRuntime from "./nativeRuntime.cjs";
 import path from "path";
 import esbuild from "esbuild";
 
@@ -11,19 +12,19 @@ config();
 const isProduction = process.argv.includes("--production");
 const isWatch = process.argv.includes("--watch");
 const pluginDir = process.env.OBSIDIAN_PLUGIN_DIR;
-let actualPluginDir = null;
-let outfile = "main.js";
-
-if (pluginDir) {
-  try {
-    mkdirSync(pluginDir, { recursive: true });
-    actualPluginDir = pluginDir;
-    outfile = path.join(pluginDir, "main.js");
-  } catch (err) {
-    console.warn(`\x1b[33m⚠️ Warning: Could not access/create OBSIDIAN_PLUGIN_DIR "${pluginDir}": ${err.message}\x1b[0m`);
-    console.warn("Falling back to building plugin in the local directory.");
-  }
-}
+// Bundle locally first. The installer must verify the complete native
+// closure before the destination can observe a new main.js, even in watch mode.
+const runtime = nativeRuntime.buildNativeRuntime(process.cwd());
+const deploy = {
+  name: "install-plugin-artifacts",
+  setup(build) {
+    build.onEnd(result => {
+      if (!result.errors.length && pluginDir && path.resolve(pluginDir) !== process.cwd()) {
+        nativeRuntime.installPluginArtifacts(process.cwd(), path.resolve(pluginDir));
+      }
+    });
+  },
+};
 
 const context = await esbuild.context({
   entryPoints: ["main.ts"],
@@ -31,6 +32,7 @@ const context = await esbuild.context({
   external: [
     "obsidian",
     "electron",
+    "fs-native-extensions/package.json",
     "@codemirror/autocomplete",
     "@codemirror/collab",
     "@codemirror/commands",
@@ -48,7 +50,9 @@ const context = await esbuild.context({
   logLevel: "info",
   sourcemap: isProduction ? false : "inline",
   treeShaking: true,
-  outfile,
+  outfile: "main.js",
+  define: { __INCURATOR_NATIVE_ID__: JSON.stringify(runtime.id) },
+  plugins: [deploy],
   platform: "node",
   minify: isProduction,
 });
@@ -59,15 +63,4 @@ if (isWatch) {
 } else {
   await context.rebuild();
   await context.dispose();
-  if (actualPluginDir) {
-    for (const file of ["manifest.json", "styles.css"]) {
-      if (existsSync(file)) {
-        try {
-          copyFileSync(file, path.join(actualPluginDir, file));
-        } catch (err) {
-          console.warn(`\x1b[33m⚠️ Warning: Could not copy ${file} to "${actualPluginDir}": ${err.message}\x1b[0m`);
-        }
-      }
-    }
-  }
 }

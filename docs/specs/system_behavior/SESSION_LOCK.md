@@ -61,3 +61,24 @@ It does not use repository node_modules at runtime or the process working
 directory. Packaging tests must load an isolated installed copy and reject
 tampering/missing files before entry activation. A successful build does not
 constitute the six-platform runtime qualification.
+
+## Release verification and saved-chat handoff
+
+The lock file lives under `~/.incurator/session-locks/` with the lowercase
+SHA-256 of the UTF-8 real vault root and a `.lock` suffix. The plugin holds
+the same lock as Python across its canonical preflight, reconciliation of
+conflict snapshots, evidence adoption and final save. Every successful
+submission records its assistant ID and turn ID before launching a provider.
+CLI launches carry a fresh `INCURATOR_CHAT_DIAGNOSTIC_CONTEXT` environment
+value, direct tool calls carry request-local `_meta["incurator/chat-diagnostics"]`,
+and neither value is inserted into model text. A receipt only attaches to a
+matching accepted session, turn and assistant. Terminal session IDs dominate
+all candidates. Missing or damaged evidence cannot be used to invent a link.
+
+Native dependencies can hide `package.json` behind a package export map.
+The builder finds each installed dependency through its exported entry and
+checks the owning package name before copying the pinned transitive closure.
+It hashes paths in ordinal order regardless of locale. Every install path
+uses the verified installer. The desktop CI matrix loads installed prebuilds
+for both architectures on each supported operating system and exercises
+contention and death release against Python in independent processes.

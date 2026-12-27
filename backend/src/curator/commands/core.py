@@ -76,6 +76,34 @@ def version() -> None:
     console.print(f"incurator [bold cyan]{__version__}[/bold cyan]")
 
 
+# commands/core.py is four levels below the checkout root, not three.
+_PLUGIN_SOURCE = Path(__file__).resolve().parents[4] / "plugin"
+
+
+def _install_plugin(source: Path, destination: Path) -> None:
+    """Never install a stale or partial bundle after a build failure."""
+    import os
+    import subprocess
+
+    # Override dotenv, so the build cannot deploy directly to another vault.
+    env = {**os.environ, "OBSIDIAN_PLUGIN_DIR": ""}
+    console.print("[dim]Building Obsidian plugin via npm... (this may take a moment)[/dim]")
+    try:
+        for args in (
+            ["npm", "install"],
+            ["npm", "run", "build"],
+            ["node", "install-native.cjs", str(source), str(destination)],
+        ):
+            subprocess.run(args, cwd=str(source), check=True, capture_output=True, env=env)
+    except subprocess.CalledProcessError as exc:
+        details = exc.stderr.decode("utf-8", errors="replace").strip() if exc.stderr else ""
+        _warn(f"Obsidian plugin installation failed (exit {exc.returncode}).\n[dim]{details}[/dim]")
+    except FileNotFoundError as exc:
+        _warn(f"Cannot build or install Obsidian plugin: {exc}")
+    else:
+        _ok(f"Installed Obsidian plugin to {destination}")
+
+
 def init(
     vault_path: str = typer.Argument(
         ...,
@@ -136,45 +164,13 @@ def init(
         obsidian_dir.mkdir()
         _ok("Created Obsidian vault marker: .obsidian/")
 
-    # Auto-install Obsidian plugin if available in the source tree
-    plugin_src = Path(__file__).resolve().parents[3] / "plugin"
-    if plugin_src.exists():
-        plugin_dest = obsidian_dir / "plugins" / "incurator-obsidian-agent"
-        plugin_dest.mkdir(parents=True, exist_ok=True)
-
-        build_plugin = False
-        if interactive:
-            build_plugin = typer.confirm("Build and install the Obsidian plugin for this vault?", default=True)
-        else:
-            build_plugin = True
-
-        if build_plugin:
-            import subprocess
-            import os
-            console.print("[dim]Building Obsidian plugin via npm... (this may take a moment)[/dim]")
-            try:
-                # Force OBSIDIAN_PLUGIN_DIR to empty so esbuild.config.mjs outputs to
-                # plugin_src/main.js instead of the vault. dotenv reads from ..env directly
-                # (bypassing subprocess env), so we must set it to "" rather than just pop it.
-                build_env = dict(os.environ)
-                build_env["OBSIDIAN_PLUGIN_DIR"] = ""
-                subprocess.run(["npm", "install"], cwd=str(plugin_src), check=True, capture_output=True, env=build_env)
-                subprocess.run(["npm", "run", "build"], cwd=str(plugin_src), check=True, capture_output=True, env=build_env)
-                _ok("Obsidian plugin built successfully.")
-            except subprocess.CalledProcessError as e:
-                err_msg = e.stderr.decode("utf-8", errors="replace").strip() if e.stderr else ""
-                _warn(f"Failed to build Obsidian plugin. npm exit code {e.returncode}.\n[dim]{err_msg}[/dim]")
-            except FileNotFoundError:
-                _warn("npm command not found. Cannot build Obsidian plugin.")
-
-        copied_any = False
-        for fname in ["main.js", "manifest.json", "styles.css"]:
-            src_file = plugin_src / fname
-            if src_file.exists():
-                shutil.copy2(src_file, plugin_dest / fname)
-                copied_any = True
-        if copied_any:
-            _ok(f"Installed Obsidian plugin to {plugin_dest.relative_to(root)}")
+    # A site-packages install has no adjacent frontend checkout.
+    if _PLUGIN_SOURCE.is_dir() and (
+        not interactive or typer.confirm(
+            "Build and install the Obsidian plugin for this vault?", default=True,
+        )
+    ):
+        _install_plugin(_PLUGIN_SOURCE, obsidian_dir / "plugins" / "incurator-obsidian-agent")
 
     paths = cfg.WikiPaths(
         root=root,
