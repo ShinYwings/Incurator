@@ -9,3 +9,6 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
+
+- 2026-12-28, [31b](plans/31b_source_spelling.md) review of PR 235.
+  "On a case-sensitive Linux vault with a moved source registered and physically present solely as NFD `현재.md`, `_markdown_spelling` correctly returns the sole NFD filename, which the new check rejects." Verify using its one proven spelling. "Distinct NFC and NFD files must still be rejected."
