@@ -3,6 +3,7 @@ import { watchAgyQuota } from "./agyQuotaWatch";
 import { bindRecipient } from "./bindRecipient";
 import { requestUrl, Notice } from "obsidian";
 import { execFile, spawn } from "child_process";
+import { randomUUID } from "crypto";
 import {
   existsSync,
   lstatSync,
@@ -2763,14 +2764,6 @@ export class LLMClient {
           extraEnv["OPENAI_API_KEY"] = "ollama";
         }
 
-        // Codex applies its own OS sandbox to tools. An outer Seatbelt write
-        // deny prevents nested sandbox_apply before even a vault read can run.
-        // Its --add-dir grants WRITES, so external Zotero read roots must not
-        // enter this list. Native reads need no additional writable grant.
-        const codexWriteDirs = ephemeral
-          ? []
-          : this.sandboxWriteRoots().flatMap((root) => ["--add-dir", root]);
-        if (!ephemeral && imageRunDir) codexWriteDirs.push("--add-dir", imageRunDir);
         const effort = getLaunchEffort(p, model, this.settings);
         const codexEffortArgs = effort
           ? ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`]
@@ -2783,13 +2776,11 @@ export class LLMClient {
             "-m", model,
             // The working directory is a cache under the development repo.
             "-c", "project_doc_max_bytes=0",
-            "--sandbox", ephemeral ? "read-only" : "workspace-write",
-            // Keep this headless launch scoped independently of global config:
-            // clear inherited write roots and exclude the broad host /tmp.
+            // Do not mix the legacy sandbox preset with the native profile.
+            // Reject unsupported configuration instead of losing read denials.
+            "--strict-config", "--ephemeral",
             "-c", 'approval_policy="never"',
-            "-c", "sandbox_workspace_write.writable_roots=[]",
-            "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
-            ...codexWriteDirs,
+            ...this.codexPermissions(ephemeral, imageRunDir),
             "--skip-git-repo-check",
             "--json",
             ...codexEffortArgs,
@@ -2935,6 +2926,57 @@ export class LLMClient {
    */
   private sandboxWriteRoots(): string[] {
     return this.resolveRoots([this.vaultRoot]);
+  }
+
+  /** The CLI can search hidden files even when the plugin supplies no Knowledge.
+   * Enforce the boundary at shell execution on every turn. A unique profile
+   * avoids merging unrelated writable roots from an identically named profile. */
+  private codexPermissions(ephemeral: boolean, imageRunDir: string | null): string[] {
+    const profile = `incurator_${randomUUID()}`;
+    const cwd = this.getCliCwd();
+    // Codex includes cwd implicitly. Reopen only the current image run under
+    // the otherwise private image cache. External PDFs require no write grant.
+    const vaults = this.sandboxWriteRoots();
+    const roots = imageRunDir ? [...vaults, imageRunDir] : vaults;
+    const workspace = roots.map(root => `${JSON.stringify(root)}=true`).join(",");
+    const deny = (paths: string[]) => paths.map(path => `${JSON.stringify(path)}="deny"`).join(",");
+    // Match both the primary file and sync/atomic variants. Denying the
+    // entire .curator tree would also hide real notes and collection indexes.
+    const privateFiles = [
+      ".curator/sessions.json", ".curator/runtime", ".stversions",
+      ".curator/.stversions", ".obsidian",
+    ];
+    // Codex expands workspace-relative globs after prepending the raw root.
+    // Escape the literal prefix ourselves or a vault named "[2026]" will
+    // silently miss every conflict copy. Keep only the suffix as a glob.
+    const literal = (path: string) => path.replace(/[*?[\]{}]/g, "\\$&");
+    const patterns = [
+      ...vaults.flatMap(vault => [
+        join(literal(vault), ".curator", "*sessions*"),
+        join(literal(vault), ".obsidian*", "**"),
+      ]),
+      join(literal(cwd), "codex-output-*"), join(literal(cwd), "agy-*.log"),
+    ];
+    // Nested "." means an exact directory even if its name contains glob
+    // syntax. A glob covering the whole cache would block the active run too.
+    const privateDirs = this.resolveRoots([
+      dirname(cwd), join(cwd, "chat_images"),
+      join(homedir(), ".codex"), process.env.CODEX_HOME || "",
+    ]);
+    // Keep profile configuration in argv. The CLI and concurrent vaults
+    // share the obsidian settings file, so it must never carry turn state.
+    const access = ephemeral ? "read" : "write";
+    const filesystem = [
+      '":root"="read"', "glob_scan_max_depth=6",
+      `":workspace_roots"={"."="${access}",${deny(privateFiles)}}`,
+      deny(patterns),
+      ...privateDirs.map(dir => `${JSON.stringify(dir)}={"."="deny"}`),
+    ];
+    return [
+      "-c", `default_permissions="${profile}"`,
+      "-c", `permissions.${profile}.workspace_roots={${workspace}}`,
+      "-c", `permissions.${profile}.filesystem={${filesystem.join(",")}}`,
+    ];
   }
 
   private _bwrapPath: string | null | undefined;
