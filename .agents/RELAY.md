@@ -6,9 +6,8 @@
 
 Continue the ROADMAP active queue from B1/B2 retention; the cache correctness
 prerequisite shipped as v0.82.6 / PR #207 on 2026-09-12.
-New user report triaged as ROADMAP item 0: popover PDF context exposes only the
-visible page and the assistant fabricated evidence for an unsent References
-page. It is queued for a separate hotfix branch/release treatment.
+The popover report concerned fabricated evidence for a References page
+outside the supplied context. The separate v0.82.8 fix shipped in PR #209.
 
 ## Plan Reference
 
@@ -73,7 +72,7 @@ Actual production data deletion/migration still needs authorization. Prompt-run
 policy was delegated; session window remains user-selected. No new finite
 job/query/compiler history windows have been selected.
 
-## Immediate Next Action
+## Historical runtime incident and recovery
 
 Runtime incident 2026-09-14: `.venv` contains an editable source link refreshed at
 15:55; it was not used for dev-tool installation, but made the active MCP server
@@ -107,3 +106,32 @@ Python flock; verify exact primitives. Real probes remain private. No lifetime
 code or production migration yet.
 Cache release cleanup is complete: master bookkeeping pushed, merged branch
 pruned locally/remotely, sole worktree clean before new Arena bookkeeping.
+
+### Update (2026-09-15, historical hotfix verification)
+
+Earlier progress text above is historical: v0.83 implementation IS underway,
+preserved in local commit52783718 on release/v0.83.0 at
+/Users/shin/shinywings/Incurator-lifetime-dev. It is incomplete/unshipped.
+Original checkout is master with shipped schema14. Restored .venv editable
+path and Antigravity MCP command to the original checkout. Previous /tmp runtime
+redirected config/cache resolution; its status success was not production
+validation. Verified original cache13ed51f8b06cb88e: schema14,49sources,
+5063prompt_runs,123query_traces; canonical .venv/bin/wiki status --json exit0,
+empty stderr. No migration. Temporary runtime checkout remains unused.
+
+PDF hotfix implemented and independently reviewed in94b755bc/9f441c78; completed
+plan/evidence retained in Git history. Backend2045passed,6skip,4xfail,3subtests;
+Ruff/mypy134files; plugin1308passed,3skip; TypeScript/build/private11-pagePDF/
+testbed status passed. Native7->11 actual bibliography payload and revised-file
+followup tested. Final reviewer closed native stale-cache P2; no remaining
+introduced >=80 findings. Five-lens substitution was authorized by user after
+Claude OAuth failure; code-review skill was not used. Actual incident viewer/
+document unavailable, so exact incident cause remains unconfirmed.
+
+### Update (2026-12-27, Codex, prompt lifetime worktree)
+
+PR #209 shipped as f184c99d. Resolved the interrupted merge of that commit
+into the 52783718 checkpoint. The lifetime implementation remains local and
+incomplete. The branch name predates the unrelated v0.83.0 release in PR
+#216. Keep schema 15 isolated from the running application.
+Production data migration/deletion still needs explicit authorization.

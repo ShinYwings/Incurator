@@ -8,31 +8,7 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-`USER_REPORT.md` now contains a newly reported popover PDF-context bug. It must
-be triaged as a separate hotfix while the v0.83.0 retention release is active.
-The remaining roadmap work is queued here in stability order:
-
-0. **Popover PDF context hotfix** — make paper-reading questions useful for
-   bibliography and other distant-document lookups. For References,
-   bibliography, “last pages”, and equivalent document-scope questions, fetch
-   and rank the whole-document/indexed candidate pages before the turn instead
-   of limiting context to the visible page. Keep the current page as primary
-   focus, but include the fetched candidate page identities and text in the
-   prompt. Preserve `[...truncated]` as a boundary marker and expose the actual
-   received page scope to the model. If expansion fails, say which requested
-   scope could not be fetched and why; never claim to have inspected an unsent
-   page. User requested inclusion in the next release; follow the hotfix
-   branch/PR path.
-
-   Full report: the connected system passed only the visible PDF page (Page 7),
-   not the document's complete text, so References on Page 11 were never
-   provided. The product must attempt document-scope retrieval because finding
-   references is the purpose of this paper-reading feature. Despite that
-   absence, Turn 2 claimed that Page 11 contained the
-   references with the author names truncated. This was fabricated: the actual
-   input ended with `[...truncated]` on Page 7. The model must say the evidence
-   is unavailable and identify the received page/truncation boundary rather
-   than claim to have inspected an unsent page.
+The inbox is triaged. The remaining roadmap work is queued here in stability order.
 
 1. **B1/B2 state retention follow-up** — finish the fleet-safe retention policy
    for diagnostic tables, chat sessions, tombstones, and repository-cache
@@ -62,6 +38,36 @@ The remaining roadmap work is queued here in stability order:
 10. **I3 deferred product drafts** — plan vault storage governance/quota
     visibility, native PDF annotation/assets, web search, and the popover vs
     sidechat role split when the stability queue reaches them.
+
+### v0.82.8 popover bibliography hotfix — SHIPPED
+
+PR #209 merged as f184c99d. The fix retrieves distant references and
+preserves evidence on follow-ups, including native document identity, page
+counts and retryable cache failures. The original Korean report is in
+[the bibliography briefing](plans/pdf_bibliography_arena/00_problem.md).
+Historical plan and verification references are 94b755bc and 9f441c78.
+
+0. **Popover PDF context hotfix** — make paper-reading questions useful for
+   bibliography and other distant-document lookups. For References,
+   bibliography, “last pages”, and equivalent document-scope questions, fetch
+   and rank the whole-document/indexed candidate pages before the turn instead
+   of limiting context to the visible page. Keep the current page as primary
+   focus, but include the fetched candidate page identities and text in the
+   prompt. Preserve `[...truncated]` as a boundary marker and expose the actual
+   received page scope to the model. If expansion fails, say which requested
+   scope could not be fetched and why; never claim to have inspected an unsent
+   page. User requested inclusion in the next release; follow the hotfix
+   branch/PR path.
+
+   Full report: the connected system passed only the visible PDF page (Page 7),
+   not the document's complete text, so References on Page 11 were never
+   provided. The product must attempt document-scope retrieval because finding
+   references is the purpose of this paper-reading feature. Despite that
+   absence, Turn 2 claimed that Page 11 contained the
+   references with the author names truncated. This was fabricated: the actual
+   input ended with `[...truncated]` on Page 7. The model must say the evidence
+   is unavailable and identify the received page/truncation boundary rather
+   than claim to have inspected an unsent page.
 
 ### v0.82.6 cache preservation — SHIPPED
 
