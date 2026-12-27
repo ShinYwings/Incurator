@@ -8,7 +8,12 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.88.2 — active.** Korean vector retrieval, reranking latency and scoped L3 parity. Plans 31 through 31d.
+- **v0.88.2 — DONE, PR #235 merged c8e39248.** Korean vector
+  section retrieval, whole-pair Linux GPU ranking, verified Mac prefix
+  reuse and scoped L3 parity. Plans 31–31c archived at 772ca780 and
+  31d at afd4ddb9. Repeated two-device comparisons, all hosted checks,
+  installation and schema 15 sync verified. Ambiguous citations stay
+  stale. Rephrased questions can still miss relevant displays.
 
 - **v0.88.1 — DONE, PR #234 merged 4a73d877.** Verified Unicode
   Markdown paths and separate file-only navigation after moves.
