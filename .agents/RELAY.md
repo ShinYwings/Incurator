@@ -715,3 +715,8 @@ existing desktop trial inputs. Use only a private frozen index for
 replays. Restore the active model and workspace after desktop sends.
 Preserve separate lifetime work, personal data and output.md.
 Plan 29 accepted after independent proposals and cross-critique.
+
+PR #232 active on fix/discovery-evidence. Authorized desktop runs underway.
+Plans 29 and 29a. Code review CLI required login. Standing independent
+review in progress. Paired primary and qualification clauses recovered on
+both frozen rankings. Verify the full app and restore settings before merge.
