@@ -2,6 +2,16 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.88.1] - 2026-12-27
+
+### Fixed
+
+- Recover full Markdown passages when a synced source and a historical span
+  spell the same path using different Unicode normalization forms. Verify
+  source identity and content before linking the passage. Leave distinct
+  files, ambiguous owners and unverified text unresolved. Rebuild the local
+  search index on affected devices with `wiki reindex --embed`.
+
 ## [0.88.0] - 2026-12-27
 
 ### Changed
