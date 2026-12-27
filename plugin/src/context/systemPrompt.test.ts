@@ -179,6 +179,7 @@ describe("captured Knowledge guidance", () => {
     for (const text of [prompt("research", false), prompt("search"), prompt("research"), prompt("discovery")]) {
       expect(text).toContain("Never search chat archives");
       expect(text).toContain("linked sources");
+      expect(text).not.toContain("hidden directories");
     }
   });
 
@@ -186,7 +187,7 @@ describe("captured Knowledge guidance", () => {
     const text = prompt(mode);
     expect(text).toMatch(/pdf_excerpt.*reference_label.*indexed_page_number/);
     expect(text).toContain("only the displayed text");
-    expect(text).toContain("path and line ranges");
+    expect(text).toContain("path and line ranges when available");
     expect(text).toContain("do not search for a missing link");
     expect(text).toContain("conflicts");
     expect(prompt(mode, false)).not.toContain("pdf_excerpt");

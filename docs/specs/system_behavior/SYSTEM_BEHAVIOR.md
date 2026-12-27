@@ -20,7 +20,8 @@ conversations, runtime records and settings are excluded even when the
 reader authorizes direct source lookup with automatic retrieval off. This
 does not discard messages in the active thread. The native Codex launch
 adds filesystem restrictions for private history independent of the model's
-instructions. Other providers and independently configured tool servers
+instructions. User-authorized collection notes remain searchable.
+Use only supplied line ranges. Other providers and independently configured tool servers
 have their own access controls.
 
 In deep modes a verified `pdf_excerpt` supplies original text for its

@@ -537,7 +537,9 @@ The popup follows the selection even if focus changes before you click Ask AI.
   It disables approval prompts. The sidebar can write to the vault and its
   operational cache, including its temporary directory. Ephemeral calls
   have read access only. External Zotero libraries remain readable without
-  a write grant. Private history is excluded even when Knowledge is off.
+  a write grant. The plugin blocks history and the active Obsidian configuration
+  folder, including a custom folder, even when Knowledge is off. Requests
+  for collection notes can still use `.curator/Collections` and `.curator/index.md`.
   On Linux and Windows, wildcard exclusions cover matches at command start.
   No global Codex settings change.
   These rules apply to every CLI fallback that executes Codex.
@@ -1753,7 +1755,10 @@ claimed.
 
 Once the session file has loaded successfully, the plugin normally reads
 its latest contents inside the atomic update, avoiding a separate full
-read. Edits queued during that save are kept for the next update. If the
+read. Edits queued during that save are kept for the next update. If another device removes
+or replaces the active chat, review the synced transcript before resending.
+Confirmation of a send uses the committed messages even when another save
+is waiting. If the
 known store disappears, saving fails instead of recreating it from a stale
 copy. Restore the file and reload before continuing.
 
@@ -2423,10 +2428,10 @@ Independent missing details can be checked together. A request for
 verification, uncertain evidence or an unresolved conflict still needs a
 source check.
 
-For a passage marked `pdf_excerpt`, a paper label and indexed PDF page
+For a passage marked `pdf_excerpt`, the supplied label and indexed PDF page
 are enough to cite the supplied text without looking for a missing link.
 This does not verify omitted figures or other pages. The model can cite
-your working notes by path and line range. It still checks whether a
+your working notes by path and line range when available. It still checks whether a
 proposed connection already appears in your notes.
 
 A report is a lead. Check the underlying passage before relying on its

@@ -1800,8 +1800,8 @@ Check the full paper if a boundary case remains unclear.
 
 Method questions use distinctive terms in the paragraph itself to avoid
 heading-only matches. A citation shared across pages is insufficient on
-its own to link a limitation. A labeled PDF excerpt can be cited by paper
-and page for the text shown. In the sidebar, turning Knowledge off leaves
+its own to link a limitation. A labeled PDF excerpt can be cited by the
+supplied reference label and page for the text shown. In the sidebar, turning Knowledge off leaves
 requested source checks available. The Codex CLI blocks direct reads of
 the vault's private session store even during those checks.
 
