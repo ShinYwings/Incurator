@@ -175,3 +175,123 @@ def test_legacy_section_respects_current_code_fence_and_has_no_guessed_heading(v
     doc = db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")
     assert doc["provenance"]["span_type"] == ("code" if fenced else "heading_section")
     assert db.get_source_spans_by_ids(vault.state_db, [sid])[0]["span_type"] == "heading_section"
+
+
+@pytest.mark.parametrize("spelling", ["current", "historical", "samefile"])
+def test_unicode_spelling_preserves_exact_content_and_identity(vault, monkeypatch, spelling):
+    import unicodedata
+
+    current = vault.root / "기하학.md"
+    historical = current.with_name(unicodedata.normalize("NFD", current.name))
+    target = historical if spelling == "historical" else current
+    text = "Stable paragraph " * 18 + "distinctive ending."
+    target.write_text("# Proof\n\n" + text)
+    parsed = parsers.parse(target)
+    with db.connect(vault.state_db) as conn:
+        conn.execute(
+            "INSERT INTO sources (relpath,content_hash,file_type,bytes,added_at) "
+            "VALUES (?, ?, 'md', 1, 'now')", (current.name, parsed.content_hash),
+        )
+    if spelling == "samefile" and not historical.exists():
+        historical.hardlink_to(current)
+    records = spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    sid = spans.store_source_spans(vault.state_db, 1, historical.name, records)[0]
+    original = db.get_source_spans_by_ids(vault.state_db, [sid])[0]
+
+    # A decomposed name may resolve even on a case-sensitive Mac volume.
+    # Emulate a missing alternate directory entry, keeping the real parser.
+    if spelling != "samefile":
+        absent = historical if target == current else current
+        stat = Path.stat
+
+        def exact_stat(path, *args, **kwargs):
+            if path == absent:
+                raise FileNotFoundError(path)
+            return stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", exact_stat)
+    calls = []
+    reparse = compiler._reparse_hash_index
+
+    def exact_reparse(paths, name):
+        calls.append(name)
+        if name != target.name:
+            raise FileNotFoundError(name)
+        return reparse(paths, name)
+
+    monkeypatch.setattr(compiler, "_reparse_hash_index", exact_reparse)
+    locations = {}
+    assert compiler.hydrate_spans(vault.state_db, [sid], locations) == {sid: text}
+    assert calls == [target.name]
+    assert locations[sid]["relpath"] == target.name
+    _check(vault, sid, text)
+    doc = db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")
+    assert doc["provenance"]["relpath"] == target.name
+    assert doc["dependency_hash"] == materializer._json_hash({
+        k: original[k] for k in ("content_hash", "relpath", "start_char", "end_char")
+    })
+    assert db.get_source_spans_by_ids(vault.state_db, [sid])[0] == original
+
+
+@pytest.mark.parametrize("fault", ["different_files", "duplicate_owner", "symlink", "drift"])
+def test_unicode_spelling_cannot_borrow_a_matching_paragraph(vault, monkeypatch, fault):
+    import unicodedata
+
+    note = vault.root / "기하학.md"
+    alias = note.with_name(unicodedata.normalize("NFD", note.name))
+    note.write_text("# Proof\n\n" + "Original paragraph. " * 15)
+    parsed = _register(vault, note)
+    records = spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    sid = spans.store_source_spans(vault.state_db, 1, alias.name, records)[0]
+    if fault == "different_files":
+        # Linux can hold two files, even two byte-identical copies. Simulate
+        # the second inode when testing on a normalisation-insensitive volume.
+        if not alias.exists():
+            alias.write_bytes(note.read_bytes())
+        else:
+            other = vault.root / "other.md"
+            other.write_bytes(note.read_bytes())
+            stat = Path.stat
+            monkeypatch.setattr(Path, "stat", lambda path, *a, **kw: stat(
+                other if path == alias else path, *a, **kw
+            ))
+    elif fault == "duplicate_owner":
+        with db.connect(vault.state_db) as conn:
+            conn.execute(
+                "INSERT INTO sources (relpath,content_hash,file_type,bytes,added_at) "
+                "VALUES (?, ?, 'md', 1, 'now')", (alias.name, parsed.content_hash),
+            )
+    elif fault == "symlink":
+        note.symlink_to(note.rename(vault.root / "other.md"))
+    else:
+        note.write_text("# Proof\n\nDifferent.")
+    _check(vault, sid, None)
+    locations = {}
+    assert not compiler.hydrate_spans(vault.state_db, [sid], locations)
+    assert sid not in locations
+
+
+def test_unicode_alias_keeps_legacy_block_fallback_file_only(vault, monkeypatch):
+    import unicodedata
+
+    note = vault.root / "기하학.md"
+    stored = unicodedata.normalize("NFD", note.name)
+    block = ("The original section boundary was different. " * 10).strip()
+    note.write_text("# Current\n\n"+block+"\n\nAdditional content.")
+    _register(vault, note)
+    sid = db.upsert_source_span(
+        vault.state_db, source_id=1, relpath=stored, span_type="heading_section",
+        content_hash=spans._hash(block), text_preview=block[:200], section_title="Old title",
+    )
+    # Stand in for a parser whose section boundary has changed, and for a
+    # host where opening the historical spelling fails before parsing.
+    def changed_sections(paths, path):
+        if path != note.name:
+            raise FileNotFoundError(path)
+        return {}
+
+    monkeypatch.setattr(compiler, "_reparse_hash_index", changed_sections)
+    _check(vault, sid, block)
+    doc = db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")
+    assert doc["title"] == doc["provenance"]["relpath"] == note.name
+    assert doc["provenance"]["file_only"] is True
