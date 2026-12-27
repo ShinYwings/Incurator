@@ -8,9 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.87.4 — ACTIVE.** Plans 28 through 28d on fix/knowledge-isolation. Restore distant
-  conditions across both rankings, protect private conversations during
-  direct reads and reduce session and deep-answer latency without data loss.
+- **v0.87.4 — DONE, PR #231 merged 6c77525c.** Plans 28–28c archived
+  at eff90595 and 28d at dd803105. Protected native Codex reads, merged
+  queued edits, verified compact condition admission and repeated the
+  primary-source evaluation. Six checks passed. No index rebuild.
 
 - **v0.87.3 — DONE, PR #230 merged f49098a3.** Plan 27 archived at
   e92e1f49. Verified cross-page qualification and working-note excerpts.

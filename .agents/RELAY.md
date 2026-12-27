@@ -693,34 +693,16 @@ No active release task. Preserve output.md and the separate lifetime tree.
 - No active task in this release. Preserve the independent lifetime tree
   and output.md. Private reports remain outside source control.
 
-### Update (2026-12-27, Codex, protected retrieval)
-Branch fix/knowledge-isolation from cd64f64a. Plan 28 in progress. Scope is
-paper qualifiers, direct-tool conversation isolation and latency in saved
-sessions and deep answers. Paired desktop testing authorized. Restore the
-original app state, avoid source changes in the vault and use private
-fixtures. Keep independent lifetime work and untracked files unchanged.
+### Update (2026-12-27, Codex, PR #231 merged)
 
-Plan 28 active. Parallel proposals and review complete. Executing docs and regression tests.
-
-PR #231 open. Review launch returned Not logged in. Prior waiver applied.
-Independent cross-review found custom configuration, queued remote winner,
-mutable commit proof and public source guidance cases. Plan 28a active.
-Desktop trials started in isolated chats, with launch policy verification.
-
-Plan 28a regression checks green. Plan 28b active for the newly verified appendix-first variant.
-
-Plan 28b complete. 28c addresses verified condition admission in small budgets.
-
-PR #231 reviewed through eff90595. Review command returned a login error.
-The standing independent review path found configuration, queued save,
-citation ambiguity, decimal binding and budget cases. Confirmed fixes.
-Local gates pass, 2917 backend tests and 1884 plugin tests passed.
-Plans archived at eff90595. Waiting for remote checks and installation
-verification. Primary desktop trial restored the model and prior chat.
-
-Plan 28d active for two real long-form source questions before merge. The original 39 comparisons and five checks have restored the model.
-
-Plan 28d archived at dd803105. Model-derived variants now admit both
-locations, original scope and explicit heading counterexamples pass.
-Local backend green followed by focused checks on review cases. Running
-final checks on the release head and the direct Obsidian proof sends.
+Knowledge isolation and condition retrieval complete at 6c77525c. Plans
+28–28c archived at eff90595 and 28d at dd803105. Both review invocations
+and retries returned a login error. Independent review under the standing
+waiver verified corrections. An unrelated shared evaluation number in two
+paragraphs may still affect early ordering. No Keychain access.
+Six checks passed after one slow PR backend run was cancelled and retried.
+The clean merge build is installed and loaded on desktop. All 47 sends,
+including paired comparisons and targeted repeats, restored the original
+model, chat, note and Search. No reindex or deletion of prior sessions.
+Private records remain under .cache/refine. Independent lifetime work and
+untracked output.md are unchanged.
