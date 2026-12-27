@@ -8,10 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.87.2 — ACTIVE, plan 26, fix/retrieval-recall.** Recover missed native
-  passages and named paper mechanisms, lower deep retrieval latency,
-  include verified moves in scoped Search, address PR #229 review controls,
-  and verify in-app against disabled retrieval.
+- **v0.87.2 — DONE, PR #229 merged 8902025b.** Plan 26 archived at
+  0fa127f6. Six remote checks passed. Verified both scoped and open
+  retrieval in the app, paired desktop comparisons and one focused repeat.
+  Review findings fixed. Restored the original desktop environment.
 
 - **v0.87.1 — DONE, PR #228 merged 4b00b5c9.** Plan 25 at 1c5aeead.
   Six remote checks passed. Page coverage, physical navigation, full-text

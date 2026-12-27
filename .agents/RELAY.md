@@ -670,11 +670,12 @@ No active release task. Preserve output.md and the separate lifetime tree.
   workspace, mode, active session and backend configuration verified.
   Local audit records remain private. No unrelated worktree changes.
 
-### Update (2026-12-27, Codex, retrieval verification)
+### Update (2026-12-27, Codex, IDLE)
 
-- Branch `fix/retrieval-recall`, v0.87.2. Plan 26 active. Isolate measurements from live data and preserve frozen ranking code. No private source material or benchmark identifiers in git.
-- PR #229 open. Candidate installed. Paired desktop verification in
-  progress. Login blocked the prescribed review tool. Three independent
-  cross-reviews found lexical and comparison edge cases in plan 26.
-- Review counterexamples covered. Backend, TypeScript, plugin and smoke
-  checks passed. Plan archived at 0fa127f6. Final remote checks pending.
+- On master. v0.87.2 landed in PR #229 at 8902025b. Plan 26 archived
+  at 0fa127f6. Six checks passed. Review tool blocked on login. Independent
+  review cases fixed and covered. Local checks and both scopes verified.
+- Installed matching builds, verified paired desktop responses, repeated
+  the affected method lookup, and restored the saved and running settings.
+  A separated appendix qualification can still require manual checking.
+  No index rebuild. Unrelated worktrees and untracked material preserved.
