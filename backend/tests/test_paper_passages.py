@@ -27,18 +27,18 @@ def register(path, name, kind="pdf"):
         )
 
 
-def add(path, body, *, file_only=False, code=False):
+def add(path, body, *, file_only=False, code=False, page=5):
     sid = db.upsert_source_span(
         path, source_id=1, relpath=_TITLE, content_hash=_hash(body), text_preview=body[:200],
-        span_type="paragraph", section_title="Approach", toc_id="s", page_number=5,
+        span_type="paragraph", section_title="Approach", toc_id="s", page_number=page,
     )
     row = db.get_source_spans_by_ids(path, [sid])[0]
     db.upsert_search_document(
         path, record_type="source_span", source_id=1, record_id=sid, title="Approach", body=body,
         content_hash="h", dependency_hash="d", provenance={
-            "source_span_ids": [sid], "file_only": file_only, "page_number": 5,
+            "source_span_ids": [sid], "file_only": file_only, "page_number": page,
             "span_type": "code" if code else "paragraph",
-            "pdf_page_revision": pdf_page_revision(row, "h", 5, file_only=file_only),
+            "pdf_page_revision": pdf_page_revision(row, "h", page, file_only=file_only),
         },
     )
     return sid
@@ -244,3 +244,37 @@ def test_lower_case_symbol_definition_keeps_its_page_priority(paper):
     add(path, "This displacement was compared to the size of a single pixel in the image.")
     items = named_passages(path, _REQUEST, None)
     assert {item.id for item in items} == {first, second, definition}
+
+
+@pytest.mark.parametrize("fault", [
+    "", "other heading", "unit", "percent", "more digits", "section", "two thresholds", "evaluation", "tie",
+    "another condition", "new topic", "wrong page", "code", "different wording",
+])
+def test_same_page_context_cannot_bury_a_second_requested_method(paper, fault):
+    path, _, _ = paper
+    primary = add(path, "_Gate score:_ We compute this score for the current gate from the available samples.")
+    condition = add(path, "If the integrated energy does not reach 0.72, the gate score uses the current sample.")
+    third = "The authors compare several gate score estimates on forty reference plots."
+    if fault == "another condition":
+        third += " If the sensor fails, they record a blank frame."
+    if fault == "new topic":
+        third += " The threshold is chosen experimentally."
+    background = add(path, third)
+    number = {
+        "unit": "0.72 mm", "percent": "0.72%", "more digits": "0.723",
+        "section": "Section 0.72", "two thresholds": "0.72, compared with 0.71",
+    }.get(fault, "0.72")
+    text = f"_Signal calibration._ The integrated energy of each sample reaches {number}. We rescale observations."
+    if fault == "evaluation":
+        text = "_Signal calibration._ We study integrated energy. A separate experiment had an accuracy of 0.72."
+    rule = add(path, text, page=5 if fault == "wrong page" else 2, code=fault == "code")
+    if fault == "tie":
+        add(path, text.replace("rescale", "normalize"), page=3)
+    terms = "signal calibration gate score integrated energy threshold"
+    if fault == "different wording":
+        terms = terms.replace("integrated energy", "integrated observations")
+    if fault == "other heading":
+        terms = terms.replace("signal calibration", "signal analysis calibration")
+    items = named_passages(path, replace(_REQUEST, english_query=terms), None)
+    expected = rule if fault in ("", "different wording") else background
+    assert [it.id for it in items] == [primary, condition, expected]

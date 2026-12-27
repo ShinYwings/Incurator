@@ -826,6 +826,13 @@ budget, expansion handles and verification path serve all profiles.
   with a matching technical phrase and multiple topic terms can outrank
   an inline heading suggested only by translation. Keep an explicitly
   named heading's priority. Never use this ranking to resolve a title tie.
+  When an appendix definition and its threshold exception lead the results,
+  retain both. A third same-page paragraph that adds no subject terms,
+  heading or condition can give way to a different page's rule. Require
+  one unambiguous multiword heading from the query, independent topic
+  support around the same unitless decimal and matching technical terms
+  in the exception. Exclude section references, conflicting numbers and
+  unrelated evaluations. Use only the already verified named candidates.
 * In deep method lookup, look for a qualifying statement on a different
   physical page of the same paper as an original. A condition must share
   technical wording with the visible passage, corroborated by a matching

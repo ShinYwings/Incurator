@@ -217,6 +217,31 @@ def named_passages(
         if not extras:
             return []
         best[-1] = max(extras, key=lambda it: it[0])
+    # A same-page evaluation may merely repeat the definition's terms.
+    # Keep the definition and its exception. Only a unique second heading
+    # with the same decision boundary can claim the redundant third slot.
+    if (len(ranked) > 3 and best[0][0][0] and len({it[3] for it in best}) == 1
+            and best[2][2] <= best[0][2] | best[1][2]
+            and not _HEADING.match(last := best[2][1]["body"].strip())
+            and not re.match(r"where\b", last, re.I) and not _CONDITION.search(last.lower())
+            and (limit := _method_threshold(best[1][1]["body"], conditional=True))):
+        number, support = limit
+        _, requested, numbers = _link_terms(request.working_query)
+        primary_phrases = _link_terms(best[0][1]["body"])[1]
+        alternatives = []
+        for item in ranked[3:]:
+            text = item[1]["body"].strip()
+            if item[3] == best[0][3] or len(item[2]) < 2 or not (heading := _HEADING.match(text)):
+                continue
+            labels = _link_terms(heading[1])[1]
+            if not labels or not labels <= requested or labels <= primary_phrases:
+                continue
+            boundary = _method_threshold(text[heading.end():])
+            if (boundary and boundary[0] == number and len(support & boundary[1]) >= 2
+                    and topics & boundary[1]):
+                alternatives.append(item)
+        if len(alternatives) == 1 and not numbers - {number}:
+            best[-1] = alternatives[0]
     return [EvidenceItem(
         id=row["id"], artifact_id=row["id"], kind="source_span", source_span_ids=[row["id"]],
         title=(row["section_title"] if page == row["page_number"] else None) or name, text=row["body"],
@@ -298,6 +323,25 @@ def _condition_excerpts(body: str) -> Iterator[str]:
                 and not any(_NON_PROSE.match(line.strip()) for line in text.splitlines())
                 and not secondary_passage(text)):
             yield text
+
+
+def _method_threshold(text: str, *, conditional: bool = False) -> tuple[str, set[str]] | None:
+    # Match a single unitless decimal at a clause boundary. A technical
+    # phrase in another sentence must not validate an unrelated measurement.
+    if not _DECIMAL.search(text):
+        return None
+    clean = _REFERENCE.sub("", text)
+    matches = list(_DECIMAL.finditer(clean))
+    if len(matches) != 1:
+        return None
+    value = matches[0]
+    if value[0].endswith("%") or clean[value.end():value.end() + 1] not in ",.;:":
+        return None
+    sentences = _condition_excerpts(clean) if conditional else re.split(r"(?<=[.?!])\s+(?=[A-Z])", clean)
+    for sentence in sentences:
+        if value[0] in sentence:
+            return value[0], _link_terms(sentence)[0]
+    return None
 
 
 def _with_premise(body: str, excerpt: str) -> str:
