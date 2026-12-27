@@ -122,3 +122,20 @@ def test_scoped_search_verifies_both_sides_of_a_moved_section(paths, monkeypatch
         assert {item.id for item in pack.items} == set(ids)
         assert all(item.locator.relpath == "A.md" for item in pack.items)
         assert all(r["relpath"] == "Old.md" for r in db.get_source_spans_by_ids(paths.state_db, ids))
+
+
+def test_dense_section_verification_receives_workspace_policy(paths, monkeypatch):
+    from curator import config, search
+    from curator.retrieval import providers
+    from curator.retrieval.engine import EngineResult, HybridEngine
+
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("A.md",))
+
+    def inspect(engine, *args, **kwargs):
+        assert getattr(engine, "policy", None) is policy
+        return EngineResult()
+
+    monkeypatch.setattr(config, "load_config", lambda _: {"search": {}})
+    monkeypatch.setattr(providers, "build_embedder", lambda *args, **kwargs: None)
+    monkeypatch.setattr(HybridEngine, "search", inspect)
+    search.query(paths, "빛깔과 무늬를 질감만으로 구별하려면?", mode="vec", persist=False, policy=policy)
