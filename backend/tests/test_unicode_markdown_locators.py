@@ -71,7 +71,7 @@ def test_unicode_equivalence_alone_never_authorizes_a_different_locator(
 
     def unverified(_path, requested, _locations):
         # Only ordinary notes should be reparsed for a spelling difference.
-        # A failed verification must leave the historical spelling unchanged.
+        # Only registered references can use the separate reference channel here.
         checked.extend(requested)
         return {}
 
@@ -79,7 +79,96 @@ def test_unicode_equivalence_alone_never_authorizes_a_different_locator(
     report = EvidenceItem("REP", "community_report", "Report", "Summary", source_span_ids=ids)
     locators = context_service._locator_map(paths.state_db, [report])
     assert sorted(checked) == ([] if reference else sorted(ids))
-    assert [locators[sid].relpath for sid in ids] == [stored, stored]
+    if reference:
+        assert [locators[sid].relpath for sid in ids] == [stored, stored]
+    else:
+        assert not locators
+
+
+def test_rejected_alias_preview_cannot_borrow_a_competing_owner(synced_note):
+    paths, _, stored, current = synced_note
+    path = paths.state_db
+    # The searchable prefix remains useful diagnostically. A second owner
+    # makes both the quotation and its historical link unverifiable.
+    note = paths.root / current
+    body = "Manifold correspondence." + " detail" * 60
+    note.write_text(note.read_text() + "\n\n" + body)
+    parsed = parsers.parse(note)
+    records = source_spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    sid = source_spans.store_source_spans(path, 1, stored, records)[-1]
+    with db.connect(path) as conn:
+        conn.execute("UPDATE sources SET content_hash=?", (parsed.content_hash,))
+        conn.execute("INSERT INTO sources(relpath,content_hash,file_type,bytes,added_at) "
+                     "VALUES (?, 'other', 'md', 1, 'now')", (stored,))
+    materializer.materialize_search_documents(path)
+    pack = context_service.ContextService(paths).context_fetch(
+        QueryRequest(question="correspondence", knowledge_mode="search")
+    )
+    hit = next(it for it in pack["items"] if it["record_id"] == sid)
+    assert hit["detail"] == body[:200].strip()
+    assert hit["freshness_state"] == "stale" and hit["truth_state"] == "orphaned_support"
+    assert hit["locator"]["locator_status"] == "unavailable"
+    assert hit["locator"]["relpath"] is None
+    direct, = evidence._span_items(path, [sid])
+    assert direct.locator is None and direct.evidence_status == "stale"
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_other_span_on_same_note_cannot_restore_a_rejected_link(synced_note, first):
+    paths, ids, stored, current = synced_note
+    path = paths.state_db
+    # The first passage no longer exists. Its old path and heading are
+    # forbidden even if another citation can open the same source.
+    with db.connect(path) as conn:
+        conn.execute("UPDATE source_spans SET content_hash='gone', section_title='Gone' WHERE id=?", (ids[0],))
+    span, = db.get_source_spans_by_ids(path, [ids[0]])
+    old = context_service._locator_from_span(span, {"file_type": "md", "relpath": stored})
+    report = EvidenceItem("REP", "community_report", "Report", "Summary",
+                          source_span_ids=ids if first else ids[::-1], locator=old)
+    locators = context_service._locator_map(path, [report])
+    payload = context_service._item_payload(report, locators)
+    assert payload["freshness_state"] == "stale" and payload["truth_state"] == "orphaned_support"
+    assert payload["locator"]["relpath"] == current and payload["locator"]["heading"] == "Model"
+
+
+@pytest.mark.parametrize("cause", ["heading", "toc", "duplicate"])
+def test_verified_alias_body_does_not_confirm_an_obsolete_anchor(synced_note, cause):
+    paths, ids, _, current = synced_note
+    path = paths.state_db
+    # A repeated passage has an exact text hash but no unique heading.
+    # A changed TOC identifier alone leaves a matching heading intact.
+    note = paths.root / current
+    if cause == "duplicate":
+        note.write_text(note.read_text() + "\n\n# Other\n\nCalibrated displacement.\n\nMore detail.")
+    with db.connect(path) as conn:
+        conn.execute("UPDATE sources SET content_hash=?", (parsers.parse(note).content_hash,))
+        if cause == "heading":
+            conn.execute("UPDATE source_spans SET section_title='Previous' WHERE id=?", (ids[0],))
+        if cause == "toc":
+            conn.execute("UPDATE source_spans SET toc_id='old' WHERE id=?", (ids[0],))
+    materializer.materialize_search_documents(path)
+    pack = context_service.ContextService(paths).context_fetch(
+        QueryRequest(question="displacement", knowledge_mode="search")
+    )
+    hit = next(it for it in pack["items"] if it["record_id"] == ids[0])
+    legacy = next(it for it in pack["evidence"] if it["id"] == ids[0])
+    direct, = evidence._span_items(path, ids[:1])
+    assert direct.title == ("Previous" if cause == "heading" else "Model")
+    assert direct.evidence_status == hit["freshness_state"] == "ok"
+    loc = hit["locator"]
+    assert loc == legacy["locator"] == context_service._locator_payload(direct.locator)
+    assert loc["relpath"] == current and loc["toc_id"] is None
+    if cause == "toc":
+        assert loc["heading"] == "Model" and loc["locator_status"] == "exact"
+    else:
+        assert loc["heading"] is None and loc["page_number"] is None
+        assert loc["locator_status"] == "fallback_file"
+        assert hit["summary"] == legacy["title"] == current
+    span, = db.get_source_spans_by_ids(path, ids[:1])
+    cached = context_service._locator_from_span(span, {"file_type": "md", "relpath": current})
+    report = EvidenceItem("REP", "community_report", "Report", "Summary", source_span_ids=ids, locator=cached)
+    locators = context_service._locator_map(path, [report])
+    assert context_service._item_payload(report, locators)["locator"] == loc
 
 
 @pytest.mark.parametrize("cause", ["repeated", "renamed"])
