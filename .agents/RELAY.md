@@ -1,6 +1,6 @@
 # RELAY
 
-**Branch:** `release/v0.83.0`
+**Branch:** `release/v0.88.0`
 
 ## Goal
 
@@ -804,3 +804,9 @@ native packaging tests also failed on both trees because require-addon does
 not export its package.json. Four lock tests passed in each tree, as did 40
 additional PDF tests on the combined tree. Resume the existing lifetime plan
 in isolation before considering a release. Do not deploy this checkpoint.
+
+### Update (2026-12-27, Codex, lifetime release)
+
+On release/v0.88.0 in Incurator-lifetime-dev, resuming approved plan 09.
+The user requests the 13 failures fixed, schema completion, then a tested
+release and deployment. Keep production isolated through rehearsal.

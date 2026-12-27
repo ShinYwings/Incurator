@@ -8,6 +8,11 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **v0.88.0 — ACTIVE.** Resume approved plan 09 on release/v0.88.0.
+  Resolve the ten retention and three native package failures, finish
+  schema 15 and verify recovery, tests and desktop integration before
+  release. Production adoption requires separate approval.
+
 - **[F6. Discovery across papers](#f6-discovery-across-papers) — QUEUED.**
   Match mathematical structures, identify incompatible assumptions, and
   generate, challenge and rank hypotheses distinct from recorded experiments.
