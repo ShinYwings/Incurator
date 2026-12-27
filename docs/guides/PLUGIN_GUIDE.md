@@ -1749,6 +1749,12 @@ sibling and never publish partial JSON. Obsidian's portable adapter has no
 simultaneous create-if-absent guarantee, so conflict-free first creation is not
 claimed.
 
+Once the session file has loaded successfully, the plugin normally reads
+its latest contents inside the atomic update, avoiding a separate full
+read. Edits queued during that save are kept for the next update. If the
+known store disappears, saving fails instead of recreating it from a stale
+copy. Restore the file and reload before continuing.
+
 Session sync does not make absolute PDF/Zotero paths portable. Context attached
 to chat messages may preserve portable identity such as a Zotero attachment key,
 file hash, vault-relative path, and page number, but device-local absolute paths
@@ -2379,6 +2385,13 @@ be trusted until the path is corrected.
 | Discovery | Find a testable connection | Requests exploration within the workspace policy. Checks for an existing conclusion, distinguishes inference from observation and proposes a control, measurable prediction and rejection criterion when supported. It can find no new candidate. |
 | Off | Read supplied material directly | Bypasses automatic retrieval. It does not delete the index. |
 
+Off still allows the current conversation, attached documents and direct
+lookups you request. Start a fresh chat for an independent question. In
+every mode the sidebar tells the model to keep searches out of conversation
+archives, settings and logs. The Codex CLI also blocks direct reads of the
+vault's session store in its filesystem sandbox. This protection does not
+extend to unrelated copies, other providers or external tool servers.
+
 On narrow desktop sidebars the model controls wrap below the mode selector.
 Open a project note before requesting a project comparison in the sidebar.
 Name the observation and the topic of the paper in the question. The two
@@ -2407,6 +2420,12 @@ When excerpts answer the question, the model can cite them directly.
 Independent missing details can be checked together. A request for
 verification, uncertain evidence or an unresolved conflict still needs a
 source check.
+
+For a passage marked `pdf_excerpt`, a paper label and indexed PDF page
+are enough to cite the supplied text without looking for a missing link.
+This does not verify omitted figures or other pages. The model can cite
+your working notes by path and line range. It still checks whether a
+proposed connection already appears in your notes.
 
 A report is a lead. Check the underlying passage before relying on its
 assumptions. Discovery results stay in the conversation until you choose

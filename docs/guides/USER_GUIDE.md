@@ -1798,6 +1798,13 @@ and text. The link appears only when both passages fit and their pages
 are verified. Coverage depends on the indexed text and shared terminology.
 Check the full paper if a boundary case remains unclear.
 
+Method questions use distinctive terms in the paragraph itself to avoid
+heading-only matches. A citation shared across pages is insufficient on
+its own to link a limitation. A labeled PDF excerpt can be cited by paper
+and page for the text shown. In the sidebar, turning Knowledge off leaves
+requested source checks available. The Codex CLI blocks direct reads of
+the vault's private session store even during those checks.
+
 ### PDF coverage when the outline is missing
 
 New imports of PDFs without a table of contents keep the text before
