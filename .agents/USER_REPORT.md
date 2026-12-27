@@ -9,3 +9,11 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
+
+### Plan 30c — alias failure isolation
+
+- YAML date 2026-02-30 can escape the local Markdown alias parser. It
+  must not drop unrelated materialized bodies or fail a context request.
+- Historical prose now inside a fenced code block must not regain prose
+  or math eligibility. Bound code overrides conservatively and verify
+  that code never becomes verified prose after a parser change.
