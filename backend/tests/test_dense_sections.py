@@ -195,3 +195,27 @@ def test_private_equation_page_keeps_primary_rank_and_never_splits_a_section(pat
     assert [h.docid for h in hits[:2]] == ["runner", primary]
     assert all(h.docid not in (paragraph, display) for h in hits)
     assert not reserve
+
+
+@pytest.mark.parametrize("restricted", [False, True])
+def test_moved_paragraph_cannot_reserve_a_slot_it_will_lose(paths, monkeypatch, restricted):
+    from curator.pipeline import compile as compiler
+
+    encoder, _, _ = corpus(paths)
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE sources SET relpath='New.md' WHERE id=1")
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=("Private.md",) if restricted else ())
+    looked_up = []
+
+    def resolve(*args):
+        looked_up.append(True)
+        return {}
+
+    # Both paths pass the pattern. A scoped span still needs the same
+    # registered path, unlike a report with separately checked membership.
+    monkeypatch.setattr(compiler, "_paths_from_state_db", lambda _: paths)
+    monkeypatch.setattr(evidence, "_moved_passages", resolve)
+    engine = HybridEngine(paths.state_db, embedder=encoder, policy=policy)
+    result = engine.search(_QUERY, mode="vec", limit=3, persist=False)
+    assert bool(looked_up) is not restricted
+    assert [h.record_id for h in result.hits][:2] == ["leader", "runner"]
