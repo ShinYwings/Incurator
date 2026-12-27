@@ -29,3 +29,5 @@ See USER_REPORT and the regression tests for the precise inputs.
 1. Update specifications, reproduce on isolated fixtures.
 2. Correct method selection, project excerpts and Discovery leads.
 3. Repeat the locked comparisons, verification and release gates.
+Decline separated equal-score windows and descriptions consisting only of a repeated title.
+Reject compound cardinal fragments and retain co-located method and condition if they fit.

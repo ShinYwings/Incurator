@@ -37,3 +37,10 @@ Agents must check this document and triage the received items into the `To-Do (Q
 - A clipped primary preview can itself hide the claim. Preserve visible
   evidence when recovering the missing sentence. A project-only "fusion
   step" must remain visible when the paper does not name the operation.
+- Also decline ties between separated passage windows. The same phrase
+  followed by ACCEPTED and REJECTED cannot select the first occurrence.
+  A graph description repeating its own title must not outrank the
+  method that explains it. Add both to Plan 29b regression coverage.
+- Query "3 beacons" must not accept 1,003 beacons, 1/3 beacons or
+  twenty three beacons. An earlier explanation that includes the short
+  condition in the same ID can preserve both via compact_condition.
