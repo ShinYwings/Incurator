@@ -717,3 +717,5 @@ citation ambiguity, decimal binding and budget cases. Confirmed fixes.
 Local gates pass, 2917 backend tests and 1884 plugin tests passed.
 Plans archived at eff90595. Waiting for remote checks and installation
 verification. Primary desktop trial restored the model and prior chat.
+
+Plan 28d active for two real long-form source questions before merge. The original 39 comparisons and five checks have restored the model.
