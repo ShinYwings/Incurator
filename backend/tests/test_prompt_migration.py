@@ -236,3 +236,75 @@ def test_no_canonical_session_with_conflicting_peer_file(legacy, tmp_path):
     )
     with pytest.raises(ValueError, match="canonical"):
         migrate(legacy, tmp_path / "backup", apply=True)
+
+
+def _append_job_counters(conn, defect=None):
+    # Replay the additive path from f8b40be3^ on the pre-counter schema.
+    # ALTER preserves the three timestamps in their original positions.
+    columns = [
+        "retry_count INTEGER NOT NULL DEFAULT 0",
+        "input_tokens INTEGER DEFAULT 0",
+        "output_tokens INTEGER DEFAULT 0",
+        "estimated_cost_usd REAL DEFAULT 0.0",
+    ]
+    for spec in columns:
+        conn.execute(f"ALTER TABLE ingest_jobs DROP COLUMN {spec.split()[0]}")
+    if defect == "order":
+        columns[1], columns[2] = columns[2], columns[1]
+    if defect == "default":
+        columns[0] = "retry_count INTEGER NOT NULL DEFAULT 1"
+    if defect == "foreign key":
+        sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name='ingest_jobs'"
+        ).fetchone()[0]
+        conn.execute("DROP TABLE ingest_jobs")
+        conn.execute(
+            sql.rsplit(")", 1)[0] + ", FOREIGN KEY(source_id) REFERENCES sources(id))"
+        )
+        assert conn.execute("PRAGMA foreign_key_list(ingest_jobs)").fetchone()
+    for spec in columns:
+        conn.execute(f"ALTER TABLE ingest_jobs ADD COLUMN {spec}")
+
+
+def test_historical_job_counters_preserve_rows_events_and_layout(legacy, tmp_path):
+    with closing(sqlite3.connect(legacy.state_db)) as c:
+        _append_job_counters(c)
+        c.execute("""INSERT INTO ingest_jobs
+            (source_id,created_at,started_at,finished_at,retry_count,input_tokens,
+             output_tokens,estimated_cost_usd) VALUES (0,'a','b','c',3,7,11,0.125)""")
+        c.execute("INSERT INTO job_events VALUES(1,1,1,'done','{}','c')")
+        c.commit()
+        before = c.execute("PRAGMA table_xinfo(ingest_jobs)").fetchall()
+        for apply in (False, True):
+            migrate(legacy, tmp_path / str(apply), apply=apply)
+            assert c.execute("PRAGMA table_xinfo(ingest_jobs)").fetchall() == before
+            assert c.execute("SELECT * FROM ingest_jobs").fetchone()[-7:] == (
+                "a",
+                "b",
+                "c",
+                3,
+                7,
+                11,
+                0.125,
+            )
+            assert c.execute("SELECT * FROM job_events").fetchone() == (
+                1,
+                1,
+                1,
+                "done",
+                "{}",
+                "c",
+            )
+            assert c.execute("SELECT version FROM schema_version").fetchone()[0] == (
+                15 if apply else 14
+            )
+
+
+@pytest.mark.parametrize("defect", ["order", "default", "foreign key"])
+def test_jobs_compatibility_rejects_unknown_layouts(legacy, tmp_path, defect):
+    with closing(sqlite3.connect(legacy.state_db)) as c:
+        _append_job_counters(c, defect)
+        c.commit()
+        with pytest.raises(ValueError, match="ingest_jobs"):
+            migrate(legacy, tmp_path / "snapshot", apply=True)
+        assert c.execute("SELECT version FROM schema_version").fetchone() == (14,)
