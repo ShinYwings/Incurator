@@ -263,3 +263,100 @@ def test_file_proof_is_invalid_after_another_move(moved, monkeypatch):
     monkeypatch.setattr(evidence, "_hydrate_full_texts", relocate)
     item, = evidence._span_items(paths.state_db, ids)
     assert item.locator is None and item.evidence_status == "stale"
+
+
+@pytest.mark.parametrize("route", ["global", "explore"])
+@pytest.mark.parametrize("anchor", ["exact", "duplicate", "changed"])
+def test_restricted_report_matches_a_peer_after_a_verified_move(moved, route, anchor):
+    from curator import context_service
+
+    # A historical directory survives in one replica. On the other, every
+    # citation already has the current path. Both must rank the same L3,
+    # while an uncertain occurrence on the historical side stays stale.
+    body = PROSE + "\n\nAnother paragraph."
+    if anchor == "duplicate":
+        body += "\n\n# Second\n\n" + PROSE + "\n\nIndependent paragraph."
+    paths, ids = moved(body)
+    path = paths.state_db
+    refs = ids[:2]
+    if anchor == "changed":
+        with db.connect(path) as conn:
+            conn.execute("UPDATE source_spans SET section_title='Earlier' WHERE id=?", (refs[0],))
+    report = db.upsert_community_report(
+        path, community_key="active", summary="Displacement model", source_span_ids=refs, rank=1.0,
+    )
+    # A single missing citation still vetoes the whole report. L4 shares
+    # the valid report's references but has no L3 admission permission.
+    db.upsert_community_report(
+        path, community_key="mixed", summary="Displacement model", source_span_ids=[*refs, "absent"], rank=2.0,
+    )
+    db.upsert_synthesis_node(
+        path, title="Higher level", statement=PROSE, source_span_ids=refs, dependency_hash="legacy",
+    )
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=("*.md",))
+    request = QueryRequest(question="Displacement model")
+    pack = evidence.build_evidence(paths, request, route, policy=policy)
+    assert [it.id for it in pack.items] == [report]
+    item = pack.items[0]
+    assert item.source_span_ids == refs and pack.source_span_ids == sorted(refs)
+    assert pack.omitted_counts == {"policy_excluded": 2}
+    assert item.evidence_status == ("ok" if anchor == "exact" else "stale")
+    projection = context_service._item_payload(item, context_service._locator_map(path, [item]))
+    assert projection["truth_state"] == "derived"
+    assert projection["freshness_state"] == item.evidence_status
+    assert projection["locator"]["relpath"] == NEW
+    assert projection["locator"]["locator_status"] == ("exact" if anchor == "exact" else "fallback_file")
+    assert all(row["relpath"] == OLD for row in db.get_source_spans_by_ids(path, refs))
+    assert evidence._scope_filter_spans(path, refs, policy) == []
+
+    with db.connect(path) as conn:
+        conn.execute("UPDATE source_spans SET relpath=?", (NEW,))
+    peer = evidence.build_evidence(paths, request, route, policy=policy)
+    assert pack.community_report_ids == peer.community_report_ids
+
+
+@pytest.mark.parametrize("fault", [
+    "old_scope", "new_scope", "old_file", "old_owner", "new_owner", "stub", "revision", "index", "loss", "code",
+])
+def test_report_move_never_relaxes_source_or_content_guards(moved, monkeypatch, fault):
+    paths, ids = moved(
+        "```py\nx = 1\n```" if fault == "code" else PROSE,
+        other={"old_owner": unicodedata.normalize("NFC", OLD), "new_owner": unicodedata.normalize("NFD", NEW)}.get(fault),
+    )
+    path = paths.state_db
+    db.upsert_community_report(path, community_key="mixed", summary=PROSE, source_span_ids=ids)
+    if fault == "old_file":
+        (paths.root / OLD).write_text(PROSE)
+    if fault == "revision":
+        (paths.root / NEW).write_text("# Model\n\n" + PROSE + "\n\nChanged.")
+    with db.connect(path) as conn:
+        if fault == "stub":
+            note = paths.root / NEW
+            note.write_text("---\ntype: reference\nmetadata:\n  type: paper\n---\n" + note.read_text())
+            conn.execute("UPDATE sources SET content_hash=?", (parsers.parse(note).content_hash,))
+        if fault == "index":
+            conn.execute("UPDATE search_documents SET body='changed'")
+        if fault == "loss":
+            conn.execute("UPDATE source_spans SET metadata=?", ('{"loss":{"type":"image"}}',))
+    denied = {"old_scope": (OLD,), "new_scope": (NEW,)}.get(fault, ())
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=("*.md",), source_exclude=denied)
+    if denied:
+        monkeypatch.setattr(parsers, "parse", lambda *_: pytest.fail("read outside workspace"))
+    pack = evidence.build_evidence(paths, QUESTION, "explore", policy=policy)
+    assert not pack.community_report_ids and not pack.items
+    assert pack.omitted_counts == {"policy_excluded": 1}
+
+
+def test_report_move_rechecked_before_pack_release(moved, monkeypatch):
+    paths, ids = moved()
+    report = db.upsert_community_report(paths.state_db, community_key="current", summary=PROSE, source_span_ids=ids)
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=("*.md",))
+
+    def change_before_release(_paths, _request, pack, _policy, **_kwargs):
+        assert pack.community_report_ids == [report]
+        (paths.root / OLD).write_text(PROSE)
+
+    monkeypatch.setattr(evidence, "_reserve_originals", change_before_release)
+    pack = evidence.build_evidence(paths, QUESTION, "explore", policy=policy)
+    assert not pack.community_report_ids and not pack.items and not pack.source_span_ids
+    assert pack.omitted_counts == {"policy_excluded": 1}
