@@ -8,7 +8,7 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.88.2 — active.** Korean vector retrieval, reranking latency and scoped L3 parity. Plan 31.
+- **v0.88.2 — active.** Korean vector retrieval, reranking latency and scoped L3 parity. Plans 31 and 31a.
 
 - **v0.88.1 — DONE, PR #234 merged 4a73d877.** Verified Unicode
   Markdown paths and separate file-only navigation after moves.

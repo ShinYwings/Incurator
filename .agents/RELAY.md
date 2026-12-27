@@ -13,3 +13,5 @@ Private comparison under `.cache/linux-reindex-20261227`. See ROADMAP.md.
 Active fix/retrieval-parity in Incurator-retrieval. Plan 31 for Korean
 recall, reranking and scoped L3. Validate both devices and preserve the
 existing index, source policy, and production settings.
+
+Review 31a protects small budgets and failed neural reranks.
