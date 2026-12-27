@@ -104,12 +104,13 @@ def _safe(path: Path) -> Path:
     return path
 
 
-def accepted_store(internal: Path) -> dict:
+def accepted_store(internal: Path, *, preserve_invalid: bool = False) -> dict:
     """Union terminal tombstones before choosing the newest complete session."""
     path = internal / "sessions.json"
     sessions: dict[str, dict] = {}
     deleted: dict[str, None] = {}
     canonical: dict = {}
+    unknown: list[Any] = []
     for source in (path, *sorted(internal.glob("sessions.sync-conflict-*.json"))):
         data = json.loads(_safe(source).read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not isinstance(data.get("chatSessions"), list):
@@ -123,12 +124,15 @@ def accepted_store(internal: Path) -> dict:
             deleted[_id(sid)] = None
         for session in data["chatSessions"]:
             if not isinstance(session, dict):
+                if preserve_invalid:
+                    unknown.append(session)
+                    continue
                 raise ValueError("Invalid saved session")
             sid = _id(session.get("id"))
             order = revision(session)
             if sid not in sessions or order > revision(sessions[sid]):
                 sessions[sid] = session
-    canonical["chatSessions"] = [s for k, s in sessions.items() if k not in deleted]
+    canonical["chatSessions"] = [s for k, s in sessions.items() if k not in deleted] + unknown
     canonical["deletedSessionIds"] = list(deleted)
     return canonical
 

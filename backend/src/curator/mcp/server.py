@@ -690,12 +690,29 @@ def _build_wizard_questions(workspace_path: str, provided: dict[str, Any] | None
 # ---------------------------------------------------------------------------
 
 
+class DiagnosticMCP(FastMCP):
+    """Bind per-call metadata without extending any model-visible tool schema."""
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        from ..session_evidence import diagnostic_context
+
+        try:
+            request = self.get_context().request_context
+        except ValueError:
+            # Direct Python invocations have no JSON-RPC request.
+            context = None
+        else:
+            context = getattr(request.meta, "incurator/chat-diagnostics", None)
+        with diagnostic_context(context):
+            return await super().call_tool(name, arguments)
+
+
 def build_server() -> FastMCP:
     """Build and register all tools on a fresh FastMCP instance."""
     import os
     from .. import search, ingest_llm, ingest_raw, db, llm, config as cfg, zotero
 
-    mcp = FastMCP(
+    mcp = DiagnosticMCP(
         name="incurator",
         instructions=(
             "incurator Curator MCP — follow this protocol strictly for every session:\n\n"

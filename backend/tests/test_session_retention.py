@@ -183,3 +183,4 @@ def test_a_malformed_session_entry_does_not_take_the_prune_down(tmp_path: Path) 
     removed = prune_sessions(paths, {"gc": {"sessions_retention_days": 90}}, now=NOW)
 
     assert removed == 1
+    assert _read(paths)["chatSessions"] == ["a string, somehow"]

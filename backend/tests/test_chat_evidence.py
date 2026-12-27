@@ -158,3 +158,26 @@ def test_concurrent_metadata_isolation_and_reset(tmp_path, monkeypatch):
         await asyncio.gather(worker("first"), worker("second"))
 
     asyncio.run(run())
+
+
+def test_mcp_uses_request_metadata_without_exposing_a_model_argument(tmp_path, monkeypatch):
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from curator.mcp.server import DiagnosticMCP
+
+    paths = vault(tmp_path, monkeypatch)
+    server = DiagnosticMCP("incurator")
+
+    @server.tool()
+    def observe() -> str:
+        return (chat_context() or {}).get("launchId", "none")
+
+    async def run():
+        async with create_connected_server_and_client_session(server) as client:
+            tools = await client.list_tools()
+            assert tools.tools[0].inputSchema.get("properties", {}) == {}
+            res = await client.call_tool("observe", {}, meta={"incurator/chat-diagnostics": launch(paths)})
+            assert not res.isError and res.content[0].text == "l"
+            plain = await client.call_tool("observe", {})
+            assert plain.content[0].text == "none"
+
+    asyncio.run(run())

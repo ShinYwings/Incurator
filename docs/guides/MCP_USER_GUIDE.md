@@ -607,3 +607,11 @@ do not loop on the same impossible expansion.
   `antigravity-cli`, `deepseek-api`, or `ollama`), `model`, `host`,
   `api_key_env`, `api_key`, `base_url`, and `workspace_path` (all except
   `primary` optional).
+
+### Saved chat diagnostics in v0.88.0
+
+When a desktop chat invokes an Incurator tool, the client supplies a scoped
+turn identifier in request metadata. Launchers with a dedicated subprocess
+use its environment. A tool cannot select a different chat through its public
+arguments. Interactive MCP calls outside a saved chat do not create a chat
+attachment. See [Schema 15 adoption](PROMPT_MIGRATION.md) before upgrading.

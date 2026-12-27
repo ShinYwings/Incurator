@@ -425,7 +425,7 @@ def _load_session_store(path: Path) -> dict:
     from .session_evidence import accepted_store
 
     try:
-        return accepted_store(path.parent)
+        return accepted_store(path.parent, preserve_invalid=True)
     except (OSError, ValueError) as exc:
         raise UnreadableSessionStore(str(exc)) from exc
 
@@ -490,7 +490,7 @@ def _prune_locked(path: Path, days: int, now: datetime | None) -> int:
             tombstones.append(sid)
             seen.add(sid)
 
-    data["chatSessions"] = kept
+    data["chatSessions"] = kept + [s for s in data["chatSessions"] if not isinstance(s, dict)]
     data["deletedSessionIds"] = tombstones
     active = data.get("activeChatSessionId")
     if active and active in seen:
