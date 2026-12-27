@@ -1164,6 +1164,14 @@ describe("durable, interruptible sidebar Send", () => {
     expect(view.pendingContextRefs).toEqual([next]);
   });
 
+  it("checks the actual commit even when a queued local snapshot still contains the question", async () => {
+    const {view, save, question} = sender();
+    save.mockResolvedValueOnce({activeChatSessionId: undefined, messages: undefined});
+    await view.handleSend();
+    expect(view.inputEl.value).toBe(question);
+    expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();
+  });
+
   it.each(["first", "final", "replacement", "last deleted"])("keeps a synced winner separate during %s save", async stage => {
     const {view, save, question} = sender();
     const other = {id: stage === "replacement" ? "A" : "B", title: "synced",

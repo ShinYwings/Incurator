@@ -19,7 +19,23 @@ function preferNewerSession(a: ChatSession, b: ChatSession): ChatSession {
   return (a.messages?.length || 0) >= (b.messages?.length || 0) ? a : b;
 }
 
-export function mergeSessionData(local: SessionData, remote: SessionData): SessionData {
+// Coalesced callers share a result. Detach only the fields Send verifies,
+// keeping live edits and attachments out of the receipt.
+export function sessionReceipt(data: SessionData) {
+  const active = data.chatSessions.find(s => s.id === data.activeChatSessionId);
+  return Object.freeze({
+    activeChatSessionId: active?.id,
+    messages: active && Object.freeze(active.messages.map(({ id, role, content }) =>
+      Object.freeze({ id, role, content })
+    )),
+  });
+}
+
+export type SessionReceipt = ReturnType<typeof sessionReceipt>;
+
+// A queued Send may need to roll back its own message by object identity.
+// Keep the winning objects here and sanitize only the persisted merge.
+export function reconcileSessionData(local: SessionData, remote: SessionData): SessionData {
   const sessions = new Map<string, ChatSession>();
   const deletedSessionIds = Array.from(
     new Set([...(remote.deletedSessionIds || []), ...(local.deletedSessionIds || [])])
@@ -49,7 +65,11 @@ export function mergeSessionData(local: SessionData, remote: SessionData): Sessi
       : undefined) ||
     chatSessions[0]?.id;
 
-  return sanitizeSessionDataForSync({ chatSessions, activeChatSessionId, deletedSessionIds });
+  return { chatSessions, activeChatSessionId, deletedSessionIds };
+}
+
+export function mergeSessionData(local: SessionData, remote: SessionData): SessionData {
+  return sanitizeSessionDataForSync(reconcileSessionData(local, remote));
 }
 
 function isDeviceAbsolutePath(value: string): boolean {

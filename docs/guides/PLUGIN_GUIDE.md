@@ -530,14 +530,18 @@ The popup follows the selection even if focus changes before you click Ask AI.
   open, the ability is not offered at all. CLI providers (Antigravity `agy`,
   Claude, Codex) do not get the page reader — they keep automatic
   reference-following only.
-- **Codex vault reads (v0.82.9)**: Codex runs directly with its native sandbox.
-  Wrapping it in a second OS sandbox can prevent even a file read from starting
-  on macOS (`sandbox_apply: Operation not permitted`). Vault and external
-  reference reads need no approval dialog. Sidebar commands retain
-  `workspace-write`; ephemeral calls retain `read-only`. Only the vault and CLI
-  operational cache are writable, not an external Zotero library. The launch
-  clears inherited extra writable roots, excludes broad `/tmp`, and uses the
-  plugin's cache-local temporary directory. Global Codex settings are unchanged.
+- **Codex vault reads (v0.87.4)**: Codex uses its native sandbox. A second
+  OS sandbox can prevent even a file read from starting on macOS
+  (`sandbox_apply: Operation not permitted`). The plugin retains the
+  `obsidian` profile and sets a fresh permission profile for each request.
+  It disables approval prompts. The sidebar can write to the vault and its
+  operational cache, including its temporary directory. Ephemeral calls
+  have read access only. External Zotero libraries remain readable without
+  a write grant. The plugin blocks history and the active Obsidian configuration
+  folder, including a custom folder, even when Knowledge is off. Requests
+  for collection notes can still use `.curator/Collections` and `.curator/index.md`.
+  On Linux and Windows, wildcard exclusions cover matches at command start.
+  No global Codex settings change.
   These rules apply to every CLI fallback that executes Codex.
 - **Sandboxed CLI providers (v0.23.0)**: when your provider is a CLI agent
   (Antigravity `agy`, Claude, or Codex), that agent has its own built-in tools the
@@ -1749,6 +1753,15 @@ sibling and never publish partial JSON. Obsidian's portable adapter has no
 simultaneous create-if-absent guarantee, so conflict-free first creation is not
 claimed.
 
+Once the session file has loaded successfully, the plugin normally reads
+its latest contents inside the atomic update, avoiding a separate full
+read. Edits queued during that save are kept for the next update. If another device removes
+or replaces the active chat, review the synced transcript before resending.
+Confirmation of a send uses the committed messages even when another save
+is waiting. If the
+known store disappears, saving fails instead of recreating it from a stale
+copy. Restore the file and reload before continuing.
+
 Session sync does not make absolute PDF/Zotero paths portable. Context attached
 to chat messages may preserve portable identity such as a Zotero attachment key,
 file hash, vault-relative path, and page number, but device-local absolute paths
@@ -2379,6 +2392,13 @@ be trusted until the path is corrected.
 | Discovery | Find a testable connection | Requests exploration within the workspace policy. Checks for an existing conclusion, distinguishes inference from observation and proposes a control, measurable prediction and rejection criterion when supported. It can find no new candidate. |
 | Off | Read supplied material directly | Bypasses automatic retrieval. It does not delete the index. |
 
+Off still allows the current conversation, attached documents and direct
+lookups you request. Start a fresh chat for an independent question. In
+every mode the sidebar tells the model to keep searches out of conversation
+archives, settings and logs. The Codex CLI also blocks direct reads of the
+vault's session store in its filesystem sandbox. This protection does not
+extend to unrelated copies, other providers or external tool servers.
+
 On narrow desktop sidebars the model controls wrap below the mode selector.
 Open a project note before requesting a project comparison in the sidebar.
 Name the observation and the topic of the paper in the question. The two
@@ -2403,10 +2423,25 @@ A method may have a separate condition in an appendix or another section.
 Research and Discovery can provide one related passage with its own page
 and a reference to the primary excerpt. Check both passages before drawing
 a contrast. A missing match does not establish that no exception exists.
+Asking for page numbers in a Korean method explanation can still retrieve
+both the main text and appendix. Naming an actual page restricts the
+lookup. A complete, distinctive title can resolve a short overlapping
+phrase when the question does not identify a second paper.
+When two requested methods share a numerical boundary, a separate
+definition can replace a redundant third passage from the same page.
+The definition must have its own matching heading and corroborating text.
+If the longer quotation would exceed the remaining space, the shorter
+verified condition can still accompany its main passage when both fit.
 When excerpts answer the question, the model can cite them directly.
 Independent missing details can be checked together. A request for
 verification, uncertain evidence or an unresolved conflict still needs a
 source check.
+
+For a passage marked `pdf_excerpt`, the supplied label and indexed PDF page
+are enough to cite the supplied text without looking for a missing link.
+This does not verify omitted figures or other pages. The model can cite
+your working notes by path and line range when available. It still checks whether a
+proposed connection already appears in your notes.
 
 A report is a lead. Check the underlying passage before relying on its
 assumptions. Discovery results stay in the conversation until you choose

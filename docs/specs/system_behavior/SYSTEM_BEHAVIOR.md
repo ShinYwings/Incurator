@@ -15,6 +15,28 @@ a falsifiable test. Never promote it or infer global novelty automatically.
 The CLI profile is optional. Omission preserves the existing retrieval path.
 No new storage schema or background indexing is involved.
 
+The sidebar restricts source searches to relevant documents. Stored
+conversations, runtime records and settings are excluded even when the
+reader authorizes direct source lookup with automatic retrieval off. This
+does not discard messages in the active thread. The native Codex launch
+adds filesystem restrictions for private history independent of the model's
+instructions. User-authorized collection notes remain searchable.
+Use only supplied line ranges. Other providers and independently configured tool servers
+have their own access controls.
+
+In deep modes a verified `pdf_excerpt` supplies original text for its
+displayed passage only. A reference label and indexed page suffice for a
+plain citation. Use a supplied link when available. Use working-note paths
+and line ranges for observations. Avoid a second lookup just to reconstruct
+a link. Continue checking missing material, conflicts and prior hypotheses.
+
+In a Korean question asking for the reason behind a method, requesting
+page numbers for the answer does not select a page. A standalone trailing
+page-number formatting phrase in the derived English terms may be ignored
+for topic proof and scope when the original explicitly requests it. Keep
+actual page constraints in both word orders, quoted phrases, exclusions and bibliographic
+lookups on the ordinary path. Retain the complete query for retrieval.
+
 For unconstrained Korean Search, recognize compound particles when finding
 Markdown sections. If no ranked or recovered display is available, try at
 most 18 additional source candidates using exact English terms from a small

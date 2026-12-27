@@ -1064,29 +1064,44 @@ describe("complete() per-call model override (v0.21.0 Convert-to-LaTeX fast mode
 });
 
 describe("Codex native vault access", () => {
-  function commandFor(provider: PluginSettings["provider"], policy: ToolPolicy, image = false) {
-    const client = new LLMClient({ ...DEFAULT_SETTINGS, provider }, {} as never) as any;
+  function commandFor(provider: PluginSettings["provider"], policy: ToolPolicy, image = false, knowledge = false, vault = "/vault with spaces") {
+    const client = new LLMClient({ ...DEFAULT_SETTINGS, provider, sidechatKnowledgeEnabled: knowledge }, {} as never) as any;
     // Stub configuration I/O, not sandbox dispatch: the real wrapper must never
     // be reached by a Codex command, even when no external wrapper is available.
     client.syncCodexMcpConfig = () => undefined;
+    client.getCliCwd = () => "/repo/.cache/cli";
     client.allowedRoots = () => ["/vault with spaces", "/external Zotero", "/external Zotero/storage"];
-    client.sandboxWriteRoots = () => ["/vault with spaces"];
-    client._chatImagePaths = image ? ["/cache/chat_images/run/image.png"] : [];
-    client._chatImageRunDir = image ? "/cache/chat_images/run" : null;
+    client.sandboxWriteRoots = () => [vault];
+    client._chatImagePaths = image ? ["/repo/.cache/cli/chat_images/run/image.png"] : [];
+    client._chatImageRunDir = image ? "/repo/.cache/cli/chat_images/run" : null;
     client.wrapWithOsSandbox = () => { throw new Error("nested sandbox reached"); };
     return client.buildCliCommand("read original notes", "/cache/answer", provider, true, policy);
+  }
+
+  // Parse the actual per-launch overrides. A profile that is defined but
+  // never selected would leave hidden shell reads unrestricted.
+  function permissions(args: string[]) {
+    const profile = args.find(a => a.startsWith("default_permissions="))?.split('"')[1];
+    expect(profile).toBeTruthy();
+    const entry = (key: string) => args.find(a => a.startsWith(`permissions.${profile}.${key}=`));
+    return { profile, roots: entry("workspace_roots"), fs: entry("filesystem") };
   }
 
   it.each(["openai", "deepseek", "ollama"] as const)("launches %s Codex directly with vault-only write grants", (provider) => {
     const command = commandFor(provider, "auto", true);
     expect(command.command).toBe("codex");
-    expect(command.args).toContain("workspace-write");
-    const roots = command.args.flatMap((arg: string, i: number) => arg === "--add-dir" ? [command.args[i + 1]] : []);
-    expect(roots).toEqual(["/vault with spaces", "/cache/chat_images/run"]);
-    expect(command.args).not.toContain("/external Zotero");
+    expect(command.args.slice(0, 3)).toEqual(["--profile", "obsidian", "exec"]);
+    const { roots, fs } = permissions(command.args);
+    expect(roots).toContain('"/vault with spaces"=true');
+    expect(roots).toContain('"/repo/.cache/cli/chat_images/run"=true');
+    expect(fs).toContain('":root"="read"');
+    expect(fs).toContain('":workspace_roots"={"."="write"');
+    expect(command.args.join(" ")).not.toContain("/external Zotero");
     expect(command.args).toContain('approval_policy="never"');
-    expect(command.args).toContain("sandbox_workspace_write.writable_roots=[]");
-    expect(command.args).toContain("sandbox_workspace_write.exclude_slash_tmp=true");
+    expect(command.args).toContain("--strict-config");
+    expect(command.args).toContain("--ephemeral");
+    expect(command.args).not.toContain("--sandbox");
+    expect(command.args).not.toContain("--add-dir");
     expect(command.args).not.toContain("danger-full-access");
     expect(command.stdin).toBe("read original notes");
     expect(command.args).toContain("--output-last-message");
@@ -1095,9 +1110,62 @@ describe("Codex native vault access", () => {
   it.each(["none", "local-only"] as const)("keeps %s read-only even with images", (policy) => {
     const command = commandFor("openai", policy, true);
     expect(command.command).toBe("codex");
-    expect(command.args).toContain("read-only");
+    const { fs } = permissions(command.args);
+    expect(fs).toContain('":workspace_roots"={"."="read"');
+    expect(fs).not.toContain('"write"');
+    expect(fs).toContain('"/vault with spaces/.curator/*sessions*"="deny"');
     expect(command.args).not.toContain("--add-dir");
-    expect(command.args).not.toContain("workspace-write");
+  });
+
+  it.each([false, true])("blocks chat history independently of Knowledge = %s", knowledge => {
+    const { fs, profile, roots } = permissions(commandFor("openai", "auto", false, knowledge).args);
+    expect(profile).not.toBe(permissions(commandFor("openai", "auto").args).profile);
+    expect(roots).not.toContain("chat_images");
+    for (const path of [
+      ".curator/sessions.json", "/vault with spaces/.curator/*sessions*", ".curator/runtime",
+      ".obsidian", "/vault with spaces/.obsidian*/**", ".stversions", ".curator/.stversions",
+      "/repo/.cache/cli/codex-output-*", "/repo/.cache/cli/agy-*.log",
+    ]) expect(fs).toContain(`"${path}"="deny"`);
+    for (const dir of ["/repo/.cache", "/repo/.cache/cli/chat_images"]) {
+      expect(fs).toContain(`"${dir}"={"."="deny"}`);
+    }
+    expect(fs).not.toContain('".curator"="deny"');
+    expect(fs).not.toContain("Collections");
+  });
+
+  it("keeps literal vault names out of the glob syntax and quotes TOML keys", () => {
+    const vault = '/연구 "lab" [2026]';
+    const { roots, fs } = permissions(commandFor("openai", "auto", false, false, vault).args);
+    expect(roots).toContain(`${JSON.stringify(vault)}=true`);
+    const pattern = '/연구 "lab" \\[2026\\]/.curator/*sessions*';
+    expect(fs).toContain(`${JSON.stringify(pattern)}="deny"`);
+  });
+
+  it("preserves a trailing space in the vault and blocks linked custom config and plugin roots", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "incurator-privacy-")));
+    try {
+      const vault = join(root, "notes $HOME ");
+      const config = join(root, "config [lab]");
+      const plugin = join(root, "linked plugin");
+      for (const dir of [vault, vault.trim(), config, plugin]) mkdirSync(dir);
+      symlinkSync(config, join(vault, ".desktop"), "dir");
+      symlinkSync(plugin, join(config, "incurator"), "dir");
+      const client = new LLMClient(DEFAULT_SETTINGS, {} as never, vault, undefined, undefined, undefined,
+        { configDir: ".desktop", pluginDir: ".desktop/incurator" }) as any;
+      client.getCliCwd = () => join(root, "repo/.cache/cli");
+      const args = () => client.codexPermissions(false, null);
+      const { fs, roots } = permissions(args());
+      expect(roots).toContain(`${JSON.stringify(vault)}=true`);
+      expect(roots).not.toContain(`${JSON.stringify(vault.trim())}=true`);
+      expect(fs).toContain(`${JSON.stringify(config)}={"."="deny"}`);
+      expect(fs).toContain(`${JSON.stringify(plugin)}={"."="deny"}`);
+      // A link may change between two launches of the same plugin instance.
+      rmSync(join(vault, ".desktop"));
+      symlinkSync(root, join(vault, ".desktop"), "dir");
+      expect(args).toThrow(/overlap/i);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1125,10 +1193,6 @@ describe("CLI tool-scope sandbox source contract (v0.23.0)", () => {
   it("controls claude via the tool surface (--tools '' popover / --disallowedTools sidechat)", () => {
     expect(source).toContain('["--tools", ""]');
     expect(source).toContain('"--disallowedTools", "Bash", "Read", "Write", "Edit", "WebFetch"');
-  });
-
-  it("scopes codex by toolPolicy (read-only popover / workspace-write sidechat)", () => {
-    expect(source).toContain('ephemeral ? "read-only" : "workspace-write"');
   });
 
   it("threads toolPolicy and retains OS wrapping for non-Codex CLIs", () => {
@@ -1271,6 +1335,7 @@ describe("CLI model effort arguments", () => {
     const client = new LLMClient(settings, {} as never) as any;
     client.syncClaudeMcpConfig = () => "/tmp/claude-mcp.json";
     client.syncCodexMcpConfig = () => undefined;
+    client.getCliCwd = () => "/repo/.cache/cli";
     client.syncAgyMcpConfig = () => undefined;
     client.allowedRoots = () => [];
     client.wrapWithOsSandbox = (base: unknown) => base;

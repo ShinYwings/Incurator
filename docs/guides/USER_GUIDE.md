@@ -1798,6 +1798,27 @@ and text. The link appears only when both passages fit and their pages
 are verified. Coverage depends on the indexed text and shared terminology.
 Check the full paper if a boundary case remains unclear.
 
+Method questions use distinctive terms in the paragraph itself to avoid
+heading-only matches. A citation shared across pages is insufficient on
+its own to link a limitation. A labeled PDF excerpt can be cited by the
+supplied reference label and page for the text shown. In the sidebar, turning Knowledge off leaves
+requested source checks available. The Codex CLI blocks direct reads of
+the vault's private session store even during those checks.
+
+If an appendix supplies two useful passages, including a condition, a
+redundant third one can give way to a uniquely supported definition on
+another page. The question must also target the definition's heading.
+A shared number alone is insufficient.
+
+When a longer quotation would exceed the remaining budget, the system
+can retain the verified condition from the same passage if there is room
+for both the main passage and that condition.
+
+When asking for a method and its exception, include the complete title
+and ask for page numbers. If the main text and appendix repeat a specific
+limitation, their shared citation and technical context can help surface
+both. A specific page request still keeps its own scope.
+
 ### PDF coverage when the outline is missing
 
 New imports of PDFs without a table of contents keep the text before

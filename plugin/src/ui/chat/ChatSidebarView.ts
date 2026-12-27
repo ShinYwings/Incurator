@@ -123,6 +123,7 @@ import {
   normalizePluginModelEffort,
 } from "../../types";
 import { RenameJournal } from "../../utils/renameJournal";
+import { sessionReceipt, type SessionReceipt } from "../../utils/sessionData";
 import { resolveWorkspacePath, workspaceRelpathForFile } from "../../context/workspaceScope";
 import {
   buildWorkspaceNotesBlock,
@@ -5343,8 +5344,9 @@ export class ChatSidebarView extends ItemView {
       session,
       ...sessions.filter((item) => item.id !== activeId),
     ];
+    let proof: SessionReceipt | undefined;
     try {
-      await this.plugin.saveSessionData();
+      proof = await this.plugin.saveSessionData();
     } catch (err) {
       // A newer operation can take ownership while the writer is busy.
       if (previous && session.messages === snapshot) Object.assign(session, previous);
@@ -5353,12 +5355,14 @@ export class ChatSidebarView extends ItemView {
     // A successful write can still have selected a remote winner. Never
     // acknowledge a missing Send or undo an intentional switch while saving.
     if (this.messages !== transcript) return;
-    const data = this.plugin.sessionData;
-    const committed = data.chatSessions.find(s => s.id === activeId);
-    if (data.activeChatSessionId !== activeId || !committed ||
-        committed.messages.length !== snapshot.length ||
-        snapshot.some((msg, i) => msg.id !== committed.messages[i].id ||
-          msg.content !== committed.messages[i].content || msg.role !== committed.messages[i].role)) {
+    // A queued edit can keep live state ahead of disk. Validate this batch's
+    // own commit, retaining compatibility with older void-returning adapters.
+    const { activeChatSessionId, messages } = proof ?? sessionReceipt(this.plugin.sessionData);
+    if (this.plugin.sessionData.activeChatSessionId !== activeId ||
+        activeChatSessionId !== activeId || !messages ||
+        messages.length !== snapshot.length ||
+        snapshot.some((msg, i) => msg.id !== messages[i].id ||
+          msg.content !== messages[i].content || msg.role !== messages[i].role)) {
       this.showSyncedSession();
       return;
     }

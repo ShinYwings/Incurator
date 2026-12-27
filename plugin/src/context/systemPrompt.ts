@@ -18,11 +18,15 @@ export function knowledgeGuidance(mode?: KnowledgeMode): string {
       "Avoid further lookup unless requested. A miss can reflect wording or language. " +
       "For insufficient evidence, identify the gap and suggest Research.";
   }
+  // A verified external excerpt intentionally has no vault target. Resolving a
+  // link for it can trigger repeated filesystem searches without checking a claim.
   const compare = "Separate each project observation, the paper's primary passage and your inference. " +
     "Compare conditions, measurements and conflicts. Read any Related condition with its cited passage before " +
     "claiming a difference. Prefer current methods. Summaries are leads. Cite both sources or identify missing evidence. " +
-    "Use sufficient excerpts directly. For gaps or explicit verification, batch independent checks and " +
-    "avoid reopening material already verified. ";
+    "A pdf_excerpt is primary evidence for only the displayed text. Cite reference_label and indexed_page_number " +
+    "in plain text when no vault link is supplied. Use the supplied note path and line ranges when available. " +
+    "Use sufficient excerpts directly and do not search for a missing link. For gaps, conflicts or explicit verification, " +
+    "batch independent checks on the specific missing facts. Skip progress narration and stop when supported. ";
   if (mode === "research") return "Research mode. " + compare;
   return "Discovery mode. " + compare +
     "Check what is already documented before proposing a connection. State the specific new inference and " +
@@ -49,6 +53,7 @@ const DIRECT_QUESTION_GUIDANCE =
 // the full example. Keep a syntax hint for requests the heuristic misses.
 const BASE_INSTRUCTIONS =
   "A manufactured insight is worse than none.\nUse Markdown. Put all math in $...$ inline or $$...$$ display, never backticks or backslash delimiters. " +
+  "Limit file lookups to relevant notes and linked sources. Never search chat archives, settings, logs or private runtime files for evidence. " +
   "Cite exact supplied vault paths as [[vault/relative/path|label]]. Copy supplied vault_link_target values exactly. " +
   "Omit .md only, keep anchors (#^block before #heading). Never invent a vault path. Use plain text when uncertain.\n" +
   "Suggest edits or settings only on request. Never write files directly. Propose scoped edits in fenced " +

@@ -1,14 +1,17 @@
 """Keep a qualifier's own citation separate from the main method."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
-from curator import context_service
+from curator import context_service, db
 from curator.retrieval import evidence
 from curator.retrieval.models import EvidenceItem, EvidencePack, QueryRequest
 
 from .test_natural_evidence import paths as paths, span
+from .test_paper_conditions import _EXCEPTION, _RULE, passage, path as path
+from .test_paper_passages import paper as paper
 
 
 def _hit(paths, body):
@@ -27,7 +30,7 @@ def test_condition_delivery_preserves_originals_and_graph(paths, monkeypatch, mo
     req = QueryRequest(question="How does flux tracking work?", knowledge_mode=mode, english_query="flux tracking")
     monkeypatch.setattr(evidence, "named_passages", lambda *a: [main, second, third])
 
-    def check_query(path, anchors, policy, query):
+    def check_query(path, anchors, policy, query, ranked):
         assert query == "flux tracking"
         return main.id, extra
 
@@ -40,6 +43,78 @@ def test_condition_delivery_preserves_originals_and_graph(paths, monkeypatch, mo
     else:
         assert pack.qualification == (main.id, extra.id)
         assert extra.id in pack.source_span_ids
+
+
+@pytest.mark.parametrize("mode", ["research", "discovery"])
+@pytest.mark.parametrize("preview", ["complete", "unverified", "missing clause"])
+def test_qualifier_keeps_only_verified_longer_ranked_context(path, mode, preview):
+    rule = passage(path, _RULE, 4)
+    full = _EXCEPTION + " The detector records the residual delay to correct the following frame."
+    extra = passage(path, full, 17)
+    existing = {"complete": full, "unverified": full + " Fabricated.", "missing clause": full[len(_EXCEPTION):]}
+    pack = EvidencePack("local", items=[rule, replace(extra, text=existing[preview])])
+    req = QueryRequest(question="Explain the integrated signal threshold.", knowledge_mode=mode)
+    evidence._reserve_originals(SimpleNamespace(state_db=path), req, pack, None, ranked=[rule])
+    assert pack.qualification == (rule.id, extra.id)
+    assert [it.id for it in pack.items] == [rule.id, extra.id]
+    assert pack.items[1].text == (full if preview == "complete" else _EXCEPTION)
+
+
+@pytest.mark.parametrize("mode", ["research", "discovery"])
+@pytest.mark.parametrize("limit,slots,form", [
+    (200, 2, "full"), (100, 2, "compact"), (70, 2, "omitted"), (100, 1, "omitted"),
+    (38, 2, "no anchor"),
+])
+def test_budget_uses_verified_condition_only_when_full_preview_would_be_lost(
+    path, monkeypatch, mode, limit, slots, form,
+):
+    rule = passage(path, _RULE, 4)
+    full = _EXCEPTION + " The detector records the residual delay to correct the following frame."
+    extra = passage(path, full, 17)
+    paths = SimpleNamespace(state_db=path, root=path.parent)
+    req = QueryRequest(question="Explain the integrated signal threshold.", mode="local", knowledge_mode=mode)
+    pack = EvidencePack("local", items=[rule, extra])
+    evidence._reserve_originals(paths, req, pack, None, ranked=[rule])
+    monkeypatch.setattr(evidence, "build_evidence", lambda *a, **kw: pack)
+    result = context_service.ContextService(paths, config={}).context_fetch(req, limit_tokens=limit, max_items=slots)
+    trace = db.get_query_trace(path, result["trace_id"])
+    snapshot = trace["retrieval_trace"]["context_service"]
+    assert "compact_condition" not in str(trace) and "compact_condition" not in str(result)
+    assert pack.items[1].text == full
+    expected = [] if form == "no anchor" else [rule.id]
+    if form in ("full", "compact"):
+        expected.append(extra.id)
+        last = result["items"][-1]
+        assert last["detail"] == (full if form == "full" else _EXCEPTION)
+        assert last["locator"]["page_number"] == 17 and rule.id in last["summary"]
+        assert not result["next"]
+    else:
+        assert snapshot["omitted_items"][-1]["detail"] == full
+        assert result["next"][-1]["item_id"] == extra.id
+    assert [row["record_id"] for row in result["items"]] == expected
+    assert snapshot["selected_items"] == result["items"]
+    assert result["budget"]["used_tokens"] == sum(row["token_cost"] for row in result["items"])
+
+
+@pytest.mark.parametrize("fault", ["stale rule", "stale condition", "derived", "different text", "other source"])
+def test_compact_fallback_never_reuses_invalidated_proof(path, fault):
+    rule = passage(path, _RULE, 4)
+    extra = passage(path, _EXCEPTION + " More contextual explanation." * 4, 17)
+    pack = EvidencePack("local", items=[rule, extra])
+    req = QueryRequest(question="Explain the integrated signal threshold.", knowledge_mode="research")
+    evidence._reserve_originals(SimpleNamespace(state_db=path), req, pack, None, ranked=[rule])
+    if fault == "stale rule":
+        pack.items[0].evidence_status = "stale"
+    elif fault == "stale condition":
+        pack.items[1].evidence_status = "stale"
+    elif fault == "derived":
+        pack.items[1].truth_status = "derived"
+    elif fault == "different text":
+        pack.items[1].text = "Different observation. " * 10
+    else:
+        pack.items[1].source_span_ids = [rule.id]
+    selected, omitted, _ = context_service._apply_budget(pack.items, limit_tokens=100)
+    assert selected == [rule] and omitted == [pack.items[1]]
 
 
 @pytest.mark.parametrize("mode,question", [
@@ -92,3 +167,40 @@ def test_qualifier_respects_user_and_working_constraints(paths, monkeypatch, que
     req = QueryRequest(question=question, knowledge_mode="research", english_query=terms)
     evidence._reserve_originals(paths, req, pack, None, ranked=[hit])
     assert pack.items == [hit]
+
+
+@pytest.mark.parametrize("tail,allowed", [
+    ("page numbers", True), ("page number", True), ("Page Numbers.", True),
+    ("-page numbers", False), ("flipped-page numbers", False),
+    ("page numbers: 4-6", False), ("page number 4", False), ("page IV", False),
+    ("pages 2-5", False), ("page 2 page numbers", False), ("-drift page numbers", False),
+    ('"displacement" page numbers', False), ("4 page numbers", False),
+])
+def test_output_page_numbers_do_not_select_a_page(paper, tail, allowed):
+    path, first, _ = paper
+    request = QueryRequest(
+        question="Polar Flux Tracking 논문의 변위 보정이 필요한 이유를 본문과 부록의 쪽수와 함께 알려줘.",
+        english_query=f"polar flux tracking drift displacement {tail}", knowledge_mode="research",
+    )
+    from curator.retrieval import paper as source
+    assert source.allows_qualification(request) is allowed
+    assert (first in [it.id for it in source.named_passages(path, request, None)]) is allowed
+    assert not source.allows_qualification(replace(request, question="Polar Flux Tracking 3쪽의 이유는?"))
+    assert not source.allows_qualification(replace(request, question="Polar Flux Tracking 예외는?"))
+
+
+def test_korean_causal_question_still_respects_bibliography_and_figures():
+    assert evidence._method_question("논문에서 보정이 필요한 이유를 본문과 부록에서 찾아 쪽수와 함께 알려줘.")
+    assert not evidence._method_question("논문에서 보정이 필요한 이유를 언급한 참고문헌의 저자는?")
+    assert not evidence._method_question("보정이 필요한 이유를 그림 4에서 찾아줘.")
+
+
+@pytest.mark.parametrize("locator", ["페이지 번호 4", "쪽수 4–6", "페이지 번호: 4", "쪽수 #4", "페이지 4"])
+def test_original_page_number_constrains_an_incomplete_translation(paper, locator):
+    from curator.retrieval import paper as source
+    request = QueryRequest(
+        question=f"Polar Flux Tracking 논문의 {locator}에서 변위 보정이 필요한 이유를 알려줘.",
+        english_query="polar flux tracking drift displacement page numbers", knowledge_mode="research",
+    )
+    assert not source.allows_qualification(request)
+    assert not source.named_passages(paper[0], request, None)

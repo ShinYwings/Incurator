@@ -64,6 +64,33 @@ def test_shared_technical_phrase_without_number(path):
     assert result is not None and result[1].id == exception.id
 
 
+@pytest.mark.parametrize("fault", ["", "citation", "other topic", "no support", "different claim", "other sentence"])
+def test_repeated_cited_limitation_needs_shared_topic_and_local_query_support(path, fault):
+    anchor = passage(path, "The fitting heuristic [9] averages the trace, which is not enough to locate a beacon.", 2)
+    body = "This is not enough to stabilize flux according to [9], because each beacon spreads light."
+    body = {
+        "citation": body.replace("[9]", "[7]"),
+        "other topic": body.replace("beacon", "sample"),
+        "no support": body.replace("stabilize flux", "reduce drift"),
+        "different claim": body.replace("not enough", "undefined"),
+        "other sentence": "Previously shown in [9]. " + body.replace(" according to [9]", ""),
+    }.get(fault, body)
+    target = passage(path, body, 21)
+    pair = paper.qualifying_passage(path, [anchor], None, "beacon fitting trace stabilize flux")
+    if fault:
+        assert not pair
+    else:
+        assert pair and pair[0] == anchor.id and pair[1].id == target.id and pair[1].text == body
+
+
+@pytest.mark.parametrize("other", ["[5, 6]", "[5–6]", "[5-6]", "[9]"])
+def test_second_reference_makes_a_repeated_limitation_ambiguous(path, other):
+    anchor = passage(path, "The fitting heuristic [9] averages the trace, which is not enough to locate a beacon.", 2)
+    passage(path, f"This is not enough to stabilize flux according to {other}, "
+                  "although [9] describes the beacon hardware.", 21)
+    assert not paper.qualifying_passage(path, [anchor], None, "beacon fitting trace stabilize flux")
+
+
 @pytest.mark.parametrize("fault", [
     "different paper", "same page", "code", "changed", "new source", "wrong citation", "caption", "stale",
     "scope", "tie", "not shown", "already ranked", "other threshold", "boilerplate", "unrelated", "plain",
@@ -276,3 +303,22 @@ def test_do_not_add_another_topic_to_an_explicit_exception(path):
     anchor = passage(path, "The focal envelope is undefined in the degenerate case of a missing baseline.", 3)
     passage(path, "The only exception is when the focal envelope overlaps the alignment baseline.", 11)
     assert paper.qualifying_passage(path, [anchor], None, "focal envelope degenerate") is None
+
+
+@pytest.mark.parametrize("fault", ["", "gap", "unshown end", "different paragraph", "balanced", "new sentence"])
+def test_another_limitation_cannot_hide_a_verified_split_exception(path, fault):
+    rule = "The focal envelope overlaps the alignment baseline (drawn as a dark"
+    clause = "line), the only exception being a focal envelope disjoint from the baseline."
+    if fault == "balanced":
+        rule += " line)."
+    if fault == "new sentence":
+        clause = "Another " + clause
+    anchor = passage(path, rule + (" line)." if fault == "unshown end" else ""), 2)
+    other = passage(path, "One exception to the focal envelope sampling procedure is a fixed lens.", 3)
+    prefix = "Different topic. " if fault == "different paragraph" else ""
+    target = passage(path, prefix + clause, 4 if fault == "gap" else 3)
+    pair = paper.qualifying_passage(path, [replace(anchor, text=rule), other], None, "focal envelope baseline")
+    if fault:
+        assert pair is None
+    else:
+        assert pair and pair[0] == anchor.id and pair[1].id == target.id

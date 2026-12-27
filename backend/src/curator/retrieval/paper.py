@@ -22,6 +22,7 @@ _CONSTRAINED = re.compile(
     r'(?:^|\s)-\S|["`]|\[\[|\b(?:papers|studies|versus|vs|except|excluding|figures?|tables?|pages?)\b'
     r'|\b(?:fig|tab|p)\.\s*\d|\d+\s*(?:쪽|페이지)|(?:그림|도표|표)\s*\d|논문들|다른\s*논문'
     r'|\b(?:contradict\w*|conflict\w*|survey|overview|without|ignore|exclude)\b'
+    r'|(?:쪽수|페이지(?:\s*번호)?)\s*(?:은|는)?\s*[:：#=]?\s*\d'
     r'|모순|상충|(?:논문|[a-z0-9+#])(?:은|는|을|를|만)?\s*(?:제외|빼고|말고|대신)', re.I,
 )
 _NON_PROSE = re.compile(
@@ -65,6 +66,14 @@ _GENERIC = _words(
 )
 
 
+def _title_phrase(path: str) -> str:
+    # Some reference imports join a surname and "et al." directly to the
+    # final title word. Only strip that complete attribution pattern.
+    name = re.split(r"(?:19|20)\d\d\b| - ", Path(path).stem, maxsplit=1)[0]
+    name = re.sub(r"(?<=[a-z])[A-Z][a-z]+ et al\.$", "", name)
+    return " " + " ".join(re.findall("[a-z0-9]+[+#]*|[가-힣]+", name.lower())) + " "
+
+
 def _paper(conn: sqlite3.Connection, question: str, policy: CurationPolicy | None) -> tuple[int, str] | None:
     # Only the user's original words can scope the lookup. PDF projections
     # may be named .md and have a separate Markdown note with the same title.
@@ -74,6 +83,8 @@ def _paper(conn: sqlite3.Connection, question: str, policy: CurationPolicy | Non
     if len(rows) > 4096:
         return None
     found = []
+    fragments: set[str] = set()
+    independent = False
     for sid, path in rows:
         # Imported reference names may append a publication year directly
         # to the final word. Do not count the author or parent folder.
@@ -84,11 +95,13 @@ def _paper(conn: sqlite3.Connection, question: str, policy: CurationPolicy | Non
         # A three-word sequence, distinctive two-word ending or exact
         # mixed-case method name can resolve a title. Never break ties by ID.
         words = [w.lower() for w in title]
-        if (any(f" {a} {b} {c} " in query for a, b, c in zip(words, words[1:], words[2:]))
-                or (len(title) >= 2 and (len(title) == 2 or f" {words[-3]} " not in query)
-                    and min(map(len, title[-2:])) >= 4
-                    and f" {words[-2]} {words[-1]} " in query)
-                or (len(title[0]) >= 5 and re.search("[a-z][A-Z]", title[0]) and title[0] in raw)):
+        hits = {f" {a} {b} {c} " for a, b, c in zip(words, words[1:], words[2:]) if f" {a} {b} {c} " in query}
+        ending = (len(title) >= 2 and (len(title) == 2 or f" {words[-3]} " not in query)
+                  and min(map(len, title[-2:])) >= 4 and f" {words[-2]} {words[-1]} " in query)
+        alias = len(title[0]) >= 5 and re.search("[a-z][A-Z]", title[0]) and title[0] in raw
+        if hits or ending or alias:
+            fragments.update(hits)
+            independent |= bool(ending or alias)
             # A matching prefix cannot disambiguate a conflicting edition.
             # Refuse completion of the title by extending one of its tokens.
             for a, b in zip(words, words[1:]):
@@ -99,6 +112,19 @@ def _paper(conn: sqlite3.Connection, question: str, policy: CurationPolicy | Non
             if re.search(rf" {re.escape(words[-1])} (?:v\d+ |(?:과|와) [a-z])", query):
                 return None
             found.append((sid, normalize_relpath(path)))
+    if len(found) > 1 and not independent:
+        # A trigram wholly inside the one requested title can name another
+        # paper incidentally. Refuse copies, extensions and any independent
+        # fragment elsewhere, even when a policy would hide the competitor.
+        names = [_title_phrase(path) for _, path in found]
+        full = [i for i, phrase in enumerate(names) if phrase in query]
+        if len(full) == 1:
+            i = full[0]
+            phrase = names[i]
+            if (len(phrase.split()) >= 4 and sum(phrase in other for other in names) == 1
+                    and all(query.count(part) == phrase.count(part) for part in fragments)
+                    and not re.search(re.escape(phrase) + r"(?:v\d+ |(?:과|와) [a-z])", query)):
+                found = [found[i]]
     if len(found) != 1:
         return None
     sid, path = found[0]
@@ -123,6 +149,18 @@ def _verified_page(row: sqlite3.Row, policy: CurationPolicy | None) -> int | Non
     return page if revision == proof.get("pdf_page_revision") else None
 
 
+def _method_terms(request: QueryRequest) -> str:
+    # A Korean request for source locations can introduce a trailing
+    # "page numbers" in the translation. Only ignore that presentation
+    # hint. Never remove an actual locator or alter the search query.
+    terms = request.working_query
+    if re.search(r"쪽수|페이지\s*번호", request.question):
+        label = re.search(r"(?<!\S)page numbers?\.?\s*$", terms, re.I)
+        if label and not re.search(r"\d\s*$", terms[:label.start()]):
+            return terms[:label.start()].rstrip()
+    return terms
+
+
 def named_passages(
     path: Path, request: QueryRequest, policy: CurationPolicy | None,
 ) -> list[EvidenceItem]:
@@ -133,7 +171,7 @@ def named_passages(
     # absence for a uniquely scoped request.
     if (request.source_key or request.is_knowledge_question is False
             or re.search(r"\b(?:compar|contrast)\w*\b.*\b(?:with|to|against|and)\b", request.question, re.I | re.S)
-            or _CONSTRAINED.search(request.question) or _CONSTRAINED.search(request.working_query)):
+            or _CONSTRAINED.search(request.question) or _CONSTRAINED.search(_method_terms(request))):
         return []
     with db.connect(path) as conn:
         conn.execute("BEGIN")
@@ -141,8 +179,10 @@ def named_passages(
         if paper is None:
             return []
         sid, name = paper
-        terms = " ".join(parse_query(f"{request.question} {request.working_query}").terms)
-        topics = _words(terms) - _words(Path(name).stem) - _GENERIC
+        terms = " ".join(parse_query(f"{request.question} {_method_terms(request)}").terms)
+        # A request for exceptions applies to every method in the paper.
+        # Counting it as a topic rewards unrelated caveats over the rule.
+        topics = _words(terms) - _words(Path(name).stem) - _GENERIC - {"exception"}
         if len(topics) < 2:
             return []
         # Keep code suppression and revision checks identical to other
@@ -159,13 +199,17 @@ def named_passages(
     if len(rows) > 1024:
         return []
     native = _words(request.question)
+    acronyms = _words(" ".join(re.findall(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])", request.question))) & topics
+    phrases = _link_terms(request.working_query)[1] if acronyms else set()
+    supported: set[str] = set()
     ranked = []
     for row in rows:
         text = row["body"].strip()
         if _NON_PROSE.match(text) or secondary_passage(text) or classify_span_loss(text):
             continue
         heading = _HEADING.match(text)
-        hits = topics & _words(text[heading.end():] if heading else text)
+        body = text[heading.end():] if heading else text
+        hits = topics & _words(body)
         if not hits or not (page := _verified_page(row, policy)):
             continue
         # Count a heading when a topic recurs in the explanation or the
@@ -174,7 +218,17 @@ def named_passages(
         direct = head if len(head & native) >= 2 else head & hits
         rank = (len(direct), len(hits), bool(heading), -page, len(text), row["id"])
         ranked.append((rank, row, hits, page))
+        if acronyms and (len(head & native) >= 2 or (
+            acronyms & hits and len(hits) >= 3 and phrases & _link_terms(body)[1]
+        )):
+            supported.add(row["id"])
     ranked.sort(key=lambda item: item[0], reverse=True)
+    # A translated heading can describe an evaluation metric. Prefer
+    # explicit headings or prose explaining the user's acronym with an
+    # adjacent query phrase. Leave independent body ranks undisturbed.
+    if supported and ranked[0][0][0]:
+        best_index = next(i for i, item in enumerate(ranked) if item[1]["id"] in supported)
+        ranked.insert(0, ranked.pop(best_index))
     if ranked and ranked[0][0][0]:
         # The definition and a separate explanation often share a page.
         # Prefer a standalone passage to a lower-case column fragment.
@@ -192,6 +246,23 @@ def named_passages(
             it[3] == page and not re.match(r"(?!where\b)[a-z]", it[1]["body"].lstrip()),
             overlap(it[1]["body"]) if it[3] == page else 0, it[0],
         ), reverse=True)
+    # A highly ranked implementation paragraph can bury the objection
+    # repeated in the appendix. Prefer only an unambiguous two-page claim
+    # from this verified ranking. The second passage still needs its own
+    # proof during qualification, after the primary slots are diversified.
+    phrase = _title_phrase(name)
+    asks_limit = re.search(r"조건|예외|한계|\b(?:conditions?|exceptions?|limitations?)\b", request.question, re.I)
+    if (re.search(r"본문.*부록|\bmain text\b.*\bappendix\b", request.question, re.I)
+            or (asks_limit and len(phrase.split()) >= 4 and phrase in f" {request.question.lower()} ")):
+        focus = _link_terms(request.working_query)[0]
+        cited = [(it[3], i, limits) for i, it in enumerate(ranked)
+                 if (limits := _cited_limits(it[1]["body"], focus))]
+        if len(cited) == 2:
+            first, second = sorted(cited)
+            # Use the same numeric veto as the subsequent source check.
+            a, b = (_link_terms(ranked[i][1]["body"])[2] for _, i, _ in cited)
+            if first[0] < second[0] and first[2] & second[2] and not (a and b and a.isdisjoint(b)):
+                ranked.insert(0, ranked.pop(first[1]))
     best = ranked[:3]
     if len(best) < 2:
         return []
@@ -201,6 +272,31 @@ def named_passages(
         if not extras:
             return []
         best[-1] = max(extras, key=lambda it: it[0])
+    # A same-page evaluation may merely repeat the definition's terms.
+    # Keep the definition and its exception. Only a unique second heading
+    # with the same decision boundary can claim the redundant third slot.
+    if (len(ranked) > 3 and best[0][0][0] and len({it[3] for it in best}) == 1
+            and best[2][2] <= best[0][2] | best[1][2]
+            and not _HEADING.match(last := best[2][1]["body"].strip())
+            and not re.match(r"where\b", last, re.I) and not _CONDITION.search(last.lower())
+            and (limit := _method_threshold(best[1][1]["body"], conditional=True))):
+        number, support, subject = limit
+        _, requested, numbers = _link_terms(request.working_query)
+        primary_phrases = _link_terms(best[0][1]["body"])[1]
+        alternatives = []
+        for item in ranked[3:]:
+            text = item[1]["body"].strip()
+            if item[3] == best[0][3] or len(item[2]) < 2 or not (heading := _HEADING.match(text)):
+                continue
+            labels = _link_terms(heading[1])[1]
+            if not labels or not labels <= requested or labels <= primary_phrases:
+                continue
+            boundary = _method_threshold(text[heading.end():])
+            if (boundary and boundary[0] == number and len(support & boundary[1]) >= 2
+                    and topics & boundary[1] and subject & boundary[2]):
+                alternatives.append(item)
+        if len(alternatives) == 1 and not numbers - {number}:
+            best[-1] = alternatives[0]
     return [EvidenceItem(
         id=row["id"], artifact_id=row["id"], kind="source_span", source_span_ids=[row["id"]],
         title=(row["section_title"] if page == row["page_number"] else None) or name, text=row["body"],
@@ -249,7 +345,7 @@ def _link_terms(text: str) -> tuple[set[str], set[str], set[str]]:
 def allows_qualification(request: QueryRequest) -> bool:
     # A fallback ranking may already respect a page, literal or exclusion.
     # Do not reintroduce an excluded passage through the independent scan.
-    return not (_CONSTRAINED.search(request.question) or _CONSTRAINED.search(request.working_query))
+    return not (_CONSTRAINED.search(request.question) or _CONSTRAINED.search(_method_terms(request)))
 
 
 def _condition_excerpts(body: str) -> Iterator[str]:
@@ -284,6 +380,40 @@ def _condition_excerpts(body: str) -> Iterator[str]:
             yield text
 
 
+def _method_threshold(text: str, *, conditional: bool = False) -> tuple[str, set[str], set[str]] | None:
+    # Match a single unitless decimal at a clause boundary. A technical
+    # phrase in another sentence must not validate an unrelated measurement.
+    if not _DECIMAL.search(text):
+        return None
+    clean = _REFERENCE.sub("", text)
+    matches = list(_DECIMAL.finditer(clean))
+    if len(matches) != 1:
+        return None
+    value = matches[0]
+    if value[0].endswith("%") or clean[value.end():value.end() + 1] not in ",.;:":
+        return None
+    sentences = _condition_excerpts(clean) if conditional else re.split(r"(?<=[.?!])\s+(?=[A-Z])", clean)
+    for sentence in sentences:
+        # A version token can contain the digits of a measurement elsewhere
+        # in the paragraph. Check the decimal and its own governing verb.
+        decimal = _DECIMAL.search(sentence)
+        if not decimal:
+            continue
+        predicate = re.search(
+            r"\b(?:reach(?:es|ed)?|meets?|met|exceed(?:s|ed)?|cross(?:es|ed)?|"
+            r"(?:falls?|drops?) below|threshold (?:of|at))\s+$", sentence[:decimal.start()], re.I,
+        )
+        if not predicate:
+            continue
+        # Performance can reach the same value as a decision boundary.
+        # Require a shared subject in the local clause before the verb.
+        clause = re.split(r"[,;:]|\b(?:and|but|while|where)\b", sentence[:predicate.start()], flags=re.I)[-1]
+        subject = " ".join(clause.split()[-6:])
+        if not re.search(r"\b(?:accuracy|precision|recall|AUC|F1|PSNR|SSIM|latency|runtime)\b", subject, re.I):
+            return value[0], _link_terms(sentence)[0], _link_terms(subject)[0]
+    return None
+
+
 def _with_premise(body: str, excerpt: str) -> str:
     # An anaphoric explanation can omit what failed. Retain only adjacent
     # source prose, without scoring that context as part of the match.
@@ -301,8 +431,30 @@ def _with_premise(body: str, excerpt: str) -> str:
     return body[start:end] if end - start <= 640 else excerpt
 
 
+def _cited_limits(text: str, topics: set[str]) -> set[tuple[str, str, str]]:
+    # An appendix can restate a negative claim using different vocabulary.
+    # Require a single in-sentence citation, matching predicate and shared
+    # subject. Each sentence must independently support a second query term.
+    limits: set[tuple[str, str, str]] = set()
+    if "[" not in text or "not " not in text.lower():
+        return limits
+    for sentence in _condition_excerpts(text):
+        # A singleton beside a citation group or range does not disambiguate
+        # which work made the claim. Count every bracket before extracting it.
+        ref = re.search(r"\[\d{1,3}\]", sentence)
+        if not ref or sentence.count("[") != 1 or sentence.count("]") != 1:
+            continue
+        for cue in _CONDITION.finditer(sentence.lower()):
+            if cue[0].startswith("not "):
+                support = (_link_terms(sentence)[0] & topics) - _words(cue[0])
+                if len(support) >= 2:
+                    limits.update((ref[0], cue[0], term) for term in support)
+    return limits
+
+
 def qualifying_passage(
     path: Path, anchors: list[EvidenceItem], policy: CurationPolicy | None, query: str = "",
+    ranked: dict[str, EvidenceItem] | None = None,
 ) -> tuple[str, EvidenceItem] | None:
     """Find a single independently citable qualification of a ranked PDF passage."""
     direct = {it.id: it.text for it in anchors[:3] if it.source_span_ids == [it.id]
@@ -351,6 +503,8 @@ def qualifying_passage(
         except ValueError:
             return None
         source = first["source_id"]
+        limits = {key: _cited_limits(direct[key], topics) for key in rules}
+        has_limits = any(limits.values())
         # A complete exception can already be in the primary ranking.
         # Keep checking shared thresholds, but avoid adding a weaker
         # limitation on a different subject in that case.
@@ -359,6 +513,13 @@ def qualifying_passage(
             or (len(topics & words) >= 2 and _EXPLICIT.search(direct[key]))
             for key, (words, _, numbers) in rules.items() if proven[key][0]["source_id"] == source
         )
+        # A different exception on the next page can mask a rule split
+        # mid-parenthesis. A clipped preview must reach the actual paragraph
+        # end. Only a matching initial fragment can close it on the next page.
+        unfinished = {
+            key for key in rules if covered and proven[key][0]["body"].rstrip().endswith(direct[key].rstrip())
+            and re.search(r"\([^()]{1,120}$", direct[key].rstrip())
+        }
         # The correlated code check for every row would scale quadratically
         # on books. Nominate with cheap text reads, then prove the finalists
         # under this same snapshot. Do not infer uniqueness on partial scans.
@@ -376,15 +537,21 @@ def qualifying_passage(
             for excerpt in _condition_excerpts(body):
                 terms, phrases, numbers = _link_terms(excerpt)
                 focus = len(topics & terms)
+                cited = _cited_limits(excerpt, topics) if has_limits else set()
                 for anchor, (words, pairs, thresholds) in rules.items():
                     shared = len(words & terms)
-                    if proven[anchor][0]["source_id"] != source or shared < 3:
+                    repeated = bool(cited & limits[anchor])
+                    if proven[anchor][0]["source_id"] != source or (shared < 3 and not repeated):
                         continue
                     threshold = bool(numbers & thresholds)
                     phrase = len(phrases & pairs)
-                    if not threshold and (covered or not phrase or (numbers and thresholds)
-                                          or focus < min(len(topics), 2)):
-                        continue
+                    if not threshold:
+                        if not (phrase or repeated) or (numbers and thresholds) or focus < min(len(topics), 2):
+                            continue
+                        if covered and not (anchor in unfinished and phrase and body.lstrip().startswith(excerpt)
+                                            and re.match(r"[a-z][^()]{0,119}\)", excerpt)
+                                            and _EXPLICIT.search(excerpt)):
+                            continue
                     clean = re.sub(r"[\s_*]+", "", excerpt.lower())
                     if any(clean in shown for shown in displayed):
                         continue
@@ -408,6 +575,7 @@ def qualifying_passage(
                 continue
             row, page = candidates[key]
             if (row["source_id"] != source or page == proven[anchor][1]
+                    or (covered and not score[0] and page != proven[anchor][1] + 1)
                     or excerpt not in row["body"] or excerpt in direct[anchor]):
                 continue
             if winner:
@@ -419,8 +587,16 @@ def qualifying_passage(
             return None
         _, key, anchor, excerpt = winner
         row, page = candidates[key]
+        # Reuse richer ranked prose only after verifying the entire preview
+        # against this revision. A clipped hit can miss the actual exception.
+        text = _with_premise(row["body"], excerpt)
+        existing = ranked.get(key) if ranked else None
+        compact = None
+        if existing and text != existing.text and text in existing.text and existing.text in row["body"]:
+            compact = (anchor, text)
+            text = existing.text
         return anchor, EvidenceItem(
             id=key, artifact_id=key, kind="source_span", source_span_ids=[key],
             title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],
-            text=_with_premise(row["body"], excerpt),
+            text=text, compact_condition=compact,
         )

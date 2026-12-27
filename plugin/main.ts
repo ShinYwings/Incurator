@@ -113,7 +113,12 @@ import {
   collectBackendProcess,
 } from "./src/utils/backendProcess";
 import { createCoalescedWriter } from "./src/utils/coalescedWriter";
-import { normalizeSessionData } from "./src/utils/sessionData";
+import {
+  normalizeSessionData,
+  reconcileSessionData,
+  sessionReceipt,
+  type SessionReceipt,
+} from "./src/utils/sessionData";
 import { vaultMachineCacheDir } from "./src/utils/machineCache";
 import {
   mergeDeviceRegistry,
@@ -166,6 +171,7 @@ export default class ObsidianAIAgent extends Plugin {
   private settingsPersistPromise: Promise<void> = Promise.resolve();
   private zoteroProfilesPersistPromise: Promise<void> = Promise.resolve();
   private sessionStoreWritable = false;
+  private sessionStoreExists = false;
   private deletedZoteroProfiles: Record<string, number> = {};
   private localIncuratorRepoPathHint = "";
   private runtimePluginBundleHash: string | null = null;
@@ -199,7 +205,8 @@ export default class ObsidianAIAgent extends Plugin {
       this.vaultRoot,
       () => this.persistSettings(),
       this.mcpManager,
-      () => this.assertActivePluginBundle()
+      () => this.assertActivePluginBundle(),
+      { configDir: this.app.vault.configDir, pluginDir: this.manifest.dir }
     );
     this.llmClient.setLocalPdfToolRunner(this.buildLocalPdfToolRunner());
     this.incuratorClient = new IncuratorClient(
@@ -1650,6 +1657,7 @@ export default class ObsidianAIAgent extends Plugin {
       this.app.vault.adapter,
       this._sessionsPath
     );
+    this.sessionStoreExists = canonical.kind === "valid";
     if (canonical.kind === "valid") {
       this.sessionData = canonical.value;
       this.sessionStoreWritable = true;
@@ -1710,33 +1718,40 @@ export default class ObsidianAIAgent extends Plugin {
   // The writes are redundant, not merely frequent: they all persist the same
   // mutable object, so the last subsumes the rest. Coalescing is lossless.
   // See createCoalescedWriter for the ordering guarantee.
-  private readonly sessionWriter = createCoalescedWriter<SessionData>(
-    () =>
-      normalizeSessionData(
-        JSON.parse(JSON.stringify(this.sessionData)) as Partial<SessionData>
-      ),
+  // Serialize once, before any asynchronous I/O. Each batch returns its own
+  // commit so Send never verifies against a newer, still-pending local edit.
+  private readonly sessionWriter = createCoalescedWriter<string, SessionReceipt>(
+    () => JSON.stringify(this.sessionData),
     (snapshot) => this.writeSessionData(snapshot)
   );
 
-  async saveSessionData(): Promise<void> {
+  async saveSessionData(): Promise<SessionReceipt> {
     return this.sessionWriter.save();
   }
 
-  private async writeSessionData(snapshot: SessionData): Promise<void> {
+  private async writeSessionData(snapshot: string): Promise<SessionReceipt> {
     if (!this.sessionStoreWritable) {
       throw new Error("canonical session store is read-only this session");
     }
 
-    if (!(await this.app.vault.adapter.exists(".curator"))) {
+    if (!this.sessionStoreExists && !(await this.app.vault.adapter.exists(".curator"))) {
       await this.app.vault.adapter.mkdir(".curator");
     }
 
     try {
-      this.sessionData = await writeMergedSessionStore(
+      const committed = await writeMergedSessionStore(
         this.app.vault.adapter,
         this._sessionsPath,
-        snapshot
+        snapshot,
+        this.sessionStoreExists
       );
+      this.sessionStoreExists = true;
+      // Rebind the view to peer winners immediately, preserving local edits
+      // and tombstones queued during this commit for the next atomic merge.
+      this.sessionData = this.sessionWriter.pending()
+        ? reconcileSessionData(this.sessionData, committed)
+        : committed;
+      return sessionReceipt(committed);
     } catch (error) {
       if (error instanceof SessionStoreBlockedError) {
         this.sessionStoreWritable = false;

@@ -175,6 +175,25 @@ describe("captured Knowledge guidance", () => {
     expect(prompt("research", false)).not.toContain("Related condition");
   });
 
+  it("keeps direct source checks separate from conversation archives in every mode", () => {
+    for (const text of [prompt("research", false), prompt("search"), prompt("research"), prompt("discovery")]) {
+      expect(text).toContain("Never search chat archives");
+      expect(text).toContain("linked sources");
+      expect(text).not.toContain("hidden directories");
+    }
+  });
+
+  it.each(["research", "discovery"] as const)("cites existing passage locators before further checks in %s", (mode) => {
+    const text = prompt(mode);
+    expect(text).toMatch(/pdf_excerpt.*reference_label.*indexed_page_number/);
+    expect(text).toContain("only the displayed text");
+    expect(text).toContain("path and line ranges when available");
+    expect(text).toContain("do not search for a missing link");
+    expect(text).toContain("conflicts");
+    expect(prompt(mode, false)).not.toContain("pdf_excerpt");
+    expect(prompt("search")).not.toContain("pdf_excerpt");
+  });
+
   it("checks prior work and allows a negative discovery result without promotion", () => {
     const text = prompt("discovery");
     expect(text).toMatch(/already documented/);
