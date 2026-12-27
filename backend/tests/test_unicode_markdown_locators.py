@@ -80,3 +80,52 @@ def test_unicode_equivalence_alone_never_authorizes_a_different_locator(
     locators = context_service._locator_map(paths.state_db, [report])
     assert sorted(checked) == ([] if reference else sorted(ids))
     assert [locators[sid].relpath for sid in ids] == [stored, stored]
+
+
+@pytest.mark.parametrize("cause", ["repeated", "renamed"])
+def test_moved_file_opens_without_promoting_a_stale_passage(synced_note, cause):
+    paths, ids, _, current = synced_note
+    path = paths.state_db
+    # Simulate a previous directory move. Only the first span loses its
+    # exact section proof. The equation still has an unambiguous heading.
+    old = f"archive/{current}"
+    note = paths.root / current
+    if cause == "repeated":
+        note.write_text(note.read_text() + "\n\n# Other\n\nCalibrated displacement.")
+    with db.connect(path) as conn:
+        conn.execute("UPDATE sources SET content_hash=?", (parsers.parse(note).content_hash,))
+        conn.execute("UPDATE source_spans SET relpath=?", (old,))
+        if cause == "renamed":
+            conn.execute("UPDATE source_spans SET section_title='Previous' WHERE id=?", (ids[0],))
+
+    request = QueryRequest(question="displacement", knowledge_mode="search")
+    service = context_service.ContextService(paths)
+    pack = service.context_fetch(request)
+    hit = next(item for item in pack["items"] if item["record_id"] == ids[0])
+    locator = hit["locator"]
+    assert locator["relpath"] == current
+    assert locator["locator_status"] == "fallback_file"
+    assert all(locator[field] is None for field in ("heading", "block_id", "toc_id", "page_number"))
+    assert hit["freshness_state"] == "stale"
+    assert hit["summary"] == current
+    verified = service.context_verify(
+        pack_id=pack["pack_id"], verification_handle=hit["verification_handle"],
+        expected_snapshot_id=pack["snapshot"]["snapshot_id"],
+    )
+    assert verified["locator"] == locator
+    assert verified["item"]["freshness_state"] == "stale"
+
+    # A cached direct link can still look exact. A later file-only proof
+    # must also win on a report, without rewriting the ranking inputs.
+    spans = db.get_source_spans_by_ids(path, [ids[0]])
+    stale = context_service._locator_from_span(spans[0], {"id": 1, "relpath": old, "file_type": "md"})
+    assert stale.locator_status == "exact"
+    report = EvidenceItem("REP", "community_report", "Report", "Summary",
+                          source_span_ids=ids, community_report_id="REP", locator=stale)
+    locators = context_service._locator_map(path, [report])
+    payload = context_service._item_payload(report, locators)
+    assert payload["locator"] == locator
+    assert payload["title"] == "Report"
+    assert payload["truth_state"] == "derived" and payload["freshness_state"] == "stale"
+    assert report.locator == stale and report.evidence_status == "ok"
+    assert locators[ids[1]].relpath == current and locators[ids[1]].heading == "Model"
