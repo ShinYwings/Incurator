@@ -530,14 +530,16 @@ The popup follows the selection even if focus changes before you click Ask AI.
   open, the ability is not offered at all. CLI providers (Antigravity `agy`,
   Claude, Codex) do not get the page reader — they keep automatic
   reference-following only.
-- **Codex vault reads (v0.82.9)**: Codex runs directly with its native sandbox.
-  Wrapping it in a second OS sandbox can prevent even a file read from starting
-  on macOS (`sandbox_apply: Operation not permitted`). Vault and external
-  reference reads need no approval dialog. Sidebar commands retain
-  `workspace-write`; ephemeral calls retain `read-only`. Only the vault and CLI
-  operational cache are writable, not an external Zotero library. The launch
-  clears inherited extra writable roots, excludes broad `/tmp`, and uses the
-  plugin's cache-local temporary directory. Global Codex settings are unchanged.
+- **Codex vault reads (v0.87.4)**: Codex uses its native sandbox. A second
+  OS sandbox can prevent even a file read from starting on macOS
+  (`sandbox_apply: Operation not permitted`). The plugin retains the
+  `obsidian` profile and sets a fresh permission profile for each request.
+  It disables approval prompts. The sidebar can write to the vault and its
+  operational cache, including its temporary directory. Ephemeral calls
+  have read access only. External Zotero libraries remain readable without
+  a write grant. Private history is excluded even when Knowledge is off.
+  On Linux and Windows, wildcard exclusions cover matches at command start.
+  No global Codex settings change.
   These rules apply to every CLI fallback that executes Codex.
 - **Sandboxed CLI providers (v0.23.0)**: when your provider is a CLI agent
   (Antigravity `agy`, Claude, or Codex), that agent has its own built-in tools the

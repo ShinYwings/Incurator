@@ -1070,8 +1070,8 @@ claude, codex; Ollama/DeepSeek use the HTTP image-block path), `LLMClient` MUST:
   CLIs retain the OS wrapper (§13.6).
 - **Enable scoped `Read` for image-bearing turns ONLY**: drop `Read` from the
   claude `--disallowedTools` denylist and add `--add-dir <chat_images dir>`;
-  antigravity reads natively under `--add-dir`; codex reads under
-  `--sandbox workspace-write` + `--add-dir`. DB-scoped MCP curator tools stay
+  antigravity reads natively under `--add-dir`. Codex gives the current
+  image directory its own native workspace root (§13.6). DB-scoped MCP curator tools stay
   available (denylist mode — NOT `--allowedTools`, which would drop MCP). The gate
   is "any message in the assembled `LLMMessage[]` payload carries an image part": a
   **text-only turn MUST keep the hardened denylist that lists `Read`** and MUST NOT
@@ -1082,8 +1082,8 @@ claude, codex; Ollama/DeepSeek use the HTTP image-block path), `LLMClient` MUST:
   dir>` — NOT the broad allowed roots (vault + Zotero) — so the re-enabled `Read`
   cannot reach arbitrary vault/Zotero files (claude has no blanket permission
   bypass, so an out-of-add-dir `Read` would prompt/deny). This preserves the
-  v0.23.0 no-vault-read hardening for image turns. Antigravity retains its broad add-dir set. Codex reads natively, but its
-  add-dir grants WRITE access and therefore includes only vault/cache roots.
+  v0.23.0 no-vault-read hardening for image turns. Antigravity retains its broad add-dir set. Codex grants WRITE access
+  only to sidechat vault/cache roots, including the active image directory.
 - **Cleanup robustness.** Cleanup (below) MUST also run if pre-spawn setup
   (`getCliCwd`/`buildCliCommand`) throws synchronously before any child spawns, since
   no `close`/`error` event fires in that case.
@@ -1127,6 +1127,21 @@ corrupt. Initial creation may use a sibling temporary file plus rename; a failed
 temp write or rename MUST leave any previous target intact and remove the
 temporary file. The adapter has no portable simultaneous create-if-absent/CAS
 guarantee, so that first-create limitation is explicit.
+
+After a valid load or successful creation, ordinary saves go directly to
+`process()` without a separate directory check, file lookup or history read.
+The callback validates the current file on every save. Its sanitized candidate
+can be reused only if the adapter confirms exactly the serialized candidate.
+If the adapter returns different text, validate and install that text. If the
+adapter fails before the callback runs, diagnose invalid state with a typed
+read. A vanished file must never be recreated from stale in-memory history.
+Initial creation and migration retain directory setup and the typed preflight.
+
+Each dispatched save owns one immutable JSON snapshot. A request arriving
+during a write retains the newer local changes for the next batch, even if
+the earlier commit replaces the plugin's in-memory history before dispatch.
+That batch merges against the then-current disk state. No caller receives a
+success indication before its own batch commits.
 
 ```typescript
 interface SessionData {
@@ -2858,17 +2873,19 @@ the `find_mvg_text.py`-style exploit). This section governs the CLI path.
     Image-bearing turns are the one exception (§2.1.3): `Read` is re-enabled but
     `--add-dir` is confined to the per-run `chat_images` dir, so the read grant
     cannot reach the broad allowed roots.
-  - **codex (v0.82.9)** — execute directly with native `--sandbox read-only`
-    (ephemeral) / `workspace-write` (sidechat). Never wrap this executable in
-    Seatbelt/bwrap: nested macOS sandbox application can fail before reads run.
+  - **codex (v0.87.4)** — execute directly with a fresh native
+    [permission profile](https://developers.openai.com/codex/permissions)
+    per request. Never wrap this executable in Seatbelt/bwrap. Nested macOS
+    sandbox application can fail before reads run.
     This includes DeepSeek/Ollama CLI fallbacks using the same executable.
-    `--add-dir` means WRITE access: sidechat uses realpath-resolved vault roots
-    and its scoped image directory only, never the external Zotero reference.
-    Pin `approval_policy="never"`, `sandbox_workspace_write.writable_roots=[]`,
-    and `sandbox_workspace_write.exclude_slash_tmp=true` per launch. The cache
-    cwd and cache-local TMPDIR remain operational write locations. Reads use
-    native default read access; a denied write fails without escalation.
-    Ephemeral invocations get no additional writable roots. No global config
+    Keep the `obsidian` settings profile and pin `approval_policy="never"`.
+    Define `default_permissions` and its matching `permissions` entry on
+    the command line. Each profile has a unique name because Codex merges
+    identically named profiles across configuration layers. Use the real vault,
+    CLI cwd and current image directory as workspace roots. Sidechat can
+    write there, including the cache-local TMPDIR. Ephemeral calls grant
+    only reads. External Zotero PDFs are readable without a write grant.
+    Omit the legacy `--sandbox` preset and `--add-dir` grants. No global config
     changes, full-access mode, or unsandboxed retry. A Zotero directory nested
     inside the vault overlaps its existing write grant; it is not an external
     read-only root. User-configured MCP services retain their trust boundary.
@@ -2925,6 +2942,27 @@ the `find_mvg_text.py`-style exploit). This section governs the CLI path.
   set, and cannot modify the Zotero library at all.
 - External user-configured `mcpServers` are the user's own trust boundary and are
   NOT sandboxed by this mechanism (documented limitation).
+
+#### 13.6.1 Codex transcript isolation (v0.87.4)
+
+Direct shell reads are independent of Knowledge retrieval. Apply the same
+denials to Off, Search, Research and Discovery, including calls from transient
+surfaces. Deny the vault's `.curator/sessions.json`, temporary and conflict
+copies, sync version directories, `.curator/runtime` and `.obsidian` storage
+including device variants. Exclude provider transcript storage, previous
+repository cache artifacts, CLI answers, diagnostics and sibling image runs.
+The active conversation travels through the assembled prompt and active
+image directory. Ordinary notes, `.curator/Collections`, `index.md` and
+linked papers remain available to direct searches.
+
+Check the generated profile with `codex sandbox` against a disposable vault.
+Test direct reads, hidden recursive search, a symlink to the session file,
+ordinary note edits, an external read-only paper and current versus stale
+images. The policy protects these locations. Independently exported copies
+elsewhere and user-configured MCP servers remain separate boundaries.
+Codex on Linux and Windows expands deny globs at process start. An exact
+rule also covers the primary session path. A new conflict copy created
+during a running process may only be matched on its next launch.
 
 ### 13.7 Local PDF Reader Tools (v0.41.0)
 
@@ -3097,7 +3135,7 @@ boundary closed by §13.5/§13.6.
 - **Every `ToolPolicy` gate is exhaustive.** Three decisions key off
   `ToolPolicy`: MCP injection, local-tool injection, and the CLI-sandbox
   `ephemeral` flag of §13.6 (which governs `--add-dir` roots, Claude's
-  `--tools`/disallowed-tools, and Codex's `--sandbox` mode). All three MUST be
+  `--tools`/disallowed-tools, and Codex's native filesystem permissions). All three MUST be
   exhaustive over the union with a `never`-typed default, so a newly added
   policy value is a compile error rather than a silent grant. `"local-only"`
   is ephemeral for §13.6 purposes: the local reader is plugin-executed and
