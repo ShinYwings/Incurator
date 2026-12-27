@@ -78,14 +78,27 @@ def _json(obj: Any) -> str:
 
 def revision(session: dict) -> tuple[float, int, str]:
     """Use the desktop's ordering, including pre-revisionId sessions."""
-    messages = session.get("messages", [])
+    messages = session.get("messages")
     if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
         raise ValueError("Invalid chat messages")
+    # Validate before ranking. A corrupt newer transcript must never displace
+    # the accepted revision and release the only owners of its diagnostics.
+    for message in messages:
+        if "turnId" in message:
+            _id(message["turnId"])
+        traces = message.get("promptTraceIds", [])
+        if not isinstance(traces, list) or not all(
+            isinstance(trace, str) and trace for trace in traces
+        ):
+            raise ValueError("Invalid chat trace links")
     stamp = session.get("updatedAt")
     if stamp is None:
-        stamp = session.get("createdAt") or 0
-    rev = session.get("revisionId")
-    if not rev:
+        stamp = session.get("createdAt")
+    if stamp is None:
+        stamp = 0
+    if "revisionId" in session:
+        rev = _id(session["revisionId"])
+    else:
         projection = [
             [
                 *(m.get(k) or "" for k in ("id", "role", "content", "turnId")),
@@ -252,6 +265,7 @@ class SessionGuard:
         self.sessions: dict[str, dict] = {}
         self.deleted: set[str] = set()
         self.unresolved = 0
+        self.unresolved_links: set[tuple[str, str, str]] = set()
         if root is not None:
             internal = _safe(root / ".curator")
             if _safe(internal / "sessions.json").exists():
@@ -322,7 +336,8 @@ class SessionGuard:
                         (sid, tid, trace),
                     )
                 else:
-                    self.unresolved += 1
+                    self.unresolved_links.add((sid, tid, trace))
+                    self.unresolved = len(self.unresolved_links)
 
 
 @contextmanager

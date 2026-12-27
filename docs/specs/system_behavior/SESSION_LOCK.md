@@ -124,3 +124,11 @@ source of saved-turn identity. Generated provider configurations also strip
 the reserved variable before binding an individual launch. The optional
 `wiki init` build requires the source checkout's `plugin/install-native.cjs`
 entry point. An unrelated directory named `plugin` is insufficient.
+
+A session must have an explicit message array, well-formed turn and
+revision IDs when present, finite timestamps and a list of nonempty strings
+for explicit trace links. The desktop and backend reject an invalid winner
+before replacing any saved ownership. An accepted link without a local
+diagnostic remains a candidate for a later sync. It cannot pin a missing
+record. The cleanup command counts the actual receipt bytes removed by both
+age-based pruning and previously confirmed manual deletions, once per file.

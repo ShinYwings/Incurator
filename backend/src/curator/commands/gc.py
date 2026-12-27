@@ -76,7 +76,7 @@ def gc_plan(
         for item in plan.reclaimable:
             console.print(f"  {gc_mod._human(item.bytes):>9}  {item.path.name}  [dim]{item.reason}[/dim]")
         console.print("\nRun [bold]wiki gc run[/bold] to remove them.")
-    else:
+    elif not receipt_bytes and not sessions_n and not runs_n:
         _ok("Nothing to reclaim.")
 
     days = gc_mod._session_retention_days(config)
@@ -191,13 +191,16 @@ def gc_run(
 
     removed, freed = gc_mod.sweep(plan.reclaimable)
     try:
-        pruned = gc_mod.prune_sessions(paths, config)
+        pruned, receipt_freed = gc_mod.prune_sessions_with_receipts(paths, config)
     except gc_mod.UnreadableSessionStore as exc:
         # Report and leave it alone. Rewriting a store we cannot parse would
         # destroy whatever it holds, and the cache sweep above is unrelated.
-        pruned = 0
+        pruned, receipt_freed = 0, 0
         _warn(f"Chat store left untouched: sessions.json is unreadable ({exc}).")
-    receipt_freed = terminal_receipt_bytes(paths.root,apply=True) if receipt_bytes else 0
+    # A successful age prune already swept every confirmed tombstone,
+    # including manual deletions. Only the manual-only case needs a pass.
+    if receipt_bytes and not pruned:
+        receipt_freed = terminal_receipt_bytes(paths.root, apply=True)
     runs_removed = gc_mod.apply_prompt_run_cap(paths.state_db, keep)
     if json_output:
         _print_json({"removed": removed, "bytes_freed": freed, "sessions_pruned": pruned, "receipt_bytes_freed": receipt_freed, "prompt_runs_pruned": runs_removed})
@@ -210,5 +213,5 @@ def gc_run(
             _ok(f"Removed {pruned} chat session(s) past the retention window.")
         if runs_removed:
             _ok(f"Removed {runs_removed:,} unreferenced LLM call record(s).")
-        if not removed and not pruned and not runs_removed:
+        if not removed and not pruned and not runs_removed and not receipt_freed:
             _ok("Nothing to reclaim.")

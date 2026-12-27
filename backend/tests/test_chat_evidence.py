@@ -219,15 +219,14 @@ def test_prune_reclaims_only_verified_receipts(tmp_path, monkeypatch):
     assert other.exists() and not receipt.exists()
 
 
-def test_manual_deletion_only_collects_receipts_after_explicit_gc(
-    tmp_path, monkeypatch
-):
+@pytest.mark.parametrize("mode", ["manual", "age", "both"])
+def test_explicit_gc_reports_actual_receipt_bytes_once(tmp_path, monkeypatch, mode):
     import uuid
     from typer.testing import CliRunner
     from curator.cli import app
 
     paths = vault(tmp_path, monkeypatch)
-    paths.config_file.write_text("testbed: true\n")
+    paths.config_file.write_text("testbed: true\ngc:\n  sessions_retention_days: 90\n")
     monkeypatch.setenv("VAULT_ROOT", str(paths.root))
     monkeypatch.setattr(
         "curator.commands.gc._repo_cache_root", lambda: tmp_path / "empty"
@@ -241,17 +240,30 @@ def test_manual_deletion_only_collects_receipts_after_explicit_gc(
         publish_receipt(paths.state_db, owner)
     receipt = paths.internal / "session-evidence/s/t" / (owner + ".json")
     size = receipt.stat().st_size
-    write(paths, deleted=True)
+    store = paths.internal / "sessions.json"
+    data = json.loads(store.read_text())
+    if mode == "both":
+        data["chatSessions"].append({**data["chatSessions"][0], "id": "s2"})
+        store.write_text(json.dumps(data))
+        with diagnostic_context({**launch(paths), "sessionId": "s2"}):
+            publish_receipt(paths.state_db, owner)
+    if mode != "age":
+        data["deletedSessionIds"] = ["s"]
+        store.write_text(json.dumps(data))
+    files = list((paths.internal / "session-evidence").glob("*/*/*.json"))
+    expected = sum(item.stat().st_size for item in files)
     runner = CliRunner()
     plan = runner.invoke(app, ["gc", "plan", "--json"])
-    assert json.loads(plan.stdout)["deleted_receipt_bytes"] == size
+    assert json.loads(plan.stdout)["deleted_receipt_bytes"] == (
+        0 if mode == "age" else size
+    )
     assert receipt.exists()
     result = runner.invoke(app, ["gc", "run", "--yes", "--json"])
     assert (
         result.exit_code == 0
-        and json.loads(result.stdout)["receipt_bytes_freed"] == size
+        and json.loads(result.stdout)["receipt_bytes_freed"] == expected
     )
-    assert not receipt.exists()
+    assert all(not item.exists() for item in files)
 
 
 def test_older_peer_cannot_prune_recent_session(tmp_path, monkeypatch):
@@ -273,3 +285,47 @@ def test_invalid_clocks_are_not_eligible(tmp_path, monkeypatch, timestamp):
     paths = vault(tmp_path, monkeypatch)
     write(paths, timestamp=timestamp)
     assert gc.plan_session_prune(paths, {"gc": {"sessions_retention_days": 1}})[0] == -1
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"messages": None},
+        {"revisionId": "../escape"},
+        {"messages": [{"turnId": ""}]},
+        {"messages": [{"promptTraceIds": "PTR-aaaaaaaa"}]},
+        {},
+    ],
+)
+def test_malformed_new_winner_cannot_release_last_link(tmp_path, monkeypatch, invalid):
+    paths = vault(tmp_path, monkeypatch)
+    seed(paths.state_db)
+    write(paths)
+    with diagnostic_context(launch(paths)):
+        publish_receipt(paths.state_db, "owner")
+    candidate = {"id": "s", "updatedAt": 20, **invalid}
+    (paths.internal / "sessions.json").write_text(
+        json.dumps({"chatSessions": [candidate]})
+    )
+    with pytest.raises(ValueError):
+        gc.apply_prompt_run_cap(paths.state_db, 1)
+    with db.connect(paths.state_db) as c:
+        assert tuple(c.execute("SELECT * FROM prompt_session_owners").fetchone()) == (
+            "s",
+            "t",
+            "PTR-aaaaaaaa",
+        )
+
+
+def test_deferred_manual_links_are_conditional_on_complete_incoming_evidence(
+    tmp_path, monkeypatch
+):
+    paths = vault(tmp_path, monkeypatch)
+    msg = dict(id="m", role="user", content="PTR-aaaaaaaa")
+    data = {"chatSessions": [{"id": "s", "messages": [msg]}]}
+    (paths.internal / "sessions.json").write_text(json.dumps(data))
+    with session_guard(paths.state_db) as guard, db.connect(paths.state_db) as c:
+        c.execute("BEGIN IMMEDIATE")
+        guard.reconcile(c)
+        assert guard.unresolved_links == {("s", "m", "PTR-aaaaaaaa")}
+        assert not c.execute("SELECT * FROM prompt_session_owners").fetchall()

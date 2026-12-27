@@ -471,12 +471,19 @@ def prune_sessions(paths, config: dict, *, now: datetime | None = None) -> int:
     reaches every device -- which is what a retention window means, and why the
     default is to keep and the CLI states it before deleting.
     """
+    return prune_sessions_with_receipts(paths, config, now=now)[0]
+
+
+def prune_sessions_with_receipts(
+    paths, config: dict, *, now: datetime | None = None
+) -> tuple[int, int]:
+    """Count sessions and actual receipt bytes together under the writer lock."""
     from .session_evidence import vault_lock
 
     days = _session_retention_days(config)
     path = paths.internal / "sessions.json"
     if days <= 0 or not path.exists():
-        return 0
+        return 0, 0
 
     # Acquire the desktop writer lock before choosing victims. A preview is
     # never authority to erase a session refreshed by an offline peer.
@@ -484,12 +491,12 @@ def prune_sessions(paths, config: dict, *, now: datetime | None = None) -> int:
         return _prune_locked(path, days, now)
 
 
-def _prune_locked(path: Path, days: int, now: datetime | None) -> int:
+def _prune_locked(path: Path, days: int, now: datetime | None) -> tuple[int, int]:
     import json
 
     doomed, kept, data = _split_sessions(path, days, now)
     if not doomed:
-        return 0
+        return 0, 0
 
     tombstones = list(data.get("deletedSessionIds") or [])
     seen = set(tombstones)
@@ -509,8 +516,7 @@ def _prune_locked(path: Path, days: int, now: datetime | None) -> int:
     # Only a durable terminal deletion permits collection of independent
     # diagnostic receipts. Keep unknown content and avoid following symlinks.
     from .session_evidence import collect_deleted_receipts
-    collect_deleted_receipts(path.parent, seen)
-    return len(doomed)
+    return len(doomed), collect_deleted_receipts(path.parent, seen)
 
 
 #: Every table that carries a `prompt_run_id`. A run referenced by ANY of them is
