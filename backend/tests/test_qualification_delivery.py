@@ -299,6 +299,9 @@ def test_preserve_long_verified_method_preview_and_its_formula(path):
 
 @pytest.mark.parametrize("count,phrase,expected", [
     ("3 calibrated cameras", "three calibrated beacons", False),
+    ("3 calibrated cameras", "three calibrated\nbeacons", False),
+    ("3 calibrated cameras", "three calibrated  beacons", False),
+    ("3 calibrated beacons", "three calibrated\nbeacons", True),
     ("3 calibrated beacons", "three calibrated beacons", True),
     ("3 beacons", "1,003 beacons", False), ("1,003 beacons", "three beacons", False),
     ("1/3 beacons", "three beacons", False), ("twenty three beacons", "three beacons", False),
@@ -318,7 +321,7 @@ _CLAIM = "We have developed a sparse beacon solver for stable triangulation."
 _SUPPORT = "The sparse beacon solver relies on stable triangulation for each observation."
 
 
-@pytest.mark.parametrize("caption", ["Figure 1.", "Table 1.", "Fig. 2:"])
+@pytest.mark.parametrize("caption", ["Figure 1.", "Table 1.", "Fig. 2:", "Table IV."])
 def test_earlier_claim_cannot_come_from_embedded_caption(path, caption):
     passage(path, f"We compare baseline runs.\n{caption} {_CLAIM}", 1)
     original = passage(path, _SUPPORT, 7)

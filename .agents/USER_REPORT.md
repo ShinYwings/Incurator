@@ -50,3 +50,6 @@ Agents must check this document and triage the received items into the `To-Do (Q
 - Plan 29b. "A study of Polar Flux Tracking" and publication metadata
   are still promoted when the title occurs in body prose. Keep real
   explanations containing "presented in [19]" and require extra terms.
+- Follow-up 29b. A line break or double space before beacons can
+  collapse the counted unit to "calibrated". The same caption guard
+  must recognize "Table IV." as well as "Table 1.".

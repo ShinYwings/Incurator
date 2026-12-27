@@ -464,7 +464,7 @@ _METHOD = re.compile(
 )
 _MINIMUM = re.compile(r"\b(?:at least|minimum(?: number)? of(?: just)?)\s+", re.I)
 _CARDINALS = "zero one two three four five six seven eight nine ten eleven twelve".split()
-_COUNT = re.compile(r"(?<![.,/\w+-])(\d+|" + "|".join(_CARDINALS) + r")\s+([a-z]{3,}(?:[ -][a-z]+)*)", re.I | re.ASCII)
+_COUNT = re.compile(r"(?<![.,/\w+-])(\d+|" + "|".join(_CARDINALS) + r")\s+([a-z]{3,}(?:(?:\s+|-)[a-z]+)*)", re.I | re.ASCII)
 _COMPOUND_NUMBER = re.compile(
     r"(?:\d[ ,./]+|\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)"
     r"\s+(?:and\s+)?)$", re.I,
@@ -480,6 +480,9 @@ def _counts(text: str) -> set[tuple[int, str]]:
         n, phrase = match.groups()
         if len(n) > 12 or _COMPOUND_NUMBER.search(text[:match.start()]):
             continue
+        # Collapse PDF spacing on the comparison copy alone. The source
+        # excerpt and its offsets must keep the original line wrapping.
+        phrase = " ".join(phrase.split())
         unit = re.split(r"\s+(?:for|to|of|on|from|in|with|are|is|can|must|and|or|fewer|more|than)\b", phrase)[0]
         found.add((int(n) if n.isdecimal() else _CARDINALS.index(n), unit))
     return found
@@ -502,7 +505,7 @@ def _method_claim(
     # just the local statement and any formula it introduces.
     # A figure may precede a real section in OCR page dumps. Only
     # resume after a numbered heading, and never include caption text.
-    captions = list(re.finditer(r"(?:^|(?<=[.?!]))\s*(?:fig(?:ure)?|table)\.?\s+\d+[.:]", body, re.I | re.M))
+    captions = list(re.finditer(r"(?:^|(?<=[.?!]))\s*(?:fig(?:ure)?|table)\.?\s+(?:\d+|[IVX]+)[.:]", body, re.I | re.M))
     if captions:
         heading = re.search(r"(?m)^\d+(?:\.\d+)+\s+[A-Z]", body[captions[-1].end():])
         if not heading:

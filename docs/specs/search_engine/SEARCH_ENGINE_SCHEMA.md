@@ -942,3 +942,8 @@ Before inferring headings on each PDF page, reuse the span tokenizer's
 ordered fence and display ranges. A heading candidate inside either
 range cannot split the protected block. Preserve legacy boundaries for
 historical hash lookup only.
+
+When comparing counted units, keep modifiers and their nouns together
+across PDF line breaks. Recognize embedded Roman numeral table and
+figure labels before splitting the candidate into sentences. Apply
+normalization only during comparison. Preserve the original citation.

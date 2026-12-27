@@ -33,3 +33,4 @@ Decline separated equal-score windows and descriptions consisting only of a repe
 Reject compound cardinal fragments and retain co-located method and condition if they fit.
 Check requested digit-bearing tokens in the visible result and normalize Korean particles before comparing operations.
 Exclude pure named-title matches even on a repeated term, retaining actual method explanations with inline citations.
+Normalize count token whitespace in the comparison only. Match embedded Roman numeral labels under the existing OCR guard.
