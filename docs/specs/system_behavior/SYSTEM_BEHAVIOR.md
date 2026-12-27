@@ -5025,3 +5025,10 @@ Limit supporting method and limitation retrieval to locally supported
 statements. Require corroboration beyond title repetition, retain units
 on counted requirements, and reject ambiguous matches. Independent
 passages imply no new verified connection. Keep the normal fallback.
+
+#### Moved Markdown source spelling
+
+Verify the registered, NFC and NFD forms of both paths. Reject an
+occupied former location, competing files, symbolic paths and malformed
+names. Use the proven on-disk spelling for reading and navigation.
+Retain normalized ownership and policy checks.

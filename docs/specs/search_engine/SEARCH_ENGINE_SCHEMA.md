@@ -542,7 +542,8 @@ resetting the context. Never slice it by hidden embedding width. Fail
 the entire rerank on missing or incompatible output. Preserve the engine's
 explicit fallback and the original fusion order.
 
-For the default Qwen3 ranker only, a compatible causal runtime may
+For the default Qwen3 ranker (repository and cache path must both
+match), a compatible causal runtime may
 retain an identical token prefix across passages of the same request.
 Compare actual token IDs after formatting and truncation. Leave a complete
 scoring suffix and never reuse context across requests. Retain candidate
@@ -553,7 +554,8 @@ build may offload the bundled ranker with CPU initialization fallback.
 For unconstrained Korean questions, a dense result may nominate a small
 set of existing, individually embedded Markdown displays from one verified
 section through a high-ranking paragraph. Reserve one result for the
-leader and admit only complete groups within both caps. Give extra
+leader and admit only complete groups within both caps. Ignore any
+private second page when budgeting for these groups. Give extra
 section members no first-place bonus. A missing or failed ranker
 returns the original support-adjusted RRF results. Keep raw vector
 diagnostics. Respect family restrictions, current index membership, source

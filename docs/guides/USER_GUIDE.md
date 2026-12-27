@@ -1227,13 +1227,16 @@ The lightweight Search mode keeps its own ranking.
 The bundled Qwen3 reranker can reuse the shared part of a question while
 scoring its passages. It discards that state between requests. On Linux
 x86-64, a GPU-enabled llama.cpp installation can accelerate reranking.
-The CPU path remains available without GPU support.
+The CPU path remains available without GPU support. The new optimizations
+require the default model repository and the default file in the model
+cache. A matching filename in another location is insufficient.
 
 Research and Discovery can retain an L3 report after a Markdown note moves.
 In a restricted workspace, both paths must be allowed and the original
 source and passage must be verified. A repeated passage or a changed
 heading can still leave an uncertain citation. Check the passage in the source note
-before citing it.
+before citing it. For a moved note, the original and normalized names
+must identify a single file. The original location must be empty.
 
 Tier-2 LLM/HyDE query expansion is enabled as a recovery mechanism by default:
 Incurator first checks raw lexical/vector confidence, then uses configured
