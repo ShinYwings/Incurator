@@ -50,3 +50,23 @@ the token without reopening an incompatible database, preserving its original
 migration error. Publication accepts decoded lists of diagnostic IDs for
 query traces and optional strings for scalar links. A pre-encoded array or
 numeric ID would produce invalid ownership after SQLite serialization.
+
+## Delayed diagnostics for saved chats
+
+When an accepted message names a missing diagnostic in its text or
+`promptTraceIds`, import keeps the session, turn and trace together until
+the peer's evidence has been checked. A complete matching record can restore
+the diagnostic across retention eviction. The same transaction records the
+local chat owner and preserves the eviction mark. A link alone creates no
+diagnostic or owner. An ordinary deletion that wins its timestamp comparison
+still blocks recovery. A deleted or superseded chat cannot restore a run.
+
+## Late source delivery
+
+Prompt evidence can reach a device before the referenced sources through
+a partial export or a saved chat. On a subsequent import, resolve missing
+positions against portable source keys again, including when the peer sends
+only the sources. A local projection may grow when an observation supplies
+more resolved IDs and preserves every existing ID in order, including
+duplicates. Keep the original observations and historical unresolved tokens
+intact. An integer from another device never supplies a local identity.
