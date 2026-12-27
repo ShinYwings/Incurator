@@ -958,6 +958,11 @@ def _reserve_originals(
             prefix.append(condition)
             pack.qualification = (anchor, condition.id)
     for claim in earlier:
+        # Preserve the ranked preview and its locator. Only spare tokens
+        # after ordinary admission can pay for the whole paragraph.
+        for i, primary in enumerate(prefix[:3]):
+            if primary.id == claim.id and primary.text in claim.text:
+                prefix[i] = replace(primary, expanded_claim=claim.text)
         existing = indexed.get(claim.id)
         if (existing is None or readable(existing)) and all(it.id != claim.id for it in prefix):
             prefix.append(claim)
