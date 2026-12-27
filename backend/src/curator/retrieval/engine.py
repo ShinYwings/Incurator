@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .. import constants, db
+from ..curate_yml import CurationPolicy
 from . import embedding as embedding_mod
 from . import expansion as expansion_mod
 from . import fusion, lexical, vector
@@ -90,6 +91,19 @@ class _VectorOutcome:
     warning: str = ""
 
 
+def _section_order(ids: list[str], groups: list[list[str]], limit: int) -> list[str]:
+    # Keep the winning passage. Do not present a truncated derivation or
+    # append a document which was absent from the actual scored pool.
+    if not ids or limit <= 0:
+        return []
+    selected = [ids[0]]
+    for group in groups:
+        extra = [doc for doc in group if doc not in selected]
+        if len(selected) + len(extra) <= limit and all(doc in ids for doc in extra):
+            selected.extend(extra)
+    return (selected + [doc for doc in ids if doc not in selected])[:limit]
+
+
 def _minmax(values: list[float]) -> list[float]:
     if not values:
         return []
@@ -128,12 +142,14 @@ class HybridEngine:
         embedder: Embedder | None = None,
         reranker: Reranker | None = None,
         expander=None,
+        policy: CurationPolicy | None = None,
     ) -> None:
         self.db_path = db_path
         self.config = search_config or {}
         self.embedder = embedder
         self.reranker = reranker
         self.expander = expander
+        self.policy = policy
 
     @property
     def has_embedder(self) -> bool:
@@ -160,6 +176,7 @@ class HybridEngine:
 
     def _vector_list(
         self, text: str, families: set[str] | None, diagnostics: list[str] | None = None,
+        *, sources: dict[str, str] | None = None,
     ) -> _VectorOutcome:
         """Return vector candidates or an explicit provider-failure warning."""
         from . import model_startup
@@ -191,7 +208,9 @@ class HybridEngine:
                     rows = vector._read_rows(conn, self.embedder.provider, self.embedder.model)
             # Both scans contribute nonfatal diagnostics to the same trace.
             # _VectorOutcome.warning is reserved for failures that drop hits.
-            hits = vector._rank_rows(rows, vecs[0], families, _CANDIDATE_CAP, diagnostics=diagnostics)
+            hits = vector._rank_rows(
+                rows, vecs[0], families, _CANDIDATE_CAP, diagnostics=diagnostics, sources=sources,
+            )
         except vector.VectorCompatibilityError as exc:
             return _VectorOutcome(warning=f"vector_failed: {exc}")
         top_score = hits[0].score if hits else None
@@ -350,6 +369,7 @@ class HybridEngine:
         lex_hit_count = 0
         top_vector_score: float | None = None
         vector_failed = False
+        groups: list[list[str]] = []
 
         if mode in ("hybrid", "lex"):
             lex_raw = lexical.lexical_search(self.db_path, question, families=families, limit=_CANDIDATE_CAP)
@@ -358,7 +378,17 @@ class HybridEngine:
 
         vectors_available = self._vectors_available()
         if mode in ("hybrid", "vec") and vectors_available:
-            outcome = self._vector_list(expanded.vec_texts[0], families, warnings)
+            from . import dense_sections
+
+            # Only the original query can sponsor a section. Expansion and
+            # hypothetical answers must not authorize new source lookups.
+            terms = set()
+            if limit >= 2 and (not families or "source_span" in families):
+                terms = dense_sections.concepts(question, expanded.parsed)
+            sources: dict[str, str] = {}
+            outcome = self._vector_list(
+                expanded.vec_texts[0], families, warnings, sources=sources if terms else None,
+            )
             if outcome.warning:
                 vector_failed = True
                 warnings.append(outcome.warning)
@@ -368,6 +398,10 @@ class HybridEngine:
                     fusion.DEFAULT_WEIGHTS["vec_raw"], outcome.doc_ids
                 )
                 chunk_by_doc.update(outcome.chunk_by_doc)
+                if sources:
+                    groups = dense_sections.sections(self.db_path, sources, terms, self.policy)
+                    chunk_by_doc.update((doc, sources[doc]) for group in groups for doc in group)
+                    sources.clear()
 
         expansion_recovery_only = bool(self.config.get("expansion_recovery_only", True))
         vector_floor = float(self.config.get("expansion_vector_confidence_floor", 0.35))
@@ -429,7 +463,25 @@ class HybridEngine:
                 warnings.append("vector_unavailable: no embedder configured (FTS5-only)")
 
         fuse_cap = int(self.config.get("fuse_cap", 40))
-        fused = fusion.rrf_fuse(ranked_lists, candidate_cap=_CANDIDATE_CAP, fuse_cap=fuse_cap)
+        # Keep raw ranks and scores. Give only otherwise absent documents
+        # a separate expansion contribution. Reserve complete sections inside
+        # the cap, retaining the original RRF order and leader for fallback.
+        if groups and not vector_failed:
+            listed = {doc for _, docs in ranked_lists.values() for doc in docs}
+            missing = [doc for group in groups for doc in group if doc not in listed]
+            if missing:
+                ranked_lists["vec_section"] = (fusion.DEFAULT_WEIGHTS["vec_exp"], missing)
+        else:
+            groups = []
+        fused = fusion.rrf_fuse(
+            ranked_lists, candidate_cap=_CANDIDATE_CAP,
+            fuse_cap=len(ranked_lists) * _CANDIDATE_CAP if groups else fuse_cap,
+        )
+        if groups:
+            keep = _section_order([hit.doc_id for hit in fused], groups, min(limit, fuse_cap))
+            reserved = set(keep)
+            tail = [h for h in fused if h.doc_id not in reserved][:fuse_cap - len(reserved)]
+            fused = sorted([h for h in fused if h.doc_id in reserved] + tail, key=lambda h: h.rank)
 
         # Demote unvalidated claims BEFORE ranking so the penalty actually
         # reorders, rather than after, where it would only relabel.
@@ -438,7 +490,7 @@ class HybridEngine:
         do_rerank = rerank and mode == "hybrid"
         rerank_failed = False
         if do_rerank:
-            ranked, rr_mode = self._rerank(question, fused, chunk_by_doc, limit)
+            ranked, rr_mode = self._rerank(question, fused, chunk_by_doc, len(fused) if groups else limit)
             if rr_mode == "no_rerank":
                 rerank_failed = True
                 fallback_mode = fallback_mode or "no_rerank"
@@ -447,7 +499,13 @@ class HybridEngine:
                 else:
                     warnings.append("no reranker configured: returned RRF order")
         else:
-            ranked = [(h, h.score) for h in fused][:limit]
+            ranked = [(h, h.score) for h in fused]
+        # Use actual scores from this pass only. A failed reranker still
+        # returns the promised unmodified order of its RRF inputs.
+        if groups and not rerank_failed:
+            by_id = {hit.doc_id: (hit, score) for hit, score in ranked}
+            ranked = [by_id[doc] for doc in _section_order(list(by_id), groups, limit)]
+        ranked = ranked[:limit]
 
         # Re-read after inference, including missing rows so that a concurrent
         # deletion cannot shift the reserve-page boundary.

@@ -97,7 +97,7 @@ def test_dense_section_cannot_bypass_constraints(paths, monkeypatch, fault):
         elif fault == "different page":
             conn.execute("UPDATE source_spans SET page_number=2 WHERE id=?", (display,))
         elif fault == "stale preview":
-            conn.execute("UPDATE source_spans SET text_preview='obsolete' WHERE id=?", (display,))
+            conn.execute("UPDATE source_spans SET text_preview='obsolete', content_hash='old' WHERE id=?", (display,))
         elif fault in ("moved", "denied"):
             conn.execute("UPDATE sources SET relpath='New.md' WHERE id=1")
     suffix = {"quote": ' "value"', "exclude": " -ignore", "link": " [[Page]]", "notation": " $x_i$"}
