@@ -561,7 +561,9 @@ an explicit positive score floor. Give extra
 section members no first-place bonus. A missing or failed ranker
 returns the original support-adjusted RRF results. Keep raw vector
 diagnostics. Respect family restrictions, current index membership, source
-identity and the original result limit. Do not query FTS for these results.
+identity and the original result limit. In a path-restricted workspace,
+skip genuine moves before filling the paragraph shortlist. Ordinary span
+policy still requires matching normalized paths. Do not query FTS for these results.
 Skip explicit references, notation, phrases and exclusions. Do not use
 a second query encoder call to recover a display. Keep the lightweight
 lexical Search path unchanged.
