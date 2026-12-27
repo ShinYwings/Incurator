@@ -826,6 +826,14 @@ budget, expansion handles and verification path serve all profiles.
   with a matching technical phrase and multiple topic terms can outrank
   an inline heading suggested only by translation. Keep an explicitly
   named heading's priority. Never use this ranking to resolve a title tie.
+  A complete title of at least four consecutive words in the original question can
+  resolve an overlap consisting solely of fragments inside that title.
+  Keep ordinary retrieval for competing names, aliases, editions or
+  independent matches elsewhere. For such a title or an explicit main-text
+  and appendix request, when two verified pages repeat one cited
+  limitation, put its earlier passage first so source diversity
+  cannot hide the main claim. Apply ordinary qualification checks before
+  labeling the second passage.
   When an appendix definition and its threshold exception lead the results,
   retain both. A third same-page paragraph that adds no subject terms,
   heading or condition can give way to a different page's rule. Require

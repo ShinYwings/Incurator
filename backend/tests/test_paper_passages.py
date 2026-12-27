@@ -294,3 +294,53 @@ def test_same_page_context_cannot_bury_a_second_requested_method(paper, fault):
 def test_numeric_substring_in_condition_cannot_borrow_an_evaluation(version):
     text = f"If integrated energy is unstable {version}, skip this sample. The measured accuracy is 0.72."
     assert _method_threshold(text, conditional=True) is None
+
+
+@pytest.mark.parametrize("fault", [
+    "", "attached author", "copy", "extension", "shorter title", "version", "outside", "alias", "split",
+])
+def test_complete_original_title_can_resolve_only_an_internal_fragment(tmp_path, fault):
+    path = tmp_path / "state.sqlite"
+    db.init_db(path)
+    title = "Polar Flux Tracking With Optical Sensors"
+    name = title + ("Barlow et al. - .md" if fault == "attached author" else ".pdf")
+    register(path, name)
+    register(path, "OpticalTrack Polar Flux Tracking Under Fast Motion.pdf")
+    question = title + " 논문에서 본문과 부록의 근거를 설명해줘."
+    if fault == "copy":
+        register(path, "refs/" + title + "2020 - Fox.md")
+    if fault == "extension":
+        register(path, title + " Revised.pdf")
+    if fault == "shorter title":
+        register(path, "Polar Flux Tracking.pdf")
+    if fault == "version":
+        question = question.replace(title, title + " v2")
+    if fault == "outside":
+        question += " Check under fast motion."
+    if fault == "alias":
+        question += " Also explain OpticalTrack."
+    if fault == "split":
+        question = question.replace(" With ", " and With ")
+    with db.connect(path) as conn:
+        match = _paper(conn, question, None)
+    assert match == ((1, name) if fault in ("", "attached author") else None)
+
+
+@pytest.mark.parametrize("fault", ["", "unrequested", "same page", "conflicting citation", "code", "third match"])
+def test_appendix_request_preserves_a_unique_repeated_cited_objection(paper, fault):
+    path, _, _ = paper
+    for i in range(3):
+        add(path, f"Experiment {i} measures beacon fitting, trace stability, flux and sampling with a new filter.")
+    rule = add(path, "The fitting heuristic [9] averages the trace, which is not enough to locate a beacon.", page=2)
+    condition = "This is not enough to stabilize flux according to [9], because each beacon spreads light."
+    if fault == "conflicting citation":
+        condition = condition.replace("[9]", "[11]")
+    add(path, condition, page=2 if fault == "same page" else 15, code=fault == "code")
+    if fault == "third match":
+        add(path, condition.replace("light", "energy"), page=16)
+    question = "Polar Flux Tracking 논문에서 본문과 부록의 근거를 설명해 줘."
+    if fault == "unrequested":
+        question = question.replace("본문과 부록", "실험")
+    query = replace(_REQUEST, question=question, english_query="beacon fitting trace stability stabilize flux sampling")
+    items = named_passages(path, query, None)
+    assert items and (items[0].id == rule) == (not fault)
