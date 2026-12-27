@@ -22,3 +22,12 @@ Synthetic translation of a previously fixed query gives only the appendix
 when both headings are in the input. Keep private examples out of Git.
 ## 7. Execution Phases (Follow TDD and CI at each phase)
 Document, show failing multi-topic test, patch, rerun and review.
+
+### Review amendment
+USER_REPORT.md at 1c976b7b extends the original negative control. A peer
+showed an accuracy measurement in the very same sentence can still match.
+The author agreed that using an operative threshold predicate directly
+governing the decimal plus a shared technical subject is stronger than a
+sentence bag. Verify both ordinary accuracy reports and reports using
+threshold verbs, as well as an alternate positive. Same release gates and
+scope. Preserve the independent title, unit and ambiguity checks.
