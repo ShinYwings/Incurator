@@ -104,7 +104,6 @@ import {
 import {
   type ChatMessage,
   type ChatSession,
-  type SessionData,
   type CodexReasoningEffort,
   type ContextRef,
   type CuratorQueryResult,
@@ -124,6 +123,7 @@ import {
   normalizePluginModelEffort,
 } from "../../types";
 import { RenameJournal } from "../../utils/renameJournal";
+import { sessionReceipt, type SessionReceipt } from "../../utils/sessionData";
 import { resolveWorkspacePath, workspaceRelpathForFile } from "../../context/workspaceScope";
 import {
   buildWorkspaceNotesBlock,
@@ -5344,7 +5344,7 @@ export class ChatSidebarView extends ItemView {
       session,
       ...sessions.filter((item) => item.id !== activeId),
     ];
-    let proof: SessionData | undefined;
+    let proof: SessionReceipt | undefined;
     try {
       proof = await this.plugin.saveSessionData();
     } catch (err) {
@@ -5357,13 +5357,12 @@ export class ChatSidebarView extends ItemView {
     if (this.messages !== transcript) return;
     // A queued edit can keep live state ahead of disk. Validate this batch's
     // own commit, retaining compatibility with older void-returning adapters.
-    const data = proof ?? this.plugin.sessionData;
-    const committed = data.chatSessions.find(s => s.id === activeId);
+    const { activeChatSessionId, messages } = proof ?? sessionReceipt(this.plugin.sessionData);
     if (this.plugin.sessionData.activeChatSessionId !== activeId ||
-        data.activeChatSessionId !== activeId || !committed ||
-        committed.messages.length !== snapshot.length ||
-        snapshot.some((msg, i) => msg.id !== committed.messages[i].id ||
-          msg.content !== committed.messages[i].content || msg.role !== committed.messages[i].role)) {
+        activeChatSessionId !== activeId || !messages ||
+        messages.length !== snapshot.length ||
+        snapshot.some((msg, i) => msg.id !== messages[i].id ||
+          msg.content !== messages[i].content || msg.role !== messages[i].role)) {
       this.showSyncedSession();
       return;
     }

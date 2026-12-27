@@ -1166,7 +1166,7 @@ describe("durable, interruptible sidebar Send", () => {
 
   it("checks the actual commit even when a queued local snapshot still contains the question", async () => {
     const {view, save, question} = sender();
-    save.mockResolvedValueOnce({chatSessions: [], deletedSessionIds: ["A"]});
+    save.mockResolvedValueOnce({activeChatSessionId: undefined, messages: undefined});
     await view.handleSend();
     expect(view.inputEl.value).toBe(question);
     expect(view.streamAssistantWithContinuation).not.toHaveBeenCalled();

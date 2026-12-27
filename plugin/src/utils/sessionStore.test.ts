@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { App, PluginManifest } from "obsidian";
 import type { SessionData } from "../types";
+import { ChatSidebarView } from "../ui/chat/ChatSidebarView";
 import {
   SessionStoreBlockedError,
   readSessionStore,
@@ -102,6 +103,16 @@ function data(id: string, updatedAt: number): SessionData {
 
 describe("session save dispatch", () => {
   const path = ".curator/sessions.json";
+  const message = (content: string) => ({ id: content, role: "user" as const, content, timestamp: 1 });
+
+  // Use the actual Send persistence and sync rebind, including its ownership
+  // check. Only visual rendering and the filesystem are replaced.
+  function sidebar(plugin: InstanceType<typeof ObsidianAIAgent>) {
+    return Object.assign(Object.create(ChatSidebarView.prototype), {
+      plugin, messages: [message("draft")], transcriptOwner: "local",
+      syncSessionControls: vi.fn(), renderMessages: vi.fn(), renderContextChips: vi.fn(),
+    });
+  }
 
   async function loaded(existing = true) {
     const adapter = new MemoryAdapter();
@@ -144,6 +155,63 @@ describe("session save dispatch", () => {
     expect(exists).not.toHaveBeenCalled();
   });
 
+  it.each(["deleted", "replaced"])("rebinds a %s active transcript while another deletion is queued", async state => {
+    const { adapter, plugin } = await loaded();
+    const view = sidebar(plugin);
+    const sibling = data("survivor", 2).chatSessions[0];
+    sibling.messages = [message("survivor")];
+    plugin.sessionData.chatSessions.push(sibling, ...data("removed", 3).chatSessions);
+    let queued!: Promise<void>;
+    adapter.beforeProcess = () => {
+      queued = view.deleteChatSessionById("removed");
+      const peer = data("local", Number.MAX_SAFE_INTEGER);
+      peer.chatSessions[0].messages = [message("remote")];
+      if (state === "deleted") peer.deletedSessionIds = ["local"];
+      adapter.files.set(path, JSON.stringify(peer));
+    };
+    await view.persistCurrentSession(true);
+    await queued;
+    const owner = state === "deleted" ? "survivor" : "local";
+    expect(view.transcriptOwner).toBe(owner);
+    expect(view.messages[0].content).toBe(state === "deleted" ? "survivor" : "remote");
+    expect(plugin.sessionData.activeChatSessionId).toBe(owner);
+    const disk = JSON.parse(adapter.files.get(path)!) as SessionData;
+    expect(disk.deletedSessionIds?.sort()).toEqual(state === "deleted" ? ["local", "removed"] : ["removed"]);
+    expect(disk.chatSessions.some(s => s.id === "removed")).toBe(false);
+  });
+
+  it("keeps both joined receipts independent of live message and active id edits", async () => {
+    const { adapter, plugin } = await loaded();
+    const process = vi.spyOn(adapter, "process");
+    plugin.sessionData.chatSessions[0].messages = [message("saved")];
+    const first = plugin.saveSessionData();
+    const joined = plugin.saveSessionData();
+    const receipt = await first;
+    plugin.sessionData.activeChatSessionId = "other";
+    plugin.sessionData.chatSessions[0].messages[0].content = "later";
+    for (const result of [receipt, await joined]) {
+      expect(result.activeChatSessionId).toBe("local");
+      expect(result.messages).toEqual([{ id: "saved", role: "user", content: "saved" }]);
+      expect(Object.isFrozen(result.messages?.[0])).toBe(true);
+    }
+    expect(process).toHaveBeenCalledOnce();
+  });
+
+  it("preserves rollback ownership if a queued Send fails after reconciliation", async () => {
+    const { adapter, plugin } = await loaded();
+    const view = sidebar(plugin);
+    let queued!: Promise<void>;
+    adapter.beforeProcess = () => {
+      queued = view.persistCurrentSession(true);
+      adapter.beforeProcess = () => { adapter.failProcessAfterUpdate = true; };
+    };
+    await plugin.saveSessionData();
+    await expect(queued).rejects.toThrow("interrupted process commit");
+    expect(plugin.sessionData.chatSessions[0].messages).toEqual([]);
+    await view.persistCurrentSession(true);
+    expect(JSON.parse(adapter.files.get(path)!).chatSessions[0].messages).toMatchObject([message("draft")]);
+  });
+
   it("keeps later edits live and reports each of three overlapping saves independently", async () => {
     const { adapter, plugin } = await loaded();
     const process = adapter.process.bind(adapter);
@@ -169,28 +237,31 @@ describe("session save dispatch", () => {
       return raw;
     };
     plugin.sessionData.chatSessions[0].updatedAt = 2;
+    plugin.sessionData.chatSessions[0].messages = [message("first")];
     const first = plugin.saveSessionData();
     await started;
     plugin.sessionData.chatSessions[0].updatedAt = 3;
+    plugin.sessionData.chatSessions[0].messages = [message("second")];
     const next = plugin.saveSessionData();
     release();
     const firstProof = await first;
     await secondStarted;
     expect(plugin.sessionData.chatSessions[0].updatedAt).toBe(3);
-    expect(firstProof.chatSessions[0].updatedAt).toBe(2);
+    expect(firstProof.messages?.[0].content).toBe("first");
     plugin.sessionData.chatSessions[0].title = "latest";
     plugin.sessionData.chatSessions[0].updatedAt = 4;
+    plugin.sessionData.chatSessions[0].messages = [message("third")];
     const third = plugin.saveSessionData();
     finishSecond();
-    expect((await next).chatSessions[0].title).toBe("local");
-    expect((await third).chatSessions[0].title).toBe("latest");
+    expect((await next).messages?.[0].content).toBe("second");
+    expect((await third).messages?.[0].content).toBe("third");
     expect(commits).toEqual([2, 3, 4]);
     expect(plugin.sessionData.chatSessions[0]).toMatchObject({ updatedAt: 4, title: "latest" });
   });
 
   it("keeps the queued edit retryable after a failed second commit", async () => {
     const { adapter, plugin } = await loaded();
-    let second!: Promise<SessionData>;
+    let second!: ReturnType<typeof plugin.saveSessionData>;
     adapter.beforeProcess = () => {
       plugin.sessionData.chatSessions[0].updatedAt = 3;
       adapter.beforeProcess = () => { adapter.failProcessAfterUpdate = true; };
