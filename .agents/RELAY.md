@@ -810,3 +810,11 @@ in isolation before considering a release. Do not deploy this checkpoint.
 On release/v0.88.0 in Incurator-lifetime-dev, resuming approved plan 09.
 The user requests the 13 failures fixed, schema completion, then a tested
 release and deployment. Keep production isolated through rehearsal.
+
+### Update (2026-12-27, Codex, v0.88.0 candidate)
+
+Active branch release/v0.88.0. Original 13 failures resolved. Local CLI,
+MCP, plugin build, private schema adoption and recovery rehearsed. User
+explicitly approved backup, verification, production migration and install
+after tests and merge. Preserve current Obsidian state and output.md.
+Do not use any stale chat model or mode from prior release notes.

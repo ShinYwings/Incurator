@@ -33,3 +33,23 @@ failures and three native runtime failures. TypeScript resolved with the
 generated build manifest. The earlier approval and Arena apply to this
 schema change. The user approved backup, verified rehearsal and then live
 adoption. Do not use the service venv to run development checks.
+
+### Release candidate
+
+- The initial ten Python and three TypeScript failures now pass. Two-peer
+  replay covers both import orders, stale history and missing evidence.
+  Real macOS Node/Python lock contention and process-death release passed
+  against the installed addon. The build checks six desktop architectures.
+- A fresh isolated rehearsal checked every prior prompt field, all table
+  counts except the changed version stamp, every owner, foreign keys and
+  SQLite integrity. Independently restored the backed-up prior database
+  and byte-identical chat file. Kept private records outside version control.
+- Regression tests reproduced and fixed stale peer deletion, unverified
+  receipt cleanup, export gaps after adoption and session drift. No rerun
+  of the consumed D2 benchmark. The schema changes do not touch its corpus.
+- CLI smoke covered testbed status, GC preview, export and dry-run import.
+  MCP in-memory transport enumerated the tools and validated the testbed.
+  Real AGY launches passed per-turn delivery through the local MCP protocol,
+  concurrency and interruption. Live provider inference encountered a quota
+  refusal, so no inference claim is made. More details in the Arena record.
+- Platform jobs, PR review and production activation are separate gates.
