@@ -30,3 +30,5 @@ paragraph eligibility. The original lexical holdout was not rerun.
 Full validation and two-device rollout remain the final gates.
 
 31d addresses Linux GPU score differences on whole versus split sequences.
+
+31d archived at afd4ddb9. The loaded Linux GPU now retains every full input.
