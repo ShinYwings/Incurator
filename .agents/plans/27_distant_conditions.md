@@ -38,3 +38,23 @@ measurements and actual answers remain on this machine only.
 2. Verify failures, implement and replay. Check isolated and end-to-end evidence.
 3. Exercise paired app sends, restore the user's model and session, verify
    release checks and review before merge. Report uncertainties explicitly.
+
+## 8. Review follow-up (inbox 74dfaebf)
+Objective and scope remain those above. An independent corpus check found
+right-span/wrong-sentence matches, repeated extraction across pages and noisy
+conditional prose. A correct ID alone is insufficient. Validate the excerpt
+together with the ranking path. Keep fixed positive and distractor examples
+and compare against the same named route without the extra passage.
+
+The retrieval proposal normalizes adjacent phrase inflections, recognizes
+specific limitations and keeps a bounded original paragraph for short
+qualifications. The workspace reviewer showed that arbitrary preceding
+sentences, or lowering overlap globally, would create misleading links.
+The independent auditor found relevant-looking OCR duplicates and off-topic
+conditions even with a valid source proof. Favor sentence-local specificity
+and direct query corroboration where available. Prioritize a verified
+threshold exception, require independent support for broadened cases,
+and withhold noisy or duplicated evidence. Do not require the user to know
+the exception's terms. Preserve the direct evidence and budgets. Test these
+failures first, implement, then re-evaluate both direct anchors and the
+named route for missed and extraneous links. Keep residual gaps explicit.

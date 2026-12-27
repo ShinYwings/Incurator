@@ -684,3 +684,8 @@ No active release task. Preserve output.md and the separate lifetime tree.
 
 - On fix/distant-conditions, v0.87.3. Plan 27 active. Audit and
   in-app replay records stay local. Preserve separate worktree and user files.
+
+### Update (2026-12-27, Codex)
+Plan 27 on fix/distant-conditions. Detailed corpus check led to a sentence
+precision follow-up. Paired desktop comparisons in progress. Do not interrupt
+the temporary model or plugin until the original app state is restored.
