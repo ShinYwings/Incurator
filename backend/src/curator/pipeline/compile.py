@@ -486,15 +486,37 @@ def _alias_passages(
     if target.suffix.lower() not in {".md", ".markdown"}:
         return {}
     parsed = parsers.parse(target)
-    if (not rows[0]["source_hash"] or parsed.content_hash != rows[0]["source_hash"]
-            or page_writer.parse_page(parsed.text).frontmatter.get("type") == "reference"):
+    if not rows[0]["source_hash"] or parsed.content_hash != rows[0]["source_hash"]:
+        return {}
+
+    # Normalization erases YAML indentation. Inspect the raw frontmatter
+    # from the same revision so a nested type cannot hide a reference.
+    # Bad date scalars can raise before the YAML parser reports a syntax
+    # error. Isolate them here so other sources in this batch still hydrate.
+    from ..parsers.base import normalize_text
+
+    raw = target.read_text(encoding="utf-8", errors="replace")
+    if normalize_text(raw) != parsed.text:
+        return {}
+    try:
+        page = page_writer.parse_page(raw)
+    except (ValueError, OverflowError):
+        return {}
+    if page.is_invalid or page.frontmatter.get("type") == "reference":
         return {}
 
     # Ingestion deduplicates by text within a source. Keep every occurrence
     # here so a repeated paragraph cannot inherit an arbitrary heading.
     matches: dict[str, list[source_spans.SpanRecord]] = {}
+    fenced_bodies: set[str] = set()
     for record in source_spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed)):
         matches.setdefault(record.content_hash, []).append(record)
+        # A historical formula can now be the complete body of a fenced
+        # example. Its inner hash can veto inference, never supply text.
+        if record.span_type == "code":
+            lines = record.text.strip().splitlines()
+            if len(lines) >= 3:
+                fenced_bodies.add(source_spans._hash("\n".join(lines[1:-1]).strip()))
     missing = [
         row for row in rows if row["content_hash"] not in matches
         and row["span_type"] in ("heading_section", "code") and not row["metadata"]
@@ -504,12 +526,20 @@ def _alias_passages(
         locations[sid]["relpath"] = relpath
     for row in rows:
         occurrences = matches.get(row["content_hash"])
-        if not occurrences or any(r.text != occurrences[0].text for r in occurrences):
+        if not occurrences:
+            if row["id"] not in out and row["content_hash"] in fenced_bodies:
+                locations[row["id"]] = {"span_type": "code"}
+            continue
+        if any(r.text != occurrences[0].text for r in occurrences):
             continue
         passage = occurrences[0]
         sid = row["id"]
         out[sid] = passage.text
         location: dict[str, Any] = {"relpath": relpath}
+        # Neither a former code role nor a current one can become prose
+        # through a spelling repair. Keep the historical row immutable.
+        if any(r.span_type == "code" for r in occurrences):
+            location["span_type"] = "code"
         # A changed TOC key alone does not invalidate a verified heading.
         # Text without a unique matching location may open only the file.
         if len(occurrences) != 1 or any(
