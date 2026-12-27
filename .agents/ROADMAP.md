@@ -8,9 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.87.3 — ACTIVE, plan 27, fix/distant-conditions.** Link separated paper
-  qualifications, verify condition text, OCR and explicit constraints, improve response latency
-  and compare the two desktop suites against disabled retrieval.
+- **v0.87.3 — DONE, PR #230 merged f49098a3.** Plan 27 archived at
+  e92e1f49. Verified cross-page qualification and working-note excerpts.
+  Completed the source census, paired desktop trials and isolated repeats.
+  Six remote checks passed. No schema change or reindex.
 
 - **v0.87.2 — DONE, PR #229 merged 8902025b.** Plan 26 archived at
   0fa127f6. Six remote checks passed. Verified both scoped and open

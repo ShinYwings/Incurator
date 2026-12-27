@@ -680,20 +680,15 @@ No active release task. Preserve output.md and the separate lifetime tree.
   A separated appendix qualification can still require manual checking.
   No index rebuild. Unrelated worktrees and untracked material preserved.
 
-### Update (2026-12-27, Codex, distant conditions)
+### Update (2026-12-27, Codex, PR #230 merged)
 
-- On fix/distant-conditions, v0.87.3. Plan 27 active. Audit and
-  in-app replay records stay local. Preserve separate worktree and user files.
-
-### Update (2026-12-27, Codex)
-Plan 27 on fix/distant-conditions. Detailed corpus check led to a sentence
-precision follow-up. Paired desktop comparisons in progress. Do not interrupt
-the temporary model or plugin until the original app state is restored.
-
-### Update (2026-12-27, Codex, PR #230)
-- Plan 27 retained at e92e1f49. Code, bilingual guides, local corpus and
-  projection checks complete. Desktop A/B in progress, do not interrupt.
-- The code-review command required login. Independent fallback checks
-  covered project rules, shallow regressions, blame, previous PR guidance
-  and source comments. Resolved the scope, citation, measurement and
-  recency findings. All five local gates and testbed smoke checks passed.
+- v0.87.3 merged f49098a3 on master. Plan 27 archived at e92e1f49.
+  All six remote checks and local gates passed. Review CLI required login.
+  Fallback review fixes are in the release. Scoped release branch removed.
+- Paired desktop suite and additional checks completed. Restored the
+  original model, Search toggle, session, file and backend settings. No
+  reindex. Application usage counters and test conversations retained.
+  Coverage still depends on the query and ranking path. Whole-response
+  latency in Research varied with tools and session persistence.
+- No active task in this release. Preserve the independent lifetime tree
+  and output.md. Private reports remain outside source control.
