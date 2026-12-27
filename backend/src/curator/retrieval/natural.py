@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 from .. import db
@@ -389,12 +390,33 @@ def natural_equations(
     return "", []
 
 
+# Search cannot call a translation model. Keep lexical equivalents at the
+# word level and map both scripts to one key before counting distinct terms.
+_GLOSSARY = {
+    "벡터": "vector", "행렬": "matrix", "텐서": "tensor", "회전": "rotation", "변환": "transform",
+    "투영": "projection", "평균": "mean", "분산": "variance", "공분산": "covariance", "표본": "sample",
+    "가우시안": "gaussian", "확률": "probability", "분포": "distribution", "필터": "filter",
+    "컨볼루션": "convolution", "합성곱": "convolution", "함수": "function", "미분값": "derivative",
+    "도함수": "derivative", "적분": "integral", "모델": "model", "학습": "training", "손실": "loss",
+}
+_ENDING = re.compile(r"(?<=[가-힣]{2})(?:만으로도?|으로만|에서만|까지|하면)\b")
+
+
+def _concepts(text: str) -> set[str]:
+    # BM25 may have matched only the heading. Mask whole ASCII identifiers
+    # before _terms splits them into apparent English words. A Korean
+    # particle adjacent to an English word stays outside that token.
+    text = re.sub(r"[A-Za-z0-9_]+", lambda m: m[0] if m[0].isalpha() else " ", text)
+    return {_GLOSSARY.get(term, term) for term in _terms(text)}
+
+
 def native_sections(
     path: Path, request: QueryRequest, policy: CurationPolicy | None,
     moved: dict[str, EvidenceItem], primary: list[EvidenceItem], graph: dict[str, EvidenceItem],
     *, translated: bool = False, protect_display: bool = False,
+    resolve_moves: Callable[[list[str]], dict[str, EvidenceItem]] | None = None,
 ) -> list[EvidenceItem]:
-    """Recover highly specific Korean paragraphs lost in English query derivation."""
+    """Recover sections from Korean wording, derived terms or local Search equivalents."""
     from .lexical import lexical_search, parse_query
 
     raw = request.question[-8192:]
@@ -405,10 +427,19 @@ def native_sections(
             or _LINK.search(raw) or has_notation(raw)):
         return []
     parsed = parse_query(raw + " " + working)
+    # Split compound particles before _terms removes only their last part.
+    # The literal query and the direct ranking remain intact.
+    if request.knowledge_mode == "search":
+        raw = _ENDING.sub("", normalize_relpath(raw))
     terms = {t for t in _terms(raw) if "가" <= t[0] <= "힣"}
     if not 3 <= len(terms) <= 64 or parsed.excludes or parsed.phrases:
         return []
-    if translated:
+    glossary = translated and request.knowledge_mode == "search"
+    if glossary:
+        terms = {_GLOSSARY[t] for t in terms if t in _GLOSSARY}
+        if len(terms) < 3:
+            return []
+    elif translated:
         # Only look for an English section in the note that led the actual
         # ranking. Translation must not override a constrained user query.
         if (request.english_query_status != "derived" or _LINK.search(working) or has_notation(working)
@@ -420,7 +451,7 @@ def native_sections(
             return []
     # BM25 nominates paragraphs only. Check the source body separately so a
     # shared heading, FTS prefix, or stale preview cannot confer relevance.
-    hits = lexical_search(path, " ".join(sorted(terms)), families={"source_span"}, limit=18)
+    hits = lexical_search(path, " ".join(sorted(terms)), families={"source_span"}, limit=18, prefix=not glossary)
     if not hits:
         return []
     with db.connect(path) as conn:
@@ -436,8 +467,19 @@ def native_sections(
                   AND s.span_type='paragraph'""", tuple(h.doc_id for h in hits),
         )
         by_id = {row["doc_id"]: row for row in rows}
+        # Scope filtering can discard the ordinary hit before its move is
+        # checked. Only an independently ranked paragraph may request proof.
+        # Keep the verified siblings for section checks and current locators.
+        if resolve_moves:
+            changed = [
+                row["id"] for h in hits if (row := by_id.get(h.doc_id)) is not None
+                and row["id"] == h.record_id and row["id"] not in moved
+                and normalize_relpath(row["relpath"]) != normalize_relpath(row["current_path"])
+            ]
+            if changed:
+                moved.update(resolve_moves(changed))
         source = None
-        if translated:
+        if translated and not glossary:
             refs = set(primary[0].source_span_ids)
             sources = conn.execute(
                 f"SELECT source_id FROM source_spans WHERE id IN ({','.join('?' for _ in refs)})", tuple(refs),
@@ -446,17 +488,23 @@ def native_sections(
                 return []
             source = sources[0][0]
         candidates = []
+        tokenize = _concepts if glossary else _terms
         for h in hits:
             row = by_id.get(h.doc_id)
             if not row or row["id"] != h.record_id or not _usable(row, policy, moved):
                 continue
-            matched = terms & _terms(row["body"])
+            matched = terms & tokenize(row["body"])
             overlap = len(matched)
             if translated:
-                # A repeated title is not independent evidence. Require a
-                # third term in the live heading, absent from the paragraph.
-                extra = (terms - matched) & _terms(row["section_title"] or "")
-                if row["source_id"] == source and overlap >= 2 and extra:
+                # A repeated title is not independent evidence. Count only
+                # heading concepts absent from the paragraph.
+                extra = (terms - matched) & tokenize(row["section_title"] or "")
+                if glossary:
+                    # At most one heading-only concept can contribute. A
+                    # long derivation still needs three in the body itself.
+                    if overlap >= 2 and (overlap >= 3 or extra):
+                        candidates.append((overlap + int(bool(extra)), row))
+                elif row["source_id"] == source and overlap >= 2 and extra:
                     candidates.append((overlap + len(extra), row))
             elif overlap >= 3:
                 # A section named for the subject is more specific than one
@@ -466,7 +514,7 @@ def native_sections(
         if translated and candidates:
             best = max(score for score, _ in candidates)
             candidates = [(score, row) for score, row in candidates if score == best]
-            if len({(r["toc_id"], r["section_title"], r["page_number"]) for _, r in candidates}) != 1:
+            if len({(r["source_id"], r["toc_id"], r["section_title"], r["page_number"]) for _, r in candidates}) != 1:
                 return []
         seen = {it.id for it in primary}
         result: list[EvidenceItem] = []
@@ -485,7 +533,7 @@ def native_sections(
             hit = SearchHit(full_path=row["current_path"], docid=row["id"], full_content=row["body"])
             # Heading terms can nominate a small group, never qualify a
             # long derivation by inflating its body overlap.
-            strength = len(terms & _terms(row["body"])) if translated else score
+            strength = len(terms & tokenize(row["body"])) if translated else score
             group = _section(conn, hit, policy, strength, moved)
             if not group:
                 continue

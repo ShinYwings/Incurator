@@ -2,6 +2,18 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.87.2] - 2026-12-27
+
+### Fixed
+
+- Recover complete equation groups in Search when compound Korean
+  particles or English terminology hide the matching section. Verify
+  renamed notes against both workspace paths and the current file.
+- Prioritize method paragraphs over figure labels and preprint references.
+  Research and Discovery can use a uniquely identified paper's verified
+  passages alongside graph evidence, avoiding redundant global reranking.
+  Retain ordinary retrieval when the paper or its subject is uncertain.
+
 ## [0.87.1] - 2026-12-27
 
 ### Fixed

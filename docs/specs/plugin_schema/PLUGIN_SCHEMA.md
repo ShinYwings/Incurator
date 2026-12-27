@@ -3810,3 +3810,15 @@ Historical citation hints for an eligible follow-up intersect the preceding
 answer's visible typed references with its original sidebar pack, in the
 same workspace and live message identity. Never reuse claim text, infer
 current validity, or treat an absent fresh result as a retraction.
+
+### Deep evidence selection (v0.87.2)
+
+For a method question naming a single paper, Research and Discovery can
+reserve verified topical paragraphs alongside a populated graph without a
+second vault-wide ranking. An existing ranking stays available. Missing or
+ambiguous evidence takes the normal lookup path. The retrieval trace marks
+a successful named PDF lookup with `named_pdf_items`, the number of
+candidates before slot and token limits. Keep navigation and policy checks
+on the original span. Standalone preprint references and figure labels
+yield to method prose without discarding the only available evidence.
+Explicit reference and figure questions retain their ranking.

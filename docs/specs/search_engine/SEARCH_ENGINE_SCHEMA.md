@@ -805,6 +805,22 @@ budget, expansion handles and verification path serve all profiles.
   when reserving deep primary slots. Use the passage text, since a heading
   may label both bibliography and method text. Keep the original scores,
   reference lookups, literal requests and bibliography-only order.
+* When a deep graph route needs original text for a method question, resolve
+  an explicit paper name in the user's words against registered PDF names.
+  A unique permitted match can supply passages directly from its bounded
+  set of indexed paragraphs. Require distinct topic words in the prose
+  after removing title terms and generic instructions. A heading may affect
+  rank but cannot supply the second prose term. A conflicting edition,
+  exclusion, or comparison against another named method keeps ordinary
+  retrieval even when the other paper is absent. Give a matching inline
+  heading priority when its paragraph explains the topic. Prefer a same-page
+  explanation or symbol definition over a broken column fragment, while
+  keeping the independent topic. Keep each span's own current text and
+  locator, and exclude code, picture labels, captions and reference entries
+  from this shortcut. Retain the graph results and usual budget. Use the
+  ordinary search when the paper or the evidence is uncertain, the question
+  compares papers or specifies search constraints, or the scan exceeds
+  its bounds.
 * For Discovery exploration only, keep the strongest preferred original first.
   Reserve a second slot for a relevant report or synthesis and admit up to
   one of each ahead of repetitive paths. Eligibility requires a shared

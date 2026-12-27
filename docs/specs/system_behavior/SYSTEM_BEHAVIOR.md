@@ -15,6 +15,27 @@ a falsifiable test. Never promote it or infer global novelty automatically.
 The CLI profile is optional. Omission preserves the existing retrieval path.
 No new storage schema or background indexing is involved.
 
+For unconstrained Korean Search, recognize compound particles when finding
+Markdown sections. If no ranked or recovered display is available, try at
+most 18 additional source candidates using exact English terms from a small
+local technical glossary. Require three distinct concepts, at least two
+in the paragraph itself. A section heading may provide the third but cannot
+increase the allowed size of a derivation. Count bilingual repetitions once.
+Count whole English words in the prose and heading. An attached Korean
+particle is allowed. Parts of identifiers such as `vector_count` and
+`rotation2` cannot supply glossary concepts.
+Require a unique best section and the usual current-source, policy, code
+and group checks. Keep the first ranked result and record these additions in
+`translated_section_items` while query derivation stays unset.
+
+When Search independently finds a paragraph in a moved Markdown note,
+check the move only on a mismatch between the span and source paths.
+The workspace must permit both locations before reading the file.
+Require the former file to be absent and the current registration,
+file hash, passage content and section identity to match uniquely.
+Use verified current locators on the recovered group. Keep the original
+workspace filter and graph authorization unchanged.
+
 During a graph refresh, a context fetch may retry its final SQLite trace write twice on a busy writer. Reuse the trace ID and assembled evidence. Never repeat model calls or drop a failed trace silently. Propagate other errors and exhausted retries.
 
 **Repeated PDF hydration.** While a worker rematerializes search after each source, it may reuse up to eight PDF span indexes in memory. Resolve and check the current target and fingerprint its bytes before reuse. Verify the same target and contents after parsing. An unavailable or changed document cannot be hydrated from an earlier cache entry. Markdown stays uncached. Fresh sidebar processes can read one replaceable text map per PDF source in the vault’s machine-local PDF cache. Require the active reference, raw bytes, parser versions, map integrity and span hashes to match. Treat corrupt or unreadable files as misses. Write complete files atomically. This is disposable derived data.
