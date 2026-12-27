@@ -42,3 +42,13 @@ resolved with the same absolute cache location as scripts/backend-check.
 Update contracts, reproduce failures, fix the root paths, repeat local
 checks and inspect both PR and push CI before release. Record verification
 and archive this addendum before merge.
+
+### Release-boundary checks
+
+Review found the old updater only copies three files. Document the complete
+installer, distinguish a missing binding from an unreadable chat, and test
+the failure before loading. Check that Codex TOML arrays preceding the
+command do not hide a configured tool server. CLI cleanup must report
+actual receipt bytes from the locked age and manual deletion passes even
+when both kinds are present. Include an age-only case and do not count
+a receipt twice.
