@@ -391,15 +391,21 @@ class LlamaCppReranker:
                 n_gpu_layers=layers,
             )
 
-        if (model == consts.DEFAULT_RERANK_MODEL and platform.system() == "Darwin"
-                and platform.machine() == "arm64"):
+        self._bundled = (model == consts.DEFAULT_RERANK_MODEL and n_ctx == 512
+                         and Path(model_path).name == consts.DEFAULT_RERANK_GGUF_FILE)
+        # Preserve the existing Metal profile. Linux CPU wheels expose
+        # the same Python API, so probe the actual build before offloading.
+        metal = (model == consts.DEFAULT_RERANK_MODEL and platform.system() == "Darwin"
+                 and platform.machine() == "arm64")
+        linux = self._bundled and platform.system() == "Linux" and platform.machine() == "x86_64"
+        if metal or linux:
             try:
                 if getattr(llama_cpp, "llama_supports_gpu_offload", lambda: False)():
                     self._llm = load(-1)
                     return
             except Exception:
                 # Optional native device discovery and allocation can both fail.
-                logging.getLogger(__name__).warning("Metal reranker unavailable, retrying on CPU", exc_info=True)
+                logging.getLogger(__name__).warning("GPU reranker unavailable, retrying on CPU", exc_info=True)
         self._llm = load(0)
 
     @property
@@ -409,36 +415,73 @@ class LlamaCppReranker:
     def _format(self, query: str, passage: str) -> str:
         return f"<Instruct>: {self._INSTRUCTION}\n<Query>: {query}\n<Document>: {passage}"
 
+    def _shared_prefix(self, pairs: list[list[int]]) -> int:
+        """Reusable positions in this call's causal, sequence-zero KV state."""
+        llm = self._llm
+        meta = getattr(llm, "metadata", None) or {}
+        if (not self._bundled or len(pairs) < 2
+                or meta.get("general.architecture") != "qwen3"
+                or meta.get("general.basename") != "Qwen3-Reranker"
+                or str(meta.get("qwen3.attention.causal", "true")).lower() != "true"
+                or not getattr(llm._ctx, "memory", None)
+                or not callable(getattr(llm._ctx, "kv_cache_seq_rm", None))
+                or not callable(getattr(llm._batch, "set_batch", None))):
+            return 0
+        # Tokenize the complete pairs first: BPE can merge across the
+        # document boundary. Never reuse a position that differs in any
+        # pair. Very short suffixes select a different Metal kernel and
+        # can perturb near ties, so leave at least 16 tokens to decode.
+        bound = min(map(len, pairs)) - 16
+        keep = 0
+        for column in zip(*pairs):  # [N] token ids at one position
+            if keep >= bound or len(set(column)) != 1:
+                break
+            keep += 1
+        return keep
+
     def score(self, query: str, passages: list[str]) -> list[float]:
-        # Sequence batching perturbs near ties on Metal. Keep independent
-        # pairs and let the engine discard the whole rerank on a missing logit.
+        # Sequence batching perturbs near ties on Metal. Keep one causal
+        # sequence per pair, with no retained state between questions.
         import llama_cpp
 
-        # Llama.embed slices pooled buffers by the hidden width. The RANK
-        # contract is float[n_cls_out], often just one value. Mirror the
-        # single-sequence decode and copy only the first logit while live.
         llm = self._llm
         batch, ctx = llm._batch, llm._ctx
         if ctx.pooling_type() != llama_cpp.LLAMA_POOLING_TYPE_RANK:
             raise ValueError("model did not select rank pooling")
+        pairs = [  # [N, T_i], same truncation as full-pair evaluation
+            llm.tokenize(self._format(query, p).encode("utf-8"))[:llm.n_batch] for p in passages
+        ]
+        if any(not pair for pair in pairs):
+            raise ValueError("empty reranker sequence")
+        keep = self._shared_prefix(pairs)
         scores: list[float] = []  # [N], one primary logit per passage
-        for passage in passages:
-            tokens = llm.tokenize(self._format(query, passage).encode("utf-8"))[:llm.n_batch]  # [T]
-            if not tokens:
-                raise ValueError("empty reranker sequence")
-            batch.reset()
-            try:
-                batch.add_sequence(tokens, 0, True)
-                ctx.kv_cache_clear()
+        try:
+            for i, tokens in enumerate(pairs):
+                batch.reset()
+                # Only the actual common prefix may survive. A runtime
+                # refusing partial eviction must decode the full pair.
+                if i and keep:
+                    try:
+                        if not ctx.kv_cache_seq_rm(0, keep, -1):
+                            keep = 0
+                    except NotImplementedError:
+                        keep = 0
+                if i and keep:
+                    batch.set_batch(tokens[keep:], keep, True)
+                else:
+                    ctx.kv_cache_clear()
+                    batch.add_sequence(tokens, 0, True)
                 ctx.decode(batch)
+                # Rank pooling has classifier width, not hidden width.
+                # Copy its first scalar while the native buffer is live.
                 output = llama_cpp.llama_get_embeddings_seq(ctx.ctx, 0)  # [n_cls_out]
                 if not output:
                     raise ValueError("missing reranker logit")
                 scores.append(float(output[0]))
-            finally:
-                batch.reset()
-                ctx.kv_cache_clear()
-                llm.reset()
+        finally:
+            batch.reset()
+            ctx.kv_cache_clear()
+            llm.reset()
         return scores
 
 
