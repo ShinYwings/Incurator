@@ -427,6 +427,7 @@ def _markdown_spelling(root: Path, current: str, stored: str) -> str | None:
 
 def _unchanged_blocks(
     paths: cfg.WikiPaths, relpath: str, rows: list[Any], locations: dict[str, dict],
+    *, parsed: parsers.ParsedDocument | None = None,
 ) -> dict[str, str]:
     """Recover exact Markdown blocks if the parser now splits them differently."""
     # A changed heading/fence boundary can leave the entire original passage
@@ -442,7 +443,8 @@ def _unchanged_blocks(
                   if normalize_relpath(r["relpath"]) == normalize_relpath(relpath)]
     if len(owners) != 1 or owners[0]["id"] != rows[0]["source_id"]:
         return {}
-    parsed = parsers.parse(target)
+    if parsed is None:
+        parsed = parsers.parse(target)
     if parsed.content_hash != rows[0]["source_hash"]:
         return {}
     blocks = [b.strip() for b in re.split(r"\n\s*\n", parsed.text) if b.strip()]
@@ -469,6 +471,54 @@ def _unchanged_blocks(
             "span_type": "code" if fenced else row["span_type"],
         }
         out[row["id"]] = block
+    return out
+
+
+def _alias_passages(
+    paths: cfg.WikiPaths, relpath: str, rows: list[Any], locations: dict[str, dict],
+) -> dict[str, str]:
+    """Verify local Markdown text independently of its historical anchors."""
+    from .. import ingest_raw, page_writer
+
+    # The registered owner is local. Never let a newly synced reference
+    # stub redirect this read, even to an identical copy of the passage.
+    target = paths.root.resolve() / relpath
+    if target.suffix.lower() not in {".md", ".markdown"}:
+        return {}
+    parsed = parsers.parse(target)
+    if (not rows[0]["source_hash"] or parsed.content_hash != rows[0]["source_hash"]
+            or page_writer.parse_page(parsed.text).frontmatter.get("type") == "reference"):
+        return {}
+
+    # Ingestion deduplicates by text within a source. Keep every occurrence
+    # here so a repeated paragraph cannot inherit an arbitrary heading.
+    matches: dict[str, list[source_spans.SpanRecord]] = {}
+    for record in source_spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed)):
+        matches.setdefault(record.content_hash, []).append(record)
+    missing = [
+        row for row in rows if row["content_hash"] not in matches
+        and row["span_type"] in ("heading_section", "code") and not row["metadata"]
+    ]
+    out = _unchanged_blocks(paths, relpath, missing, locations, parsed=parsed) if missing else {}
+    for sid in out:
+        locations[sid]["relpath"] = relpath
+    for row in rows:
+        occurrences = matches.get(row["content_hash"])
+        if not occurrences or any(r.text != occurrences[0].text for r in occurrences):
+            continue
+        passage = occurrences[0]
+        sid = row["id"]
+        out[sid] = passage.text
+        location: dict[str, Any] = {"relpath": relpath}
+        # A changed TOC key alone does not invalidate a verified heading.
+        # Text without a unique matching location may open only the file.
+        if len(occurrences) != 1 or any(
+            row[k] != getattr(passage, k) for k in ("span_type", "section_title", "page_number", "text_preview")
+        ):
+            location.update(section_title=None, toc_id=None, page_number=None, file_only=True)
+        elif row["toc_id"] != passage.toc_id:
+            location["toc_id"] = None
+        locations[sid] = location
     return out
 
 
@@ -500,7 +550,7 @@ def hydrate_spans(
             rows.extend(
                 conn.execute(
                     "SELECT s.id, s.relpath, s.content_hash, s.text_preview, s.span_type, "
-                    "s.source_id, s.metadata, s.section_title, s.toc_id, "
+                    "s.source_id, s.metadata, s.section_title, s.toc_id, s.page_number, "
                     "src.relpath AS current_path, src.file_type, "
                     "src.is_reference, src.content_hash AS source_hash FROM source_spans s "
                     f"LEFT JOIN sources src ON src.id=s.source_id WHERE s.id IN ({placeholders})",
@@ -532,19 +582,24 @@ def hydrate_spans(
 
     # SQLite uniqueness is bytewise. Verify normalized ownership once for
     # this batch and resolve each alias pair once, before parsing any spans.
-    if aliases:
-        owners: dict[str, list[int]] = {}
+    out: dict[str, str] = {}
+    if aliases and paths.state_db.resolve() == db_path.resolve():
+        owners: dict[str, list[tuple]] = {}
         with db.connect(db_path) as conn:
-            for owner, path in conn.execute("SELECT id, relpath FROM sources"):
-                owners.setdefault(normalize_relpath(path), []).append(owner)
+            for owner in conn.execute("SELECT id, relpath, file_type, is_reference, content_hash FROM sources"):
+                owners.setdefault(normalize_relpath(owner["relpath"]), []).append(tuple(owner))
         root = paths.root.resolve()
         for (current, stored), group in aliases.items():
-            if owners.get(normalize_relpath(current)) != [group[0]["source_id"]]:
+            # A revision or reference-mode change between reads cancels the proof.
+            owner_key = (group[0]["source_id"], current, "md", 0, group[0]["source_hash"])
+            if owners.get(normalize_relpath(current)) != [owner_key]:
                 continue
             spelling = _markdown_spelling(root, current, stored)
             if spelling:
-                by_relpath.setdefault(spelling, []).extend(group)
-    out: dict[str, str] = {}
+                try:
+                    out.update(_alias_passages(paths, spelling, group, locations))
+                except (OSError, RuntimeError, parsers.ParserError):
+                    logger.debug("Local Markdown unavailable for '%s'", spelling, exc_info=True)
     if moved and paths.state_db.resolve() == db_path.resolve():
         from ..retrieval.evidence import _moved_passages
 
@@ -583,10 +638,6 @@ def hydrate_spans(
                     if (location["page_number"] and (row["section_title"] or row["toc_id"])
                             and index.anchors.get(row["content_hash"]) != [row["section_title"], row["toc_id"]]):
                         location["file_only"] = True
-            # A navigation spelling is a result of this verification, never
-            # a change to the historical span or an upgrade of its heading.
-            if row["id"] in out and (row["current_path"], row["relpath"]) in aliases:
-                locations.setdefault(row["id"], {})["relpath"] = relpath
     return out
 
 
