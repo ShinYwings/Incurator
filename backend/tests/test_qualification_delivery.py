@@ -78,3 +78,17 @@ def test_provider_label_only_connects_verified_visible_pages(paths, monkeypatch,
     row = result["items"][-1]
     assert row["record_id"] == extra.id and row["detail"] == extra.text
     assert (main.id in row["summary"]) == (not fault)
+
+
+@pytest.mark.parametrize("question,terms", [
+    ("Explain the integrated signal crossing -fallback", "integrated signal"),
+    ("3쪽의 신호 예외 조건만 설명해.", "signal exception"),
+    ("Explain the signal crossing.", "signal crossing -fallback"),
+])
+def test_qualifier_respects_user_and_working_constraints(paths, monkeypatch, question, terms):
+    hit = _hit(paths, "The measured signal reaches a crossing.")
+    monkeypatch.setattr(evidence, "qualifying_passage", lambda *a: pytest.fail("scope bypass"))
+    pack = EvidencePack("local")
+    req = QueryRequest(question=question, knowledge_mode="research", english_query=terms)
+    evidence._reserve_originals(paths, req, pack, None, ranked=[hit])
+    assert pack.items == [hit]

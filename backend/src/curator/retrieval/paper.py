@@ -246,6 +246,12 @@ def _link_terms(text: str) -> tuple[set[str], set[str], set[str]]:
     return terms, phrases, numbers
 
 
+def allows_qualification(request: QueryRequest) -> bool:
+    # A fallback ranking may already respect a page, literal or exclusion.
+    # Do not reintroduce an excluded passage through the independent scan.
+    return not (_CONSTRAINED.search(request.question) or _CONSTRAINED.search(request.working_query))
+
+
 def _condition_excerpts(body: str) -> Iterator[str]:
     # A fallback PDF page can be much larger than one passage. Test only
     # the condition-bearing sentence. A distant caption or table in the same
@@ -254,7 +260,7 @@ def _condition_excerpts(body: str) -> Iterator[str]:
     if not _CONDITION.search(lower) or classify_span_loss(body):
         return
     # Reject citation labels before splitting off the title from its authors.
-    if re.match(r"^\s*[-*]?\s*\[[a-z][\w .,-]{0,50}\d{2,4}[a-z]?\]", lower):
+    if re.search(r"^\s*[-*]?\s*\[(?:\d+|[a-z][\w .,-]{0,50}\d{2,4}[a-z]?)\]", lower, re.M):
         return
     if len(body) <= 1200 and (_NON_PROSE.match(body.strip()) or secondary_passage(body)):
         return
@@ -287,8 +293,10 @@ def _with_premise(body: str, excerpt: str) -> str:
         if prev and not _NON_PROSE.match(prev) and not secondary_passage(prev):
             start = body.rfind(prev, 0, start)
     end = body.find(excerpt) + len(excerpt)
-    if body[end:].lstrip().startswith(("Therefore,", "Consequently,")):
-        end = len(body)
+    following = body[end:].lstrip()
+    if following.startswith(("Therefore,", "Consequently,")):
+        consequence = re.split(r"(?<=[.?!])\s+|\n", following, maxsplit=1)[0]
+        end = len(body) - len(following) + len(consequence)
     return body[start:end] if end - start <= 640 else excerpt
 
 
@@ -342,10 +350,14 @@ def qualifying_passage(
         except ValueError:
             return None
         source = first["source_id"]
-        # A complete threshold exception is already present in some
-        # rankings. Do not dilute it with a generic limitation elsewhere.
-        covered = any(numbers and _CONDITION.search(direct[key].lower())
-                      for key, (_, _, numbers) in rules.items() if proven[key][0]["source_id"] == source)
+        # A complete exception can already be in the primary ranking.
+        # Keep checking shared thresholds, but avoid adding a weaker
+        # limitation on a different subject in that case.
+        covered = any(
+            (numbers and _CONDITION.search(direct[key].lower()))
+            or (len(topics & words) >= 2 and _EXPLICIT.search(direct[key]))
+            for key, (words, _, numbers) in rules.items() if proven[key][0]["source_id"] == source
+        )
         # The correlated code check for every row would scale quadratically
         # on books. Nominate with cheap text reads, then prove the finalists
         # under this same snapshot. Do not infer uniqueness on partial scans.

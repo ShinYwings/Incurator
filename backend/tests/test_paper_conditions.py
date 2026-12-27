@@ -255,3 +255,24 @@ def test_incomplete_tie_at_proof_cutoff_abstains(path):
     for n in range(9):
         passage(path, f"If the integrated signal fails to reach 0.72, use crossing n{n}.", 6+n)
     assert not paper.qualifying_passage(path, [anchor], None)
+
+
+@pytest.mark.parametrize("label", ["[Lee-98]", "[7]"])
+def test_embedded_reference_does_not_donate_a_condition(path, label):
+    anchor = passage(path, _RULE, 3)
+    passage(path, "Earlier results.\n- " + label + " J. Lee. " + _EXCEPTION + " Proceedings, 1998.", 11)
+    assert paper.qualifying_passage(path, [anchor], None) is None
+
+
+def test_consequence_stops_at_sentence_boundary(path):
+    anchor = passage(path, _RULE, 3)
+    relevant = _EXCEPTION + " Therefore, the target remains defined."
+    passage(path, relevant + " Another paper computes unrelated scores.", 11)
+    hit = paper.qualifying_passage(path, [anchor], None)
+    assert hit and hit[1].text == relevant
+
+
+def test_do_not_add_another_topic_to_an_explicit_exception(path):
+    anchor = passage(path, "The focal envelope is undefined in the degenerate case of a missing baseline.", 3)
+    passage(path, "The only exception is when the focal envelope overlaps the alignment baseline.", 11)
+    assert paper.qualifying_passage(path, [anchor], None, "focal envelope degenerate") is None

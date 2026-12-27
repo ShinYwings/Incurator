@@ -29,7 +29,7 @@ from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
 from .natural import _ANNOTATION, interrupted_column, native_sections, natural_equations, plain_korean_fallback, ranked_display
 from .notation import _register_code_guard, _REGIONS
-from .paper import named_passages, qualifying_passage, secondary_passage
+from .paper import allows_qualification, named_passages, qualifying_passage, secondary_passage
 
 __all__ = ["build_evidence", "seed_terms"]
 
@@ -820,7 +820,9 @@ def _reserve_originals(
     # Reserve one separately verifiable passage after the primary evidence.
     # A lower ranked preview can omit the conditional sentence, while a
     # stale copy of the same ID must still veto promotion.
-    if defer and (pair := qualifying_passage(paths.state_db, prefix, policy, request.working_query)):
+    if defer and allows_qualification(request) and (
+        pair := qualifying_passage(paths.state_db, prefix, policy, request.working_query)
+    ):
         anchor, condition = pair
         existing = indexed.get(condition.id)
         if (existing is None or readable(existing)) and all(it.id != condition.id for it in prefix):
