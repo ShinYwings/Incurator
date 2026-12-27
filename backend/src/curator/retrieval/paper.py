@@ -161,6 +161,14 @@ def _method_terms(request: QueryRequest) -> str:
     return terms
 
 
+# A caption can span several overlapping windows. Detect it before
+# slicing, leaving sentence subjects such as "Figure 2a shows" intact.
+_CAPTION = re.compile(
+    r"(?:^|(?<=[.!?]))\s*(?:fig(?:ure)?|table)\.?\s+(?:\d+|[IVX]+)(?:[a-z]|\([a-z0-9]+\))?\s*[.:–—-]",
+    re.I | re.M,
+)
+
+
 def _page_window(body: str, topics: set[str]) -> str:
     # OCR can flatten captions, bibliography and prose into a single
     # page. Resume after a caption only at an independent section.
@@ -171,8 +179,7 @@ def _page_window(body: str, topics: set[str]) -> str:
     best = ""
     score = (0, False, False)
     tied = False
-    blocks = re.split(r"(?:^|(?<=[.!?]))\s*(?:figure|fig\.?|table)\s+(?:\d+|[IVX]+)[.:]",
-                      body, flags=re.I | re.M)
+    blocks = _CAPTION.split(body)
     for index, block in enumerate(blocks):
         if index:
             heading = re.search(r"(?m)^\d+(?:\.\d+)+\s+[A-Z]", block)
@@ -531,6 +538,29 @@ _COMPOUND_NUMBER = re.compile(
 )
 
 
+def qualification_terms(request: QueryRequest) -> str:
+    # The original count takes priority over a paraphrased unit. Change
+    # only the method comparison, never the search, constraints or route.
+    query = request.working_query
+    units = {"영상": "images", "이미지": "images", "카메라": "cameras", "물체": "objects",
+             "시점": "views", "직선": "lines", "점": "points"}
+    numerals = "한 두 세 네 다섯 여섯 일곱 여덟 아홉 열".split()
+    bounds = re.findall(r"(?<![\w.,/+\-])([1-9]\d{0,5}|" + "|".join(numerals) + r")\s+("
+                        + "|".join(units) + r")\s+이상(?=으로|의|이|인|\W|$)", request.question)
+    if len(bounds) != 1:
+        return query
+    raw, unit = bounds[0]
+    value = int(raw) if raw.isdecimal() else numerals.index(raw) + 1
+    # A single distinct translated lower bound can be replaced safely.
+    # Do not merge constraints from different experiments or quantities.
+    if len(re.findall(r"\bat least\b|\bor more\b", query, re.I)) > 1:
+        return query
+    number = f"(?:{value}|{_CARDINALS[value]})" if value < len(_CARDINALS) else str(value)
+    translated = rf"\b(?:at least\s+{number}|{number}\s+or more)\s+(?:" + "|".join(units.values()) + r")\b"
+    corrected = re.sub(translated, "", query, flags=re.I)
+    return f"{corrected}. at least {value} {units[unit]}"
+
+
 def _counts(text: str) -> set[tuple[int, str]]:
     # Compare the entire counted phrase up to a clause boundary.
     # The first word alone can be a modifier of an unrelated unit.
@@ -551,9 +581,15 @@ def _counts(text: str) -> set[tuple[int, str]]:
     return found
 
 
+_BOILERPLATE = _words(
+    "training validation test data dataset evaluation experimental setup implementation detail "
+    "baseline settings additional information supplementary material performance comparison"
+)
+
+
 def _method_claim(
     body: str, topics: set[str], counts: set[tuple[int, str]], support: set[str],
-    witnesses: list[set[str]],
+    witnesses: list[tuple[set[str], set[str]]],
 ) -> tuple[tuple[bool, int, int], str] | None:
     # Most paragraphs do not describe an operation. Avoid an extra
     # pattern scan of every page in a long document for this case.
@@ -569,7 +605,7 @@ def _method_claim(
     # just the local statement and any formula it introduces.
     # A figure may precede a real section in OCR page dumps. Only
     # resume after a numbered heading, and never include caption text.
-    captions = list(re.finditer(r"(?:^|(?<=[.?!]))\s*(?:fig(?:ure)?|table)\.?\s+(?:\d+|[IVX]+)[.:]", body, re.I | re.M))
+    captions = list(_CAPTION.finditer(body))
     if captions:
         heading = re.search(r"(?m)^\d+(?:\.\d+)+\s+[A-Z]", body[captions[-1].end():])
         if not heading:
@@ -607,8 +643,9 @@ def _method_claim(
             # method. Require independent technical phrases in this
             # sentence, one unique to each on-topic primary paragraph.
             if minimum or not any(
-                (pairs & (a - b)) and (pairs & (b - a))
-                for i, a in enumerate(witnesses) for b in witnesses[i+1:]
+                len(words & left) >= 3 and len(words & right) >= 3
+                and (pairs & (a - b)) and (pairs & (b - a))
+                for i, (left, a) in enumerate(witnesses) for right, b in witnesses[i+1:]
             ):
                 continue
         score = (bool(minimum), len(local), len(terms & support))
@@ -710,8 +747,10 @@ def qualifying_passage(
             if proven[k][0]["source_id"] == source:
                 support.update(terms)
                 last_page = max(last_page, proven[k][1])
+        # Experimental boilerplate cannot corroborate a paraphrase.
         witnesses = [
-            pairs for key, (words, pairs, _) in rules.items()
+            (words - _BOILERPLATE, {p for p in pairs if _BOILERPLATE.isdisjoint(p.split())})
+            for key, (words, pairs, _) in rules.items()
             if proven[key][0]["source_id"] == source and len(words & topics) >= 2
         ]
         counts = _counts(query)
@@ -893,7 +932,7 @@ def named_limits(
             if (secondary_passage(body) or _NON_PROSE.match(body.strip()) or _CITATION_LABEL.search(body)
                     or _COMPARISON.search(body) or "Start of picture text" in body or "~~~" in body
                     or "```" in body or "watermark" in lower
-                    or re.search(r"\b(?:fig(?:ure)?|table)\.?\s+(?:\d+|[IVX]+)[.:]", body, re.I)):
+                    or _CAPTION.search(body)):
                 continue
             first, *rest = re.split(r"(?<=[.?!])\s+(?=[A-Z])", body, maxsplit=2)
             if fail:

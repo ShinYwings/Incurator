@@ -63,3 +63,30 @@ def test_method_evidence_keeps_captions_and_preprints_as_fallback(paths, questio
     req = QueryRequest(question=question, knowledge_mode="research")
     evidence._reserve_originals(paths, req, pack, None, ranked=items)
     assert pack.items == ([items[-1], *items[:-1]] if prefer_body else items)
+
+
+def test_local_diversity_preserves_remaining_verified_paper_prose(paths, monkeypatch):
+    # Unlike graph-only lookup, the local ranking contains another
+    # source. Diversifying the prefix must not silently drop page three.
+    named = [_item(paths, "A method passage on page " + str(page)) for page in (1, 2, 3)]
+    ranked = [_item(paths, "A second related study.", source=2)]
+    pack = EvidencePack("local", items=list(ranked))
+    req = QueryRequest(question="How does the method work?", knowledge_mode="research")
+    monkeypatch.setattr(evidence, "named_passages", lambda *a: named)
+    evidence._reserve_originals(paths, req, pack, None, ranked=ranked)
+    assert pack.items == [named[0], ranked[0], named[1], named[2]]
+    assert named[2].id in pack.source_span_ids
+    assert not pack.qualification
+
+
+def test_keep_primary_link_ahead_of_other_named_limitations(paths, monkeypatch):
+    named = [_item(paths, "Named paper " + str(page)) for page in (1, 2, 3)]
+    ranked = [_item(paths, "Other study", source=2)]
+    limit = _item(paths, "Supported condition.")
+    pack = EvidencePack("local", items=list(ranked))
+    req = QueryRequest(question="How does the method work?", knowledge_mode="research")
+    monkeypatch.setattr(evidence, "named_passages", lambda *a: named)
+    monkeypatch.setattr(evidence, "qualifying_passage", lambda *a: (named[0].id, limit))
+    evidence._reserve_originals(paths, req, pack, None, ranked=ranked)
+    assert pack.qualification == (named[0].id, limit.id)
+    assert named[-1] not in pack.items

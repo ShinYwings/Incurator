@@ -35,6 +35,7 @@ from .paper import (
     allows_qualification,
     named_limits,
     named_passages,
+    qualification_terms,
     qualifying_passage,
     secondary_passage,
 )
@@ -896,6 +897,7 @@ def _reserve_originals(
     # ordinary lookup whenever the graph is empty or the proof fails.
     defer = _method_question(request.question)
     candidates = [it for it in ranked or [] if readable(it)]
+    named: list[EvidenceItem] = []
     if defer and pack.items:
         named = named_passages(paths.state_db, request, policy)
         if named:
@@ -961,7 +963,7 @@ def _reserve_originals(
     # stale copy of the same ID must still veto promotion.
     earlier: list[EvidenceItem] = []
     if defer and allows_qualification(request) and (
-        pair := qualifying_passage(paths.state_db, prefix, policy, request.working_query, indexed, earlier)
+        pair := qualifying_passage(paths.state_db, prefix, policy, qualification_terms(request), indexed, earlier)
     ):
         anchor, condition = pair
         existing = indexed.get(condition.id)
@@ -979,10 +981,17 @@ def _reserve_originals(
             prefix.append(claim)
     # Preserve the ranking and the stale veto for the whole pair. An
     # independently admitted paper passage has no new relationship label.
-    if defer and pack.retrieval_trace.get("named_pdf_items") and allows_qualification(request):
+    if named and allows_qualification(request):
         extra = named_limits(paths.state_db, request, policy, prefix)
         if all(it.id not in indexed or readable(indexed[it.id]) for it in extra):
             prefix.extend(extra)
+    # Source diversification may have displaced a verified named
+    # passage absent from the ordinary ranking. Keep its own locator
+    # after higher-priority evidence, respecting any existing ID veto.
+    if not pack.qualification:
+        for item in named:
+            if item.id in originals and item.id not in indexed and all(it.id != item.id for it in prefix):
+                prefix.append(item)
     promoted = {item.id for item in prefix}
     pack.source_span_ids = sorted(set(pack.source_span_ids) | promoted)
     if request.knowledge_mode == "discovery" and pack.route == "explore":

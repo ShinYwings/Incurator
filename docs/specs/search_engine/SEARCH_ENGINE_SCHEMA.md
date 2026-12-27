@@ -955,3 +955,14 @@ Limit supporting method and limitation retrieval to locally supported
 statements. Require corroboration beyond title repetition, retain units
 on counted requirements, and reject ambiguous matches. Independent
 passages imply no new verified connection. Keep the normal fallback.
+
+A diversified local ranking can introduce several other sources ahead
+of the named PDF. Keep newly verified named passages that have no other
+entry after the primary and qualifying passages. The same total limits
+and same-ID status checks still apply.
+Exclude captions with subfigure and dash labels before splitting OCR
+pages into windows. Ordinary sentence references remain eligible.
+Do not add extra diversified hits when the primary already has a
+verified condition link. In matching an earlier method, preserve an
+explicit lower bound on a counted Korean noun if English derivation
+changed the noun. Do not make the translated nouns interchangeable.

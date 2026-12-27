@@ -441,3 +441,16 @@ def test_discovery_projection_requires_a_mechanism_and_valid_support(paper, case
     pack = evidence.build_evidence(SimpleNamespace(state_db=path), _REQUEST, "explore")
     assert first in pack.source_span_ids
     assert (eid in [item.id for item in pack.items]) == (case in {"positive", "inline"})
+
+
+@pytest.mark.parametrize("prefix", ["Fig. 3(b): ", "Figure 2 — ", "Table II – ", "Figure 2a shows "])
+def test_long_caption_cannot_reenter_through_a_later_window(prefix):
+    from curator.retrieval.paper import _page_window
+
+    body = (prefix + "The visible panel shows a histogram. " * 18
+            + "The measured range includes the displacement caused by sensor drift. "
+            + "The lower panel was instead plotted with respect to central time. " * 11)
+    if "shows" in prefix:
+        # Keep both topical words in a single unambiguous window.
+        body = prefix + "a displacement caused by sensor drift. " + "The other panel is blank. " * 55
+    assert bool(_page_window(body, {"drift", "displacement"})) == ("shows" in prefix)

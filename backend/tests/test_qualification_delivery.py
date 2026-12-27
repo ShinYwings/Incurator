@@ -451,3 +451,33 @@ def test_supplementary_method_retains_stale_veto_and_distinct_locators(paths, mo
         [main.id] if blocked else [main.id, earlier.id, exception.id]
     )
     assert pack.qualification is None
+
+
+def test_shared_experiment_boilerplate_cannot_nominate_an_unrelated_operation(path):
+    first = passage(path, "The sensor obtains range measurements in our experimental setup.", 6)
+    second = passage(path, "The range measurements follow the convention of our training data.", 7)
+    passage(path, "We apply a color correction to the training data for our experimental setup.", 1)
+    extra = []
+    evidence.qualifying_passage(path, [first, second], None, "range measurements sensor", earlier=extra)
+    assert not extra
+
+
+@pytest.mark.parametrize("native,accepted", [
+    ("세 영상 이상", True), ("4 영상 이상", False), ("세 카메라 이상", False),
+    ("세 보정 영상 이상", False), ("세 영상 미만", False), ("3.3 영상 이상", False),
+    ("열세 영상 이상", False), ("3 영상 이상 4 영상 이상", False),
+])
+def test_literal_lower_bound_can_survive_a_paraphrased_unit(path, native, accepted):
+    prior = passage(path, "The local calibration solver uses at least three images for stable reconstruction.", 1)
+    original = passage(path, "The calibration solver fails to reconstruct the scene from noisy images.", 6)
+    req = QueryRequest(question=f"센서에 {native} 적용하는 조건을 설명해줘.",
+                       english_query="calibration three or more views motion", knowledge_mode="research")
+    pack = EvidencePack("local", items=[original])
+    evidence._reserve_originals(SimpleNamespace(state_db=path), req, pack, None, ranked=[original])
+    assert (prior.id in pack.source_span_ids) == accepted
+
+
+def test_other_predicates_cannot_be_removed_as_a_translated_lower_bound():
+    query = "at least partially visible tracks under motion"
+    req = QueryRequest(question="세 영상 이상 촬영하는 조건", english_query=query)
+    assert query in evidence.qualification_terms(req)
