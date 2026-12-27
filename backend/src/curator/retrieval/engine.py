@@ -151,6 +151,7 @@ class HybridEngine:
         reranker: Reranker | None = None,
         expander=None,
         policy: CurationPolicy | None = None,
+        allow_dense_sections: bool = True,
     ) -> None:
         self.db_path = db_path
         self.config = search_config or {}
@@ -158,6 +159,7 @@ class HybridEngine:
         self.reranker = reranker
         self.expander = expander
         self.policy = policy
+        self.allow_dense_sections = allow_dense_sections
 
     @property
     def has_embedder(self) -> bool:
@@ -394,8 +396,8 @@ class HybridEngine:
             # Only the original query can sponsor a section. Expansion and
             # hypothetical answers must not authorize new source lookups.
             terms = set()
-            if (budget >= 2 and min_score <= 0 and (not do_rerank or self.has_reranker)
-                    and (not families or "source_span" in families)):
+            if (self.allow_dense_sections and budget >= 2 and min_score <= 0
+                    and (not do_rerank or self.has_reranker) and (not families or "source_span" in families)):
                 terms = dense_sections.concepts(question, expanded.parsed)
             sources: dict[str, str] = {}
             outcome = self._vector_list(
