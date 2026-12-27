@@ -130,3 +130,116 @@ def test_retention_dry_run_uses_real_final_owners_without_writing(tmp_path):
     assert db.get_prompt_run(a, trace) is None
     with db.connect(a) as conn:
         assert conn.execute("SELECT count(*) FROM query_traces").fetchone()[0] == 0
+
+
+def test_scalar_owner_and_old_marker_travel_together_on_partial_export(tmp_path):
+    a, b, c = [database(tmp_path, name) for name in "abc"]
+    trace, unrelated = prompt(a), prompt(a)
+    transfer(a, b, tmp_path)
+    with db.connect(a) as conn:
+        conn.execute(
+            "INSERT INTO community_reports (id, community_key, title, summary, "
+            "full_content, dependency_hash, prompt_run_id, created_at, updated_at) "
+            "VALUES ('REP-1','c1','t','s','prose','d',?,"
+            "'2099-01-01T00:00:00Z','2099-01-01T00:00:00Z')", (trace,),
+        )
+    evict(b, trace)
+    transfer(b, a, tmp_path, tables=["prompt_retention_marks"])
+    transfer(a, c, tmp_path, tables=["community_reports"], since="2098-01-01T00:00:00Z")
+    assert db.get_prompt_run(c, trace)
+    assert db.get_prompt_run(c, unrelated) is None
+    with db.connect(c) as conn:
+        assert conn.execute("SELECT trace_id FROM prompt_retention_marks").fetchone()[0] == trace
+
+
+def test_ordinary_delete_and_retention_are_distinct_and_never_lose_live_owner(tmp_path):
+    a, b = database(tmp_path, "a"), database(tmp_path, "b")
+    trace = prompt(a)
+    transfer(a, b, tmp_path)
+    owner(a, trace)
+    evict(b, trace)
+    with db.connect(b) as conn:
+        conn.execute("INSERT INTO deleted_records VALUES ('prompt_runs', ?, '2099-01-01T00:00:00Z')",
+                     (trace,))
+    for source, dest in ((b, a), (a, b)):
+        with pytest.raises(ValueError, match=trace):
+            transfer(source, dest, tmp_path)
+    assert db.get_prompt_run(a, trace)
+    with db.connect(b) as conn:
+        assert conn.execute("SELECT record_id FROM deleted_records").fetchone()[0] == trace
+        assert conn.execute("SELECT count(*) FROM query_traces").fetchone()[0] == 0
+
+
+def test_owner_that_lost_the_merge_cannot_restore_evicted_prompt(tmp_path):
+    a, b = database(tmp_path, "a"), database(tmp_path, "b")
+    obsolete, current = prompt(a), prompt(a)
+    transfer(a, b, tmp_path)
+    owner(a, obsolete)
+    owner(b, current, created="2099-01-01T00:00:00Z")
+    evict(b, obsolete)
+    transfer(a, b, tmp_path)
+    assert db.get_prompt_run(b, obsolete) is None
+    assert db.get_prompt_run(b, current)
+
+
+def test_unchanged_broken_owner_is_reported_but_new_revision_must_be_complete(tmp_path):
+    a, b = database(tmp_path, "a"), database(tmp_path, "b")
+    owner(a, "PTR-lost")
+    assert transfer(b, a, tmp_path).missing_prompt_references == 1
+    file = tmp_path / "broken.jsonl"
+    file.write_text(json.dumps({"type": "header", "schema_version": db.SCHEMA_VERSION, "export_id": "test"})
+                    + "\n" + json.dumps({"type": "row", "table": "query_traces", "row": {
+                        "trace_id": "QTR-owner", "question_hash": "q", "route": "other",
+                        "prompt_trace_ids": '["PTR-lost"]', "created_at": "2099-01-01T00:00:00Z",
+                    }}) + "\n")
+    for dry_run in (True, False):
+        with pytest.raises(ValueError, match="PTR-lost"):
+            import_knowledge(a, file, dry_run=dry_run)
+    with db.connect(a) as conn:
+        assert conn.execute("SELECT route FROM query_traces").fetchone()[0] == "direct"
+
+
+def test_mark_respects_local_pins_but_never_transports_them(tmp_path):
+    a, b = database(tmp_path, "a"), database(tmp_path, "b")
+    trace = prompt(a)
+    transfer(a, b, tmp_path)
+    with db.connect(b) as conn:
+        conn.execute("INSERT INTO prompt_run_owners VALUES ('live', ?, 'local')", (trace,))
+    evict(a, trace)
+    transfer(a, b, tmp_path)
+    assert db.get_prompt_run(b, trace)
+    transfer(b, a, tmp_path)
+    assert db.get_prompt_run(a, trace) is None
+    with db.connect(a) as conn:
+        assert conn.execute("SELECT count(*) FROM prompt_run_owners").fetchone()[0] == 0
+
+
+def test_partial_export_remaps_by_capture_even_without_source_rows(tmp_path):
+    a, b = database(tmp_path, "a"), database(tmp_path, "b")
+    for path, source_id in ((a, 9), (b, 3)):
+        with db.connect(path) as conn:
+            conn.execute(
+                "INSERT INTO sources (id, relpath, content_hash, file_type, bytes, added_at, last_ingested)"
+                " VALUES (?, 'paper.md', 'h', 'md', 2, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                (source_id,),
+            )
+    trace = db.record_prompt_run(a, prompt_id="test", prompt_version="v1", family="test",
+                                 input_hash="hash", source_ids=[9, 99, 9])
+    owner(a, trace)
+    stats = transfer(a, b, tmp_path, tables=["query_traces"])
+    run = db.get_prompt_run(b, trace)
+    assert run["source_ids"] == [3, 3]
+    assert stats.provenance_dropped == 1
+    assert run["provenance_json"] == db.get_prompt_run(a, trace)["provenance_json"]
+
+
+@pytest.mark.parametrize("trace,stamp", [("", "2099-01-01T00:00:00Z"), ("PTR-any", "invalid")])
+def test_malformed_retention_mark_cannot_trigger_deletion(tmp_path, trace, stamp):
+    a = database(tmp_path, "a")
+    file = tmp_path / "mark.jsonl"
+    file.write_text(json.dumps({"type": "header", "schema_version": db.SCHEMA_VERSION, "export_id": "test"})
+                    + "\n" + json.dumps({"type": "row", "table": "prompt_retention_marks", "row": {
+                        "trace_id": trace, "evicted_at": stamp,
+                    }}) + "\n")
+    with pytest.raises(ValueError, match="retention"):
+        import_knowledge(a, file)
