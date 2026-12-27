@@ -165,12 +165,32 @@ def _source_meta_by_ids(db_path: Path, source_ids: list[int]) -> dict[int, dict]
     with db.connect(db_path) as conn:
         ph = ",".join("?" for _ in source_ids)
         rows = conn.execute(
-            f"SELECT id, file_type, external_ref, import_origin_ref, "
+            f"SELECT id, relpath, file_type, external_ref, import_origin_ref, "
             f"logical_source_id, is_reference "
             f"FROM sources WHERE id IN ({ph})",
             tuple(source_ids),
         ).fetchall()
     return {row["id"]: dict(row) for row in rows}
+
+
+def _pdf_locator_span(
+    span: dict, current_path: str, page: int | None, *, file_only: bool,
+) -> dict | None:
+    from ..path_refs import _validate_relative
+
+    # Another source may own the former path by now. The current registered
+    # file is the only possible fallback, and only for a safe vault path.
+    try:
+        _validate_relative(current_path)
+    except ValueError:
+        return None
+    if current_path == "." or re.search(r"[\x00-\x1f]", current_path):
+        return None
+    if type(page) is not int or page <= 0 or normalize_relpath(span["relpath"]) != normalize_relpath(current_path):
+        page = None
+    if file_only or page is None or page != span["page_number"]:
+        return {**span, "relpath": current_path, "page_number": page, "section_title": None, "toc_id": None}
+    return span
 
 
 def _build_locator(span: dict, src: dict) -> StructuredLocator:
@@ -476,6 +496,10 @@ def _prefer_passage(hit: EvidenceItem, spans: dict[str, EvidenceItem]) -> Eviden
     # A capped preview or text from another revision cannot win this slot.
     if (span.evidence_status == "ok" and len(span.text) > 1200
             and len(hit.text) > _PREVIEW_CHARS and hit.text in span.text):
+        # The fresh PDF proof belongs to this exact substring too. An
+        # indexed section start cannot override it, even on file fallback.
+        if span.locator and span.locator.source_kind == "vault_pdf":
+            return replace(hit, locator=span.locator)
         return hit
     return span
 
@@ -512,10 +536,16 @@ def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
     src_meta = _source_meta_by_ids(db_path, list(set(src_ids)))
     items: list[EvidenceItem] = []
     for span in spans:
-        span = {**span, **locations.get(span["id"], {})}
         text = full.get(span["id"])
         sid = span.get("source_id")
-        locator = _build_locator(span, src_meta.get(sid, {}) if sid is not None else {})
+        src = src_meta.get(sid, {}) if sid is not None else {}
+        location = locations.get(span["id"], {})
+        if src.get("file_type") == "pdf":
+            page = location.get("page_number") if text is not None else None
+            target = _pdf_locator_span(span, src["relpath"], page, file_only=location.get("file_only") is True)
+        else:
+            target = {**span, **location}
+        locator = _build_locator(target, src) if target else None
         body = text if text is not None else span.get("text_preview", "")
         # A region the parser could not read reaches the model as a bare artifact
         # (`**==> picture [185 x 12] intentionally omitted <==**`) unless we say
@@ -527,7 +557,7 @@ def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
         items.append(
             EvidenceItem(
                 id=span["id"], kind="source_span",
-                title=span.get("section_title") or span.get("relpath", ""),
+                title=(target.get("section_title") or target.get("relpath", "")) if target else span["id"],
                 text=body,
                 evidence_status="ok" if text is not None else "stale",
                 truth_status="derived" if image_only else "",
@@ -684,6 +714,39 @@ def _native_lookup(query: str) -> str:
     return " ".join([query, *dict.fromkeys(extra)])
 
 
+def _method_question(question: str) -> bool:
+    from .notation import has_notation
+
+    # Explicit references and citation requests keep their own ranking.
+    # Match the user's words, since a translated query can omit the intent.
+    # A publication year or a citation range can identify a method's paper.
+    # A year alone may just identify the user's experiment.
+    return bool(
+        re.search(r"\b(?:how|methods?|algorithms?|experiments?|hypothes[ie]s|compare|explain)\b"
+                  r"|어떻게|방법|기법|가설|실험|비교|설명|원리|알고리즘", question, re.I)
+        and not re.search(
+            r'\[\[|\[\s*\d+(?:\s*[,;–—-]\s*\d+)*\s*\]|"'
+            r"|\b(?:references?|bibliograph\w*|citations?|cite|doi|authors?|titles?|venues?|"
+            r"publishers?|published|(?:publication|what|which)\s+year)\b"
+            r"|참고\s*문헌|인용|서지|저자|논문명|제목|학회|학술지|출판|(?:발표|게재)\s*[연년]도",
+            question, re.I,
+        )
+        and not has_notation(question)
+    )
+
+
+def _bibliography_entry(text: str) -> bool:
+    # An inferred reference heading can label the paper's actual conclusion.
+    # Require an isolated author list, publication year and venue or pages.
+    line = text.strip()
+    return bool(
+        "\n" not in line
+        and re.match(r"^-\s+(?:\[\d+\]\s+)?[A-Z][\w .'-]{1,60},\s+[A-Z][\w .'-]{1,60},", line)
+        and re.search(r"\b(?:19|20)\d{2}\b", line)
+        and re.search(r"_[A-Z][^_]+_|\bpp\.\s*\d+", line)
+    )
+
+
 def _reserve_originals(
     paths: cfg.WikiPaths, request: QueryRequest, pack: EvidencePack,
     policy: curate_yml.CurationPolicy | None, *, ranked: list[EvidenceItem] | None = None,
@@ -732,10 +795,22 @@ def _reserve_originals(
             indexed[item.id] = item
             pack.items.append(item)
             pack.source_span_ids = sorted(set(pack.source_span_ids) | {item.id})
-    distinct: dict[str, EvidenceItem] = {}
+    # Diversify within each group. A bibliography hit from another paper
+    # must not displace a second method passage from the relevant paper.
+    defer = _method_question(request.question)
+    body: list[EvidenceItem] = []
+    references: list[EvidenceItem] = []
     for item in originals.values():
-        distinct.setdefault(locations[item.id], item)
-    prioritized = {it.id: it for it in [*distinct.values(), *originals.values()]}
+        if defer and _bibliography_entry(item.text):
+            references.append(item)
+        else:
+            body.append(item)
+    prioritized: dict[str, EvidenceItem] = {}
+    for group in (body, references):
+        distinct: dict[str, EvidenceItem] = {}
+        for item in group:
+            distinct.setdefault(locations[item.id], item)
+        prioritized.update((it.id, it) for it in [*distinct.values(), *group])
     prefix = list(prioritized.values())[:3]
     if not prefix:
         return

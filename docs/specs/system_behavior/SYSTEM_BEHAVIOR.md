@@ -4365,7 +4365,7 @@ class StructuredLocator:
     relpath: str | None            # vault-relative path (None for external_uri)
     heading: str | None            # nearest heading above the span (Markdown only)
     block_id: str | None           # Obsidian block anchor `^block-id` (Markdown)
-    page_number: int | None        # verified printed page number (PDF only)
+    page_number: int | None        # verified 1-based physical page (PDF only)
     toc_id: str | None             # PDF table-of-contents section id (PDF only)
     external_uri: str | None       # reference-mode external URI
     locator_status: str            # see §29.3
@@ -4389,8 +4389,8 @@ class StructuredLocator:
 
 | Status              | Meaning |
 |---------------------|---------|
-| `exact`             | heading and/or block_id confirmed present in the file |
-| `fallback_file`     | heading/block not found; locator resolves to the file root |
+| `exact`             | confirmed heading, block ID or physical PDF page |
+| `fallback_file`     | no confirmed sub-document target, locator resolves to the file root |
 | `fallback_source`   | file not found; locator resolves to the source record only |
 | `duplicate_anchor`  | block_id appears more than once in the file; not a unique target |
 | `stale`             | file exists but content hash has changed since the span was stored |

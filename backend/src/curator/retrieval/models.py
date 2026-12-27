@@ -139,7 +139,7 @@ class StructuredLocator:
     relpath: str | None            # vault-relative path (None for external_uri)
     heading: str | None            # nearest heading above the span (Markdown)
     block_id: str | None           # Obsidian block anchor ^block-id (Markdown)
-    page_number: int | None        # verified printed page number (PDF)
+    page_number: int | None        # verified 1-based physical page (PDF)
     toc_id: str | None             # PDF table-of-contents section id
     external_uri: str | None       # reference-mode external URI
     # exact | fallback_file | fallback_source | duplicate_anchor | stale | unavailable

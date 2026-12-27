@@ -370,6 +370,9 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
     span_ids = sorted({span_id for item in items for span_id in item.source_span_ids})
     if not span_ids:
         return {}
+    from .db._entities import _loads_obj
+    from .retrieval.materializer import pdf_page_revision
+
     # A span with a deleted parent cannot authorize a locator. Resolve
     # citations and source metadata together in one bounded read snapshot.
     spans = []
@@ -380,12 +383,30 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
             marks = ",".join("?" for _ in chunk)
             rows = conn.execute(
                 "SELECT s.id,s.relpath,s.span_type,s.section_title,s.page_number,s.toc_id,s.source_id,"
+                "s.content_hash,src.content_hash AS source_hash,d.provenance_json,"
                 "src.relpath AS current_path,src.file_type,src.external_ref,src.import_origin_ref,"
                 "src.logical_source_id,src.is_reference FROM source_spans s "
-                f"JOIN sources src ON src.id=s.source_id WHERE s.id IN ({marks})", chunk,
+                "JOIN sources src ON src.id=s.source_id "
+                "LEFT JOIN search_documents d ON src.file_type='pdf' AND d.doc_id='DOC-source_span-'||s.id "
+                "AND d.record_type='source_span' AND d.record_id=s.id AND d.source_id=s.source_id "
+                f"WHERE s.id IN ({marks})", chunk,
             )
             for row in rows:
                 span = dict(row)
+                if row["file_type"] == "pdf":
+                    # An indirect citation must not reopen every referenced
+                    # PDF. Use only a proof from this indexed source revision.
+                    proof = _loads_obj(row["provenance_json"])
+                    page = proof.get("page_number") if isinstance(proof, dict) else None
+                    file_only = isinstance(proof, dict) and proof.get("file_only") is True
+                    if type(page) is not int or proof.get("pdf_page_revision") != pdf_page_revision(
+                        span, row["source_hash"], page, file_only=file_only,
+                    ):
+                        page = None
+                    target = evidence_mod._pdf_locator_span(span, row["current_path"], page, file_only=file_only)
+                    if target is None:
+                        continue
+                    span = target
                 spans.append(span)
                 if row["source_id"] not in sources:
                     sources[row["source_id"]] = {**span, "id": row["source_id"], "relpath": row["current_path"]}
@@ -433,8 +454,12 @@ def _item_locator(
     # A direct locator can carry a proven moved path. Keep it only when
     # a cited span still belongs to that registered source.
     if item.locator and any(
-        locators_by_span[sid].source_id == item.locator.source_id
-        for sid in item.source_span_ids if sid in locators_by_span
+        (current := locators_by_span.get(sid)) is not None and current.source_id == item.locator.source_id
+        and (item.locator.source_kind != "vault_pdf" or (
+            normalize_relpath(item.locator.relpath or "") == normalize_relpath(current.relpath or "")
+            and item.locator.external_uri == current.external_uri
+        ))
+        for sid in item.source_span_ids
     ):
         return item.locator
     for span_id in item.source_span_ids:
@@ -461,6 +486,13 @@ def _item_payload(
     locators_by_span: dict[str, StructuredLocator],
 ) -> dict[str, Any]:
     locator = _locator_payload(_item_locator(item, locators_by_span))
+    # Ranking can use an old section title, but a provider renders the
+    # summary as a heading. Keep it only when the anchor is still valid.
+    # Reference filenames have a separate, validated citation channel.
+    title = item.title
+    if (locator and locator["source_kind"] == "vault_pdf" and not locator["heading"]
+            and item.source_span_ids == [item.id] and item.kind in {"source_span", "search_hit"}):
+        title = item.id if locator["external_uri"] else Path(locator["relpath"] or item.id).name
     # A representative link serves navigation only. Every declared span
     # must resolve before we can present a complete set of evidence.
     orphaned_support = any(
@@ -483,9 +515,9 @@ def _item_payload(
         ).hexdigest(),
         "kind": item.kind,
         "layer": item.kind,
-        "summary": item.title,
+        "summary": title,
         "detail": item.text,
-        "title": item.title,
+        "title": title,
         "text": item.text,
         "score": item.score,
         "community_report_id": item.community_report_id,

@@ -1604,7 +1604,7 @@ def generate_l1_structural_context(
         from .pipeline import source_spans as _source_spans
 
         sections = _extract_structural_sections(parsed)
-        spans = _source_spans.spans_from_sections(sections)
+        spans = _source_spans.spans_from_parsed(parsed, sections)
         _source_spans.store_source_spans(paths.state_db, source_id, relpath, spans)
 
         # §26.2b: say so at ingest, while the user is still looking. Silence

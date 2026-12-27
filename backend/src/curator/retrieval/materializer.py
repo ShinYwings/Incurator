@@ -45,6 +45,14 @@ def _json_hash(payload: Any) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def pdf_page_revision(span: dict, source_hash: str, page: int, *, file_only: bool) -> str:
+    # Page-only repairs must invalidate navigation independently of vectors.
+    # Bind the exact physical page to this occurrence and registered revision,
+    # so an old projection or a reassigned document cannot authorize a jump.
+    return _json_hash([span["source_id"], span["id"], span["relpath"], source_hash,
+                       span["content_hash"], page, span["section_title"], span["toc_id"], file_only])
+
+
 def _loads_list(raw: Any) -> list:
     if isinstance(raw, list):
         return raw
@@ -225,8 +233,14 @@ def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
         else:
             conn.execute("DELETE FROM search_documents")
 
-        conn.execute("DELETE FROM search_documents_fts")
-        conn.execute("DELETE FROM search_documents_fts_tri")
+        # DELETE subtracts terms derived from the old content. If a posting
+        # already diverged, subtraction can leave stale terms for a reused
+        # rowid. Reset the empty inverted index before tokenizing the new rows
+        # once, in this same transaction. Never do this on a query.
+        tables = ("search_documents_fts", "search_documents_fts_tri")
+        for tbl in tables:
+            conn.execute(f"DELETE FROM {tbl}")
+            conn.execute(f"INSERT INTO {tbl}({tbl}) VALUES('rebuild')")
         fts_rows = [
             (
                 doc["title"],
@@ -238,7 +252,7 @@ def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
             for doc in docs
         ]
         if fts_rows:
-            for tbl in ("search_documents_fts", "search_documents_fts_tri"):
+            for tbl in tables:
                 conn.executemany(
                     f"INSERT INTO {tbl} (title, body, record_type, record_id, doc_id) "
                     "VALUES (?, ?, ?, ?, ?)",
@@ -472,9 +486,9 @@ def materialize_search_documents(
     # `text_preview` is left alone: SCHEMA.md locks it immutable, and rewriting it
     # would move `content_hash` and therefore span identity, which 20,230
     # knowledge_units and 19,521 claim_supports are anchored to.
-    # ONLY the spans the preview actually truncated. A preview shorter than the
-    # cap already holds the whole span, so hydrating it buys nothing and costs
-    # twice:
+    # Replace the body ONLY for spans the preview truncated. Short spans
+    # can require location verification too, but replacing the preview
+    # solely to expand whitespace would incur two costs:
     #
     #  - `hydrate_spans` re-parses the SOURCE FILE. `materialize_search_documents`
     #    is called about 2N+2 times per `wiki add`/`wiki sync` from six sites in
@@ -494,11 +508,12 @@ def materialize_search_documents(
         if len(str(row.get("text_preview") or "")) >= source_spans._PREVIEW_CHARS
     ]
     truncated_ids = set(truncated)
-    # Short moved passages also need a verified destination. Retain their
-    # original preview bytes. Only long spans use the full re-parsed body.
+    # Short PDF and moved passages also need a verified destination. Retain
+    # their original preview bytes. Only long spans use the full re-parsed body.
     locations: dict[str, dict] = {}
     inspect = [
         row["id"] for row in spans if row["id"] in truncated_ids
+        or sources[row["source_id"]]["file_type"] == "pdf"
         or (sources[row["source_id"]]["file_type"] == "md" and (
             row["span_type"] == "heading_section"
             or normalize_relpath(row["relpath"]) != normalize_relpath(sources[row["source_id"]]["relpath"])
@@ -508,8 +523,30 @@ def materialize_search_documents(
     preview_fallbacks = 0
 
     for row in spans:
-        row = {**row, **locations.get(row["id"], {})}
         source_id = int(row["source_id"])
+        source = sources[source_id]
+        location = locations.get(row["id"], {})
+        navigation: dict[str, Any] = {}
+        if source["file_type"] == "pdf":
+            # The old section start can differ from the paragraph's physical
+            # page. Keep the indexed title stable, suppress its stale anchor.
+            page = location.get("page_number")
+            if (type(page) is int and page > 0 and row["id"] in span_full_text
+                    and normalize_relpath(row["relpath"]) == normalize_relpath(source["relpath"])):
+                # A unique physical page can still have several bookmarks.
+                # Bind the heading decision to the page proof independently
+                # of the document title used for ranking and embedding.
+                file_only = location.get("file_only") is True or page != row["page_number"]
+                navigation["pdf_page_revision"] = pdf_page_revision(
+                    row, source["content_hash"], page, file_only=file_only,
+                )
+            else:
+                page = None
+                file_only = True
+            if file_only:
+                navigation.update(file_only=True, toc_id=None)
+            navigation["page_number"] = page
+        row = {**row, **location}
         title = str(row.get("section_title") or sources.get(source_id, {}).get("relpath") or "")
         span_id = str(row["id"])
         hydrated = span_full_text.get(span_id) if span_id in truncated_ids else None
@@ -546,6 +583,7 @@ def materialize_search_documents(
                 **({"file_only": True} if "section_title" in locations.get(span_id, {}) else {}),
                 "page_number": row.get("page_number"),
                 "toc_id": row.get("toc_id"),
+                **navigation,
             },
         ))
 

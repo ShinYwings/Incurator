@@ -199,6 +199,14 @@ Rules:
 The lexical index is internal FTS5. The primary table uses `unicode61`; the
 trigram table is a fallback for Korean/CJK and substring/code-identifier search.
 
+During full materialization clear the rows, then issue the FTS5 rebuild command
+on the empty content of each table before refilling it in the same transaction.
+Deleting rows alone can leave stale inverted terms if a previous posting list
+already disagrees with the stored text. Row counts and SQLite quick checks alone
+cannot establish full-text integrity. A maintenance audit can issue the FTS5
+integrity-check command separately for each table. Neither operation runs on
+ordinary lookups.
+
 ```sql
 CREATE VIRTUAL TABLE IF NOT EXISTS search_documents_fts USING fts5(
     title,
@@ -649,6 +657,25 @@ Every `EvidenceItem` backed by at least one `source_span_id` MUST carry a
 Items without a backing span (standalone community reports, synthesis nodes with
 `source_span_ids=[]`) carry `locator=None`.
 
+For PDF citations use a 1-based physical page verified by matching the
+passage to the parsed page. During materialization check even short PDF
+passages. Keep the page and its source and span revision in disposable
+search provenance so indirect citations can resolve without opening a PDF.
+The historical section start in a registered span is insufficient proof.
+Omit the heading and TOC anchor if the page differs or the passage cannot
+be assigned uniquely to the registered section on that page. Preserve
+the verified physical page in both direct and indirect citations. For a
+PDF, `file_only` suppresses heading-based lookup and section expansion
+independently of the page. Bind that decision and the section metadata
+to the page proof. Without a verified page, link to the file only.
+Directly hydrated evidence uses its fresh verification. Rebuilding a
+locator alone leaves the stored span, ranking title, search text, chunk
+identity and embedding dependencies unchanged.
+When serving a shorter indexed excerpt contained in a verified PDF span,
+keep the span's fresh locator, including a file-only fallback. If a PDF
+has moved, a fallback can use only its current canonical vault path.
+Omit navigation when the current path is unsafe or absent.
+
 Plan F navigation (vault link, PDF jump, external URI) reads `item.locator` and
 MUST NOT fabricate its own locator from item metadata.  Rendering a non-`exact`
 or non-`fallback_file` locator as a clickable link is a Plan F release-blocking
@@ -758,7 +785,10 @@ budget, expansion handles and verification path serve all profiles.
   Require permission for local retrieval. Search indexed L1 source spans
   with lexical matching, literal references and native section recovery.
   Skip entity seeding, vectors, neural reranking and query generation even
-  on a miss. Derivation remains unset.
+  on a miss.
+  Native section nominations use an inner join on ranked document IDs.
+  Keep the outer join for section verification so missing evidence
+  still prevents false uniqueness. Derivation remains unset.
 * Research keeps intent-based hybrid and graph routing. Discovery requests
   exploration only with enabled, permitted graph traversal and available
   relations. Report an unavailable exploration route, and only fall back
@@ -771,7 +801,11 @@ budget, expansion handles and verification path serve all profiles.
 * Search can add a bare Latin identifier alongside a term with an attached
   Korean particle in the same FTS query. Keep the literal question, skip
   constrained queries, and preserve both unicode61 and trigram lookup.
-* For Discovery exploration only, keep the strongest ranked original first.
+* On method questions, defer unambiguous standalone bibliography entries
+  when reserving deep primary slots. Use the passage text, since a heading
+  may label both bibliography and method text. Keep the original scores,
+  reference lookups, literal requests and bibliography-only order.
+* For Discovery exploration only, keep the strongest preferred original first.
   Reserve a second slot for a relevant report or synthesis and admit up to
   one of each ahead of repetitive paths. Eligibility requires a shared
   primary span ID or subject term. Keep the original order within each

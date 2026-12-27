@@ -18,11 +18,10 @@ from .notation import _register_code_guard, _REGIONS, _TAG, _tokens, has_notatio
 
 # Only indexed source text can accompany a result. A missing or mismatched
 # row remains visible to the uniqueness check for an entire section.
-_SPANS = """
-    FROM source_spans s JOIN sources src ON src.id=s.source_id
-    LEFT JOIN search_documents d ON d.record_type='source_span'
-        AND d.record_id=s.id AND d.source_id=s.source_id
-"""
+_SOURCES = "FROM source_spans s JOIN sources src ON src.id=s.source_id"
+_DOCUMENT = """JOIN search_documents d ON d.record_type='source_span'
+    AND d.record_id=s.id AND d.source_id=s.source_id"""
+_SPANS = f"{_SOURCES} LEFT {_DOCUMENT}"
 # Older indexes emitted the contents of a fenced display twice. A second
 # record in the same section and page is not independent math evidence.
 _FIELDS = """s.id, CASE WHEN NOT file_only(d.provenance_json) THEN s.section_title END AS section_title,
@@ -428,8 +427,11 @@ def native_sections(
         _register_code_guard(conn)
         conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
         marks = ",".join("?" for _ in hits)
+        # Only a ranked document ID can nominate a paragraph. An outer
+        # join here makes SQLite scan the entire span table for an IN list.
+        # The later section proof still needs every unindexed sibling.
         rows = conn.execute(
-            f"""SELECT {_FIELDS}, d.doc_id, s.source_id, s.toc_id, s.page_number {_SPANS}
+            f"""SELECT {_FIELDS}, d.doc_id, s.source_id, s.toc_id, s.page_number {_SOURCES} {_DOCUMENT}
                 WHERE d.doc_id IN ({marks}) AND src.file_type='md' AND s.toc_id<>''
                   AND s.span_type='paragraph'""", tuple(h.doc_id for h in hits),
         )

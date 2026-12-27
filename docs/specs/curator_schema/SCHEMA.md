@@ -1462,9 +1462,23 @@ Rules:
 
 - Source-span extraction is deterministic and parser-first; it must not require an
   LLM (it runs inside the instant-L1 path).
-- The CTX `## Source Sections` markers and the `source_spans` rows describe the
-  same regions. `SPAN-` ids are the durable citation handles; CTX section markers
-  remain the human-readable boundaries.
+- `SPAN-` ids are the durable citation handles. CTX `## Source Sections` markers
+  remain the human-readable navigation boundaries. For PDFs the outline can
+  skip front matter, contain several entries on one page or cover many pages.
+  L1 and L2 split the parser text of each physical page independently, including
+  pages before the first entry. A section title and TOC id provide context.
+  The page number is the 1-based physical page carrying that passage.
+- Repeated text shares a source-local id. Hydration verifies the exact hash
+  against the current source and reports the first verified physical occurrence.
+  An older heading-based passage can still hydrate by exact hash. If it cannot
+  be placed on a physical page, the page override is null. Stored ids, graph
+  citations and span metadata survive this check.
+- A matched code fence can continue across consecutive physical pages.
+  Keep each page's fragment as code, including apparent formulas, then
+  resume ordinary prose after the closing fence. An unmatched opener
+  affects only its own page. Keep partial display equations as literal
+  text on each page without inventing delimiters or claiming either
+  fragment is a complete equation.
 - L1 still preserves source recall and math blocks (§3). Spans do not replace the
   inline/on-demand source text policy; they index it.
 
@@ -2337,8 +2351,8 @@ Invariants:
   parser placeholder still present in `source_spans.text_preview`, and the
   stored record is the authoritative signal only for spans written since this
   field existed. Both signals describe the same span and must be counted once.
-- `page_number` on a span is a section index, not a physical page. It must not
-  be used to locate the lost region in the source document.
+- A historical PDF span may carry only the section start in `page_number`.
+  Even a verified physical page gives no coordinates for a lost image region.
 - A `metadata` write must survive cross-device import; `source_spans` has no
   `updated_at`, so its LWW revision is derived rather than read from a column.
   See SYSTEM_BEHAVIOR §26.2c.
@@ -3029,3 +3043,15 @@ docs/specs/system_behavior/context_service_fixtures/
 They define the minimum wire shape for `context_manifest`, `context_fetch`,
 successful `context_expand`, `context_expand` snapshot conflict responses,
 `context_verify`, and `context_feedback`.
+
+
+### PDF heading resolution during page-local extraction
+
+On inferred layouts, multiple headings can start on the same page. Resolve
+a physical paragraph to the unique section that supplied its hash on that
+page. If the paragraph crosses a boundary or occurs under more than one
+heading, omit the section link. Multiple explicit bookmarks at the same
+start page do not identify which paragraph belongs to which bookmark.
+Withhold the heading through their shared range. On hydration validate
+the stored heading and TOC ID against the physical occurrence without
+editing the historical record.

@@ -658,3 +658,12 @@ scroll settings and config verified restored. Knowledge enabled on Search.
 Review CLI required login. Existing waiver and independent review applied.
 No vault refresh. New PDF parsing does not backfill historical gaps.
 No active release task. Preserve output.md and the separate lifetime tree.
+
+### Update (2026-12-27, Codex)
+
+- Branch `fix/paper-coverage`, v0.87.1. Investigating PDF coverage, physical page projection and retrieval cost. Plan 25 in preparation. Preserve unrelated work. Keep all local data and live QA private.
+
+### Update (2026-12-27, Codex, verification)
+
+- PR #228 on `fix/paper-coverage`. Plan 25 archived with review amendments at 1c5aeead. Desktop and backend match the patch version. Local recovery has a private preflight backup. Both FTS checks passed. Finish the live validation and restore the original model and app state. No private evidence belongs in git.
+- The prescribed review command could not authenticate. Independent cross-reviews found shared-page, cross-page, slice, reference-intent and stopword issues. Corrected with regression tests. Keep the evaluated engine unchanged.

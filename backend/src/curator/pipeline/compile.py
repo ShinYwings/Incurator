@@ -123,18 +123,12 @@ class CompileResult:
         return self.error is None
 
 
-def _section_dicts(paths: cfg.WikiPaths, relpath: str):
-    """Re-parse a source into structural sections (full text)."""
-    from ..ingest_raw import _resolve_reference_source
+def _source_records(paths: cfg.WikiPaths, relpath: str) -> tuple[str, list[source_spans.SpanRecord]]:
+    """Compile the same page-local evidence that instant L1 registers."""
+    from ..ingest_raw import _extract_structural_sections, _resolve_reference_source
 
-    return _parse_sections(_resolve_reference_source(paths, paths.root / relpath))
-
-
-def _parse_sections(target: Path) -> tuple[str, list[dict]]:
-    from ..ingest_raw import _extract_structural_sections
-
-    parsed = parsers.parse(target)
-    return parsed.title, _extract_structural_sections(parsed)
+    parsed = parsers.parse(_resolve_reference_source(paths, paths.root / relpath))
+    return parsed.title, source_spans.spans_from_parsed(parsed, _extract_structural_sections(parsed))
 
 
 def _audit_content_hash(generation: dict[str, Any]) -> str:
@@ -151,7 +145,7 @@ def _audit_content_hash(generation: dict[str, Any]) -> str:
 #
 # The DB stores only a 200-char `text_preview`; the full span text is hydrated
 # on demand from the registered source file. Hydration re-parses the source with
-# the SAME deterministic parser + `spans_from_sections` that produced the stored
+# the SAME deterministic parser + `spans_from_parsed` that produced the stored
 # spans, so every re-derived `content_hash` matches a stored span's hash — which
 # IS the verification key. The preview is never silently substituted: an
 # unreadable source or a content-hash drift raises `SpanTextUnavailable`, and
@@ -233,22 +227,38 @@ def _paths_from_state_db(db_path: Path) -> cfg.WikiPaths:
     return cfg.paths_from_config(root)
 
 
-def _span_text_index(target: Path) -> dict[str, str]:
+class _SpanTextIndex(dict[str, str]):
+    """Full text and its independently verified first physical page, keyed by hash."""
+
+    def __init__(self, texts: dict[str, str], pages: dict[str, int]) -> None:
+        super().__init__(texts)
+        self.pages = pages
+        self.anchors: dict[str, list[str | None]] = {}
+
+
+def _span_text_index(target: Path) -> _SpanTextIndex:
     from ..ingest_raw import _extract_structural_sections, _infer_sections_from_layout
 
-    # Recover old inferred text only by its exact registered hash. Never
-    # ingest the legacy projection or use it as a new page locator. Both
-    # maps must describe the same single parse of the current source.
+    # Parse once. Keep the first physical occurrence for repeated text,
+    # matching the source-local uniqueness constraint on registered spans.
     parsed = parsers.parse(target)
     sections = _extract_structural_sections(parsed)
-    if parsed.file_type == "pdf" and not parsed.metadata.get("pdf_toc"):
-        pages = parsed.metadata.get("pdf_pages")
-        if isinstance(pages, list):
+    records = source_spans.spans_from_parsed(parsed, sections)
+    index = _SpanTextIndex({record.content_hash: record.text for record in records}, {})
+    pages = parsed.metadata.get("pdf_pages") if parsed.file_type == "pdf" else None
+    if pages:
+        for record in records:
+            if record.page_number:
+                index.pages.setdefault(record.content_hash, record.page_number)
+                index.anchors.setdefault(record.content_hash, [record.section_title, record.toc_id])
+        # Earlier releases split at inferred headings or joined whole pages
+        # under a bookmark. Recover their exact text hashes for old citations
+        # without treating a chapter start as the location of a passage.
+        if not parsed.metadata.get("pdf_toc"):
             sections.extend(_infer_sections_from_layout(pages, legacy=True))
-    return {
-        record.content_hash: record.text
-        for record in source_spans.spans_from_sections(sections)
-    }
+        for record in source_spans.spans_from_sections(sections):
+            index.setdefault(record.content_hash, record.text)
+    return index
 
 
 def _pdf_digest(target: Path) -> bytes:
@@ -279,22 +289,36 @@ def _pdf_cache_identity(target: Path, digest: bytes) -> str:
     except (ImportError, OSError, KeyError, ValueError):
         return ""
     # Bump the segmentation revision if the parser or span boundaries change.
-    key = json.dumps(["pdf-spans-v2", *versions, str(target), digest.hex()])
+    key = json.dumps(["pdf-spans-v4", *versions, str(target), digest.hex()])
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def _read_pdf_map(cache: Path, identity: str) -> dict[str, str] | None:
+def _read_pdf_map(cache: Path, identity: str) -> _SpanTextIndex | None:
     # Bind the complete map (including omissions) to the current PDF revision.
     # A partially copied map must never make a genuine citation look missing.
     try:
         checksum, body = cache.read_text(encoding="utf-8").split("\n", 1)
         if checksum != hashlib.sha256((identity + body).encode()).hexdigest():
             return None
-        index = json.loads(body)
-        if isinstance(index, dict) and all(
+        data = json.loads(body)
+        if not isinstance(data, dict):
+            return None
+        index, pages = data.get("texts"), data.get("pages")
+        if isinstance(index, dict) and isinstance(pages, dict) and all(
             isinstance(text, str) and source_spans._hash(text) == key for key, text in index.items()
+        ) and all(
+            key in index and type(page) is int and page > 0 for key, page in pages.items()
         ):
-            return index
+            anchors = data.get("anchors")
+            if not isinstance(anchors, dict) or anchors.keys() != pages.keys() or not all(
+                isinstance(pair, list) and len(pair) == 2
+                and all(x is None or isinstance(x, str) for x in pair)
+                for pair in anchors.values()
+            ):
+                return None
+            result = _SpanTextIndex(index, pages)
+            result.anchors = anchors
+            return result
     except (OSError, ValueError, RecursionError):
         return None
     return None
@@ -303,7 +327,7 @@ def _read_pdf_map(cache: Path, identity: str) -> dict[str, str] | None:
 @lru_cache(maxsize=8)
 def _pdf_span_index(
     _source: Path, target: Path, digest: bytes, cache: Path | None, identity: str,
-) -> dict[str, str]:
+) -> _SpanTextIndex:
     # Each L2 publish hydrates the whole corpus. Keep only private span indexes,
     # isolated by registered path, and never cache a PDF that changed mid-parse.
     # Each Obsidian question starts a new CLI. Reuse exactly one disposable
@@ -316,7 +340,10 @@ def _pdf_span_index(
     if _pdf_digest(target) != digest:
         raise SpanTextUnavailable("PDF changed during hydration")
     if cache:
-        body = json.dumps(index, ensure_ascii=False, separators=(",", ":"))
+        body = json.dumps(
+            {"texts": index, "pages": index.pages, "anchors": index.anchors},
+            ensure_ascii=False, separators=(",", ":"),
+        )
         checksum = hashlib.sha256((identity + body).encode()).hexdigest()
         try:
             durable_io.atomic_write_text(cache, checksum + "\n" + body, mode=0o600)
@@ -325,7 +352,7 @@ def _pdf_span_index(
     return index
 
 
-def _reparse_hash_index(paths: cfg.WikiPaths, relpath: str) -> dict[str, str]:
+def _reparse_hash_index(paths: cfg.WikiPaths, relpath: str) -> _SpanTextIndex:
     """Map content hashes to full text at the current reference target."""
     from ..ingest_raw import _resolve_reference_source
 
@@ -444,7 +471,8 @@ def hydrate_spans(
             rows.extend(
                 conn.execute(
                     "SELECT s.id, s.relpath, s.content_hash, s.text_preview, s.span_type, "
-                    "s.source_id, s.metadata, src.relpath AS current_path, src.file_type, "
+                    "s.source_id, s.metadata, s.section_title, s.toc_id, "
+                    "src.relpath AS current_path, src.file_type, "
                     "src.is_reference, src.content_hash AS source_hash FROM source_spans s "
                     f"LEFT JOIN sources src ON src.id=s.source_id WHERE s.id IN ({placeholders})",
                     tuple(chunk),
@@ -454,6 +482,13 @@ def hydrate_spans(
     by_relpath: dict[str, list[Any]] = {}
     moved: list[str] = []
     for row in rows:
+        # An old section start is not proof of a physical location. Clear
+        # it even when the file is missing, inaccessible or has drifted.
+        if row["file_type"] == "pdf":
+            locations[row["id"]] = {"page_number": None}
+            if (not row["current_path"]
+                    or normalize_relpath(row["relpath"]) != normalize_relpath(row["current_path"])):
+                continue
         # Do not reparse a reassigned old path, even if the same paragraph
         # exists there. A move needs the same proof as a local query.
         if (row["current_path"] and row["file_type"] == "md"
@@ -492,6 +527,14 @@ def hydrate_spans(
             text = index.get(row["content_hash"])
             if text is not None:
                 out[row["id"]] = text
+                if row["file_type"] == "pdf":
+                    location = locations[row["id"]]
+                    location["page_number"] = index.pages.get(row["content_hash"])
+                    # An exact page can still contain several sections. Do
+                    # not grant the historical heading a stronger proof.
+                    if (location["page_number"] and (row["section_title"] or row["toc_id"])
+                            and index.anchors.get(row["content_hash"]) != [row["section_title"], row["toc_id"]]):
+                        location["file_only"] = True
     return out
 
 
@@ -544,14 +587,13 @@ def compile_source_l2(
         )
     db.set_source_layer_status(paths.state_db, source_id, "l2", "running")
     try:
-        title, sections = _section_dicts(paths, relpath)
+        title, spans = _source_records(paths, relpath)
     except Exception as e:
         # KEEP broad: L2 parse boundary — any parse failure is surfaced (l2 status
         # set to error + returned as a CompileResult error), never swallowed.
         db.set_source_layer_status(paths.state_db, source_id, "l2", "error", error=str(e))
         return CompileResult(source_id=source_id, error=f"parse failed: {e}")
 
-    spans = source_spans.spans_from_sections(sections)
     span_ids = source_spans.store_source_spans(paths.state_db, source_id, relpath, spans)
     span_inputs = [
         {"id": span_ids[i], "text": spans[i].text, "section_title": spans[i].section_title}

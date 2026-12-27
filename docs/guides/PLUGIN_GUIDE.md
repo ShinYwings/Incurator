@@ -379,6 +379,10 @@ The popup follows the selection even if focus changes before you click Ask AI.
   rank well for the topic. The four-excerpt limit still applies.
   For Korean questions these two modes also match words with attached
   particles when choosing a line to quote. The original text is preserved.
+  In all three modes, a long project note can show a passage where several
+  question terms occur together, including measurements across neighboring
+  table rows. This changes only the excerpt. The note order, four-note
+  limit and 1,200-character allowance per note stay the same.
 
   Three things about how it is scoped:
 
@@ -860,8 +864,9 @@ external or unsupported file paths never receive such a target. For a Markdown h
 
 For a verified original passage from a Zotero PDF, the sidebar and Quick
 Query can give the answering model a reference label and indexed PDF page number.
-Older inferred sections can point to the start of a multi-page section.
-Verify the passage on the page before quoting its precise location.
+The page number counts from the first page of the PDF. For older indexes,
+run `wiki reindex` to verify page locations against the original passages.
+If only a section start is known, the citation omits the page number.
 The label comes from the reference note's filename and may differ from the
 published title. This citation includes no folder, attachment URI or
 wikilink. Use **Sources & Trace** in the sidebar to open the original PDF.
@@ -2380,6 +2385,11 @@ unavailable, it tries permitted local, global and enabled graph exploration
 in that order. If none applies the lookup reports an error.
 The answer model receives a notice when deep retrieval has no original
 passage or when Discovery falls back to local lookup.
+For questions about methods, Research and Discovery prefer passages that
+explain the work over standalone bibliography entries. A reference lookup
+keeps the original ranking, as does a result with only bibliography entries.
+Asking for a method's paper title, publication year or venue counts as a
+reference lookup. This also applies to grouped citations such as `[12, 13–15]`.
 A report is a lead. Check the underlying passage before relying on its
 assumptions. Discovery results stay in the conversation until you choose
 to act. They are neither validated experiments nor claims of publication
