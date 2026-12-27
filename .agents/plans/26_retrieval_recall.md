@@ -26,3 +26,13 @@ source checks, measurements and answer reviews private and local.
 2. Implement and test independently, integrate, verify retrieval and controls.
 3. Validate the release candidate in desktop, restore settings, review and
    run local and remote gates before merge and cleanup.
+
+### Scoped replay follow-up from USER_REPORT.md (56287ad7)
+An independently nominated display group disappeared when an active policy
+removed its old path before move verification. Lexical review reproduced
+this and verified that the native section lookup alone can restore the
+group. Performance review proposed retaining blocked candidate positions
+to restore rank but that crosses the global search boundary. Prefer the
+existing verified move resolver only at the independent Search nomination
+and retain the admitted primary prefix. Neither generic filters nor graph
+authorization change. Test both paths, identity, hash and locator.
