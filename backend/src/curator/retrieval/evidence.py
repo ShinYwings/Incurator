@@ -1071,8 +1071,10 @@ def build_evidence(
         # A successful translation can rank only graph summaries. Use a
         # second lexical nomination only if no primary display or stronger
         # equation evidence would be displaced. Never rescore the candidates.
-        if (not extra and not direct and not formulas and request.english_query_status == "derived"
-                and not displays):
+        # Search can retry with local word equivalents without deriving a
+        # new query. Keep the original ranking and protect every display.
+        if (not extra and not direct and not formulas and not displays
+                and (lightweight or request.english_query_status == "derived")):
             supplement_key = "translated_section_items"
             extra = native_sections(db_path, request, policy, moved, primary, graph_spans, translated=True)
         if extra:

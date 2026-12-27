@@ -15,6 +15,16 @@ a falsifiable test. Never promote it or infer global novelty automatically.
 The CLI profile is optional. Omission preserves the existing retrieval path.
 No new storage schema or background indexing is involved.
 
+For unconstrained Korean Search, recognize compound particles when finding
+Markdown sections. If no ranked or recovered display is available, try at
+most 18 additional source candidates using exact English terms from a small
+local technical glossary. Require three distinct concepts, at least two
+in the paragraph itself. A section heading may provide the third but cannot
+increase the allowed size of a derivation. Count bilingual repetitions once.
+Require a unique best section and the usual current-source, policy, code
+and group checks. Keep the first ranked result and record these additions in
+`translated_section_items` while query derivation stays unset.
+
 During a graph refresh, a context fetch may retry its final SQLite trace write twice on a busy writer. Reuse the trace ID and assembled evidence. Never repeat model calls or drop a failed trace silently. Propagate other errors and exhausted retries.
 
 **Repeated PDF hydration.** While a worker rematerializes search after each source, it may reuse up to eight PDF span indexes in memory. Resolve and check the current target and fingerprint its bytes before reuse. Verify the same target and contents after parsing. An unavailable or changed document cannot be hydrated from an earlier cache entry. Markdown stays uncached. Fresh sidebar processes can read one replaceable text map per PDF source in the vault’s machine-local PDF cache. Require the active reference, raw bytes, parser versions, map integrity and span hashes to match. Treat corrupt or unreadable files as misses. Write complete files atomically. This is disposable derived data.

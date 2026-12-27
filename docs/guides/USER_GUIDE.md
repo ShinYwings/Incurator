@@ -1761,6 +1761,14 @@ particle, such as `RANSAC에서`, also matches the identifier `RANSAC`.
 Quoted phrases, exclusions, wikilinks and mathematical references retain
 their original constraints.
 
+Search also recognizes compound particles such as `만으로` in Korean
+questions about equations. When no display is found, it can use a small
+local glossary to find English or mixed-language Markdown passages. For
+example, a question about a vector, matrix and rotation can match two of
+those concepts in the paragraph and the third in the section heading.
+Each concept counts once across both languages. Tied sections are skipped.
+This lookup uses no translation model.
+
 In Discovery, a source passage comes first when available. A related
 community report or synthesis can appear next even in a two-item window.
 Relevant representatives of both layers take precedence over repeated
