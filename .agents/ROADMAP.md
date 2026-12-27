@@ -8,11 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.87.1 — ACTIVE, fix/paper-coverage.** Audit linked paper
-  originals, restore searchable passages and physical locators without
-  changing prior citations, reduce retrieval latency and verify in-app.
-  - Local checks passed. Plan 25 and review safeguards archived at
-    1c5aeead. PR #228 in verification.
+- **v0.87.1 — DONE, PR #228 merged 4b00b5c9.** Plan 25 at 1c5aeead.
+  Six remote checks passed. Page coverage, physical navigation, full-text
+  integrity and lexical replay verified. Installed and restored original
+  settings after paired desktop validation.
 
 - **v0.87.0 — DONE, PR #227 merged 19d38ad7.** Six remote checks
   passed. Plan 24 archived on PR #227 at 95f00767. Installed and
