@@ -9,3 +9,6 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
+
+A historical equation can match only the body inside a new code fence,
+not the entire code span. Do not use such a preview as a math candidate.
