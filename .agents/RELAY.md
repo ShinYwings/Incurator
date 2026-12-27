@@ -710,3 +710,10 @@ Desktop trials started in isolated chats, with launch policy verification.
 Plan 28a regression checks green. Plan 28b active for the newly verified appendix-first variant.
 
 Plan 28b complete. 28c addresses verified condition admission in small budgets.
+
+PR #231 reviewed through eff90595. Review command returned a login error.
+The standing independent review path found configuration, queued save,
+citation ambiguity, decimal binding and budget cases. Confirmed fixes.
+Local gates pass, 2917 backend tests and 1884 plugin tests passed.
+Plans archived at eff90595. Waiting for remote checks and installation
+verification. Primary desktop trial restored the model and prior chat.
