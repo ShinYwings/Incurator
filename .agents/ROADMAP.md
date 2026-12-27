@@ -8,10 +8,11 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.88.0 — implemented, release checks in progress.** Schema 15 and
+- **v0.88.0 — DONE, PR #233 merged 1021d74f.** Schema 15 and
   diagnostic retention. Plan 09, Arena and recovery evidence at 7f82b7cc.
-  Review 09b covers the historical additive ingest_jobs layout.
-  Production adoption approved after verification and merge.
+  Review 09a at 04cc6918 and historical job layout review 09b at c19eb816.
+  Both device upgrades verified with private recovery rehearsals and
+  separate backups. Install the full native runtime on each desktop.
 
 - **[F6. Discovery across papers](#f6-discovery-across-papers) — QUEUED.**
   Match mathematical structures, identify incompatible assumptions, and
