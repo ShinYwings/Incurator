@@ -19,3 +19,12 @@ Review 31a protects small budgets and failed neural reranks.
 31b covers source spelling, provider identity and the private reserve.
 
 31c aligns dense nominations with strict path filtering and checks lexical parity.
+
+PR #235. Plans through 31c archived in 772ca780. The required review
+command returned expired OAuth on both attempts. Prior permission to use
+available reviewers applied. Three independent reviews covered scope,
+ranking, provider identity, history, earlier review guidance, comments,
+docs and test coverage. Reproduced and fixed alternate Unicode spellings,
+malformed moves, model-name collisions, the private result cap and scoped
+paragraph eligibility. The original lexical holdout was not rerun.
+Full validation and two-device rollout remain the final gates.
