@@ -131,6 +131,35 @@ def test_exact_multiword_heading_and_independent_prose(paper):
     assert named_passages(path, query, None)[0].id == named
 
 
+def test_question_acronym_and_prose_phrase_beat_translation_only_heading(paper):
+    path, _, _ = paper
+    heading = add(path, "**Sample Rate.** The rate of each sample indicates average calibration accuracy.")
+    rule = add(path, "We define lost pulses as those whose PRT fell below the sample minimum.")
+    query = replace(_REQUEST, question="Polar Flux Tracking 논문에서 PRT를 어떻게 처리해?",
+                    english_query="lost pulse PRT sample rate")
+    assert named_passages(path, query, None)[0].id == rule
+    explicit = replace(query, question="Explain the PRT sample rate in Polar Flux Tracking.")
+    assert named_passages(path, explicit, None)[0].id == heading
+
+
+def test_acronym_does_not_reorder_independent_body_evidence(paper):
+    path, _, _ = paper
+    rule = add(path, "We consider each sample lost if its pulse falls outside the prescribed rate.")
+    add(path, "We define lost pulses as those whose PRT fell below the specified minimum.")
+    query = replace(_REQUEST, question="Polar Flux Tracking 논문에서 PRT를 어떻게 처리해?",
+                    english_query="lost pulse PRT sample rate")
+    assert named_passages(path, query, None)[0].id == rule
+
+
+def test_exception_is_not_an_independent_topic_or_ranking_bonus(paper):
+    path, _, _ = paper
+    rule = add(path, "The auxiliary axis defines the contact interval of the two probes in the receiver.")
+    add(path, "One exception for this axis is when the contact interval vanishes.")
+    query = replace(_REQUEST, english_query="axis contact interval exceptions")
+    assert named_passages(path, query, None)[0].id == rule
+    assert not named_passages(path, replace(query, english_query="axis exception"), None)
+
+
 def test_generic_instructions_are_not_topic_support(paper):
     path, _, _ = paper
     add(path, "Our model uses several techniques to improve on the previous work and explain its results.")

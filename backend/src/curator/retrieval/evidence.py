@@ -821,7 +821,7 @@ def _reserve_originals(
     # A lower ranked preview can omit the conditional sentence, while a
     # stale copy of the same ID must still veto promotion.
     if defer and allows_qualification(request) and (
-        pair := qualifying_passage(paths.state_db, prefix, policy, request.working_query)
+        pair := qualifying_passage(paths.state_db, prefix, policy, request.working_query, indexed)
     ):
         anchor, condition = pair
         existing = indexed.get(condition.id)

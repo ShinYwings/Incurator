@@ -1,6 +1,7 @@
 """Keep a qualifier's own citation separate from the main method."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,6 +10,7 @@ from curator.retrieval import evidence
 from curator.retrieval.models import EvidenceItem, EvidencePack, QueryRequest
 
 from .test_natural_evidence import paths as paths, span
+from .test_paper_conditions import _EXCEPTION, _RULE, passage, path as path
 
 
 def _hit(paths, body):
@@ -27,7 +29,7 @@ def test_condition_delivery_preserves_originals_and_graph(paths, monkeypatch, mo
     req = QueryRequest(question="How does flux tracking work?", knowledge_mode=mode, english_query="flux tracking")
     monkeypatch.setattr(evidence, "named_passages", lambda *a: [main, second, third])
 
-    def check_query(path, anchors, policy, query):
+    def check_query(path, anchors, policy, query, ranked):
         assert query == "flux tracking"
         return main.id, extra
 
@@ -40,6 +42,21 @@ def test_condition_delivery_preserves_originals_and_graph(paths, monkeypatch, mo
     else:
         assert pack.qualification == (main.id, extra.id)
         assert extra.id in pack.source_span_ids
+
+
+@pytest.mark.parametrize("mode", ["research", "discovery"])
+@pytest.mark.parametrize("preview", ["complete", "unverified", "missing clause"])
+def test_qualifier_keeps_only_verified_longer_ranked_context(path, mode, preview):
+    rule = passage(path, _RULE, 4)
+    full = _EXCEPTION + " The detector records the residual delay to correct the following frame."
+    extra = passage(path, full, 17)
+    existing = {"complete": full, "unverified": full + " Fabricated.", "missing clause": full[len(_EXCEPTION):]}
+    pack = EvidencePack("local", items=[rule, replace(extra, text=existing[preview])])
+    req = QueryRequest(question="Explain the integrated signal threshold.", knowledge_mode=mode)
+    evidence._reserve_originals(SimpleNamespace(state_db=path), req, pack, None, ranked=[rule])
+    assert pack.qualification == (rule.id, extra.id)
+    assert [it.id for it in pack.items] == [rule.id, extra.id]
+    assert pack.items[1].text == (full if preview == "complete" else _EXCEPTION)
 
 
 @pytest.mark.parametrize("mode,question", [

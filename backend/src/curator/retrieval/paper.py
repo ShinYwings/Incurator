@@ -142,7 +142,9 @@ def named_passages(
             return []
         sid, name = paper
         terms = " ".join(parse_query(f"{request.question} {request.working_query}").terms)
-        topics = _words(terms) - _words(Path(name).stem) - _GENERIC
+        # A request for exceptions applies to every method in the paper.
+        # Counting it as a topic rewards unrelated caveats over the rule.
+        topics = _words(terms) - _words(Path(name).stem) - _GENERIC - {"exception"}
         if len(topics) < 2:
             return []
         # Keep code suppression and revision checks identical to other
@@ -159,13 +161,17 @@ def named_passages(
     if len(rows) > 1024:
         return []
     native = _words(request.question)
+    acronyms = _words(" ".join(re.findall(r"(?<![A-Za-z])[A-Z]{3,}(?![A-Za-z])", request.question))) & topics
+    phrases = _link_terms(request.working_query)[1] if acronyms else set()
+    supported: set[str] = set()
     ranked = []
     for row in rows:
         text = row["body"].strip()
         if _NON_PROSE.match(text) or secondary_passage(text) or classify_span_loss(text):
             continue
         heading = _HEADING.match(text)
-        hits = topics & _words(text[heading.end():] if heading else text)
+        body = text[heading.end():] if heading else text
+        hits = topics & _words(body)
         if not hits or not (page := _verified_page(row, policy)):
             continue
         # Count a heading when a topic recurs in the explanation or the
@@ -174,7 +180,17 @@ def named_passages(
         direct = head if len(head & native) >= 2 else head & hits
         rank = (len(direct), len(hits), bool(heading), -page, len(text), row["id"])
         ranked.append((rank, row, hits, page))
+        if acronyms and (len(head & native) >= 2 or (
+            acronyms & hits and len(hits) >= 3 and phrases & _link_terms(body)[1]
+        )):
+            supported.add(row["id"])
     ranked.sort(key=lambda item: item[0], reverse=True)
+    # A translated heading can describe an evaluation metric. Prefer
+    # explicit headings or prose explaining the user's acronym with an
+    # adjacent query phrase. Leave independent body ranks undisturbed.
+    if supported and ranked[0][0][0]:
+        best_index = next(i for i, item in enumerate(ranked) if item[1]["id"] in supported)
+        ranked.insert(0, ranked.pop(best_index))
     if ranked and ranked[0][0][0]:
         # The definition and a separate explanation often share a page.
         # Prefer a standalone passage to a lower-case column fragment.
@@ -301,8 +317,28 @@ def _with_premise(body: str, excerpt: str) -> str:
     return body[start:end] if end - start <= 640 else excerpt
 
 
+def _cited_limits(text: str, topics: set[str]) -> set[tuple[str, str, str]]:
+    # An appendix can restate a negative claim using different vocabulary.
+    # Require a single in-sentence citation, matching predicate and shared
+    # subject. Each sentence must independently support a second query term.
+    limits: set[tuple[str, str, str]] = set()
+    if "[" not in text or "not " not in text.lower():
+        return limits
+    for sentence in _condition_excerpts(text):
+        refs = set(re.findall(r"\[\d{1,3}\]", sentence))
+        if len(refs) != 1:
+            continue
+        for cue in _CONDITION.finditer(sentence.lower()):
+            if cue[0].startswith("not "):
+                support = (_link_terms(sentence)[0] & topics) - _words(cue[0])
+                if len(support) >= 2:
+                    limits.update((ref, cue[0], term) for ref in refs for term in support)
+    return limits
+
+
 def qualifying_passage(
     path: Path, anchors: list[EvidenceItem], policy: CurationPolicy | None, query: str = "",
+    ranked: dict[str, EvidenceItem] | None = None,
 ) -> tuple[str, EvidenceItem] | None:
     """Find a single independently citable qualification of a ranked PDF passage."""
     direct = {it.id: it.text for it in anchors[:3] if it.source_span_ids == [it.id]
@@ -351,6 +387,8 @@ def qualifying_passage(
         except ValueError:
             return None
         source = first["source_id"]
+        limits = {key: _cited_limits(direct[key], topics) for key in rules}
+        has_limits = any(limits.values())
         # A complete exception can already be in the primary ranking.
         # Keep checking shared thresholds, but avoid adding a weaker
         # limitation on a different subject in that case.
@@ -359,6 +397,13 @@ def qualifying_passage(
             or (len(topics & words) >= 2 and _EXPLICIT.search(direct[key]))
             for key, (words, _, numbers) in rules.items() if proven[key][0]["source_id"] == source
         )
+        # A different exception on the next page can mask a rule split
+        # mid-parenthesis. A clipped preview must reach the actual paragraph
+        # end. Only a matching initial fragment can close it on the next page.
+        unfinished = {
+            key for key in rules if covered and proven[key][0]["body"].rstrip().endswith(direct[key].rstrip())
+            and re.search(r"\([^()]{1,120}$", direct[key].rstrip())
+        }
         # The correlated code check for every row would scale quadratically
         # on books. Nominate with cheap text reads, then prove the finalists
         # under this same snapshot. Do not infer uniqueness on partial scans.
@@ -376,15 +421,21 @@ def qualifying_passage(
             for excerpt in _condition_excerpts(body):
                 terms, phrases, numbers = _link_terms(excerpt)
                 focus = len(topics & terms)
+                cited = _cited_limits(excerpt, topics) if has_limits else set()
                 for anchor, (words, pairs, thresholds) in rules.items():
                     shared = len(words & terms)
-                    if proven[anchor][0]["source_id"] != source or shared < 3:
+                    repeated = bool(cited & limits[anchor])
+                    if proven[anchor][0]["source_id"] != source or (shared < 3 and not repeated):
                         continue
                     threshold = bool(numbers & thresholds)
                     phrase = len(phrases & pairs)
-                    if not threshold and (covered or not phrase or (numbers and thresholds)
-                                          or focus < min(len(topics), 2)):
-                        continue
+                    if not threshold:
+                        if not (phrase or repeated) or (numbers and thresholds) or focus < min(len(topics), 2):
+                            continue
+                        if covered and not (anchor in unfinished and phrase and body.lstrip().startswith(excerpt)
+                                            and re.match(r"[a-z][^()]{0,119}\)", excerpt)
+                                            and _EXPLICIT.search(excerpt)):
+                            continue
                     clean = re.sub(r"[\s_*]+", "", excerpt.lower())
                     if any(clean in shown for shown in displayed):
                         continue
@@ -408,6 +459,7 @@ def qualifying_passage(
                 continue
             row, page = candidates[key]
             if (row["source_id"] != source or page == proven[anchor][1]
+                    or (covered and not score[0] and page != proven[anchor][1] + 1)
                     or excerpt not in row["body"] or excerpt in direct[anchor]):
                 continue
             if winner:
@@ -419,8 +471,14 @@ def qualifying_passage(
             return None
         _, key, anchor, excerpt = winner
         row, page = candidates[key]
+        # Reuse richer ranked prose only after verifying the entire preview
+        # against this revision. A clipped hit can miss the actual exception.
+        text = _with_premise(row["body"], excerpt)
+        existing = ranked.get(key) if ranked else None
+        if existing and text in existing.text and existing.text in row["body"]:
+            text = existing.text
         return anchor, EvidenceItem(
             id=key, artifact_id=key, kind="source_span", source_span_ids=[key],
             title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],
-            text=_with_premise(row["body"], excerpt),
+            text=text,
         )

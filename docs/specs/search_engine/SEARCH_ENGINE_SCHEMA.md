@@ -821,6 +821,11 @@ budget, expansion handles and verification path serve all profiles.
   ordinary search when the paper or the evidence is uncertain, the question
   compares papers or specifies search constraints, or the scan exceeds
   its bounds.
+  Exclude generic requests for an exception from subject-term counts.
+  A body paragraph that explains an acronym from the original question
+  with a matching technical phrase and multiple topic terms can outrank
+  an inline heading suggested only by translation. Keep an explicitly
+  named heading's priority. Never use this ranking to resolve a title tie.
 * In deep method lookup, look for a qualifying statement on a different
   physical page of the same paper as an original. A condition must share
   technical wording with the visible passage, corroborated by a matching
@@ -838,6 +843,18 @@ budget, expansion handles and verification path serve all profiles.
   author-year labels), noisy column fragments and repeat extractions. Bound the
   probe to one paper, at most 10,000 paragraphs of up to 8,192 characters
   each, and skip the probe when the scan exceeds the row bound.
+  A limitation may repeat a cited negative claim using different technical
+  wording. Require the same negative predicate and in-text citation in
+  both statements, a shared topic from the question and additional query
+  support in each. A citation alone cannot establish the link. Preserve
+  an already ranked longer excerpt containing the condition when the
+  entire excerpt matches the verified paragraph. A preview that misses
+  the condition or contains unverified additions cannot replace it.
+  If other ranked text already describes a limitation, still check for a
+  rule split across adjacent pages. Require the visible rule to end its
+  source paragraph inside a parenthesis and the next paragraph to start
+  by completing it before stating a matching exception. Retain both page
+  citations and all topic and phrase checks.
 * For Discovery exploration only, keep the strongest preferred original first.
   Reserve a second slot for a relevant report or synthesis and admit up to
   one of each ahead of repetitive paths. Eligibility requires a shared
