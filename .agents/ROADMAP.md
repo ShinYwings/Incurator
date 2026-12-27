@@ -10,6 +10,7 @@ phase, order is free; across phases it is not.
 
 - **v0.88.0 — implemented, release checks in progress.** Schema 15 and
   diagnostic retention. Plan 09, Arena and recovery evidence at 7f82b7cc.
+  Review 09b covers the historical additive ingest_jobs layout.
   Production adoption approved after verification and merge.
 
 - **[F6. Discovery across papers](#f6-discovery-across-papers) — QUEUED.**

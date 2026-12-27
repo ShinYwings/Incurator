@@ -828,3 +828,9 @@ Both review CLI attempts failed with expired OAuth. The prior waiver and
 independent review evidence are recorded in 09a. Check the final remote
 commit before adoption. Old peers need a full desktop install and local
 database adoption before exchanging schema 15 data.
+
+### Update (2026-12-27, Codex, two-device rollout)
+
+Review 09b on release/v0.88.0 covers the historical ingest_jobs column
+order seen on Linux. The user requested both devices upgraded, retaining
+Syncthing rules. Both live databases remain at schema 14.
