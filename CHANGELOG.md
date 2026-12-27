@@ -11,6 +11,9 @@ All notable changes to Incurator are documented here.
   source identity and content before linking the passage. Leave distinct
   files, ambiguous owners and unverified text unresolved. Rebuild the local
   search index on affected devices with `wiki reindex --embed`.
+- Open the verified destination file without a heading when the same
+  Markdown passage repeats or its heading changed after a move. Keep
+  the citation stale until its exact passage can be verified.
 
 ## [0.88.0] - 2026-12-27
 
