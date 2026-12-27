@@ -508,7 +508,7 @@ def materialize_search_documents(
         if len(str(row.get("text_preview") or "")) >= source_spans._PREVIEW_CHARS
     ]
     truncated_ids = set(truncated)
-    # Short PDF and moved passages also need a verified destination. Retain
+    # Verify short PDF, moved and Unicode path destinations too. Retain
     # their original preview bytes. Only long spans use the full re-parsed body.
     locations: dict[str, dict] = {}
     inspect = [
@@ -516,6 +516,8 @@ def materialize_search_documents(
         or sources[row["source_id"]]["file_type"] == "pdf"
         or (sources[row["source_id"]]["file_type"] == "md" and (
             row["span_type"] == "heading_section"
+            or (not sources[row["source_id"]]["is_reference"]
+                and row["relpath"] != sources[row["source_id"]]["relpath"])
             or normalize_relpath(row["relpath"]) != normalize_relpath(sources[row["source_id"]]["relpath"])
         ))
     ]
@@ -546,8 +548,15 @@ def materialize_search_documents(
             if file_only:
                 navigation.update(file_only=True, toc_id=None)
             navigation["page_number"] = page
+        # An equivalent navigation spelling must not invalidate a vector
+        # computed from the same text. A genuine move is still a dependency.
+        recorded = row["relpath"]
+        # A verified alias can have a stale anchor. Keep the indexed title
+        # for ranking, but project only the navigation fields we verified.
+        original_title = row.get("section_title")
         row = {**row, **location}
-        title = str(row.get("section_title") or sources.get(source_id, {}).get("relpath") or "")
+        heading = original_title if location.get("file_only") else row.get("section_title")
+        title = str(heading or source["relpath"] or "")
         span_id = str(row["id"])
         hydrated = span_full_text.get(span_id) if span_id in truncated_ids else None
         if hydrated:
@@ -573,7 +582,8 @@ def materialize_search_documents(
             source_span_ids=[str(row["id"])],
             dependency_parts={
                 "content_hash": row.get("content_hash"),
-                "relpath": row.get("relpath"),
+                "relpath": (recorded if normalize_relpath(recorded) == normalize_relpath(row["relpath"])
+                            else row["relpath"]),
                 "start_char": row.get("start_char"),
                 "end_char": row.get("end_char"),
             },

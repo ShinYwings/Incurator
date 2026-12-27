@@ -454,8 +454,44 @@ Plan B (Evidence Compiler Integrity) binds search-derived state into the
 staged compiler generation contract (SCHEMA.md §20.3, SYSTEM_BEHAVIOR §26.3)
 and removes the preview-as-evidence defect (Failure Atlas F10).
 
+For ordinary local Markdown, a historical span and its registered source
+can spell the same vault path in decomposed and composed Unicode. Resolve
+these aliases once per source and spelling. Require one registered owner,
+a regular vault file and no symlink or traversal. If both paths exist they
+must identify the same file. Prefer the registered spelling when it exists,
+including on filesystems that treat the two spellings as aliases. A lone
+historical file remains usable under its original spelling. Reject ambiguous
+aliases even if their text matches. Verify the exact span before projecting
+its resolved location. The immutable span and its dependency identity retain
+the original spelling. True moves, reference stubs and PDF page proofs keep
+their existing verification rules.
+
+For a spelling difference, parse the local Markdown directly and check
+the registered source digest. Never follow a reference stub on this path.
+Include short paragraphs and equations in location verification while
+retaining preview bytes, dependency keys and ranking titles. Reject an
+unproven alias as stale without a link, even when a second citation has
+the same owner. A verified text hash permits full text. Only a unique
+matching passage under the recorded heading permits that heading. Remove
+obsolete TOC data. Keep the file link if the text alone is verified.
+Check top-level reference metadata before whitespace normalization and
+bind it to the same parsed content. A malformed date or invalid YAML
+rejects that alias alone. If any occurrence is code, project it as code
+even if the historical role is prose. Never promote historical code to
+prose. Preserve the source record and verified text.
+
 Single and batch hydration share the same local Markdown move checks as
 evidence recovery. A stale path cannot redirect a reader to another file.
+When the original path is absent and the registered destination passes
+those checks, duplicate occurrences or a changed section label may still
+prevent an exact citation. For navigation only, return the verified
+destination as `fallback_file` with all anchors cleared. Require every
+matching occurrence to have the stored text hash, span type, preview and
+page, identical text and no code or extraction loss. Apply the same source
+ownership, revision, scope and indexed body checks as an exact move.
+Keep the preview stale. This fallback cannot supply verified text, change
+ranking inputs or enter search documents, span history or vector identity.
+
 When the current parser splits an unchanged local document differently,
 an unresolved section or code span may match one whole blank-line-delimited
 block by its stored text hash and preview. Exclude ambiguous blocks,

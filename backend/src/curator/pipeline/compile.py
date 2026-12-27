@@ -398,14 +398,41 @@ def hydrate_span_text(db_path: Path, span_id: str) -> str:
     return text
 
 
+def _markdown_spelling(root: Path, current: str, stored: str) -> str | None:
+    """Resolve equivalent spellings only if they identify one regular file."""
+    from stat import S_ISREG
+    from ..path_refs import _validate_relative
+
+    # Prefer the registered form on normalization-insensitive volumes. A
+    # Linux vault may instead have only the historical entry, or two files
+    # sharing one NFC name. Never let a matching paragraph choose between them.
+    found: Path | None = None
+    try:
+        for name in (current, stored):
+            _validate_relative(name)
+            target = root / name
+            if target.resolve() != target:
+                return None
+            try:
+                info = target.stat()
+            except FileNotFoundError:
+                continue
+            if not S_ISREG(info.st_mode) or (found and not found.samefile(target)):
+                return None
+            found = found or target
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return found.relative_to(root).as_posix() if found else None
+
+
 def _unchanged_blocks(
-    paths: cfg.WikiPaths, rows: list[Any], locations: dict[str, dict],
+    paths: cfg.WikiPaths, relpath: str, rows: list[Any], locations: dict[str, dict],
+    *, parsed: parsers.ParsedDocument | None = None,
 ) -> dict[str, str]:
     """Recover exact Markdown blocks if the parser now splits them differently."""
     # A changed heading/fence boundary can leave the entire original passage
     # intact. Require one complete block in the unchanged registered source.
     # The preview checks identity only. Return the exact parsed block.
-    relpath = rows[0]["current_path"]
     root = paths.root.resolve()
     target = root / relpath
     if (target.suffix.lower() != ".md" or Path(relpath).is_absolute()
@@ -416,7 +443,8 @@ def _unchanged_blocks(
                   if normalize_relpath(r["relpath"]) == normalize_relpath(relpath)]
     if len(owners) != 1 or owners[0]["id"] != rows[0]["source_id"]:
         return {}
-    parsed = parsers.parse(target)
+    if parsed is None:
+        parsed = parsers.parse(target)
     if parsed.content_hash != rows[0]["source_hash"]:
         return {}
     blocks = [b.strip() for b in re.split(r"\n\s*\n", parsed.text) if b.strip()]
@@ -446,15 +474,102 @@ def _unchanged_blocks(
     return out
 
 
+def _alias_passages(
+    paths: cfg.WikiPaths, relpath: str, rows: list[Any], locations: dict[str, dict],
+) -> dict[str, str]:
+    """Verify local Markdown text independently of its historical anchors."""
+    from .. import ingest_raw, page_writer
+
+    # The registered owner is local. Never let a newly synced reference
+    # stub redirect this read, even to an identical copy of the passage.
+    target = paths.root.resolve() / relpath
+    if target.suffix.lower() not in {".md", ".markdown"}:
+        return {}
+    parsed = parsers.parse(target)
+    if not rows[0]["source_hash"] or parsed.content_hash != rows[0]["source_hash"]:
+        return {}
+
+    # Normalization erases YAML indentation. Inspect the raw frontmatter
+    # from the same revision so a nested type cannot hide a reference.
+    # Bad date scalars can raise before the YAML parser reports a syntax
+    # error. Isolate them here so other sources in this batch still hydrate.
+    from ..parsers.base import normalize_text
+
+    raw = target.read_text(encoding="utf-8", errors="replace")
+    if normalize_text(raw) != parsed.text:
+        return {}
+    try:
+        page = page_writer.parse_page(raw)
+    except (ValueError, OverflowError):
+        return {}
+    if page.is_invalid or page.frontmatter.get("type") == "reference":
+        return {}
+
+    # Ingestion deduplicates by text within a source. Keep every occurrence
+    # here so a repeated paragraph cannot inherit an arbitrary heading.
+    matches: dict[str, list[source_spans.SpanRecord]] = {}
+    fenced_bodies: set[str] = set()
+    for record in source_spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed)):
+        matches.setdefault(record.content_hash, []).append(record)
+        # A historical formula can now be the complete body of a fenced
+        # example. Its inner hash can veto inference, never supply text.
+        if record.span_type == "code":
+            lines = record.text.strip().splitlines()
+            # The parser also emits fences left open through EOF. Only
+            # trim a closing run of the same marker at least as long.
+            opener = re.match(r"`{3,}|~{3,}", lines[0]) if lines else None
+            if opener and len(lines) > 1:
+                marker = opener.group()
+                end = lines[-1].strip()
+                if end.startswith(marker) and not end.strip(marker[0]):
+                    lines.pop()
+                fenced_bodies.add(source_spans._hash("\n".join(lines[1:]).strip()))
+    missing = [
+        row for row in rows if row["content_hash"] not in matches
+        and row["span_type"] in ("heading_section", "code") and not row["metadata"]
+    ]
+    out = _unchanged_blocks(paths, relpath, missing, locations, parsed=parsed) if missing else {}
+    for sid in out:
+        locations[sid]["relpath"] = relpath
+    for row in rows:
+        occurrences = matches.get(row["content_hash"])
+        if not occurrences:
+            if row["id"] not in out and row["content_hash"] in fenced_bodies:
+                locations[row["id"]] = {"span_type": "code"}
+            continue
+        if any(r.text != occurrences[0].text for r in occurrences):
+            continue
+        passage = occurrences[0]
+        sid = row["id"]
+        out[sid] = passage.text
+        location: dict[str, Any] = {"relpath": relpath}
+        # Neither a former code role nor a current one can become prose
+        # through a spelling repair. Keep the historical row immutable.
+        if any(r.span_type == "code" for r in occurrences):
+            location["span_type"] = "code"
+        # A changed TOC key alone does not invalidate a verified heading.
+        # Text without a unique matching location may open only the file.
+        if len(occurrences) != 1 or any(
+            row[k] != getattr(passage, k) for k in ("span_type", "section_title", "page_number", "text_preview")
+        ):
+            location.update(section_title=None, toc_id=None, page_number=None, file_only=True)
+        elif row["toc_id"] != passage.toc_id:
+            location["toc_id"] = None
+        locations[sid] = location
+    return out
+
+
 def hydrate_spans(
     db_path: Path, span_ids: list[str], locations: dict[str, dict] | None = None,
+    *, file_only_paths: dict[str, tuple[int, str]] | None = None,
 ) -> dict[str, str]:
     """Best-effort batch hydration, re-parsing each cited source only once.
 
     Returns ``span_id -> full text`` for every span that hydrates and verifies;
     spans whose source is unavailable or whose hash drifted are omitted, leaving
     the caller to flag them stale/unavailable (the preview is never silently
-    presented as full evidence).
+    presented as full evidence). Serving may separately request verified
+    file destinations for ambiguous moves. These cannot enter the index.
     """
     if not span_ids:
         return {}
@@ -472,7 +587,7 @@ def hydrate_spans(
             rows.extend(
                 conn.execute(
                     "SELECT s.id, s.relpath, s.content_hash, s.text_preview, s.span_type, "
-                    "s.source_id, s.metadata, s.section_title, s.toc_id, "
+                    "s.source_id, s.metadata, s.section_title, s.toc_id, s.page_number, "
                     "src.relpath AS current_path, src.file_type, "
                     "src.is_reference, src.content_hash AS source_hash FROM source_spans s "
                     f"LEFT JOIN sources src ON src.id=s.source_id WHERE s.id IN ({placeholders})",
@@ -481,6 +596,7 @@ def hydrate_spans(
             )
     paths = _paths_from_state_db(db_path)
     by_relpath: dict[str, list[Any]] = {}
+    aliases: dict[tuple[str, str], list[Any]] = {}
     moved: list[str] = []
     for row in rows:
         # An old section start is not proof of a physical location. Clear
@@ -495,13 +611,36 @@ def hydrate_spans(
         if (row["current_path"] and row["file_type"] == "md"
                 and normalize_relpath(row["relpath"]) != normalize_relpath(row["current_path"])):
             moved.append(row["id"])
+        elif (row["file_type"] == "md" and not row["is_reference"]
+              and row["current_path"] and row["current_path"] != row["relpath"]):
+            aliases.setdefault((row["current_path"], row["relpath"]), []).append(row)
         else:
             by_relpath.setdefault(row["relpath"], []).append(row)
+
+    # SQLite uniqueness is bytewise. Verify normalized ownership once for
+    # this batch and resolve each alias pair once, before parsing any spans.
     out: dict[str, str] = {}
+    if aliases and paths.state_db.resolve() == db_path.resolve():
+        owners: dict[str, list[tuple]] = {}
+        with db.connect(db_path) as conn:
+            for owner in conn.execute("SELECT id, relpath, file_type, is_reference, content_hash FROM sources"):
+                owners.setdefault(normalize_relpath(owner["relpath"]), []).append(tuple(owner))
+        root = paths.root.resolve()
+        for (current, stored), group in aliases.items():
+            # A revision or reference-mode change between reads cancels the proof.
+            owner_key = (group[0]["source_id"], current, "md", 0, group[0]["source_hash"])
+            if owners.get(normalize_relpath(current)) != [owner_key]:
+                continue
+            spelling = _markdown_spelling(root, current, stored)
+            if spelling:
+                try:
+                    out.update(_alias_passages(paths, spelling, group, locations))
+                except (OSError, RuntimeError, parsers.ParserError):
+                    logger.debug("Local Markdown unavailable for '%s'", spelling, exc_info=True)
     if moved and paths.state_db.resolve() == db_path.resolve():
         from ..retrieval.evidence import _moved_passages
 
-        verified = _moved_passages(paths, moved, None)
+        verified = _moved_passages(paths, moved, None, file_only_paths=file_only_paths)
         for sid in moved:
             item = verified.get(sid)
             if item and item.locator:
@@ -517,7 +656,7 @@ def hydrate_spans(
                 and not row["metadata"]
             ]
             if missing and paths.state_db.resolve() == db_path.resolve():
-                out.update(_unchanged_blocks(paths, missing, locations))
+                out.update(_unchanged_blocks(paths, relpath, missing, locations))
         except Exception as e:
             # KEEP broad: best-effort batch hydration — a source that is missing
             # or unparseable just omits its spans (caller flags them); now logged

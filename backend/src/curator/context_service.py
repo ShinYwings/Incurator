@@ -346,7 +346,17 @@ def _selected_refs_from_payloads(items: list[dict[str, Any]]) -> dict[str, list[
     }
 
 
-def _locator_from_span(span: dict[str, Any], source: dict[str, Any] | None) -> StructuredLocator:
+class _FileOnlyMarkdown(StructuredLocator):
+    """Use the file name for display without altering the ranking title."""
+
+
+class _FileOnlyMove(_FileOnlyMarkdown):
+    """A verified destination whose original passage is still unverified."""
+
+
+def _locator_from_span(
+    span: dict[str, Any], source: dict[str, Any] | None, *, locator_type: type[StructuredLocator] = StructuredLocator,
+) -> StructuredLocator:
     # Single identity authority (SYSTEM_BEHAVIOR §29.6): is_reference and the
     # authoritative external open target (abs_path) come from one place.
     ident = asset_identity.from_source_row(source)
@@ -380,7 +390,7 @@ def _locator_from_span(span: dict[str, Any], source: dict[str, Any] | None) -> S
     else:
         locator_status = "fallback_file"
 
-    return StructuredLocator(
+    return locator_type(
         source_id=span.get("source_id"),
         source_kind=source_kind,
         relpath=relpath,
@@ -444,18 +454,41 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
         s["id"] for s in spans if (src := sources.get(s["source_id"]))
         and src["file_type"] == "md" and (
             s["span_type"] in ("heading_section", "code")
+            # Even a short paragraph can cite an old Unicode spelling.
+            # Only verified hydration may change the displayed link.
+            or (not src["is_reference"] and s["relpath"] != src["relpath"])
             or normalize_relpath(s["relpath"]) != normalize_relpath(src["relpath"])
         )
     ]
-    if candidates:
-        evidence_mod._hydrate_full_texts(db_path, candidates, locations)
-    return {
-        span["id"]: _locator_from_span(
-            {**span, **locations.get(span["id"], {})}, sources.get(int(span["source_id"]))
-        )
-        for span in spans
-        if span.get("id") is not None and span.get("source_id") is not None
-    }
+    full = evidence_mod._hydrate_full_texts(db_path, candidates, locations) if candidates else {}
+    result = {}
+    for span in spans:
+        sid = span["id"]
+        source = sources[span["source_id"]]
+        location = locations.get(sid, {})
+        # A rejected spelling is an unresolved citation. Falling back to
+        # the historical path could link a different registered owner.
+        alias = evidence_mod._markdown_alias(span, source)
+        if alias and (sid not in full or location.get("relpath") not in (span["relpath"], source["relpath"])):
+            continue
+        # A file-only move differs from an ordinary headingless passage.
+        # The source was checked after the snapshot. Reject a concurrent
+        # reassignment instead of mixing two sources in one citation.
+        moved = location.get("file_only") is True and sid not in full
+        if moved and (
+            source["file_type"] != "md" or source["is_reference"] or source["id"] != location.get("source_id")
+            or normalize_relpath(source["relpath"]) != location.get("relpath")
+        ):
+            continue
+        # The text hash can remain valid after a heading change. Such a
+        # file link suppresses the old heading without marking the text stale.
+        kind = StructuredLocator
+        if moved:
+            kind = _FileOnlyMove
+        elif alias and "section_title" in location:
+            kind = _FileOnlyMarkdown
+        result[sid] = _locator_from_span({**span, **location}, source, locator_type=kind)
+    return result
 
 
 def _locator_payload(locator: StructuredLocator | None) -> dict[str, Any] | None:
@@ -488,7 +521,19 @@ def _item_locator(
         ))
         for sid in item.source_span_ids
     ):
-        return item.locator
+        # A cached exact anchor cannot override a fresh file-only proof
+        # for that source, even when a report cites several of its spans.
+        for sid in item.source_span_ids:
+            ref = locators_by_span.get(sid)
+            if isinstance(ref, _FileOnlyMove) and ref.source_id == item.locator.source_id:
+                return ref
+        # One valid citation cannot resurrect a rejected link from another
+        # span on this note. Require the exact Markdown path and anchors.
+        # A focused PDF excerpt retains its independently verified page.
+        if item.locator.source_kind not in ("vault_markdown", "promoted_wiki") or any(
+            item.locator == locators_by_span.get(sid) for sid in item.source_span_ids
+        ):
+            return item.locator
     for span_id in item.source_span_ids:
         locator = locators_by_span.get(span_id)
         if locator is not None and locator.source_id is not None:
@@ -517,7 +562,9 @@ def _item_payload(
     # summary as a heading. Keep it only when the anchor is still valid.
     # Reference filenames have a separate, validated citation channel.
     title = item.title
-    if (locator and locator["source_kind"] == "vault_pdf" and not locator["heading"]
+    unverified_move = any(isinstance(locators_by_span.get(sid), _FileOnlyMove) for sid in item.source_span_ids)
+    file_only = isinstance(locators_by_span.get(item.id), _FileOnlyMarkdown)
+    if (locator and (locator["source_kind"] == "vault_pdf" or file_only) and not locator["heading"]
             and item.source_span_ids == [item.id] and item.kind in {"source_span", "search_hit"}):
         title = item.id if locator["external_uri"] else Path(locator["relpath"] or item.id).name
     # A representative link serves navigation only. Every declared span
@@ -533,7 +580,7 @@ def _item_payload(
         truth_state = "derived"
     else:
         truth_state = item.truth_status or ("source_supported" if item.source_span_ids else "derived")
-    freshness_state = "stale" if orphaned_support else item.evidence_status
+    freshness_state = "stale" if orphaned_support or unverified_move else item.evidence_status
     return {
         "item_id": item.id,
         "record_id": item.id,
@@ -1299,16 +1346,16 @@ class ContextService:
                 {
                     "id": item.id,
                     "kind": item.kind,
-                    "title": item.title,
+                    "title": payload["title"] if isinstance(locators_by_span.get(item.id), _FileOnlyMarkdown) else item.title,
                     "text": item.text,
                     "score": item.score,
                     "source_span_ids": item.source_span_ids,
                     "community_report_id": item.community_report_id,
                     "synthesis_node_id": item.synthesis_node_id,
                     "memory_path_id": item.memory_path_id,
-                    "locator": _locator_payload(_item_locator(item, locators_by_span)),
+                    "locator": payload["locator"],
                 }
-                for item in selected_items
+                for item, payload in zip(selected_items, selected_payloads)
             ],
             "source_span_ids": selected_refs["source_span_ids"],
             "community_report_ids": selected_refs["community_report_ids"],

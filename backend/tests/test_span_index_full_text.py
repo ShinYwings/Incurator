@@ -131,3 +131,45 @@ def test_an_untruncated_span_is_not_hydrated_at_all(
 
     assert all(not ids for ids in asked), f"re-parsed for nothing: {asked}"
     assert result.preview_fallbacks == 0
+
+
+def test_short_unicode_alias_uses_verified_path_without_changing_rank_inputs(tmp_path, monkeypatch):
+    import unicodedata
+
+    from curator import config, ingest_raw, parsers
+    from curator.pipeline import source_spans
+
+    # A single note has a paragraph and an equation. Both need the same
+    # verified spelling, even when no text exceeds the preview limit.
+    monkeypatch.setattr(config, "get_vault_cache_dir", lambda _: tmp_path / "cache")
+    paths = config.WikiPaths(tmp_path)
+    config.prepare_machine_state(paths)
+    path = paths.state_db
+    db.init_db(path)
+    note = tmp_path / "직선.md"
+    stored = unicodedata.normalize("NFD", note.name)
+    note.write_text("# Model\n\nShort   paragraph.\n\n$$ x = y $$", encoding="utf-8")
+    parsed = parsers.parse(note)
+    with db.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO sources (relpath,content_hash,file_type,bytes,added_at) "
+            "VALUES (?, ?, 'md', 1, 'now')", (note.name, parsed.content_hash),
+        )
+    spans = source_spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    ids = source_spans.store_source_spans(path, 1, stored, spans)
+    assert [s.span_type for s in spans] == ["paragraph", "equation"]
+    with db.connect(path) as conn:
+        conn.execute("UPDATE source_spans SET section_title='Previous' WHERE id=?", (ids[0],))
+    assert materializer.materialize_search_documents(path).preview_fallbacks == 0
+    for sid, span in zip(ids, spans):
+        doc = db.get_search_document(path, f"DOC-source_span-{sid}")
+        assert doc["provenance"]["relpath"] == note.name
+        assert doc["body"] == span.text_preview
+        # Cleared navigation must not feed a different title to the ranker.
+        if sid == ids[0]:
+            assert doc["title"] == "Previous"
+            assert doc["provenance"]["file_only"] is True
+            assert doc["provenance"]["toc_id"] is None
+        else:
+            assert doc["title"] == "Model"
+            assert not doc["provenance"].get("file_only")
