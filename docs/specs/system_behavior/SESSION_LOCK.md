@@ -82,3 +82,18 @@ It hashes paths in ordinal order regardless of locale. Every install path
 uses the verified installer. The desktop CI matrix loads installed prebuilds
 for both architectures on each supported operating system and exercises
 contention and death release against Python in independent processes.
+
+### Reconciliation and delivery
+
+A writer resolves the vault's real path, hashes its UTF-8 bytes with SHA-256
+and uses the lowercase digest plus `.lock` in `~/.incurator/session-locks`.
+Request-scoped MCP metadata under `incurator/chat-diagnostics` or the process
+variable `INCURATOR_CHAT_DIAGNOSTIC_CONTEXT` binds a version-1 launch to a
+vault, session, assistant message and turn. These are transport fields outside
+the model tool schema. Revalidate under the lock. Never take a path supplied
+by a tool as authority for a different vault. Atomic JSON receipts live at
+`.curator/session-evidence/<session>/<turn>/<operation>.json`. They contain
+the saved identities and complete diagnostic rows keyed by trace ID. Read
+the accepted session before indexing a receipt. Missing session state never
+authorizes GC of its known owners. Session revision order compares the time,
+message count and revision ID, with a deterministic legacy message digest.
