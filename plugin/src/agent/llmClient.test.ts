@@ -1612,6 +1612,22 @@ describe("the mid-stream kill path must not fire on ordinary prose", () => {
 });
 
 describe("per-launch chat identity", () => {
+  it("allows array settings before the Codex wiki command without borrowing a sibling server's command", () => {
+    const root = mkdtempSync(join(tmpdir(), "codex-chat-config-"));
+    vi.stubEnv("CODEX_HOME", root);
+    try {
+      const client = new LLMClient({...DEFAULT_SETTINGS, mcpServers:[]}, {} as never, root) as any;
+      const config = join(root, "config.toml");
+      writeFileSync(config, '[mcp_servers."incurator"]\nargs = ["mcp"]\ncommand = "wiki"\n');
+      expect(client.codexChatOverride("turn")).toEqual(["-c", 'mcp_servers.incurator.env.INCURATOR_CHAT_DIAGNOSTIC_CONTEXT="turn"']);
+      writeFileSync(config, '[mcp_servers.incurator]\nargs = ["mcp"]\n[mcp_servers.other]\ncommand = "wiki"\n');
+      expect(client.codexChatOverride("turn")).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, {recursive:true, force:true});
+    }
+  });
+
   it.each(["openai", "antigravity", "claude"] as const)("limits %s diagnostics to the saved turn", provider => {
     const root = mkdtempSync(join(tmpdir(), "diagnostic-launch-"));
     try {

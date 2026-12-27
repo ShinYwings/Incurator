@@ -3193,7 +3193,10 @@ export class LLMClient {
       const config = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
       if (existsSync(config)) {
         const text = readFileSync(config, "utf8");
-        const block = text.match(/^\s*\[mcp_servers\.(?:"incurator"|'incurator'|incurator)\]([^\[]*)/m)?.[1];
+        // An inline array (notably args = ["mcp"]) can precede command.
+        // Stop at the next table so a sibling's command cannot qualify.
+        const block = text.split(/(?=^[ \t]*\[)/m).find(section =>
+          /^[ \t]*\[mcp_servers\.(?:"incurator"|'incurator'|incurator)\]/.test(section));
         registered = !!block && /^\s*command\s*=\s*["'](?:[^"'\n]*[\\/])?wiki(?:\.exe)?["']/mi.test(block);
       }
     }
