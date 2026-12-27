@@ -4933,7 +4933,7 @@ independent source checks when possible. Off retains its existing rules.
 
 Respect explicit scope in both the original and working query before
 expanding a condition. Skip bibliography-bearing paragraphs and limit
-a consequence to the adjacent sentence, retaining numbered table references.
-When a verified passage already
-states an explicit matching exception, suppress lower-confidence additions
+a consequence to the adjacent sentence, retaining numbered table references
+and their inline examples. When a verified passage already states an
+explicit matching exception, suppress lower-confidence additions
 without suppressing independently corroborated threshold exceptions.

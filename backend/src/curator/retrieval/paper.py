@@ -295,8 +295,8 @@ def _with_premise(body: str, excerpt: str) -> str:
     end = body.find(excerpt) + len(excerpt)
     following = body[end:].lstrip()
     if following.startswith(("Therefore,", "Consequently,")):
-        # The period in a reference such as "Tab. 3" is not a sentence end.
-        consequence = re.split(r"(?<=[.?!])\s+(?=[A-Z])|\n", following, maxsplit=1)[0]
+        # Keep references and examples such as "Tab. 3, i.e. A and B".
+        consequence = re.split(r"(?<=[.?!])(?<!\b\w\.\w\.)\s+(?=[A-Z])|\n", following, maxsplit=1)[0]
         end = len(body) - len(following) + len(consequence)
     return body[start:end] if end - start <= 640 else excerpt
 
