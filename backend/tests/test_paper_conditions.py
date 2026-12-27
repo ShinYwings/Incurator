@@ -266,7 +266,7 @@ def test_embedded_reference_does_not_donate_a_condition(path, label):
 
 def test_consequence_stops_at_sentence_boundary(path):
     anchor = passage(path, _RULE, 3)
-    relevant = _EXCEPTION + " Therefore, the target remains defined."
+    relevant = _EXCEPTION + " Therefore, the target in Tab. 3 remains defined."
     passage(path, relevant + " Another paper computes unrelated scores.", 11)
     hit = paper.qualifying_passage(path, [anchor], None)
     assert hit and hit[1].text == relevant
