@@ -444,6 +444,9 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
         s["id"] for s in spans if (src := sources.get(s["source_id"]))
         and src["file_type"] == "md" and (
             s["span_type"] in ("heading_section", "code")
+            # Even a short paragraph can cite an old Unicode spelling.
+            # Only verified hydration may change the displayed link.
+            or (not src["is_reference"] and s["relpath"] != src["relpath"])
             or normalize_relpath(s["relpath"]) != normalize_relpath(src["relpath"])
         )
     ]
