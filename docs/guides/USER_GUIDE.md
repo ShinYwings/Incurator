@@ -1209,6 +1209,23 @@ retrieval, chunk-level vectors, typed query expansion (`lex`/`vec`/`hyde`), RRF,
 and configured reranking over best chunks. `--mode` (hybrid|lex|vec) selects the
 lower-level retrieval mode and is a separate axis from `--route`.
 
+For a Korean question, a formula may be indexed separately from its
+explanation. Vector retrieval can use highly ranked passages and their
+direct citations to find related formulas in the same Markdown section.
+It uses existing embeddings. Vector mode does not run a keyword search.
+The lightweight Search mode keeps its own ranking.
+
+The bundled Qwen3 reranker can reuse the shared part of a question while
+scoring its passages. It discards that state between requests. On Linux
+x86-64, a GPU-enabled llama.cpp installation can accelerate reranking.
+The CPU path remains available without GPU support.
+
+Research and Discovery can retain an L3 report after a Markdown note moves.
+In a restricted workspace, both paths must be allowed and the original
+source and passage must be verified. A repeated passage or a changed
+heading can still leave an uncertain citation. Follow the file link and
+check the passage before citing it.
+
 Tier-2 LLM/HyDE query expansion is enabled as a recovery mechanism by default:
 Incurator first checks raw lexical/vector confidence, then uses configured
 expansion only when lexical hits are thin or vector confidence is low. This keeps

@@ -542,6 +542,23 @@ resetting the context. Never slice it by hidden embedding width. Fail
 the entire rerank on missing or incompatible output. Preserve the engine's
 explicit fallback and the original fusion order.
 
+For the default Qwen3 ranker only, a compatible causal runtime may
+retain an identical token prefix across passages of the same request.
+Compare actual token IDs after formatting and truncation. Leave a complete
+scoring suffix and never reuse context across requests. Retain candidate
+count, token budget and one independent score per passage. When prefix
+reuse is unsupported, evaluate full pairs. A GPU-enabled Linux x86-64
+build may offload the bundled ranker with CPU initialization fallback.
+
+For unconstrained Korean questions, a dense result may nominate a small
+set of existing, individually embedded Markdown displays from one verified
+section through a passage or its direct references. Keep raw vector
+diagnostics. Respect family restrictions, current index membership, source
+identity and the original result limit. Do not query FTS for these results.
+Skip explicit references, notation, phrases and exclusions. Do not use
+a second query encoder call to recover a display. Keep the lightweight
+lexical Search path unchanged.
+
 ### 10.1 Generation-Aware Materialization
 
 - Search materialization derived from Plan-B-owned compiled records (knowledge
