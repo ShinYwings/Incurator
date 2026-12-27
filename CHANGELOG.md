@@ -2,6 +2,18 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.87.4] - 2026-12-27
+
+### Fixed
+
+- Keep private session files out of direct Codex searches with a per-run
+  native filesystem policy, including when automatic Knowledge is off.
+- Reduce redundant session reads and copying while retaining disk updates,
+  deletion markers and local edits queued during an atomic save.
+- Match technical terms in method paragraphs and connect qualifying
+  passages across pages even when the authors paraphrase a limitation.
+  Reuse verified paper and note locations during Research and Discovery.
+
 ## [0.87.3] - 2026-12-27
 
 ### Fixed
