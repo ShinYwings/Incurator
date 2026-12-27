@@ -32,7 +32,7 @@ def paper(tmp_path, monkeypatch):
     pages = dict(zip(ids, (2, 3, 4)))
     bodies = {sid: row.text for sid, row in zip(ids, rows)}
 
-    def hydrate(_path, selected, locations):
+    def hydrate(_path, selected, locations, *, file_only_paths=None):
         for sid in selected:
             locations[sid] = {"page_number": pages[sid]}
         return {sid: bodies[sid] for sid in selected if sid in bodies}
@@ -88,8 +88,8 @@ def test_same_page_ambiguity_clears_only_section_proof(paper, monkeypatch, uncer
     sid = ids[uncertain]
     hydrate = compiler.hydrate_spans
 
-    def ambiguous(db_path, selected, locations):
-        result = hydrate(db_path, selected, locations)
+    def ambiguous(db_path, selected, locations, *, file_only_paths=None):
+        result = hydrate(db_path, selected, locations, file_only_paths=file_only_paths)
         locations[sid]["file_only"] = True
         return result
 

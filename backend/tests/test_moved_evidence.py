@@ -178,13 +178,13 @@ def test_moved_destination_cannot_certify_an_ambiguous_passage(moved, uncertain)
     long_body = PROSE + " detail" * 70
     body = long_body + "\n\nIndependent paragraph."
     if uncertain == "duplicate":
-        body += "\n\n# Second\n\n" + long_body
+        body += "\n\n# Second\n\nAnother paragraph.\n\n" + long_body
     paths, ids = moved(body)
     path, sid = paths.state_db, ids[0]
     if uncertain == "heading":
         with db.connect(path) as conn:
             conn.execute("UPDATE source_spans SET section_title='Earlier' WHERE id=?", (sid,))
-    elif uncertain == "duplicate":
+    else:
         assert ids[-1] == sid
     result = materialize_search_documents(path)
     assert result.preview_fallbacks == 1
@@ -210,11 +210,14 @@ def test_moved_destination_cannot_certify_an_ambiguous_passage(moved, uncertain)
 
 @pytest.mark.parametrize("fault", [
     "old_scope", "new_scope", "old_file", "changed", "hash", "preview", "type", "page",
-    "owner", "index", "body", "code", "loss", "none",
+    "owner", "index", "body", "code", "loss", "mixed_type", "none",
 ])
 def test_file_destination_requires_the_same_move_guards(moved, fault):
     text = {"code": "```py\nx = 1\n```", "loss": "**==> picture [185 x 12] intentionally omitted <==**"}.get(fault, PROSE)
-    paths, ids = moved(text + "\n\nSecond candidate.")
+    # A single-block second section changes a repeated paragraph's type
+    # to heading_section. Its matching hash alone cannot authorize a link.
+    extra = "\n\n# Second\n\n" + text if fault == "mixed_type" else ""
+    paths, ids = moved(text + "\n\nSecond candidate." + extra)
     policy = None
     if fault in ("old_scope", "new_scope"):
         denied = unicodedata.normalize("NFC", OLD) if fault == "old_scope" else NEW
@@ -242,3 +245,21 @@ def test_file_destination_requires_the_same_move_guards(moved, fault):
     destinations = {}
     assert not evidence._moved_passages(paths, [ids[0]], policy, file_only_paths=destinations)
     assert destinations == ({ids[0]: (1, NEW)} if fault == "none" else {})
+
+
+def test_file_proof_is_invalid_after_another_move(moved, monkeypatch):
+    paths, ids = moved()
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE source_spans SET section_title='Earlier'")
+    hydrate = evidence._hydrate_full_texts
+
+    def relocate(db_path, requested, locations):
+        result = hydrate(db_path, requested, locations)
+        assert locations[ids[0]]["relpath"] == NEW
+        with db.connect(db_path) as conn:
+            conn.execute("UPDATE sources SET relpath='Changed.md'")
+        return result
+
+    monkeypatch.setattr(evidence, "_hydrate_full_texts", relocate)
+    item, = evidence._span_items(paths.state_db, ids)
+    assert item.locator is None and item.evidence_status == "stale"
