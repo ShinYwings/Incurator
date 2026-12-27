@@ -1136,3 +1136,96 @@ def test_interrupted_pdf_column_uses_a_separate_verbatim_span(paths, fault):
         assert [item.id for item in pack.items] == [anchor, match]
         assert pack.items[1].text == complete
         assert pack.items[1].source_span_ids == [match] and match in pack.source_span_ids
+
+
+@pytest.mark.parametrize("method", [True, False])
+def test_discovery_leads_preserve_originals_scope_and_expansion(paths, monkeypatch, method):
+    from curator.retrieval.models import EvidenceItem, EvidencePack
+
+    # Authorship paths and an entity from another work use the same
+    # keyword. Only a supported, distinct method has explanatory value.
+    original = span(paths, "Signed displacement and sensor noise.", kind="paragraph")
+    backup = span(paths, "An independent trial.", source=2, kind="paragraph")
+    source = EvidenceItem(original, "source_span", "Model", "Signed displacement and sensor noise.",
+                          source_span_ids=[original])
+    paths_only = [EvidenceItem(f"path{i}", "memory_path", "Path", "authored") for i in range(12)]
+    lead = EvidenceItem("lead", "entity", "Sensor (method)", "Displacement measures a sensor residual.",
+                        source_span_ids=[original])
+    other = replace(lead, id="independent", title="Test", text="Signed displacement reverses at zero.",
+                    source_span_ids=[backup])
+    weak = [
+        replace(lead, id="title", title="Signed displacement", text="An article on the subject."),
+        replace(lead, id="duplicate", title="Another name"),
+        replace(lead, id="empty", source_span_ids=[]),
+        replace(lead, id="lost", source_span_ids=[original, "missing"]),
+        replace(lead, id="stale", evidence_status="stale"),
+        replace(lead, id="identical", text=source.text),
+    ]
+    initial = [*paths_only, lead, other, *weak]
+    pack = EvidencePack("explore", items=initial.copy())
+    req = replace(QUERY, knowledge_mode="discovery", question="How does displacement work?" if method else "Who authored it?")
+    monkeypatch.setattr(evidence, "_search_hits", lambda *a, **kw: ([source], {}))
+    evidence._reserve_originals(paths, req, pack, None)
+    assert pack.items[0] == source
+    if method:
+        assert [i.id for i in pack.items[1:3]] == ["lead", "independent"]
+        assert all(i.truth_status == "derived" for i in pack.items[1:3])
+        assert pack.items[3:] == paths_only + weak
+    else:
+        assert pack.items[1:] == initial
+
+
+@pytest.mark.parametrize("unsafe", ["", "other", "mixed", "missing", "redirect", "wrong_path", "page", "stale"])
+def test_named_discovery_uses_complete_current_entity_support(paths, monkeypatch, unsafe):
+    from curator.retrieval.models import EvidenceItem, EvidencePack
+
+    # An indexed owner can survive a move, merge, or broadened support.
+    # A shared paper ID alone must never authorize the generated description.
+    s = span(paths, "A sensor estimates signed displacement by comparing amplitudes.", kind="paragraph")
+    extra = span(paths, "The differential method compares amplitudes.", kind="paragraph")
+    other = span(paths, "A different paper.", source=2, kind="paragraph")
+    refs = {"other": [other], "mixed": [extra, other], "missing": [extra, "lost"]}.get(unsafe, [extra])
+    graph_hit(paths, refs, description="The differential method estimates displacement from amplitudes.")
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE sources SET file_type='pdf' WHERE id=1")
+        if unsafe == "wrong_path":
+            conn.execute("UPDATE source_spans SET relpath='B.md' WHERE id=?", (extra,))
+        if unsafe == "redirect":
+            conn.execute("UPDATE graph_entities SET resolution_state='redirected'")
+        entity_id = conn.execute("SELECT id FROM graph_entities").fetchone()[0]
+    source = EvidenceItem(s, "source_span", "Model", "A sensor estimates signed displacement by comparing amplitudes.",
+                          source_span_ids=[s])
+    paths_only = [EvidenceItem(f"path{i}", "memory_path", "Path", "authored") for i in range(12)]
+    if unsafe == "stale":
+        paths_only.append(EvidenceItem(entity_id, "entity", "Offset", "Stale", evidence_status="stale"))
+    pack = EvidencePack("explore", items=paths_only.copy())
+    req = replace(QUERY, knowledge_mode="discovery",
+                  question="Explain displacement." + (" Page 1 only." if unsafe == "page" else ""))
+    monkeypatch.setattr(evidence, "named_passages", lambda *a: [source])
+    evidence._reserve_originals(paths, req, pack, None)
+    assert pack.items[0] == source
+    if unsafe:
+        assert pack.items[1:] == paths_only
+    else:
+        assert pack.items[1].id == entity_id
+        assert pack.items[1].title == "Offset (concept)"
+        assert pack.items[1].truth_status == "derived"
+        assert pack.items[1].source_span_ids == [extra]
+        assert set(pack.source_span_ids) == {s, extra}
+        assert pack.items[2:] == paths_only
+
+
+def test_discovery_prefers_explained_primary_mechanism_over_repeated_title_words(paths):
+    from curator.retrieval.models import EvidenceItem
+
+    sid = span(paths, "Sensor drift under variable pressure.", kind="paragraph")
+    origin = EvidenceItem(sid, "source_span", "Model", "Sensor drift under variable pressure.", source_span_ids=[sid])
+    method = EvidenceItem("method", "entity", "Sensor drift (method)",
+                          "A pressure drop causes a signed displacement.", source_span_ids=[sid])
+    broad = replace(method, id="general", title="Survey (concept)", text="The study covers pressure, drift, displacement and sensor noise.")
+    metadata = replace(broad, id="reference", title="Sensor drift (other)")
+    alias = replace(method, id="alias", title="Drift of sensors (method)", text="Pressure changes cause displacement.")
+    leads = evidence._discovery_leads(
+        paths.state_db, [broad, metadata, method, alias], [origin], QUERY, None, named=False,
+    )
+    assert [it.id for it in leads] == ["method", "general"]

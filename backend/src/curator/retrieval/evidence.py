@@ -29,7 +29,7 @@ from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
 from .natural import _ANNOTATION, interrupted_column, native_sections, natural_equations, plain_korean_fallback, ranked_display
 from .notation import _register_code_guard, _REGIONS
-from .paper import allows_qualification, named_passages, qualifying_passage, secondary_passage
+from .paper import _link_terms, allows_qualification, named_passages, qualifying_passage, secondary_passage
 
 __all__ = ["build_evidence", "seed_terms"]
 
@@ -509,20 +509,27 @@ def _entity_evidence(db_path: Path, query: str) -> tuple[list[EvidenceItem], lis
     items: list[EvidenceItem] = []
     span_ids: set[str] = set()
     seen: set[str] = set()
-    for term in seed_terms(query):
-        for ent in db.find_graph_entities(db_path, term, limit=5):
-            if ent["id"] in seen:
-                continue
-            seen.add(ent["id"])
-            items.append(
-                EvidenceItem(
-                    id=ent["id"], kind="entity",
-                    title=f'{ent["canonical_name"]} ({ent["entity_type"]})',
-                    text=ent.get("description", ""),
-                    source_span_ids=ent.get("source_span_ids", []),
+    terms = seed_terms(query)
+    if not terms:
+        return [], []
+    # Resolve aliases and seed descriptions against one snapshot. Preserve
+    # term order and the per-term cap without reopening SQLite for each term.
+    with db.connect(db_path) as conn:
+        conn.execute("BEGIN")
+        for term in terms:
+            for ent in db.find_graph_entities(db_path, term, limit=5, conn=conn):
+                if ent["id"] in seen:
+                    continue
+                seen.add(ent["id"])
+                items.append(
+                    EvidenceItem(
+                        id=ent["id"], kind="entity",
+                        title=f'{ent["canonical_name"]} ({ent["entity_type"]})',
+                        text=ent.get("description", ""),
+                        source_span_ids=ent.get("source_span_ids", []),
+                    )
                 )
-            )
-            span_ids.update(ent.get("source_span_ids") or [])
+                span_ids.update(ent.get("source_span_ids") or [])
     return items, sorted(span_ids)
 
 
@@ -738,6 +745,115 @@ def _method_question(question: str) -> bool:
     )
 
 
+def _paper_entities(db_path: Path, first: str, policy: curate_yml.CurationPolicy | None) -> list[EvidenceItem]:
+    # An English query can miss a mechanism whose terminology occurs only
+    # in the retrieved paper. The index is a shortlist, never the authority
+    # for an entity's text or support. Reject cross-paper support as a whole.
+    with db.connect(db_path) as conn:
+        conn.execute("BEGIN")
+        owner = conn.execute(
+            """SELECT p.id, p.relpath, s.relpath FROM source_spans s JOIN sources p ON p.id=s.source_id
+               WHERE s.id=? AND p.file_type='pdf'""", (first,),
+        ).fetchone()
+        if not owner or normalize_relpath(owner[1]) != normalize_relpath(owner[2]):
+            return []
+        if policy and not policy.allows_source(normalize_relpath(owner[1])):
+            return []
+        rows = conn.execute(
+            """SELECT g.id, g.canonical_name, g.entity_type, g.description, g.source_span_ids
+               FROM search_documents d JOIN graph_entities g ON g.id=d.record_id
+               WHERE d.record_type='graph_entity' AND d.source_id=? AND g.resolution_state='canonical'
+                 AND g.entity_type IN ('method','concept','metric')
+                 AND length(g.description) BETWEEN 24 AND 1200 AND length(g.source_span_ids) <= 4096
+               ORDER BY g.id LIMIT 513""", (owner[0],),
+        ).fetchall()
+        if not rows or len(rows) > 512:
+            return []
+        result = []
+        for row in rows:
+            try:
+                refs = json.loads(row["source_span_ids"] or "[]")
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(refs, list) or not refs or not all(isinstance(v, str) and v for v in refs):
+                continue
+            result.append(EvidenceItem(
+                id=row["id"], kind="entity", title=f'{row["canonical_name"]} ({row["entity_type"]})',
+                text=row["description"], source_span_ids=refs, truth_status="derived",
+            ))
+        allowed: set[str] = set()
+        for group in _chunked(sorted({s for item in result for s in item.source_span_ids})):
+            cited = conn.execute(
+                f"SELECT id, relpath FROM source_spans WHERE source_id=? AND id IN ({','.join('?' for _ in group)})",
+                (owner[0], *group),
+            )
+            allowed.update(sid for sid, path in cited if normalize_relpath(path) == normalize_relpath(owner[1]))
+    return [item for item in result if allowed.issuperset(item.source_span_ids)]
+
+
+def _discovery_leads(
+    db_path: Path, items: list[EvidenceItem], prefix: list[EvidenceItem], request: QueryRequest,
+    policy: curate_yml.CurationPolicy | None, *, named: bool,
+) -> list[EvidenceItem]:
+    """Prefer topical explanations to bare path labels, without inventing a directed edge."""
+    # A walk may run backwards. Its scope alone does not authorize
+    # either endpoint description or establish a causal direction.
+    entities = [it for it in items if it.kind == "entity" and it.source_span_ids
+                and it.evidence_status == "ok" and it.truth_status in ("", "derived", "source_supported")]
+    if named:
+        known = {it.id for it in items}
+        entities.extend(it for it in _paper_entities(db_path, prefix[0].id, policy) if it.id not in known)
+    if not entities:
+        return []
+    originals = {it.id for it in prefix if it.source_span_ids == [it.id]}
+    locations = _span_relpaths(db_path, sorted(originals | {s for it in entities for s in it.source_span_ids}))
+    papers = {locations[s] for s in originals if s in locations}
+    terms = _link_terms(request.working_query)[0] | _link_terms(request.question)[0]
+    # Protect phrase boundaries between passages. A multiword method
+    # name in the paper helps rank descriptions that already have support.
+    focus: set[str] = set()
+    phrases: set[str] = set()
+    for original in prefix:
+        if original.id in originals:
+            tokens, pairs, _ = _link_terms(original.text)
+            focus.update(tokens)
+            phrases.update(pairs)
+    ranked = []
+    for it in entities:
+        if it.title.endswith((" (person)", " (organization)", " (other)", " (dataset)")):
+            continue
+        if any(s not in locations or (policy and not policy.allows_source(locations[s])) for s in it.source_span_ids):
+            continue
+        # A shared title or lone word in another document is weak evidence.
+        # Favor the actual cited paragraph, then other passages in its source.
+        words = _link_terms(it.text)[0]
+        shared = len(focus & words)
+        overlap = len(words & terms)
+        same = any(locations[s] in papers for s in it.source_span_ids)
+        anchored = bool(originals.intersection(it.source_span_ids))
+        if (overlap >= (1 if same else 2) or (same and shared >= 3)) and not secondary_passage(it.text):
+            mechanism = bool(phrases & _link_terms(it.title.rsplit(" (", 1)[0])[1])
+            ranked.append(((anchored, same, mechanism, shared + overlap, overlap), it))
+
+    seen = {" ".join(it.text.lower().split()) for it in prefix}
+    names: set[str] = set()
+    leads: list[EvidenceItem] = []
+    for _, it in sorted(ranked, key=lambda pair: pair[0], reverse=True):
+        text = " ".join(it.text.lower().split())
+        name = it.title.rsplit(" (", 1)[0].casefold()
+        # Reordered words and plural forms can name the same mechanism.
+        # This affects only early preference. Keep both expansion handles.
+        name = " ".join(sorted(_link_terms(name)[0])) or name
+        if name in names or text in seen:
+            continue
+        names.add(name)
+        seen.add(text)
+        leads.append(replace(it, truth_status="derived"))
+        if len(leads) == 3:
+            break
+    return leads
+
+
 def _reserve_originals(
     paths: cfg.WikiPaths, request: QueryRequest, pack: EvidencePack,
     policy: curate_yml.CurationPolicy | None, *, ranked: list[EvidenceItem] | None = None,
@@ -820,14 +936,19 @@ def _reserve_originals(
     # Reserve one separately verifiable passage after the primary evidence.
     # A lower ranked preview can omit the conditional sentence, while a
     # stale copy of the same ID must still veto promotion.
+    earlier: list[EvidenceItem] = []
     if defer and allows_qualification(request) and (
-        pair := qualifying_passage(paths.state_db, prefix, policy, request.working_query, indexed)
+        pair := qualifying_passage(paths.state_db, prefix, policy, request.working_query, indexed, earlier)
     ):
         anchor, condition = pair
         existing = indexed.get(condition.id)
         if (existing is None or readable(existing)) and all(it.id != condition.id for it in prefix):
             prefix.append(condition)
             pack.qualification = (anchor, condition.id)
+    for claim in earlier:
+        existing = indexed.get(claim.id)
+        if (existing is None or readable(existing)) and all(it.id != claim.id for it in prefix):
+            prefix.append(claim)
     promoted = {item.id for item in prefix}
     pack.source_span_ids = sorted(set(pack.source_span_ids) | promoted)
     if request.knowledge_mode == "discovery" and pack.route == "explore":
@@ -847,6 +968,13 @@ def _reserve_originals(
         if "synthesis" in layers:
             prefix.insert(len(prefix) if "community_report" in layers else 1, layers["synthesis"])
         promoted.update(item.id for item in layers.values())
+        if defer and allows_qualification(request):
+            leads = _discovery_leads(
+                paths.state_db, pack.items, prefix, request, policy, named=bool(pack.retrieval_trace.get("named_pdf_items")),
+            )
+            pack.source_span_ids = sorted(set(pack.source_span_ids) | {s for it in leads for s in it.source_span_ids})
+            prefix.extend(leads)
+            promoted.update(item.id for item in leads)
     pack.items = prefix + [item for item in pack.items if item.id not in promoted]
 
 
