@@ -65,6 +65,14 @@ _GENERIC = _words(
 )
 
 
+def _title_phrase(path: str) -> str:
+    # Some reference imports join a surname and "et al." directly to the
+    # final title word. Only strip that complete attribution pattern.
+    name = re.split(r"(?:19|20)\d\d\b| - ", Path(path).stem, maxsplit=1)[0]
+    name = re.sub(r"(?<=[a-z])[A-Z][a-z]+ et al\.$", "", name)
+    return " " + " ".join(re.findall("[a-z0-9]+[+#]*|[가-힣]+", name.lower())) + " "
+
+
 def _paper(conn: sqlite3.Connection, question: str, policy: CurationPolicy | None) -> tuple[int, str] | None:
     # Only the user's original words can scope the lookup. PDF projections
     # may be named .md and have a separate Markdown note with the same title.
@@ -74,6 +82,8 @@ def _paper(conn: sqlite3.Connection, question: str, policy: CurationPolicy | Non
     if len(rows) > 4096:
         return None
     found = []
+    fragments: set[str] = set()
+    independent = False
     for sid, path in rows:
         # Imported reference names may append a publication year directly
         # to the final word. Do not count the author or parent folder.
@@ -84,11 +94,13 @@ def _paper(conn: sqlite3.Connection, question: str, policy: CurationPolicy | Non
         # A three-word sequence, distinctive two-word ending or exact
         # mixed-case method name can resolve a title. Never break ties by ID.
         words = [w.lower() for w in title]
-        if (any(f" {a} {b} {c} " in query for a, b, c in zip(words, words[1:], words[2:]))
-                or (len(title) >= 2 and (len(title) == 2 or f" {words[-3]} " not in query)
-                    and min(map(len, title[-2:])) >= 4
-                    and f" {words[-2]} {words[-1]} " in query)
-                or (len(title[0]) >= 5 and re.search("[a-z][A-Z]", title[0]) and title[0] in raw)):
+        hits = {f" {a} {b} {c} " for a, b, c in zip(words, words[1:], words[2:]) if f" {a} {b} {c} " in query}
+        ending = (len(title) >= 2 and (len(title) == 2 or f" {words[-3]} " not in query)
+                  and min(map(len, title[-2:])) >= 4 and f" {words[-2]} {words[-1]} " in query)
+        alias = len(title[0]) >= 5 and re.search("[a-z][A-Z]", title[0]) and title[0] in raw
+        if hits or ending or alias:
+            fragments.update(hits)
+            independent |= bool(ending or alias)
             # A matching prefix cannot disambiguate a conflicting edition.
             # Refuse completion of the title by extending one of its tokens.
             for a, b in zip(words, words[1:]):
@@ -99,6 +111,19 @@ def _paper(conn: sqlite3.Connection, question: str, policy: CurationPolicy | Non
             if re.search(rf" {re.escape(words[-1])} (?:v\d+ |(?:과|와) [a-z])", query):
                 return None
             found.append((sid, normalize_relpath(path)))
+    if len(found) > 1 and not independent:
+        # A trigram wholly inside the one requested title can name another
+        # paper incidentally. Refuse copies, extensions and any independent
+        # fragment elsewhere, even when a policy would hide the competitor.
+        names = [_title_phrase(path) for _, path in found]
+        full = [i for i, phrase in enumerate(names) if phrase in query]
+        if len(full) == 1:
+            i = full[0]
+            phrase = names[i]
+            if (len(phrase.split()) >= 4 and sum(phrase in other for other in names) == 1
+                    and all(query.count(part) == phrase.count(part) for part in fragments)
+                    and not re.search(re.escape(phrase) + r"(?:v\d+ |(?:과|와) [a-z])", query)):
+                found = [found[i]]
     if len(found) != 1:
         return None
     sid, path = found[0]
@@ -123,6 +148,18 @@ def _verified_page(row: sqlite3.Row, policy: CurationPolicy | None) -> int | Non
     return page if revision == proof.get("pdf_page_revision") else None
 
 
+def _method_terms(request: QueryRequest) -> str:
+    # A Korean request for source locations can introduce a trailing
+    # "page numbers" in the translation. Only ignore that presentation
+    # hint. Never remove an actual locator or alter the search query.
+    terms = request.working_query
+    if re.search(r"쪽수|페이지\s*번호", request.question):
+        label = re.search(r"(?<!\S)page numbers?\.?\s*$", terms, re.I)
+        if label and not re.search(r"\d\s*$", terms[:label.start()]):
+            return terms[:label.start()].rstrip()
+    return terms
+
+
 def named_passages(
     path: Path, request: QueryRequest, policy: CurationPolicy | None,
 ) -> list[EvidenceItem]:
@@ -133,7 +170,7 @@ def named_passages(
     # absence for a uniquely scoped request.
     if (request.source_key or request.is_knowledge_question is False
             or re.search(r"\b(?:compar|contrast)\w*\b.*\b(?:with|to|against|and)\b", request.question, re.I | re.S)
-            or _CONSTRAINED.search(request.question) or _CONSTRAINED.search(request.working_query)):
+            or _CONSTRAINED.search(request.question) or _CONSTRAINED.search(_method_terms(request))):
         return []
     with db.connect(path) as conn:
         conn.execute("BEGIN")
@@ -141,7 +178,7 @@ def named_passages(
         if paper is None:
             return []
         sid, name = paper
-        terms = " ".join(parse_query(f"{request.question} {request.working_query}").terms)
+        terms = " ".join(parse_query(f"{request.question} {_method_terms(request)}").terms)
         # A request for exceptions applies to every method in the paper.
         # Counting it as a topic rewards unrelated caveats over the rule.
         topics = _words(terms) - _words(Path(name).stem) - _GENERIC - {"exception"}
@@ -208,6 +245,20 @@ def named_passages(
             it[3] == page and not re.match(r"(?!where\b)[a-z]", it[1]["body"].lstrip()),
             overlap(it[1]["body"]) if it[3] == page else 0, it[0],
         ), reverse=True)
+    # A highly ranked implementation paragraph can bury the objection
+    # repeated in the appendix. Prefer only an unambiguous two-page claim
+    # from this verified ranking. The second passage still needs its own
+    # proof during qualification, after the primary slots are diversified.
+    phrase = _title_phrase(name)
+    if (re.search(r"본문.*부록|\bmain text\b.*\bappendix\b", request.question, re.I)
+            or (len(phrase.split()) >= 4 and phrase in f" {request.question.lower()} ")):
+        focus = _link_terms(request.working_query)[0]
+        cited = [(it[3], i, limits) for i, it in enumerate(ranked)
+                 if (limits := _cited_limits(it[1]["body"], focus))]
+        if len(cited) == 2:
+            first, second = sorted(cited)
+            if first[0] < second[0] and first[2] & second[2]:
+                ranked.insert(0, ranked.pop(first[1]))
     best = ranked[:3]
     if len(best) < 2:
         return []
@@ -290,7 +341,7 @@ def _link_terms(text: str) -> tuple[set[str], set[str], set[str]]:
 def allows_qualification(request: QueryRequest) -> bool:
     # A fallback ranking may already respect a page, literal or exclusion.
     # Do not reintroduce an excluded passage through the independent scan.
-    return not (_CONSTRAINED.search(request.question) or _CONSTRAINED.search(request.working_query))
+    return not (_CONSTRAINED.search(request.question) or _CONSTRAINED.search(_method_terms(request)))
 
 
 def _condition_excerpts(body: str) -> Iterator[str]:
