@@ -126,6 +126,7 @@ def _admitted(
     omitted_counts: dict | None,
     *,
     retain_entity_labels: bool = False,
+    report_paths: cfg.WikiPaths | None = None,
 ) -> list[_Candidate]:
     """Apply §28.1 before ranking, persisting a path or publishing evidence."""
     if not policy or not (policy.source_include or policy.source_exclude):
@@ -137,11 +138,30 @@ def _admitted(
     citations = [r["source_span_ids"] if isinstance(r, dict) else r.source_span_ids for r in records]
     span_ids = sorted({sid for refs in citations for sid in refs})
     allowed = set(_scope_filter_spans(db_path, span_ids, policy))
-    admitted = [
-        row for row, refs in zip(records, citations)
-        if (refs and allowed.issuperset(refs))
-        or (not refs and retain_entity_labels and isinstance(row, EvidenceItem) and row.kind == "entity")
-    ]
+    # The report's wording depends on each cited source, even if a
+    # passage now occurs twice. Verify source membership separately from
+    # its exact anchor, before ranking and again on the final report set.
+    # Never let another layer inherit this proof via a shared citation.
+    def report(row: _Candidate) -> bool:
+        return ((isinstance(row, dict) and "community_key" in row)
+                or (isinstance(row, EvidenceItem) and row.kind == "community_report"))
+
+    anchors: dict[str, bool] = {}
+    if report_paths:
+        missing = {sid for row, refs in zip(records, citations) if report(row) for sid in refs if sid not in allowed}
+        if missing:
+            _moved_passages(report_paths, sorted(missing), policy, report_anchors=anchors)
+    admitted: list[_Candidate] = []
+    for row, refs in zip(records, citations):
+        if not refs and not (retain_entity_labels and isinstance(row, EvidenceItem) and row.kind == "entity"):
+            continue
+        if not allowed.issuperset(refs):
+            unresolved = set(refs) - allowed
+            if not report(row) or not unresolved.issubset(anchors):
+                continue
+            if isinstance(row, EvidenceItem) and not all(anchors[sid] for sid in unresolved):
+                row.evidence_status = "stale"
+        admitted.append(row)
     dropped = len(records) - len(admitted)
     if dropped and omitted_counts is not None:
         omitted_counts["policy_excluded"] = omitted_counts.get("policy_excluded", 0) + dropped
@@ -152,6 +172,7 @@ def _apply_policy_scope(
     db_path: Path,
     pack: EvidencePack,
     policy: "curate_yml.CurationPolicy | None",
+    *, report_paths: cfg.WikiPaths | None = None,
 ) -> None:
     """Drop out-of-scope evidence from the pack and recompute provenance (§28.1).
 
@@ -165,6 +186,7 @@ def _apply_policy_scope(
         return
     pack.items = _admitted(
         db_path, pack.items, policy, pack.omitted_counts, retain_entity_labels=pack.route == "local",
+        report_paths=report_paths,
     )
     spans: set[str] = set()
     reports: list[str] = []
@@ -432,13 +454,19 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
 def _moved_passages(
     paths: cfg.WikiPaths, ids: list[str], policy: curate_yml.CurationPolicy | None,
     *, file_only_paths: dict[str, tuple[int, str]] | None = None,
+    report_anchors: dict[str, bool] | None = None,
 ) -> dict[str, EvidenceItem]:
-    """Resolve an interrupted Markdown move without mutating the source registry."""
+    """Resolve an interrupted Markdown move without mutating the source registry.
+
+    Passing report_anchors requests L3 scope proof only. A key means the
+    source was proven, its boolean marks whether the location is exact.
+    This mode supplies no replacement passages or file links.
+    """
     from .. import ingest_raw, parsers
     from ..pipeline.source_spans import SpanRecord, spans_from_sections
 
-    # Restrict all reads to already-admitted hits. A stale path must never
-    # bypass a workspace lens, a current file or another registered owner.
+    # A stale path must never bypass a workspace lens, a current file
+    # or another registered owner. Test both paths before any file read.
     if not ids:
         return {}
     with db.connect(paths.state_db) as conn:
@@ -446,7 +474,7 @@ def _moved_passages(
         candidates = {}
         for chunk in _chunked(ids):
             for row in conn.execute(
-                f"""SELECT DISTINCT src.id,src.relpath,src.content_hash,s.relpath AS old
+                f"""SELECT DISTINCT src.id,src.relpath,src.content_hash,src.sync_key,s.relpath AS old
                     FROM source_spans s JOIN sources src ON s.source_id=src.id
                     WHERE s.id IN ({','.join('?' for _ in chunk)}) AND src.file_type='md'
                       AND src.is_reference=0 AND s.relpath<>src.relpath""", chunk,
@@ -458,7 +486,8 @@ def _moved_passages(
         # can conceal a second owner of either side of the move on macOS.
         owners = Counter(normalize_relpath(row[0]) for row in conn.execute("SELECT relpath FROM sources"))
     resolved: dict[str, EvidenceItem] = {}
-    requested = set(ids) if file_only_paths is not None else set()
+    requested = set(ids) if file_only_paths is not None or report_anchors is not None else set()
+    reports: dict[tuple[int, str], dict[str, bool]] = {}
     root = paths.root.resolve()
     for src in candidates.values():
         old, new = (normalize_relpath(src[key]) for key in ("old", "relpath"))
@@ -468,6 +497,17 @@ def _moved_passages(
             continue
         if policy and not (policy.allows_source(old) and policy.allows_source(new)):
             continue
+        if report_anchors is not None:
+            from ..path_refs import _validate_relative
+            from ..pipeline.compile import _local_markdown_revision, _markdown_spelling
+
+            try:
+                _validate_relative(old)
+                _validate_relative(new)
+            except ValueError:
+                continue
+            if src["relpath"] != new and _markdown_spelling(root, new, src["relpath"]) != new:
+                continue
         try:
             current = root / new
             # On case-sensitive Linux the original and NFC names can coexist.
@@ -479,6 +519,9 @@ def _moved_passages(
             parsed = parsers.parse(current)
             if parsed.content_hash != src["content_hash"]:
                 continue
+            if report_anchors is not None:
+                if not _local_markdown_revision(current, parsed) or any(f.exists() or f.is_symlink() for f in former):
+                    continue
             records = spans_from_sections(ingest_raw._extract_structural_sections(parsed))
         except (OSError, RuntimeError, parsers.ParserError):
             continue
@@ -512,9 +555,16 @@ def _moved_passages(
                 or row["body"] not in (rec.text, rec.text_preview.strip())
             ):
                 continue
+            # A verified body can establish the source of a derived report.
+            # Only a unique section match can grant an exact citation.
+            anchored = len(matches) == 1 and (rec.section_title, rec.toc_id) == (row["section_title"], row["toc_id"])
+            if report_anchors is not None:
+                if row["id"] in requested and not _span_loss(dict(row)):
+                    reports.setdefault((src["id"], src["old"]), {})[row["id"]] = anchored
+                continue
             # The exact map also feeds math inference and materialization.
             # A file proof cannot authorize either or reveal unrequested IDs.
-            if len(matches) != 1 or (rec.section_title, rec.toc_id) != (row["section_title"], row["toc_id"]):
+            if not anchored:
                 if file_only_paths is not None and row["id"] in requested and not _span_loss(dict(row)):
                     file_only_paths[row["id"]] = (src["id"], new)
                 continue
@@ -522,6 +572,24 @@ def _moved_passages(
                 id=row["id"], kind="source_span", text=rec.text, title=rec.section_title or new,
                 source_span_ids=[row["id"]], locator=_build_locator({**row, "relpath": new}, {}),
             )
+    # A new owner, reassignment or reference conversion during parsing
+    # invalidates a source proof. Recheck all owners in one snapshot,
+    # independent of the number of moved files in the candidate reports.
+    if reports and report_anchors is not None:
+        wanted = {normalize_relpath(candidates[k][field]) for k in reports for field in ("old", "relpath")}
+        current_owners: dict[str, list[tuple]] = {}
+        with db.connect(paths.state_db) as conn:
+            for row in conn.execute("SELECT id, relpath, content_hash, sync_key, file_type, is_reference FROM sources"):
+                path = normalize_relpath(row["relpath"])
+                if path in wanted:
+                    current_owners.setdefault(path, []).append(tuple(row))
+        for key, proofs in reports.items():
+            src = candidates[key]
+            if normalize_relpath(src["old"]) in current_owners:
+                continue
+            expected = (src["id"], src["relpath"], src["content_hash"], src["sync_key"], "md", 0)
+            if current_owners.get(normalize_relpath(src["relpath"])) == [expected]:
+                report_anchors.update(proofs)
     return resolved
 
 
@@ -665,7 +733,7 @@ def _report_body(rep: dict) -> str:
 
 
 def _report_items(
-    db_path: Path, reports: list[dict],
+    paths: cfg.WikiPaths, reports: list[dict],
     query: str = "",
     limit: int = _MAX_GLOBAL_REPORTS,
     *,
@@ -687,7 +755,7 @@ def _report_items(
     ]
     # Only eligible reports compete for the bounded results. Count a report
     # rejected by policy separately from one below the relevance cut.
-    admitted = _admitted(db_path, all_reports, policy, omitted_counts)
+    admitted = _admitted(paths.state_db, all_reports, policy, omitted_counts, report_paths=paths)
     scored = sorted(admitted, key=lambda r: _report_score(r, query_terms), reverse=True)
     selected = scored[:limit]
     omitted = len(scored) - len(selected)
@@ -1130,7 +1198,7 @@ def build_evidence(
             policy=policy, omitted_counts=pack.omitted_counts,
         )
         report_items, report_ids, report_spans, report_omitted = _report_items(
-            db_path, reports, query=q, limit=_MAX_GLOBAL_REPORTS if route == "global" else 3,
+            paths, reports, query=q, limit=_MAX_GLOBAL_REPORTS if route == "global" else 3,
             policy=policy, omitted_counts=pack.omitted_counts,
         )
 
@@ -1159,7 +1227,7 @@ def build_evidence(
         pack.synthesis_node_ids = syn_ids
         pack.community_report_ids = report_ids
         _reserve_originals(paths, request, pack, policy, ranked=None if items else pack.items)
-        _apply_policy_scope(db_path, pack, policy)
+        _apply_policy_scope(db_path, pack, policy, report_paths=paths)
         return pack
 
     if route == "explore":
@@ -1191,7 +1259,7 @@ def build_evidence(
         pack.community_report_ids = report_ids
         pack.source_span_ids = sorted(set(span_ids) | set(report_spans) | set(syn_spans))
         _reserve_originals(paths, request, pack, policy)
-        _apply_policy_scope(db_path, pack, policy)
+        _apply_policy_scope(db_path, pack, policy, report_paths=paths)
         return pack
 
     # Language derivation can lose an equation. Carry the original reference

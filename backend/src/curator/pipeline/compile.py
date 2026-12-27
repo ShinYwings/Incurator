@@ -474,20 +474,9 @@ def _unchanged_blocks(
     return out
 
 
-def _alias_passages(
-    paths: cfg.WikiPaths, relpath: str, rows: list[Any], locations: dict[str, dict],
-) -> dict[str, str]:
-    """Verify local Markdown text independently of its historical anchors."""
-    from .. import ingest_raw, page_writer
-
-    # The registered owner is local. Never let a newly synced reference
-    # stub redirect this read, even to an identical copy of the passage.
-    target = paths.root.resolve() / relpath
-    if target.suffix.lower() not in {".md", ".markdown"}:
-        return {}
-    parsed = parsers.parse(target)
-    if not rows[0]["source_hash"] or parsed.content_hash != rows[0]["source_hash"]:
-        return {}
+def _local_markdown_revision(target: Path, parsed: parsers.ParsedDocument) -> bool:
+    """Check that the source is still local using its original YAML indentation."""
+    from .. import page_writer
 
     # Normalization erases YAML indentation. Inspect the raw frontmatter
     # from the same revision so a nested type cannot hide a reference.
@@ -497,12 +486,28 @@ def _alias_passages(
 
     raw = target.read_text(encoding="utf-8", errors="replace")
     if normalize_text(raw) != parsed.text:
-        return {}
+        return False
     try:
         page = page_writer.parse_page(raw)
     except (ValueError, OverflowError):
+        return False
+    return not page.is_invalid and page.frontmatter.get("type") != "reference"
+
+
+def _alias_passages(
+    paths: cfg.WikiPaths, relpath: str, rows: list[Any], locations: dict[str, dict],
+) -> dict[str, str]:
+    """Verify local Markdown text independently of its historical anchors."""
+    from .. import ingest_raw
+
+    # The registered owner is local. Never let a newly synced reference
+    # stub redirect this read, even to an identical copy of the passage.
+    target = paths.root.resolve() / relpath
+    if target.suffix.lower() not in {".md", ".markdown"}:
         return {}
-    if page.is_invalid or page.frontmatter.get("type") == "reference":
+    parsed = parsers.parse(target)
+    if (not rows[0]["source_hash"] or parsed.content_hash != rows[0]["source_hash"]
+            or not _local_markdown_revision(target, parsed)):
         return {}
 
     # Ingestion deduplicates by text within a source. Keep every occurrence
