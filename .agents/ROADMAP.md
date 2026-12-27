@@ -8,6 +8,10 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
+- **[F6. Discovery across papers](#f6-discovery-across-papers) — QUEUED.**
+  Match mathematical structures, identify incompatible assumptions, and
+  generate, challenge and rank hypotheses distinct from recorded experiments.
+
 - **v0.87.5 — DONE, PR #232 merged 6d8f8a93.** Plans 29–29b archived
   at 3bcba969, 29c at a0b7806c. Verified both fixed primary rankings,
   fresh desktop paper lookups and paired answer comparisons. Graph
@@ -1208,6 +1212,48 @@ regress against.
 **From the `01` umbrella.** Confirmed friction in chat, popover, diff and
 dashboard surfaces, validated against real plugin behaviour rather than unit
 tests alone.
+
+### F6. Discovery across papers
+
+**Queued 2026-12-27.** The v0.87.5 comparison recovered more evidence,
+but Discovery did not consistently yield more new, testable ideas than
+Knowledge Off. Measure success by what the researcher can test next.
+
+1. **Match mathematical structure.** Cite the relevant pages and equations
+   in both papers. Map variables, operators, objectives, constraints and
+   invariances. State the transformation and conditions required for a
+   match. Separate proven equivalence, conditional similarity and analogy.
+2. **Check assumptions.** Read the applicable definitions, appendix exceptions
+   and limiting cases together. Reconcile units and coordinate conventions.
+   Identify the shared regime where two assumptions cannot both hold and
+   explain the observable consequence. Mark disjoint regimes or insufficient
+   evidence explicitly.
+3. **Generate distinct hypotheses and check prior work.** Derive multiple
+   competing mechanisms from the matches or conflicts. Compare interventions,
+   controls, regimes, metrics and outcomes with prior, failed and ongoing
+   experiments and recorded proposals, including paraphrases. Cite the
+   closest precedent and the new discriminating test for each survivor.
+   Flag gaps in coverage. If all candidates duplicate prior work, abstain.
+4. **Critique and rank.** Give each candidate its strongest objection, a
+   competing explanation, a controlled test, a measurable prediction and a
+   rejection criterion. Explain the ordering by evidence, novelty relative
+   to the records, information gained if falsified, feasibility and cost.
+   State uncertainties and why the first experiment should go first.
+
+**Acceptance checks**
+
+- On held-out cases with enough evidence, return at least two genuinely
+  different, ranked hypotheses. Reject shared-notation decoys, apparent
+  conflicts resolved by appendix conditions, and paraphrased repeats of
+  failed experiments. Include a duplicate-only case that yields no new claim.
+- Blindly compare Discovery with its prior version, Research and Knowledge
+  Off in actual Obsidian using the same model, questions and isolated chats.
+  On local CAGL cases, require more independently verified, nonduplicate,
+  testable hypotheses per question than the prior Discovery baseline.
+  Report top-choice validity, false novelty and unsupported conflicts for
+  every mode. Preserve the 12 Korean answers and source accuracy, check
+  Search for regressions and report median and p95 end-to-end latency.
+  Keep private notes and transcripts local.
 
 ## Blocked / Icebox
 

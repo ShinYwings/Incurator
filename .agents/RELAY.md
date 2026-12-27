@@ -745,3 +745,14 @@ Automatic retrieval recovered all seven paper pairs on both deep routes.
 Graph time improved but prior end-to-end latency was not beaten and
 hypothesis novelty varied. Do not claim a uniform Discovery advantage.
 Independent lifetime branch and output.md untouched.
+
+### Update (2026-12-27, Codex, Discovery milestone)
+
+Queued F6 in ROADMAP.md for cross-paper mathematical comparison, assumption
+conflicts and ranked, falsifiable hypotheses checked against experiment
+history. This is a milestone entry only. Implementation and evaluation are
+pending. Verified PR #232 merged at 6d8f8a93 with six successful checks.
+The running Obsidian bundle matched the installed build and the plugin's
+backend reported the same clean v0.87.5 commit. No settings or vault data
+changed. The separate lifetime worktree still has an unfinished merge in
+three agent files. Left that worktree and output.md untouched.
