@@ -209,3 +209,23 @@ def test_fork_child_cannot_use_owner_or_unlock_parent(tmp_path: Path) -> None:
         _, status = os.waitpid(pid, 0)
         assert os.waitstatus_to_exitcode(status) == 0
         assert _reap(path, tokens).reaped == 0
+
+
+def test_replaced_regular_token_does_not_prove_owner_death(tmp_path: Path):
+    path, tokens = tmp_path / "state.sqlite", tmp_path / "tokens"
+    _database(path)
+    with PromptLifetime(path, token_root=tokens) as owner:
+        _reserve(owner, path)
+        original = tmp_path / "original-token"
+        # Windows may veto moving an open file. A veto protects the owner too.
+        try:
+            owner.token_path.rename(original)
+        except PermissionError:
+            assert os.name == "nt"
+            return
+        try:
+            owner.token_path.write_bytes(b"1")
+            result = _reap(path, tokens)
+            assert result.reaped == 0 and result.blocked
+        finally:
+            original.replace(owner.token_path)

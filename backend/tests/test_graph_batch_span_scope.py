@@ -121,3 +121,37 @@ def test_a_batch_citing_nothing_still_gets_the_source_list(dbp: Path) -> None:
     )
     assert data.ok
     assert "SPAN-00000005" in client.prompts[0]
+
+
+def test_failed_optional_checkpoint_still_pins_both_batches_until_publish(dbp, monkeypatch):
+    """A GC between extraction and generation commit cannot break either result."""
+    from curator.gc import apply_prompt_run_cap
+
+    attempts = []
+
+    def cannot_stage(*args, **kwargs):
+        attempts.append(kwargs["trace_id"])
+        raise OSError("optional checkpoint failed")
+
+    publish = graph_index.persist_graph_data
+
+    def publish_after_gc(path, data):
+        assert len(attempts) == len(set(attempts)) == 2
+        assert db.count_graph_batch_results(path, 1) == 0
+        assert apply_prompt_run_cap(path, 1) == 0
+        with db.connect(path) as conn:
+            pins = conn.execute("SELECT owner_id, trace_id FROM prompt_run_owners").fetchall()
+            assert len({row[0] for row in pins}) == 1
+            assert {row[1] for row in pins} == set(attempts)
+        return publish(path, data)
+
+    monkeypatch.setattr(db, "put_graph_batch_result", cannot_stage)
+    monkeypatch.setattr(graph_index, "persist_graph_data", publish_after_gc)
+    client = CapturingClient([_graph_json("SPAN-00000000"), _graph_json("SPAN-0000002a")])
+    result = graph_index.extract_entities_and_relations(
+        dbp, client, units=_units(), valid_span_ids=ALL_SPANS,
+    )
+    assert result.ok
+    with db.connect(dbp) as conn:
+        assert not conn.execute("SELECT 1 FROM prompt_run_owners").fetchone()
+        assert {r[0] for r in conn.execute("SELECT prompt_run_id FROM graph_entities")} == set(attempts)

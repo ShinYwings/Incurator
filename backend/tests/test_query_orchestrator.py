@@ -569,3 +569,34 @@ def test_finalized_trace_has_a_newer_peer_revision(vault):
     updated = db.get_query_trace(paths.state_db, tid)
     assert updated["created_at"] > prior
     assert updated["prompt_trace_ids"] == [prompt_id]
+
+
+def test_failed_prompt_is_reserved_through_query_trace_publication(vault, monkeypatch):
+    from curator.gc import apply_prompt_run_cap
+
+    paths, _span = vault
+    lookup = db.list_prompt_runs_for_query
+    captured = []
+
+    def collect_before_failed_query_lookup(state, query):
+        newer = saved_run(state)
+        with db.connect(state) as conn:
+            conn.execute(
+                "UPDATE prompt_runs SET created_at='2099-01-01T00:00:00Z', "
+                "finished_at='2099-01-01T00:00:00Z' WHERE trace_id=?", (newer,),
+            )
+        apply_prompt_run_cap(state, 1)
+        rows = lookup(state, query)
+        captured.extend(row["trace_id"] for row in rows)
+        return rows
+
+    monkeypatch.setattr(db, "list_prompt_runs_for_query", collect_before_failed_query_lookup)
+    result = QueryOrchestrator(paths, InitialProviderFailureClient()).run(
+        QueryRequest(question="What does residual learning do?", mode="local")
+    )
+    assert not result.ok
+    assert captured and captured == result.prompt_trace_ids
+    apply_prompt_run_cap(paths.state_db, 1)
+    assert db.get_prompt_run(paths.state_db, captured[0])["validator_status"] == "failed"
+    with db.connect(paths.state_db) as conn:
+        assert not conn.execute("SELECT 1 FROM prompt_run_owners").fetchone()

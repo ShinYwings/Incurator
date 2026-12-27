@@ -93,3 +93,15 @@ def test_owner_reservation_failure_rolls_back_creation(state):
 def test_local_publication_rejects_missing_diagnostics(state, publish):
     with pytest.raises(ValueError, match="PTR-gone"):
         publish(state, "PTR-gone")
+
+
+def test_trace_identity_cannot_reuse_a_retention_or_deletion_marker(state, monkeypatch):
+    from curator.db import _entities
+
+    with db.connect(state) as conn:
+        conn.execute("INSERT INTO prompt_retention_marks VALUES ('PTR-first','2026-01-01T00:00:00Z')")
+        conn.execute("INSERT INTO deleted_records(table_name, record_id, deleted_at) "
+                     "VALUES ('prompt_runs','PTR-second','2026-01-01T00:00:00Z')")
+    ids = iter(["PTR-first", "PTR-second", "PTR-new"])
+    monkeypatch.setattr(_entities, "_new_id", lambda prefix: next(ids))
+    assert start(state) == "PTR-new"

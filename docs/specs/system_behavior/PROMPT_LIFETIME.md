@@ -14,12 +14,15 @@ owner. A direct call to the prompt runner owns its call through result delivery.
 An idle operation that reuses stored artifacts creates no token. A publisher
 must verify that each nonempty diagnostic ID still exists in the transaction
 which writes the new reference, including a reference reused from staging.
+A fresh ID must not collide with an existing run or a retention or deletion
+marker. Reusing those IDs could make a new run inherit an old eviction.
 
 When a launch belongs to a saved chat, receipt publication happens before
 pin removal. A receipt or cleanup error leaves the reservation recoverable.
 The operating system releases the owner's file lock at process death. Garbage
 collection can recover a reservation only after taking that lock and checking
-the token path and database binding. A missing token or moved database
+the token path and the stored file identities of both database and token.
+A missing or replaced token or moved database
 preserves the reservation and emits a warning. No timeout expires a live call.
 
 With a positive unreferenced history limit, the session guard is acquired
