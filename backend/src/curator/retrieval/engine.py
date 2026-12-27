@@ -91,17 +91,25 @@ class _VectorOutcome:
     warning: str = ""
 
 
-def _section_order(ids: list[str], groups: list[list[str]], limit: int) -> list[str]:
-    # Keep the winning passage. Do not present a truncated derivation or
-    # append a document which was absent from the actual scored pool.
-    if not ids or limit <= 0:
-        return []
-    selected = [ids[0]]
-    for group in groups:
-        extra = [doc for doc in group if doc not in selected]
-        if len(selected) + len(extra) <= limit and all(doc in ids for doc in extra):
-            selected.extend(extra)
-    return (selected + [doc for doc in ids if doc not in selected])[:limit]
+def _section_pool(
+    raw: list[fusion.FusedHit], base: list[fusion.FusedHit], sections: dict[str, str], cap: int,
+) -> tuple[list[fusion.FusedHit], list[str]]:
+    # Preserve every real contribution, including ranks outside the normal
+    # cut. A document admitted only via its section did not win a probe.
+    members = {h.doc_id: h for h in raw if h.doc_id in sections}
+    missing = [doc for doc in sections if doc not in members]
+    if missing:
+        extra = fusion.rrf_fuse(
+            {"vec_section": (fusion.DEFAULT_WEIGHTS["vec_exp"], missing)}, top_rank_bonus=0,
+        )
+        members.update((h.doc_id, h) for h in extra)
+    # Only replace the lowest nonmembers. Preserve the support-adjusted
+    # winner and the original stable ordering for equal scores.
+    members.update((h.doc_id, h) for h in base if h.doc_id in sections)
+    others = [h for h in base if h.doc_id not in sections][:cap - len(members)]
+    pool = [*members.values(), *others]
+    pool.sort(key=lambda h: (h.doc_id != base[0].doc_id, -h.score, h.rank))
+    return pool, missing
 
 
 def _minmax(values: list[float]) -> list[float]:
@@ -369,7 +377,10 @@ class HybridEngine:
         lex_hit_count = 0
         top_vector_score: float | None = None
         vector_failed = False
-        groups: list[list[str]] = []
+        do_rerank = rerank and mode == "hybrid"
+        fuse_cap = int(self.config.get("fuse_cap", 40))
+        budget = min(limit, fuse_cap) - 1
+        section_chunks: dict[str, str] = {}
 
         if mode in ("hybrid", "lex"):
             lex_raw = lexical.lexical_search(self.db_path, question, families=families, limit=_CANDIDATE_CAP)
@@ -383,7 +394,8 @@ class HybridEngine:
             # Only the original query can sponsor a section. Expansion and
             # hypothetical answers must not authorize new source lookups.
             terms = set()
-            if limit >= 2 and (not families or "source_span" in families):
+            if (budget >= 2 and min_score <= 0 and (not do_rerank or self.has_reranker)
+                    and (not families or "source_span" in families)):
                 terms = dense_sections.concepts(question, expanded.parsed)
             sources: dict[str, str] = {}
             outcome = self._vector_list(
@@ -399,8 +411,11 @@ class HybridEngine:
                 )
                 chunk_by_doc.update(outcome.chunk_by_doc)
                 if sources:
-                    groups = dense_sections.sections(self.db_path, sources, terms, self.policy)
-                    chunk_by_doc.update((doc, sources[doc]) for group in groups for doc in group)
+                    # Always leave a slot for the winner, even if the raw
+                    # leader belongs to a group. Reranking can change it.
+                    for group in dense_sections.sections(self.db_path, sources, terms, self.policy):
+                        if len(section_chunks.keys() | set(group)) <= budget:
+                            section_chunks.update((doc, sources[doc]) for doc in group)
                     sources.clear()
 
         expansion_recovery_only = bool(self.config.get("expansion_recovery_only", True))
@@ -462,37 +477,27 @@ class HybridEngine:
             else:
                 warnings.append("vector_unavailable: no embedder configured (FTS5-only)")
 
-        fuse_cap = int(self.config.get("fuse_cap", 40))
-        # Keep raw ranks and scores. Give only otherwise absent documents
-        # a separate expansion contribution. Reserve complete sections inside
-        # the cap, retaining the original RRF order and leader for fallback.
-        if groups and not vector_failed:
-            listed = {doc for _, docs in ranked_lists.values() for doc in docs}
-            missing = [doc for group in groups for doc in group if doc not in listed]
-            if missing:
-                ranked_lists["vec_section"] = (fusion.DEFAULT_WEIGHTS["vec_exp"], missing)
-        else:
-            groups = []
-        fused = fusion.rrf_fuse(
+        # Keep the original capped and support-adjusted ranking intact for
+        # fallback. The extended raw ranks only supply section contributions.
+        if vector_failed:
+            section_chunks.clear()
+        raw = fusion.rrf_fuse(
             ranked_lists, candidate_cap=_CANDIDATE_CAP,
-            fuse_cap=len(ranked_lists) * _CANDIDATE_CAP if groups else fuse_cap,
+            fuse_cap=len(ranked_lists) * _CANDIDATE_CAP if section_chunks else fuse_cap,
         )
-        if groups:
-            keep = _section_order([hit.doc_id for hit in fused], groups, min(limit, fuse_cap))
-            reserved = set(keep)
-            tail = [h for h in fused if h.doc_id not in reserved][:fuse_cap - len(reserved)]
-            fused = sorted([h for h in fused if h.doc_id in reserved] + tail, key=lambda h: h.rank)
+        base = self._demote_unsupported(raw[:fuse_cap] if section_chunks else raw)
+        fused = base
+        missing: list[str] = []
+        if section_chunks:
+            fused, missing = _section_pool(raw, base, section_chunks, fuse_cap)
 
-        # Demote unvalidated claims BEFORE ranking so the penalty actually
-        # reorders, rather than after, where it would only relabel.
-        fused = self._demote_unsupported(fused)
-
-        do_rerank = rerank and mode == "hybrid"
         rerank_failed = False
         if do_rerank:
-            ranked, rr_mode = self._rerank(question, fused, chunk_by_doc, len(fused) if groups else limit)
+            ranked, rr_mode = self._rerank(question, fused, chunk_by_doc | section_chunks, len(fused))
             if rr_mode == "no_rerank":
                 rerank_failed = True
+                fused = base
+                ranked = [(h, h.score) for h in base]
                 fallback_mode = fallback_mode or "no_rerank"
                 if self.has_reranker:
                     warnings.append("reranker_failed: returned RRF order")
@@ -500,11 +505,17 @@ class HybridEngine:
                     warnings.append("no reranker configured: returned RRF order")
         else:
             ranked = [(h, h.score) for h in fused]
-        # Use actual scores from this pass only. A failed reranker still
-        # returns the promised unmodified order of its RRF inputs.
-        if groups and not rerank_failed:
+        # Publish section hints and diagnostics only for a successful pass.
+        # Keep actual scores and deduplicate when the leader is a member.
+        weights = fusion.DEFAULT_WEIGHTS
+        if section_chunks and not rerank_failed:
+            chunk_by_doc.update(section_chunks)
+            if missing:
+                weights = {**weights, "vec_section": weights["vec_exp"]}
+                ranked_lists["vec_section"] = (weights["vec_section"], missing)
             by_id = {hit.doc_id: (hit, score) for hit, score in ranked}
-            ranked = [by_id[doc] for doc in _section_order(list(by_id), groups, limit)]
+            order = dict.fromkeys([ranked[0][0].doc_id, *section_chunks, *by_id])
+            ranked = [by_id[doc] for doc in order]
         ranked = ranked[:limit]
 
         # Re-read after inference, including missing rows so that a concurrent
@@ -568,7 +579,7 @@ class HybridEngine:
             "lists": {name: {"weight": w, "count": len(docs)} for name, (w, docs) in ranked_lists.items()},
             "fused": [{"doc_id": h.doc_id, "rrf_score": h.score, "contributions": h.contributions} for h in fused[:limit]],
             "fallback_mode": fallback_mode,
-            "weights": fusion.DEFAULT_WEIGHTS,
+            "weights": weights,
             "fuse_cap": fuse_cap,
             "latency_ms": latency_ms,
         }
