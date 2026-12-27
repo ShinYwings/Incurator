@@ -15,3 +15,5 @@ recall, reranking and scoped L3. Validate both devices and preserve the
 existing index, source policy, and production settings.
 
 Review 31a protects small budgets and failed neural reranks.
+
+31b covers source spelling, provider identity and the private reserve.
