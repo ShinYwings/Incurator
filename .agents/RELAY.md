@@ -706,3 +706,12 @@ including paired comparisons and targeted repeats, restored the original
 model, chat, note and Search. No reindex or deletion of prior sessions.
 Private records remain under .cache/refine. Independent lifetime work and
 untracked output.md are unchanged.
+
+### Update (2026-12-27, Codex, Discovery)
+
+On fix/discovery-evidence from 7248aedb. Arena in discovery_arena for
+missed paired paragraphs, prior-work comparison and latency. Locked the
+existing desktop trial inputs. Use only a private frozen index for
+replays. Restore the active model and workspace after desktop sends.
+Preserve separate lifetime work, personal data and output.md.
+Plan 29 accepted after independent proposals and cross-critique.
