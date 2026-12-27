@@ -372,13 +372,13 @@ describe("searchWorkspaceNotes", () => {
     }
   );
 
-  it("keeps a second requested term when the nearby terms occur in prose", async () => {
+  it.each(["Merge", "2DGS", "View42", "Scan8D"])("keeps a second requested term near %s in prose", async method => {
     const text = "Initial recovery disabled.\n" + "notes ".repeat(400)
-      + "\nMerge alpha\nBeta gamma.\n" + "draft ".repeat(400);
-    const q = "Compare recovery with merge alpha beta gamma. Cite the exact source.";
+      + `\n${method} alpha\nBeta gamma.\n` + "draft ".repeat(400);
+    const q = `Compare recovery with ${method} alpha beta gamma. Cite the exact source.`;
     const [hit] = await searchWorkspaceNotes(vaultWith({ [WS + "/log.md"]: text }), WS, q, 4, q, "research");
     expect(hit.snippet).toContain("Initial recovery disabled.");
-    expect(hit.snippet).toContain("Merge alpha\nBeta gamma.");
+    expect(hit.snippet).toContain(`${method} alpha\nBeta gamma.`);
   });
 
   it("keeps the current question searchable after a long selection", async () => {
@@ -492,7 +492,7 @@ describe("deep project comparisons", () => {
     expect(hits.map(h => h.path)).toEqual([WS + "/named.md", dated(6), dated(1)]);
   });
 
-  it.each(["최근", "latest"])("looks beyond sixteen comparable hits only when explicitly asked for %s", async when => {
+  it.each(["최근", "최근에", "최근의", "최신의", "latest"])("looks beyond sixteen comparable hits only when explicitly asked for %s", async when => {
     const vault = vaultWith({
       ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [dated(i + 1), "optical geometry"])),
       [dated(21)]: "geometry " + "noise ".repeat(500),

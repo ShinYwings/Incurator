@@ -258,7 +258,7 @@ function comparisonOrder<T extends { pageNum: number; score: number }>(
   }
   // A requested recent experiment can be outranked by many older reports.
   // Widen only the date slot, never the score band or reference selection.
-  const recentRequested = /(?:^|[^\p{L}\p{N}])(?:최근|최신|latest|recent)(?=$|[^\p{L}\p{N}])/iu.test(question);
+  const recentRequested = /(?:^|[^\p{L}\p{N}])(?:최근[에의]?|최신의?|latest|recent)(?=$|[^\p{L}\p{N}])/iu.test(question);
   const close = (recentRequested ? ranked : ranked.slice(0, 16)).filter(hit => hit.score >= ranked[0].score / 2);
   const preferred = new Set([ranked[0]]);
   const recent = close.filter(date).sort((a, b) => date(b)!.localeCompare(date(a)!))[0];
@@ -377,7 +377,9 @@ export async function searchWorkspaceNotes(
       }
       // Protect a numerical cluster from losing its result or table header
       // to a remote word. In prose, the opening may name two distant terms.
-      const focus = cluster ? (/\d/.test(cluster) ? "" : opening) : undefined;
+      // Digits inside an identifier do not establish a measurement.
+      const measured = /(?:^|[^\p{L}\p{N}\p{M}_])\d+(?![\p{L}\p{N}\p{M}_])/u.test(cluster);
+      const focus = cluster ? (measured ? "" : opening) : undefined;
       const sourceRanges: Array<{ start: number; end: number }> = [];
       const snippet = text ? selectNoteWindow(text, {
         budget: SNIPPET_LIMIT, question: focus ?? (hit.snippetQuery ? topics.join("\n") : question),

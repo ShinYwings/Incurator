@@ -383,7 +383,7 @@ The popup follows the selection even if focus changes before you click Ask AI.
   question terms occur together, including measurements across neighboring
   table rows. The excerpt keeps clustered numbers together and can show
   separate passages for distant terms in prose. Each passage includes
-  its original Markdown line range, counted from 1. If you explicitly ask
+  its original Markdown line range, counted from 1. In Research and Discovery, if you ask
   for recent records, a dated note beyond the first 16 matches can fill
   the recent slot if it scores at least half as high as the top match.
   The limit stays at four notes and 1,200 characters per note.
