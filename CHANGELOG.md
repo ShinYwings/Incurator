@@ -30,7 +30,8 @@ All notable changes to Incurator are documented here.
 - Resolve native package dependencies through their published entry points
   and verify installed files before loading them.
 - Commit fresh database creation and the schema stamp together. Recheck
-  compatibility after waiting for a concurrent creator.
+  compatibility after waiting for a concurrent creator. Accept both
+  historical column orders for job counters during schema 14 adoption.
 - Reconnect late sources and saved chat links when evidence arrives. Reject
   malformed session revisions before replacing any owners. Count receipt
   bytes once when manual deletion and age-based cleanup overlap.

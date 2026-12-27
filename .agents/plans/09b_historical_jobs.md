@@ -38,3 +38,19 @@ older upgrade path with a valid 14 stamp and clean foreign key checks.
 ## 7. Execution
 Document both layouts, demonstrate failure on a legacy fixture, implement
 the narrow verification, repeat local gates, review, CI and adoption checks.
+
+## 8. Verification
+
+The new valid fixture failed before af309796. All 18 migration tests pass.
+Independent in-memory review of the upstream CREATE and ALTER statements
+validated both orders with live job and event rows and a subsequent global
+insert. It rejected source foreign keys on both schemas, reordered counters,
+a changed default and a reordered FTS shadow layout. An independent FTS
+probe reproduced failed inserts despite passing SQLite quick and FK checks
+if shadow columns are reordered. All other table ordinals remain strict.
+
+Both private device copies passed full adoption, old-column comparison,
+row-count, integrity, owner, saved-chat and schema 14 recovery checks.
+Cross-import dry runs had no rejected rows or missing prompt references.
+The review command again failed with expired OAuth. Independent review of
+af309796 and bc307cee found no unresolved regression.
