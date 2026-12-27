@@ -692,3 +692,12 @@ No active release task. Preserve output.md and the separate lifetime tree.
   latency in Research varied with tools and session persistence.
 - No active task in this release. Preserve the independent lifetime tree
   and output.md. Private reports remain outside source control.
+
+### Update (2026-12-27, Codex, protected retrieval)
+Branch fix/knowledge-isolation from cd64f64a. Plan 28 in progress. Scope is
+paper qualifiers, direct-tool conversation isolation and latency in saved
+sessions and deep answers. Paired desktop testing authorized. Restore the
+original app state, avoid source changes in the vault and use private
+fixtures. Keep independent lifetime work and untracked files unchanged.
+
+Plan 28 active. Parallel proposals and review complete. Executing docs and regression tests.
