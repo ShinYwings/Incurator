@@ -346,12 +346,16 @@ def _selected_refs_from_payloads(items: list[dict[str, Any]]) -> dict[str, list[
     }
 
 
-class _FileOnlyMove(StructuredLocator):
+class _FileOnlyMarkdown(StructuredLocator):
+    """Use the file name for display without altering the ranking title."""
+
+
+class _FileOnlyMove(_FileOnlyMarkdown):
     """A verified destination whose original passage is still unverified."""
 
 
 def _locator_from_span(
-    span: dict[str, Any], source: dict[str, Any] | None, *, file_only_move: bool = False,
+    span: dict[str, Any], source: dict[str, Any] | None, *, locator: type[StructuredLocator] = StructuredLocator,
 ) -> StructuredLocator:
     # Single identity authority (SYSTEM_BEHAVIOR §29.6): is_reference and the
     # authoritative external open target (abs_path) come from one place.
@@ -386,7 +390,6 @@ def _locator_from_span(
     else:
         locator_status = "fallback_file"
 
-    locator = _FileOnlyMove if file_only_move else StructuredLocator
     return locator(
         source_id=span.get("source_id"),
         source_kind=source_kind,
@@ -463,6 +466,11 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
         sid = span["id"]
         source = sources[span["source_id"]]
         location = locations.get(sid, {})
+        # A rejected spelling is an unresolved citation. Falling back to
+        # the historical path could link a different registered owner.
+        alias = evidence_mod._markdown_alias(span, source)
+        if alias and (sid not in full or location.get("relpath") not in (span["relpath"], source["relpath"])):
+            continue
         # A file-only move differs from an ordinary headingless passage.
         # The source was checked after the snapshot. Reject a concurrent
         # reassignment instead of mixing two sources in one citation.
@@ -472,7 +480,8 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
             or normalize_relpath(source["relpath"]) != location.get("relpath")
         ):
             continue
-        result[sid] = _locator_from_span({**span, **location}, source, file_only_move=moved)
+        kind = _FileOnlyMove if moved else _FileOnlyMarkdown if alias and "section_title" in location else StructuredLocator
+        result[sid] = _locator_from_span({**span, **location}, source, locator=kind)
     return result
 
 
@@ -512,7 +521,13 @@ def _item_locator(
             ref = locators_by_span.get(sid)
             if isinstance(ref, _FileOnlyMove) and ref.source_id == item.locator.source_id:
                 return ref
-        return item.locator
+        # One valid citation cannot resurrect a rejected link from another
+        # span on this note. Require the exact Markdown path and anchors.
+        # A focused PDF excerpt retains its independently verified page.
+        if item.locator.source_kind not in ("vault_markdown", "promoted_wiki") or any(
+            item.locator == locators_by_span.get(sid) for sid in item.source_span_ids
+        ):
+            return item.locator
     for span_id in item.source_span_ids:
         locator = locators_by_span.get(span_id)
         if locator is not None and locator.source_id is not None:
@@ -542,7 +557,8 @@ def _item_payload(
     # Reference filenames have a separate, validated citation channel.
     title = item.title
     unverified_move = any(isinstance(locators_by_span.get(sid), _FileOnlyMove) for sid in item.source_span_ids)
-    if (locator and (locator["source_kind"] == "vault_pdf" or unverified_move) and not locator["heading"]
+    file_only = isinstance(locators_by_span.get(item.id), _FileOnlyMarkdown)
+    if (locator and (locator["source_kind"] == "vault_pdf" or file_only) and not locator["heading"]
             and item.source_span_ids == [item.id] and item.kind in {"source_span", "search_hit"}):
         title = item.id if locator["external_uri"] else Path(locator["relpath"] or item.id).name
     # A representative link serves navigation only. Every declared span
@@ -1324,7 +1340,7 @@ class ContextService:
                 {
                     "id": item.id,
                     "kind": item.kind,
-                    "title": payload["title"] if isinstance(locators_by_span.get(item.id), _FileOnlyMove) else item.title,
+                    "title": payload["title"] if isinstance(locators_by_span.get(item.id), _FileOnlyMarkdown) else item.title,
                     "text": item.text,
                     "score": item.score,
                     "source_span_ids": item.source_span_ids,

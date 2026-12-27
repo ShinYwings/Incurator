@@ -76,6 +76,13 @@ def _hydrate_full_texts(
     return full
 
 
+def _markdown_alias(span: dict, source: dict) -> bool:
+    """Only an ordinary note with a different spelling needs an alias proof."""
+    return (source.get("file_type") == "md" and not source.get("is_reference")
+            and span["relpath"] != source["relpath"]
+            and normalize_relpath(span["relpath"]) == normalize_relpath(source["relpath"]))
+
+
 def _span_relpaths(db_path: Path, span_ids: list[str]) -> dict[str, str]:
     """Authorize only a span whose path still names its registered source."""
     if not span_ids:
@@ -579,7 +586,13 @@ def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
         src = src_meta.get(sid, {}) if sid is not None else {}
         location = locations.get(span["id"], {})
         file_only_move = location.get("file_only") and "source_id" in location
-        if file_only_move:
+        alias = _markdown_alias(span, src)
+        # A spelling alone cannot authorize either inode. Keep the historic
+        # ranking title, but expose only text and links from the same proof.
+        if alias and (text is None or location.get("relpath") not in (span["relpath"], src["relpath"])):
+            target = None
+            text = None
+        elif file_only_move:
             # A second move or ownership change between the two reads
             # invalidates the file proof. Never restore the old anchor.
             valid = (sid == location["source_id"] and src.get("file_type") == "md"
@@ -592,7 +605,7 @@ def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
             target = {**span, **location}
         locator = _build_locator(target, src) if target else None
         # Navigation cannot change the title used by the ranker.
-        label = span if file_only_move else target
+        label = span if file_only_move or alias else target
         body = text if text is not None else span.get("text_preview", "")
         # A region the parser could not read reaches the model as a bare artifact
         # (`**==> picture [185 x 12] intentionally omitted <==**`) unless we say
