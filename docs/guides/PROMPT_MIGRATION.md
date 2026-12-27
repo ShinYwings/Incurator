@@ -4,6 +4,21 @@ Upgrade all participating clients together. Stop writers, background sync
 and agents on all devices. Back up each machine separately. A normal open
 of a schema 14 database refuses to upgrade it. Never edit the version stamp.
 
+**First upgrade from v0.87.x or earlier**
+
+The old Obsidian update button omits the native session lock. Install the
+complete v0.88.0 or later build in every vault on every device. For vaults
+outside the deployment performed by `./setup.sh`, run this command from the
+built checkout with the actual plugin path.
+
+```bash
+node plugin/install-native.cjs plugin "/path/to/vault/.obsidian/plugins/incurator-obsidian-agent"
+```
+
+Keep writers stopped through adoption. If the native runtime is unavailable
+after reload, reinstall the full plugin and leave `.curator/sessions.json`
+intact.
+
 1. Run `wiki db migrate --backup-dir /private/new-directory` with the
    intended vault selected. This rehearses the migration on a copy, checks
    diagnostic provenance and saved chat ownership, and leaves the original

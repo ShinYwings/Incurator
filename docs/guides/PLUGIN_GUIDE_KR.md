@@ -19,8 +19,23 @@
 wiki init /path/to/vault
 ```
 
-`wiki init` 과정에서 플러그인 설치를 수락하면, 빌드 결과물(`main.js`, `manifest.json`, `styles.css`)이  
+`wiki init` 과정에서 플러그인 설치를 수락하면, 빌드 결과물(`main.js`, `manifest.json`, `styles.css`, `native-runtime.json`과 해당 `native-runtime/<id>/` 디렉터리)이
 `<vault>/.obsidian/plugins/incurator-obsidian-agent/`로 자동 복사됩니다.
+
+**v0.88.0 이상으로 처음 업데이트할 때**
+
+구버전의 업데이트 버튼은 파일 세 개만 복사하므로 채팅 잠금에 필요한
+네이티브 모듈이 빠집니다. 각 볼트에 전체 빌드를 설치하세요. `./setup.sh`로
+배포되지 않은 볼트에는 빌드 후 저장소 루트에서 다음 명령을 실행합니다.
+경로는 해당 볼트의 실제 플러그인 디렉터리로 바꾸세요.
+
+```bash
+node plugin/install-native.cjs plugin "/path/to/vault/.obsidian/plugins/incurator-obsidian-agent"
+```
+
+Obsidian을 다시 불러옵니다. 네이티브 세션 런타임을 사용할 수 없다는 알림이
+나오면 `.curator/sessions.json`을 그대로 두고 전체 플러그인을 다시 설치하세요.
+런타임을 불러올 때까지 채팅 저장은 비활성화됩니다.
 
 Obsidian → **설정 > 커뮤니티 플러그인 > 설치된 플러그인**에서 `AI Agent`를 활성화하세요.
 
@@ -1279,11 +1294,12 @@ fingerprint가 없거나 서로 다르면 채팅 창 상단에 setup/rebuild 배
 일반(non-editable) 설치이면 `repo_path`가 `null`이 되어 배너를 숨기므로, 동작하지
 않는 업데이트 버튼이 뜨지 않습니다.
 
-업데이트 버튼을 누르면 `<repo>/plugin/`에서 새로 빌드된 `main.js`,
-`manifest.json`, `styles.css`를 **현재 열린 vault**의 플러그인 디렉토리로
-복사합니다. `git pull`이나 `./setup.sh`를 실행하지 않습니다 — 백엔드와 플러그인
-빌드는 업데이트를 pull한 뒤 직접 실행하는 `./setup.sh`의 역할입니다. 다른 vault는
-다음에 열릴 때 각자 업데이트됩니다. 필요한 plugin artifact가 모두 성공적으로
+v0.88.0부터 업데이트 버튼은 `<repo>/plugin/`에서 새로 빌드된 `main.js`,
+`manifest.json`, `styles.css`와 검증된 네이티브 런타임을 **현재 열린 vault**의
+플러그인 디렉터리에 설치합니다. `git pull`이나 `./setup.sh`를 실행하지 않습니다.
+백엔드와 플러그인 빌드는 업데이트를 pull한 뒤 직접 실행하는 `./setup.sh`의
+역할입니다. 구버전이 설치된 볼트는 각각 [설치](#1-설치) 절의 전체 설치 명령으로
+업데이트하세요. 필요한 plugin artifact가 모두 성공적으로
 복사되면 버튼은 **Reload Obsidian**으로 바뀌며, 새 bundle을 활성화하는 renderer
 reload를 실제로 수행합니다.
 
@@ -1548,6 +1564,12 @@ Knowledge 검색 도중 **Stop**을 누르면 현재 검색을 취소합니다. 
 동기화된 피어는 계속 세션 리비전 충돌 해결 규칙을 사용합니다. 로컬 잠금은
 Syncthing 쓰기를 직렬화하지 않습니다. 세션 파일이 없거나 읽을 수 없다는
 이유만으로 이미 확인된 진단 소유권을 조용히 해제하지 않습니다.
+
+동기화로 같은 ID의 대화가 교체되면 사이드바는 이전 화면에서 보낸 질문,
+이어 쓰기 또는 생성 중이던 답변이 새 대화를 덮어쓰기 전에 채택된 버전을
+표시합니다. 전송하지 않은 초안은 입력창에 그대로 남습니다.
+Codex의 `config.toml`에서 Incurator MCP 서버의 `args`를 `command`보다 먼저
+적어도 저장된 턴의 진단 정보가 서버에 전달됩니다.
 
 플러그인 데이터는 다음 파일들로 분리 저장됩니다.
 

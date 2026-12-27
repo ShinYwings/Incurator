@@ -1112,6 +1112,10 @@ repeated under the shared local session lock at receipt publication.
 Plugin and backend session read/merge/write use matching kernel locks, including
 first creation and immediate CLI pruning. Native lock artifacts are installed
 with the plugin, verified before mutation, and never replaced while loaded.
+The pre-v0.88 updater copies only three files. The first upgrade requires
+the full installer for each vault. If the native runtime cannot load, disable
+chat persistence and direct the user to reinstall the plugin without touching
+the chat store. A runtime installation failure is distinct from invalid JSON.
 The Python backend is not required merely to save an existing reply offline.
 External synchronization still requires complete session conflict merging and
 does not participate in the local kernel lock.
@@ -1123,6 +1127,16 @@ Full conversation replay and thumbnails remain unchanged; diagnostic capsule
 metadata is not injected into provider prose. A view saves using its own loaded
 session ID, never a replacement selection, and rebases edits newer than an
 in-flight save's mutation epoch before adopting the committed state.
+Bind the view to the timestamp and revision key of the session it loaded.
+An unrelated save can install a newer revision under the same ID. Before
+advancing the timestamp, continuing a reply or saving streamed output,
+check this binding and rebind to a changed winner with the draft intact.
+Track local revisions through queued saves and restore the previous binding
+on a failed Send that still owns the same snapshot.
+
+For an Incurator server in the Codex configuration, the per-launch diagnostic
+override must recognize a `wiki` command regardless of the order of keys
+within the server table. A command under a different table does not qualify.
 
 Stored in a separate `sessions.json` file. It must never be merged into
 `data.json`.
