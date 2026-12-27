@@ -399,10 +399,12 @@ class LlamaCppReranker:
         metal = (model == consts.DEFAULT_RERANK_MODEL and platform.system() == "Darwin"
                  and platform.machine() == "arm64")
         linux = self._bundled and platform.system() == "Linux" and platform.machine() == "x86_64"
+        self._linux_offloaded = False
         if metal or linux:
             try:
                 if getattr(llama_cpp, "llama_supports_gpu_offload", lambda: False)():
                     self._llm = load(-1)
+                    self._linux_offloaded = linux
                     return
             except Exception:
                 # Optional native device discovery and allocation can both fail.
@@ -420,7 +422,9 @@ class LlamaCppReranker:
         """Reusable positions in this call's causal, sequence-zero KV state."""
         llm = self._llm
         meta = getattr(llm, "metadata", None) or {}
-        if (not self._bundled or len(pairs) < 2
+        # CUDA changes reduction order across split and full sequences.
+        # Keep each input intact on Linux accelerators, including near ties.
+        if (not self._bundled or self._linux_offloaded or len(pairs) < 2
                 or meta.get("general.architecture") != "qwen3"
                 or meta.get("general.basename") != "Qwen3-Reranker"
                 or str(meta.get("qwen3.attention.causal", "true")).lower() != "true"
