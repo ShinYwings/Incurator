@@ -2437,6 +2437,26 @@ Independent missing details can be checked together. A request for
 verification, uncertain evidence or an unresolved conflict still needs a
 source check.
 
+For a method question, an exception can rank above the original rule.
+When the same PDF also contains a matching statement of the method,
+the lookup can include that passage separately. Check each page. Two
+excerpts from one paper do not by themselves establish an exception.
+
+A named paper may contain a whole page of text in one paragraph.
+For a method question, deep retrieval can take a short continuous
+excerpt from that page when shorter paragraphs provide too little
+evidence. A change in the wording of a condition can also bring in
+separate passages describing a method, a failure or a relaxed minimum.
+Check the exact wording and the scope of each passage.
+
+Discovery can use an original paper excerpt to find the corresponding
+implementation details in an already selected workspace note. It gives
+topical descriptions priority over repeated graph labels. These are
+leads to check against the original. To assess a new idea, compare it
+with the closest recorded experiment or proposal. Ask what changes
+when just one factor varies, and whether another explanation predicts
+the same result. The comparison is limited to the material checked.
+
 For a passage marked `pdf_excerpt`, the supplied label and indexed PDF page
 are enough to cite the supplied text without looking for a missing link.
 This does not verify omitted figures or other pages. The model can cite

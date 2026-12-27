@@ -706,3 +706,29 @@ including paired comparisons and targeted repeats, restored the original
 model, chat, note and Search. No reindex or deletion of prior sessions.
 Private records remain under .cache/refine. Independent lifetime work and
 untracked output.md are unchanged.
+
+### Update (2026-12-27, Codex, Discovery)
+
+On fix/discovery-evidence from 7248aedb. Arena in discovery_arena for
+missed paired paragraphs, prior-work comparison and latency. Locked the
+existing desktop trial inputs. Use only a private frozen index for
+replays. Restore the active model and workspace after desktop sends.
+Preserve separate lifetime work, personal data and output.md.
+Plan 29 accepted after independent proposals and cross-critique.
+
+PR #232 active on fix/discovery-evidence. Authorized desktop runs underway.
+Plans 29 and 29a. Code review CLI required login. Standing independent
+review in progress. Paired primary and qualification clauses recovered on
+both frozen rankings. Verify the full app and restore settings before merge.
+
+### Update (2026-12-27, Codex #232 automatic paper verification)
+Completed 39 isolated desktop questions. Answer model restored. Hold the
+merge on Plan 29c. A supplementary test drawing new query derivations for
+the seven papers reproduced missed original paragraphs despite passing
+fixed-rank tests. Keep the previous evidence and compare both routes.
+
+Final 29c verification passed on seven fresh paper lookups in each mode.
+A generic discussion of an unrelated failure remained lower in one local
+ranking. Restored original answer model and backend settings. The user
+changed the active note and selected Off after the answer trial. Preserve
+the live desktop state, do not restore the earlier tab over new activity.

@@ -1797,19 +1797,23 @@ def _decode_relation_row(row: dict) -> dict:
     return data
 
 
-def get_graph_entity(db_path: Path, entity_id: str) -> dict | None:
-    with connect(db_path) as conn:
+def get_graph_entity(
+    db_path: Path, entity_id: str, *, conn: sqlite3.Connection | None = None,
+) -> dict | None:
+    with _maybe_conn(db_path, conn) as conn:
         row = conn.execute(
             "SELECT * FROM graph_entities WHERE id = ?", (entity_id,)
         ).fetchone()
         return _decode_entity_row(row) if row else None
 
 
-def find_graph_entities(db_path: Path, name_like: str, limit: int = 12) -> list[dict]:
+def find_graph_entities(
+    db_path: Path, name_like: str, limit: int = 12, *, conn: sqlite3.Connection | None = None,
+) -> list[dict]:
     # A matched name determines order, but only its surviving canonical
     # entity can provide evidence. UNION visits each (name, id) once, so
     # broken cycles terminate. Collapse aliases before taking the limit.
-    with connect(db_path) as conn:
+    with _maybe_conn(db_path, conn) as conn:
         rows = conn.execute(
             """WITH RECURSIVE matches(name, id) AS (
                    SELECT canonical_name, id FROM graph_entities WHERE canonical_name LIKE ?
@@ -1831,6 +1835,7 @@ def relation_neighborhood(
     entity_ids: list[str],
     *,
     lifecycle_status: str | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> list[dict]:
     """Return relations touching the given entities.
 
@@ -1840,7 +1845,7 @@ def relation_neighborhood(
     """
     if not entity_ids:
         return []
-    with connect(db_path) as conn:
+    with _maybe_conn(db_path, conn) as conn:
         placeholders = ",".join("?" for _ in entity_ids)
         lifecycle_clause = (
             "" if lifecycle_status is None else "AND lifecycle_status = ?"
@@ -2874,8 +2879,9 @@ def record_memory_path(
     start_node_id: str = "",
     score: float = 0.0,
     source_span_ids: list[str] | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> str:
-    with connect(db_path) as conn:
+    with _maybe_conn(db_path, conn) as conn:
         path_id = _new_id("MPATH")
         conn.execute(
             """

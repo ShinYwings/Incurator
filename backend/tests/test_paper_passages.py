@@ -72,6 +72,48 @@ def test_heading_with_body_beats_title_labels_and_preserves_provenance(paper):
     assert locators[first].page_number == locators[second].page_number == 5
 
 
+@pytest.mark.parametrize("fault", ["", "code", "stale", "caption", "reference", "distant", "tie", "oversize"])
+def test_long_page_requires_local_proof_and_keeps_the_late_method(tmp_path, fault):
+    # Page OCR may conflate prose with an earlier figure. A caption cannot
+    # support a method, but an independent numbered section can restart it.
+    path = tmp_path / "state.sqlite"
+    db.init_db(path)
+    register(path, _TITLE)
+    padding = "We describe the experimental setup and the choice of monitoring equipment. " * 23
+    claim = "We derive a stable displacement from the measured drift along the observation path."
+    first = "Figure 2: Displacement drift in preliminary samples.\n" + padding + "\n3.1 Method\n" + claim
+    limit = "A displacement measurement fails if the sensor drift exceeds the calibration range."
+    conditions = {
+        "caption": "Figure 4: " + limit,
+        "reference": "[14] Fox et al. " + limit,
+        "distant": "The displacement was recorded. " + padding + "The drift was measured.",
+        "tie": limit + " " + padding + "\n4.1 Second set\n" + limit.replace("fails", "succeeds"),
+        "oversize": limit + padding * 6,
+    }
+    second = conditions.get(fault, limit) + "\n" + padding
+    a = add(path, first, page=2)
+    b = add(path, second, page=3, code=fault == "code")
+    if fault == "stale":
+        with db.connect(path) as conn:
+            conn.execute("UPDATE search_documents SET provenance_json='{}' WHERE record_id=?", (b,))
+    items = named_passages(path, _REQUEST, None)
+    if fault:
+        assert not items
+        return
+    shown = {it.id: it.text for it in items}
+    assert set(shown) == {a, b}
+    assert claim in shown[a] and shown[a] in first and "Figure" not in shown[a]
+    assert limit in shown[b] and shown[b] in second
+    assert all(len(text) <= 1200 for text in shown.values())
+    assert {key: loc.page_number for key, loc in _locator_map(path, items).items()} == {a: 2, b: 3}
+
+
+def test_long_pages_preserve_a_supported_short_ranking(paper):
+    path, first, second = paper
+    add(path, "We derive a displacement from the observed drift and estimate the camera pose. " * 24)
+    assert [it.id for it in named_passages(path, _REQUEST, None)] == [first, second]
+
+
 @pytest.mark.parametrize("question", [
     "Explain the drift displacement method.",  # a translation cannot choose a paper
     "Explain Polar Flux Tracking and Lunar Sampling drift displacement.",
@@ -361,3 +403,54 @@ def test_long_title_does_not_override_requested_experiment_heading(paper, monkey
     request = replace(_REQUEST, question=f"{name} 논문의 Field Tests 실험을 설명해줘.",
                       english_query="field tests fitting trace beacon stability stabilize flux")
     assert named_passages(path, request, None)[0].id == first
+
+
+@pytest.mark.parametrize("case", ["paper", "title", "citation", "positive", "bad_unicode", "nested", "repeat", "inline"])
+def test_discovery_projection_requires_a_mechanism_and_valid_support(paper, case):
+    from types import SimpleNamespace
+
+    from curator.retrieval import evidence
+
+    # Candidate discovery is intentionally broader than seed resolution.
+    # A title repeated in a citation, or a damaged unseeded entity, must
+    # not supply a new mechanism or prevent reading the original.
+    path, first, _ = paper
+    db.upsert_graph_entity(path, canonical_name="Drift", entity_type="concept",
+                           description="General topic.", source_span_ids=[first])
+    extra = add(path, "The sensor offset depends on the mean of the displacement.", page=24)
+    if case in {"repeat", "inline"}:
+        add(path, "In Polar Flux Tracking, the sign of the displacement identifies the direction of drift.", page=9)
+    name = "Mean offset of the fitted path"
+    description = {
+        "repeat": "A study of Polar Flux Tracking",
+        "inline": "The initial method, presented in [19], estimates displacement with mean offset.",
+        "paper": "The Polar Flux Tracking paper on drift was published in 2022.",
+        "title": name, "citation": "[19] Fox, J. Polar Flux Tracking: drift displacement. Science, 2022.",
+    }.get(case, "Polar Flux Tracking estimates displacement with the mean offset [19].")
+    if case != "title":
+        name = "Estimation"
+    eid = db.upsert_graph_entity(path, canonical_name=name, entity_type="concept",
+                                 description=description, source_span_ids=[extra])
+    db.upsert_search_document(path, record_type="graph_entity", record_id=eid, source_id=1, title=name,
+                              body=description, content_hash="h", dependency_hash="d",
+                              provenance={"source_span_ids": [extra]})
+    if case in {"bad_unicode", "nested"}:
+        raw = r'["\ud800"]' if case == "bad_unicode" else "[" * 1100 + "]" * 1100
+        with db.connect(path) as conn:
+            conn.execute("UPDATE graph_entities SET source_span_ids=? WHERE id=?", (raw, eid))
+    pack = evidence.build_evidence(SimpleNamespace(state_db=path), _REQUEST, "explore")
+    assert first in pack.source_span_ids
+    assert (eid in [item.id for item in pack.items]) == (case in {"positive", "inline"})
+
+
+@pytest.mark.parametrize("prefix", ["Fig. 3(b): ", "Figure 2 — ", "Table II – ", "Figure 2a shows "])
+def test_long_caption_cannot_reenter_through_a_later_window(prefix):
+    from curator.retrieval.paper import _page_window
+
+    body = (prefix + "The visible panel shows a histogram. " * 18
+            + "The measured range includes the displacement caused by sensor drift. "
+            + "The lower panel was instead plotted with respect to central time. " * 11)
+    if "shows" in prefix:
+        # Keep both topical words in a single unambiguous window.
+        body = prefix + "a displacement caused by sensor drift. " + "The other panel is blank. " * 55
+    assert bool(_page_window(body, {"drift", "displacement"})) == ("shows" in prefix)

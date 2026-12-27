@@ -180,6 +180,8 @@ class EvidenceItem:
     # Transient (anchor ID, verified condition) for admission only. Omit
     # this alternative from stored evidence and provider payloads.
     compact_condition: tuple[str, str] | None = field(default=None, repr=False, compare=False)
+    # Optional verified expansion of this exact preview after admission.
+    expanded_claim: str = field(default="", repr=False, compare=False)
 
 
 @dataclass

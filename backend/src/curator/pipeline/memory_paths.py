@@ -55,13 +55,15 @@ def build_memory_paths(
     domain_terms: list[str] | None = None,
 ) -> list[MemoryPath]:
     """Walk the relation graph from seeds, returning scored paths (best first)."""
+    if not seed_entity_ids or max_depth == 0 or max_paths <= 0:
+        return []
     domain_terms = [t.lower() for t in (domain_terms or [])]
     paths: list[MemoryPath] = []
 
     def _domain_fit(entity_id: str) -> float:
         if not domain_terms:
             return 0.0
-        ent = db.get_graph_entity(db_path, entity_id)
+        ent = db.get_graph_entity(db_path, entity_id, conn=conn)
         if not ent:
             return 0.0
         hay = f"{ent.get('canonical_name','')} {ent.get('description','')}".lower()
@@ -76,6 +78,7 @@ def build_memory_paths(
             db_path,
             [current],
             lifecycle_status="active",
+            conn=conn,
         ):
             nxt = (
                 rel["target_entity_id"]
@@ -104,8 +107,12 @@ def build_memory_paths(
             )
             _walk(nxt, depth - 1, visited | {nxt}, new_hops, new_spans)
 
-    for seed in seed_entity_ids:
-        _walk(seed, max_depth, {seed}, [], [])
+    # Reuse one read snapshot for both hops and their scores. Opening
+    # per edge repeats schema checks and can mix two graph revisions.
+    with db.connect(db_path) as conn:
+        conn.execute("BEGIN")
+        for seed in seed_entity_ids:
+            _walk(seed, max_depth, {seed}, [], [])
 
     paths.sort(key=lambda p: p.score, reverse=True)
     return paths[:max_paths]
@@ -114,16 +121,21 @@ def build_memory_paths(
 def record_memory_paths(
     db_path: Path, paths: list[MemoryPath], *, q_hash: str, route: str = "explore"
 ) -> list[str]:
-    ids: list[str] = []
-    for path in paths:
-        pid = db.record_memory_path(
-            db_path,
-            query_hash=q_hash,
-            route=route,
-            path=path.hops,
-            start_node_id=path.start_node_id,
-            score=path.score,
-            source_span_ids=path.source_span_ids,
-        )
-        ids.append(pid)
-    return ids
+    if not paths:
+        return []
+    # The caller has already checked each path against the workspace.
+    # Commit only once and expose no partial batch if an insert fails.
+    with db.connect(db_path) as conn:
+        return [
+            db.record_memory_path(
+                db_path,
+                query_hash=q_hash,
+                route=route,
+                path=path.hops,
+                start_node_id=path.start_node_id,
+                score=path.score,
+                source_span_ids=path.source_span_ids,
+                conn=conn,
+            )
+            for path in paths
+        ]

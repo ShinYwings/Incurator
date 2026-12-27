@@ -521,6 +521,110 @@ describe("deep project comparisons", () => {
   });
 });
 
+describe("project methods alongside the original paper", () => {
+  const experiment = WS + "/2026-04-05.md";
+  const method = WS + "/method.md";
+  const question = "Sensor drift 실험에서 온도와 보정 오차를 대조해 줘.";
+  const header = "Sensor drift 실험 온도 보정 오차";
+  const passage = "보정 오차는 phase delay 때문에 증가했다. Sensor drift: spectral leakage accumulates.";
+  const methodText = [header, "noise ".repeat(300), passage, "other ".repeat(300)].join("\r\n");
+  const port = () => vaultWith({[experiment]: header, [method]: methodText});
+  const original = {
+    kind: "source_span", record_id: "SPAN-a1234567", source_span_ids: ["SPAN-a1234567"],
+    truth_state: "source_supported", freshness_state: "ok",
+    locator: {source_id: 7, source_kind: "vault_pdf", locator_status: "exact", page_number: 3},
+    detail: "A phase delay causes spectral leakage. Bias accumulates. PAPER_ONLY",
+  };
+
+  it.each(["discovery", "research"] as const)("finds a distant method alongside the experiment in %s", async mode => {
+    const vault = port();
+    const baseline = await searchWorkspaceNotes(vault, WS, question, 4, question, mode);
+    expect(baseline[1].snippet).not.toContain(passage);
+    const hits = await searchWorkspaceNotes(vault, WS, question, 4, question, mode,
+      Promise.resolve({ok: true, items: [original]}));
+    expect(hits[0]).toEqual(baseline[0]);
+    expect(hits[1]).toMatchObject({path: method, score: baseline[1].score, lines: "2-4"});
+    expect(hits[1].snippet).toContain(passage);
+    expect(hits[1].snippet).not.toContain("PAPER_ONLY");
+    expect(hits[1].snippet.length).toBeLessThanOrEqual(1200);
+    expect(vault.read).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    {ok: false, items: [original]},
+    {ok: true, items: [{...original, kind: "synthesis"}]},
+    {ok: true, items: [{...original, freshness_state: "stale"}]},
+    {ok: true, items: [{...original, truth_state: "derived"}]},
+    {ok: true, items: [{...original, source_span_ids: ["SPAN-b1234567"]}]},
+    {ok: true, items: [{...original, locator: {...original.locator, locator_status: "approximate"}}]},
+    {ok: true, items: [{...original, detail: "phase delay phase delay"}]},
+    {ok: true, items: [original, {...original, locator: {...original.locator, source_id: 8}}]},
+    {ok: true, items: [original, {...original, kind: "search_hit", locator: {...original.locator, source_id: 8}}]},
+    {ok: true, items: [...Array(12).fill({kind: "synthesis"}), original]},
+  ])("retains the question window for weak or inadmissible evidence %#", async pack => {
+    const hits = await searchWorkspaceNotes(port(), WS, question, 4, question, "discovery", Promise.resolve(pack));
+    expect(hits[1].snippet).toContain(header);
+    expect(hits[1].snippet).not.toContain(passage);
+  });
+
+  it("keeps exact names, requested measurements, dated notes, the leader and Search unchanged", async () => {
+    const pack = Promise.resolve({ok: true, items: [original]});
+    for (const [q, mode] of [[question, "search"], [question + " method.md", "discovery"],
+      ["42 mm " + question, "research"], [question + " Check 42 mm.", "research"]] as const) {
+      const hits = await searchWorkspaceNotes(port(), WS, q, 4, q, mode, pack);
+      expect(hits.find(hit => hit.path === method)?.snippet).toContain(header);
+    }
+    const records = vaultWith({[method]: methodText, [experiment]: methodText}, 2);
+    const hits = await searchWorkspaceNotes(records, WS, question, 4, question, "discovery", pack);
+    expect(hits.map(hit => hit.path)).toEqual([method, experiment]);
+    expect(hits.every(hit => hit.snippet.includes(header))).toBe(true);
+  });
+
+  it.each(["42mm", "42개", "13ns", "42도를", "10Hz", "10fps", "42dB", "12GB", "4프레임"])("keeps an attached measurement %s", async unit => {
+    const q = "Sensor drift: check " + unit + " result";
+    const direct = "Sensor drift. Measured " + unit + " REJECTED";
+    const vault = vaultWith({[experiment]: direct, [method]: direct + "\n" + methodText});
+    const hits = await searchWorkspaceNotes(vault, WS, q, 4, q, "research", Promise.resolve({ok: true, items: [original]}));
+    expect(hits[1].snippet).toContain(direct);
+  });
+
+  it("keeps an operation across different Korean particles", async () => {
+    const direct = "Sensor drift: 깊이 보정은 FAIL";
+    const q = "Sensor drift 실험에서 깊이 보정을 비교해줘";
+    const vault = vaultWith({[experiment]: direct, [method]: methodText.replace(header, direct)
+      .replace(passage, "Sensor drift: phase delay spectral leakage accumulates.")});
+    const hits = await searchWorkspaceNotes(vault, WS, q, 4, q, "discovery", Promise.resolve({ok: true, items: [original]}));
+    expect(hits[1].snippet).toContain(direct);
+  });
+
+  it.each(["2D", "3D", "2DGS", "3dgs", "View42", "Scan8D"])("keeps %s searchable with a search_hit", async id => {
+    const q = id + " " + question;
+    const pack = Promise.resolve({ok: true, items: [{...original, kind: "search_hit"}]});
+    const hits = await searchWorkspaceNotes(port(), WS, q, 4, q, "research", pack);
+    expect(hits[1].snippet).toContain(passage);
+  });
+
+  it.each([true, false])("keeps the operation even if absent from the paper (%s)", async named => {
+    const q = "Sensor drift: compare the fusion step";
+    const direct = "Sensor drift needs the fusion step.";
+    const vault = vaultWith({[experiment]: direct, [method]: direct + "\n" + methodText});
+    const pack = Promise.resolve({ok: true, items: [named ? {...original, detail: "Fusion step. " + original.detail} : original]});
+    const hits = await searchWorkspaceNotes(vault, WS, q, 4, q, "research", pack);
+    expect(hits[1].snippet).toContain(direct);
+  });
+
+  it.each([true, false])("keeps the original if equal gains disagree across passages in one file (%s)", async same => {
+    const accepted = methodText.replace(passage, passage + " ACCEPTED");
+    const rejected = methodText.replace(passage, passage + " REJECTED");
+    const files = same ? {[method]: accepted + "\n" + rejected} : {[method]: accepted, [WS + "/other.md"]: rejected};
+    const vault = vaultWith({[experiment]: header, ...files});
+    const hits = await searchWorkspaceNotes(vault, WS, question, 4, question, "discovery",
+      Promise.resolve({ok: true, items: [original]}));
+    expect(hits.length).toBe(same ? 2 : 3);
+    expect(hits.every(hit => hit.snippet.includes(header))).toBe(true);
+  });
+});
+
 describe("buildWorkspaceNotesBlock", () => {
   it("is empty when nothing matched, so no stray block reaches the prompt", () => {
     expect(buildWorkspaceNotesBlock([])).toBe("");

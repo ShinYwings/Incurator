@@ -255,6 +255,15 @@ def _apply_budget(
             used += cost
         else:
             omitted.append(item)
+    # A longer same-span preview must never cost a later passage its
+    # place. Spend only what remains after the original admission pass.
+    for i, item in enumerate(selected):
+        expanded = item.expanded_claim
+        if expanded and len(expanded) <= 1200 and current(item) and item.text in expanded:
+            extra = _estimate_tokens(expanded) - _estimate_tokens(item.text)
+            if used + extra <= available:
+                selected[i] = replace(item, text=expanded, expanded_claim="")
+                used += extra
     budget: dict[str, int | str] = {
         "limit_tokens": limit_tokens,
         "used_tokens": used,

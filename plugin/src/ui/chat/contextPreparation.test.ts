@@ -388,7 +388,7 @@ describe("sidechat preparation scheduling", () => {
     ]);
     const search = ref.content + "\n\n" + question;
     expect(fetchContext).toHaveBeenCalledWith(search, expect.objectContaining({workspacePath: "/vault/01_Workspaces/Lab"}));
-    expect(view.workspaceNotesFor).toHaveBeenCalledWith(search, expect.any(String), question, "search");
+    expect(view.workspaceNotesFor).toHaveBeenCalledWith(search, expect.any(String), question, "search", expect.any(Promise));
     expect(pack).toContain('query="' + question + '"');
     expect(view.lastQueryTrace.question).toBe(question);
     expect(view.lastQueryTrace.trace).toBeUndefined();
@@ -504,6 +504,22 @@ describe("sidechat preparation scheduling", () => {
     expect(text.match(/workspace notes/g)).toHaveLength(1);
   });
 
+  it("starts workspace reads alongside Discovery and passes the same evidence to both comparisons", async () => {
+    const {view, fetchContext} = harness();
+    view.plugin.settings.sidechatKnowledgeMode = "discovery";
+    const result = deferred<any>();
+    fetchContext.mockImplementation(() => result.promise);
+    const pending = view.buildIncuratorProviderContext({}, "Explain geometry", undefined, true);
+    await Promise.resolve();
+    expect(fetchContext).toHaveBeenCalledTimes(1);
+    expect(view.workspaceNotesFor).toHaveBeenCalledTimes(1);
+    const evidence = view.workspaceNotesFor.mock.calls[0][4];
+    const pack = {ok: true, items: [{kind: "source_span", record_id: "SPAN-a1234567"}]};
+    result.resolve(pack);
+    expect(await pending).toContain("SPAN-a1234567");
+    expect(await evidence).toBe(pack);
+  });
+
   it("consults workspace notes in a markdown-only turn and defaults missing setting to on", async () => {
     const { view, fetchContext } = harness();
     delete view.plugin.settings.sidechatKnowledgeEnabled;
@@ -521,7 +537,7 @@ describe("sidechat preparation scheduling", () => {
     expect(fetchContext).toHaveBeenCalledWith("Explain geometry", expect.objectContaining({
       workspacePath: "/vault/01_Workspaces/Original",
     }));
-    expect(view.workspaceNotesFor).toHaveBeenCalledWith("Explain geometry", "01_Workspaces/Original", "Explain geometry", "search");
+    expect(view.workspaceNotesFor).toHaveBeenCalledWith("Explain geometry", "01_Workspaces/Original", "Explain geometry", "search", expect.any(Promise));
   });
 
   it("observes failed optional reads while document work is pending", async () => {
@@ -1122,7 +1138,7 @@ describe("durable, interruptible sidebar Send", () => {
     };
     await view.handleSend();
     expect(fetchContext).toHaveBeenCalledWith(question, expect.objectContaining({knowledgeMode: mode}));
-    expect(view.workspaceNotesFor).toHaveBeenCalledWith(question, expect.any(String), question, mode);
+    expect(view.workspaceNotesFor).toHaveBeenCalledWith(question, expect.any(String), question, mode, expect.any(Promise));
     const [messages] = view.streamAssistantWithContinuation.mock.calls[0];
     expect(messages[0].content).toMatch(new RegExp(mode + " mode", "i"));
   });

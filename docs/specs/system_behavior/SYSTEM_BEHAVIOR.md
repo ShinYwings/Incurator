@@ -15,6 +15,17 @@ a falsifiable test. Never promote it or infer global novelty automatically.
 The CLI profile is optional. Omission preserves the existing retrieval path.
 No new storage schema or background indexing is involved.
 
+For a novel hypothesis, distinguish the nearest documented attempt or
+open proposal and compare different mechanisms before choosing one.
+The control isolates one factor and the observable separates the
+predictions. Permit a negative answer. Reuse verified passages and
+batch independent missing facts without imposing a tool limit.
+Within Discovery exploration, after reserved original passages and
+layer representatives, prefer up to three distinct topical, supported
+entity descriptions to repeated path labels for method questions.
+Retain all expansion candidates and mark promoted descriptions derived.
+Do not infer a causal direction from the traversal order.
+
 The sidebar restricts source searches to relevant documents. Stored
 conversations, runtime records and settings are excluded even when the
 reader authorizes direct source lookup with automatic retrieval off. This
@@ -4959,3 +4970,38 @@ a consequence to the adjacent sentence, retaining numbered table references
 and their inline examples. When a verified passage already states an
 explicit matching exception, suppress lower-confidence additions
 without suppressing independently corroborated threshold exceptions.
+
+### Explore graph traversal and path recording
+
+Seed terms share a read snapshot, with the existing per-term limit and
+canonical alias resolution. Each bounded graph walk reads its active
+relations, support and optional domain labels in a separate SQLite
+snapshot. Release that snapshot before applying the workspace policy
+to the resulting paths. Record the admitted paths
+in one separate transaction, preserving their order, scores, individual
+`MPATH-` IDs and source spans. An empty list requires no write. If any
+insert fails, propagate the failure and roll back this entire batch.
+The subsequent query trace still has its own transaction.
+
+For Discovery on an identified paper with unrestricted page scope, the
+first original can also identify a bounded shortlist of projected
+method and concept descriptions. The projection supplies candidate
+IDs only. Use the current canonical row and require its entire citation
+set to resolve to that one permitted PDF. Ignore unknown or stale IDs
+and preserve the user's explicit reference scope. Do not promote paper
+titles merely because they repeat words from the question.
+Decline malformed citation lists, reference-only descriptions, publication
+claims and descriptions that repeat only the entity name. A match against
+the paper title alone is insufficient. Explicit page ranges keep their
+scope in both the question and the translated search terms.
+The named paper's words still need independent subject support even if
+the body repeats its title. An inline reference can accompany a genuine
+method explanation.
+
+For an unambiguously named paper with insufficient short prose, verify
+long page text under the same source, scope, revision and loss checks.
+Return only contiguous original windows within the existing preview cap.
+Limit supporting method and limitation retrieval to locally supported
+statements. Require corroboration beyond title repetition, retain units
+on counted requirements, and reject ambiguous matches. Independent
+passages imply no new verified connection. Keep the normal fallback.
