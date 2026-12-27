@@ -8,10 +8,9 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.88.0 — ACTIVE.** Resume approved plan 09 on release/v0.88.0.
-  Resolve the ten retention and three native package failures, finish
-  schema 15 and verify recovery, tests and desktop integration before
-  release. Production adoption requires separate approval.
+- **v0.88.0 — implemented, release checks in progress.** Schema 15 and
+  diagnostic retention. Plan 09, Arena and recovery evidence at 7f82b7cc.
+  Production adoption approved after verification and merge.
 
 - **[F6. Discovery across papers](#f6-discovery-across-papers) — QUEUED.**
   Match mathematical structures, identify incompatible assumptions, and
@@ -243,9 +242,9 @@ passed and plugin 1286 passed. Older installed writers still require
 upgrade/quiescence before a real migration. Saved-chat/handoff Arena closure
 continues.
 
-### Prompt lifetime — ACTIVE (unreleased branch `release/v0.83.0`)
+### Prompt lifetime — v0.88.0
 
-Master: `.agents/plans/09_prompt_lifetime.md`. Independent final Arena review
+Master plan 09 is archived at 7f82b7cc. Independent final Arena review
 accepted core implementation after explicit migration refusal, receipt lifetime
 and local-versus-exported ownership amendments. Current macOS Node/Python lock
 interoperability and process-death release passed. AGY runtime context delivery
@@ -256,8 +255,8 @@ Actual production adoption remains separately authorized after private rehearsal
 
 - **Saved chat protection decided 2026-09-13:** "Protect saved chat links too;
   retain diagnostics while those chats exist". Saved chat links are retention
-  owners alongside knowledge and stored query records. The active Arena at
-  `.agents/plans/prompt_lifetime_arena/` now includes recoverable session
+  owners alongside knowledge and stored query records. The archived Arena at
+  7f82b7cc includes recoverable session
   save/delete ownership and delayed peer sync. Existing full replay and offline
   session saving must remain available.
 - A private two-device reproduction confirmed that a prompt GC tombstone can
