@@ -9,7 +9,7 @@ from curator.context_service import _locator_map
 from curator.pipeline.source_spans import _hash
 from curator.retrieval.materializer import pdf_page_revision
 from curator.retrieval.models import QueryRequest
-from curator.retrieval.paper import _paper, named_passages
+from curator.retrieval.paper import _method_threshold, _paper, named_passages
 
 _TITLE = "refs/Polar Flux Tracking2022 - Smith.md"
 _REQUEST = QueryRequest(
@@ -249,6 +249,7 @@ def test_lower_case_symbol_definition_keeps_its_page_priority(paper):
 @pytest.mark.parametrize("fault", [
     "", "other heading", "unit", "percent", "more digits", "section", "two thresholds", "evaluation", "tie",
     "another condition", "new topic", "wrong page", "code", "different wording",
+    "accuracy", "accuracy reaches", "metric subject", "other subject", "alternate threshold",
 ])
 def test_same_page_context_cannot_bury_a_second_requested_method(paper, fault):
     path, _, _ = paper
@@ -267,6 +268,15 @@ def test_same_page_context_cannot_bury_a_second_requested_method(paper, fault):
     text = f"_Signal calibration._ The integrated energy of each sample reaches {number}. We rescale observations."
     if fault == "evaluation":
         text = "_Signal calibration._ We study integrated energy. A separate experiment had an accuracy of 0.72."
+    variants = {
+        "accuracy": "The integrated energy prediction achieved a validation accuracy of 0.72.",
+        "accuracy reaches": "When integrated energy is high, validation accuracy reaches 0.72.",
+        "metric subject": "The integrated energy reconstruction accuracy reaches 0.72.",
+        "other subject": "When integrated energy is high, the ambient light level reaches 0.72.",
+        "alternate threshold": "The integrated energy drops below 0.72, so the sensor remains idle.",
+    }
+    if fault in variants:
+        text = "_Signal calibration._ " + variants[fault]
     rule = add(path, text, page=5 if fault == "wrong page" else 2, code=fault == "code")
     if fault == "tie":
         add(path, text.replace("rescale", "normalize"), page=3)
@@ -276,5 +286,11 @@ def test_same_page_context_cannot_bury_a_second_requested_method(paper, fault):
     if fault == "other heading":
         terms = terms.replace("signal calibration", "signal analysis calibration")
     items = named_passages(path, replace(_REQUEST, english_query=terms), None)
-    expected = rule if fault in ("", "different wording") else background
+    expected = rule if fault in ("", "different wording", "alternate threshold") else background
     assert [it.id for it in items] == [primary, condition, expected]
+
+
+@pytest.mark.parametrize("version", ["in v0.72", "and reaches v0.72"])
+def test_numeric_substring_in_condition_cannot_borrow_an_evaluation(version):
+    text = f"If integrated energy is unstable {version}, skip this sample. The measured accuracy is 0.72."
+    assert _method_threshold(text, conditional=True) is None

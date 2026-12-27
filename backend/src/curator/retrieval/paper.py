@@ -225,7 +225,7 @@ def named_passages(
             and not _HEADING.match(last := best[2][1]["body"].strip())
             and not re.match(r"where\b", last, re.I) and not _CONDITION.search(last.lower())
             and (limit := _method_threshold(best[1][1]["body"], conditional=True))):
-        number, support = limit
+        number, support, subject = limit
         _, requested, numbers = _link_terms(request.working_query)
         primary_phrases = _link_terms(best[0][1]["body"])[1]
         alternatives = []
@@ -238,7 +238,7 @@ def named_passages(
                 continue
             boundary = _method_threshold(text[heading.end():])
             if (boundary and boundary[0] == number and len(support & boundary[1]) >= 2
-                    and topics & boundary[1]):
+                    and topics & boundary[1] and subject & boundary[2]):
                 alternatives.append(item)
         if len(alternatives) == 1 and not numbers - {number}:
             best[-1] = alternatives[0]
@@ -325,7 +325,7 @@ def _condition_excerpts(body: str) -> Iterator[str]:
             yield text
 
 
-def _method_threshold(text: str, *, conditional: bool = False) -> tuple[str, set[str]] | None:
+def _method_threshold(text: str, *, conditional: bool = False) -> tuple[str, set[str], set[str]] | None:
     # Match a single unitless decimal at a clause boundary. A technical
     # phrase in another sentence must not validate an unrelated measurement.
     if not _DECIMAL.search(text):
@@ -339,8 +339,23 @@ def _method_threshold(text: str, *, conditional: bool = False) -> tuple[str, set
         return None
     sentences = _condition_excerpts(clean) if conditional else re.split(r"(?<=[.?!])\s+(?=[A-Z])", clean)
     for sentence in sentences:
-        if value[0] in sentence:
-            return value[0], _link_terms(sentence)[0]
+        # A version token can contain the digits of a measurement elsewhere
+        # in the paragraph. Check the decimal and its own governing verb.
+        decimal = _DECIMAL.search(sentence)
+        if not decimal:
+            continue
+        predicate = re.search(
+            r"\b(?:reach(?:es|ed)?|meets?|met|exceed(?:s|ed)?|cross(?:es|ed)?|"
+            r"(?:falls?|drops?) below|threshold (?:of|at))\s+$", sentence[:decimal.start()], re.I,
+        )
+        if not predicate:
+            continue
+        # Performance can reach the same value as a decision boundary.
+        # Require a shared subject in the local clause before the verb.
+        clause = re.split(r"[,;:]|\b(?:and|but|while|where)\b", sentence[:predicate.start()], flags=re.I)[-1]
+        subject = " ".join(clause.split()[-6:])
+        if not re.search(r"\b(?:accuracy|precision|recall|AUC|F1|PSNR|SSIM|latency|runtime)\b", subject, re.I):
+            return value[0], _link_terms(sentence)[0], _link_terms(subject)[0]
     return None
 
 
@@ -369,14 +384,16 @@ def _cited_limits(text: str, topics: set[str]) -> set[tuple[str, str, str]]:
     if "[" not in text or "not " not in text.lower():
         return limits
     for sentence in _condition_excerpts(text):
-        refs = set(re.findall(r"\[\d{1,3}\]", sentence))
-        if len(refs) != 1:
+        # A singleton beside a citation group or range does not disambiguate
+        # which work made the claim. Count every bracket before extracting it.
+        ref = re.search(r"\[\d{1,3}\]", sentence)
+        if not ref or sentence.count("[") != 1 or sentence.count("]") != 1:
             continue
         for cue in _CONDITION.finditer(sentence.lower()):
             if cue[0].startswith("not "):
                 support = (_link_terms(sentence)[0] & topics) - _words(cue[0])
                 if len(support) >= 2:
-                    limits.update((ref, cue[0], term) for ref in refs for term in support)
+                    limits.update((ref[0], cue[0], term) for term in support)
     return limits
 
 

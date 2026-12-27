@@ -83,6 +83,14 @@ def test_repeated_cited_limitation_needs_shared_topic_and_local_query_support(pa
         assert pair and pair[0] == anchor.id and pair[1].id == target.id and pair[1].text == body
 
 
+@pytest.mark.parametrize("other", ["[5, 6]", "[5–6]", "[5-6]", "[9]"])
+def test_second_reference_makes_a_repeated_limitation_ambiguous(path, other):
+    anchor = passage(path, "The fitting heuristic [9] averages the trace, which is not enough to locate a beacon.", 2)
+    passage(path, f"This is not enough to stabilize flux according to {other}, "
+                  "although [9] describes the beacon hardware.", 21)
+    assert not paper.qualifying_passage(path, [anchor], None, "beacon fitting trace stabilize flux")
+
+
 @pytest.mark.parametrize("fault", [
     "different paper", "same page", "code", "changed", "new source", "wrong citation", "caption", "stale",
     "scope", "tie", "not shown", "already ranked", "other threshold", "boilerplate", "unrelated", "plain",

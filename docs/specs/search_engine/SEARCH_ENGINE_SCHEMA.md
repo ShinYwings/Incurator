@@ -833,6 +833,10 @@ budget, expansion handles and verification path serve all profiles.
   support around the same unitless decimal and matching technical terms
   in the exception. Exclude section references, conflicting numbers and
   unrelated evaluations. Use only the already verified named candidates.
+  In both statements the threshold predicate must govern the actual
+  decimal in its own sentence. Require a common technical subject near
+  those predicates. A model version or a performance measure such as
+  validation accuracy cannot establish this relationship.
 * In deep method lookup, look for a qualifying statement on a different
   physical page of the same paper as an original. A condition must share
   technical wording with the visible passage, corroborated by a matching
@@ -853,7 +857,9 @@ budget, expansion handles and verification path serve all profiles.
   A limitation may repeat a cited negative claim using different technical
   wording. Require the same negative predicate and in-text citation in
   both statements, a shared topic from the question and additional query
-  support in each. A citation alone cannot establish the link. Preserve
+  support in each. Require exactly one standalone bracketed source per
+  sentence for this shortcut. A group or range alongside another source
+  leaves the attribution ambiguous. A citation alone cannot establish the link. Preserve
   an already ranked longer excerpt containing the condition when the
   entire excerpt matches the verified paragraph. A preview that misses
   the condition or contains unverified additions cannot replace it.
