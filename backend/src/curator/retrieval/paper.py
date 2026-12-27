@@ -348,6 +348,9 @@ def allows_qualification(request: QueryRequest) -> bool:
     return not (_CONSTRAINED.search(request.question) or _CONSTRAINED.search(_method_terms(request)))
 
 
+_CITATION_LABEL = re.compile(r"^\s*[-*]?\s*\[(?:\d+|[a-z][\w .,-]{0,50}\d{2,4}[a-z]?)\]", re.M)
+
+
 def _condition_excerpts(body: str) -> Iterator[str]:
     # A fallback PDF page can be much larger than one passage. Test only
     # the condition-bearing sentence. A distant caption or table in the same
@@ -356,7 +359,7 @@ def _condition_excerpts(body: str) -> Iterator[str]:
     if not _CONDITION.search(lower) or classify_span_loss(body):
         return
     # Reject citation labels before splitting off the title from its authors.
-    if re.search(r"^\s*[-*]?\s*\[(?:\d+|[a-z][\w .,-]{0,50}\d{2,4}[a-z]?)\]", lower, re.M):
+    if _CITATION_LABEL.search(lower):
         return
     if len(body) <= 1200 and (_NON_PROSE.match(body.strip()) or secondary_passage(body)):
         return
@@ -452,11 +455,76 @@ def _cited_limits(text: str, topics: set[str]) -> set[tuple[str, str, str]]:
     return limits
 
 
+# A retrieval can start at a failure case, leaving no method statement
+# to qualify. Prefer direct descriptions of the operation over generic
+# contribution lists or co-occurrences in discussion and evaluation.
+_METHOD = re.compile(
+    r"\b(?:we (?:(?:have|also|thus) )?(?:develop(?:ed)?|incorporate|apply|initialize|derive|define|construct)"
+    r"|allows? [^.]{1,90}?to be (?:reconstructed|computed|estimated|recovered))\b", re.I,
+)
+_MINIMUM = re.compile(r"\b(?:at least|minimum(?: number)? of(?: just)?)\s+", re.I)
+_CARDINALS = "zero one two three four five six seven eight nine ten eleven twelve".split()
+_COUNT = re.compile(r"(?<![.\w+-])(\d+|" + "|".join(_CARDINALS) + r")\s+([a-z]{3,})\b", re.I | re.ASCII)
+
+
+def _counts(text: str) -> set[tuple[int, str]]:
+    # Keep a cardinal attached to its noun. Section numbers and bare
+    # values must not turn a similar minimum on another unit into a hit.
+    text = re.sub(r"(?:\b(?:section|sec|chapter|equation|eq)\.?|§)\s*\d+\b", "", text.lower())
+    return {(int(n) if n.isdecimal() else _CARDINALS.index(n), _stem(noun))
+            for n, noun in _COUNT.findall(text) if len(n) <= 12}
+
+
+def _method_claim(
+    body: str, topics: set[str], counts: set[tuple[int, str]], support: set[str],
+) -> tuple[tuple[bool, int, int], str] | None:
+    # Most paragraphs do not describe an operation. Avoid an extra
+    # pattern scan of every page in a long document for this case.
+    lower = body.lower()
+    if not (counts and ("minimum" in lower or "at least" in lower)):
+        if not ("we " in lower or "allow" in lower) or not _METHOD.search(body):
+            return None
+    if (_NON_PROSE.match(body.strip()) or secondary_passage(body) or _CITATION_LABEL.search(lower)
+            or "Start of picture text" in body or "```" in body or "watermark" in lower):
+        return None
+    # Require support inside the assertion itself. A short paragraph can
+    # retain a premise or the operation's purpose. For OCR page dumps keep
+    # just the local statement and any formula it introduces.
+    best = None
+    for sentence in re.split(r"(?<=[.?!])\s+(?=[A-Z0-9])", body):
+        if (not 40 <= len(sentence) <= 900 or _NON_PROSE.match(sentence.strip())
+                or re.search(r"-\s*\n|•", sentence) or _COMPARISON.search(sentence)):
+            continue
+        minimum = _MINIMUM.search(sentence)
+        if minimum:
+            count = _COUNT.match(sentence, minimum.end())
+            if not count or not counts.intersection(_counts(count[0])):
+                continue
+        elif not _METHOD.search(sentence):
+            continue
+        words = _link_terms(sentence)[0]
+        local = words & topics
+        shared = words & support
+        if len(shared) < 3 or not (local & support) or not (shared - topics):
+            continue
+        text = body.strip() if len(body) <= 900 else sentence.strip()
+        terms = _link_terms(text)[0]
+        # With just one topical word in the clause require two more in
+        # its immediate context, or a matching quantity and counted noun.
+        if not minimum and len(local) < 2 and len(topics & terms) < 3:
+            continue
+        score = (bool(minimum), len(local), len(terms & support))
+        if best is None or score > best[0]:
+            best = (score, text)
+    # The same unreadable-text veto is needed only on actual nominations.
+    return None if best and classify_span_loss(body) else best
+
+
 def qualifying_passage(
     path: Path, anchors: list[EvidenceItem], policy: CurationPolicy | None, query: str = "",
-    ranked: dict[str, EvidenceItem] | None = None,
+    ranked: dict[str, EvidenceItem] | None = None, earlier: list[EvidenceItem] | None = None,
 ) -> tuple[str, EvidenceItem] | None:
-    """Find a single independently citable qualification of a ranked PDF passage."""
+    """Return a qualification and optionally collect one independent earlier method."""
     direct = {it.id: it.text for it in anchors[:3] if it.source_span_ids == [it.id]
               and it.evidence_status == "ok" and it.truth_status != "derived" and it.text.strip()}
     if not direct:
@@ -528,12 +596,26 @@ def qualifying_passage(
                WHERE source_id=? AND record_type='source_span' AND length(body) BETWEEN 40 AND 8192
                LIMIT 10001""", (source,),
         )
+        # Use only visible same-source terms to support a complementary
+        # method and reuse the bounded condition scan and snapshot.
+        support: set[str] = set()
+        last_page = 0
+        for k, (terms, _, _) in rules.items():
+            if proven[k][0]["source_id"] == source:
+                support.update(terms)
+                last_page = max(last_page, proven[k][1])
+        counts = _counts(query)
+        claims = []
         matches = []
         for n, (key, body) in enumerate(rows):
             if n >= 10000:
                 return None
             if key in direct:
                 continue
+            if earlier is not None and last_page > 1 and len(topics) >= 2:
+                claim = _method_claim(body, topics, counts, support)
+                if claim:
+                    claims.append((claim[0], key, claim[1]))
             for excerpt in _condition_excerpts(body):
                 terms, phrases, numbers = _link_terms(excerpt)
                 focus = len(topics & terms)
@@ -559,6 +641,23 @@ def qualifying_passage(
                     # that repeats more of the method's vocabulary.
                     explicit = bool(_EXPLICIT.search(excerpt))
                     matches.append(((threshold, focus, explicit, phrase, shared), key, anchor, excerpt))
+        # Never label a method claim as an exception. Require a distinct
+        # earlier physical page and abstain on a tie or failed verification.
+        if earlier is not None and claims:
+            claims.sort(key=lambda hit: hit[0], reverse=True)
+            _, key, text = claims[0]
+            unique = len(claims) == 1 or claims[0][0] != claims[1][0]
+            if unique and (prior := verified([key]).get(key)):
+                row, page = prior
+                if row["source_id"] == source and page < last_page and text in row["body"]:
+                    existing = ranked.get(key) if ranked else None
+                    if existing and text in existing.text and existing.text in row["body"]:
+                        text = existing.text
+                    earlier.append(EvidenceItem(
+                        id=key, artifact_id=key, kind="source_span", source_span_ids=[key],
+                        title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],
+                        text=text,
+                    ))
         if not matches:
             return None
         # A tie between genuinely different passages cannot be resolved

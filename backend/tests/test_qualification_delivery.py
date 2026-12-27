@@ -30,7 +30,7 @@ def test_condition_delivery_preserves_originals_and_graph(paths, monkeypatch, mo
     req = QueryRequest(question="How does flux tracking work?", knowledge_mode=mode, english_query="flux tracking")
     monkeypatch.setattr(evidence, "named_passages", lambda *a: [main, second, third])
 
-    def check_query(path, anchors, policy, query, ranked):
+    def check_query(path, anchors, policy, query, ranked, earlier):
         assert query == "flux tracking"
         return main.id, extra
 
@@ -204,3 +204,94 @@ def test_original_page_number_constrains_an_incomplete_translation(paper, locato
     )
     assert not source.allows_qualification(request)
     assert not source.named_passages(paper[0], request, None)
+
+
+@pytest.mark.parametrize("mode", ["research", "discovery"])
+@pytest.mark.parametrize("form", ["minimum", "method", "formula"])
+def test_reserve_earlier_method_when_evaluation_outranks_it(path, mode, form):
+    # Even a preview longer than the budget for an ordinary excerpt can
+    # end before the paragraph's decisive constraint or displayed formula.
+    rule, query = {
+        "minimum": ("The local solver requires a minimum of three beacons for stable triangulation.",
+                    "3 beacons fewer observations fallback"),
+        "method": ("We have developed a sparse beacon solver for stable triangulation.",
+                   "sparse beacon solver unstable observations"),
+        "formula": ("A pair of sparse beacons allows stable triangulation to be reconstructed up to "
+                    "a free parameter in the form\nM(a) = X + aY.", "sparse beacons unstable observations"),
+    }[form]
+    prior = passage(path, "An earlier proposition follows. " * 70 + rule, 2)
+    original = passage(path, "If observations are unreliable, the sparse beacon solver can fail "
+                       "to deliver stable triangulation.", 9)
+    pack = EvidencePack("local", items=[original])
+    request = QueryRequest(question="Explain the conditions on beacon triangulation.",
+                           english_query=query, knowledge_mode=mode)
+    evidence._reserve_originals(SimpleNamespace(state_db=path), request, pack, None, ranked=[original])
+    assert [item.id for item in pack.items] == [original.id, prior.id]
+    assert pack.qualification is None
+    added = pack.items[1]
+    assert rule in added.text and added.text in prior.text and len(added.text) <= 1200
+    assert context_service._locator_map(path, [added])[added.id].page_number == 2
+
+
+@pytest.mark.parametrize("fault", [
+    "unrelated", "other number", "other unit", "section", "split", "same page", "later", "caption",
+    "bibliography", "duplicate claim", "stale", "code", "other source", "scope", "corrupt",
+])
+def test_do_not_add_unverified_or_unrelated_minimum(path, fault):
+    rule = "The local solver requires a minimum of three beacons for stable triangulation."
+    text = {
+        "unrelated": "A radio transmitter requires a minimum of three beacons for a stronger signal.",
+        "other number": rule.replace("three", "six"),
+        "other unit": rule.replace("three beacons", "three cameras"),
+        "split": "We see three beacons. The local solver requires a minimum of six cameras for triangulation.",
+        "caption": "Figure 1. " + rule,
+        "bibliography": "[8] " + rule,
+    }.get(fault, rule)
+    prior = passage(path, text, {"same page": 9, "later": 10}.get(fault, 2),
+                    owner=2 if fault == "other source" else 1, code=fault == "code")
+    if fault == "duplicate claim":
+        passage(path, rule.replace("stable", "stable and accurate"), 4)
+    if fault == "corrupt":
+        with db.connect(path) as conn:
+            conn.execute("UPDATE search_documents SET body=body || ' corrupted' WHERE record_id=?", (prior.id,))
+    original = passage(path, "If observations are unreliable, the sparse beacon solver can fail "
+                       "to deliver stable triangulation.", 9)
+    pack = EvidencePack("local", items=[original])
+    if fault == "stale":
+        pack.items.append(replace(prior, evidence_status="stale"))
+    prompt = "Explain beacon triangulation." if fault != "scope" else "Explain beacon triangulation on page 9."
+    count = "section 3" if fault == "section" else "three"
+    request = QueryRequest(question=prompt, english_query=f"{count} beacons fewer observations fallback",
+                           knowledge_mode="research")
+    evidence._reserve_originals(SimpleNamespace(state_db=path), request, pack, None, ranked=[original])
+    assert [it.id for it in pack.items if it.evidence_status == "ok"] == [original.id]
+
+
+@pytest.mark.parametrize("text", [
+    "We have developed a sparse beacon solver. Only our simulations include residual uncertainty.",
+    "We have developed a detector for beacons. The sparse solver also needs stable triangulation.",
+    "We develop a sparse beacon sol-\nver for stable triangulation.",
+    "• We develop a sparse beacon solver for stable triangulation. • We report its accuracy.",
+    "[Smith-97] We develop a sparse beacon solver for stable triangulation. Pages 4-5.",
+])
+def test_earlier_method_needs_independent_support_in_unbroken_prose(path, text):
+    passage(path, text, 1)
+    original = passage(path, "If observations are unreliable, the sparse beacon solver can fail "
+                       "to deliver stable triangulation.", 9)
+    pack = EvidencePack("local", items=[original])
+    request = QueryRequest(question="Explain the sparse beacon solver.", knowledge_mode="research")
+    evidence._reserve_originals(SimpleNamespace(state_db=path), request, pack, None, ranked=[original])
+    assert pack.items == [original]
+
+
+def test_preserve_long_verified_method_preview_and_its_formula(path):
+    rule = "We have developed a sparse beacon solver for stable triangulation."
+    formula = " Our observation equation is z(a) = b + aX."
+    prior = passage(path, "An earlier proposition follows. " * 70 + rule + formula, 2)
+    original = passage(path, "If observations are unreliable, the sparse beacon solver can fail "
+                       "to deliver stable triangulation.", 9)
+    pack = EvidencePack("local", items=[original, replace(prior, text=rule + formula)])
+    request = QueryRequest(question="Explain the sparse beacon solver.", knowledge_mode="research")
+    evidence._reserve_originals(SimpleNamespace(state_db=path), request, pack, None, ranked=[original])
+    assert [it.id for it in pack.items] == [original.id, prior.id]
+    assert pack.items[1].text == rule + formula

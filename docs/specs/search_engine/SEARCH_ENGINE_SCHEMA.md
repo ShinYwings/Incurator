@@ -884,6 +884,18 @@ budget, expansion handles and verification path serve all profiles.
   source paragraph inside a parenthesis and the next paragraph to start
   by completing it before stating a matching exception. Retain both page
   citations and all topic and phrase checks.
+* A ranked failure or evaluation can omit the earlier method it tests.
+  In the same bounded scan, a deep method lookup may reserve one earlier
+  assertion from the leading verified PDF after the originals and any
+  qualifying statement. Require a local method or requirement predicate,
+  query terms in the surrounding prose and independent technical overlap
+  with the visible source. For a minimum, match the requested count and
+  unit together. A shared number alone gives no support. Never use
+  a caption, bibliography, stale preview, disallowed source or ambiguous
+  tie. Retain a contiguous excerpt around the claim even when the page
+  preview stops before it. Verify the text and physical page under the
+  same source revision. Apply the usual budget and give the claim its
+  own locator without asserting an additional condition or causal link.
 * For Discovery exploration only, keep the strongest preferred original first.
   Reserve a second slot for a relevant report or synthesis and admit up to
   one of each ahead of repetitive paths. Eligibility requires a shared
