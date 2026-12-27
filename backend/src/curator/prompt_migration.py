@@ -52,6 +52,29 @@ def _check_source(conn: sqlite3.Connection, model: sqlite3.Connection) -> None:
             if name not in _NEW_TABLES
             and not (name == "prompt_runs" and r[1] == "provenance_json")
         ]
+        if name == "ingest_jobs":
+            # Historical ADD COLUMN installs appended these counters after
+            # finished_at. Preserve every descriptor and all other ordinals,
+            # especially those of position-sensitive FTS shadow tables.
+            counters = (
+                "retry_count",
+                "input_tokens",
+                "output_tokens",
+                "estimated_cost_usd",
+            )
+            appended = [r for r in expected if r[0] not in counters] + [
+                r for r in expected if r[0] in counters
+            ]
+            # A global job uses source_id=0. A legacy source FK would forbid it.
+            if (
+                not conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='ingest_jobs' AND type='table'"
+                ).fetchone()
+                or conn.execute("PRAGMA foreign_key_list(ingest_jobs)").fetchone()
+            ):
+                raise ValueError("Unexpected schema 14 layout for ingest_jobs")
+            if old == appended:
+                continue
         if old != expected:
             raise ValueError(f"Unexpected schema 14 layout for {name}")
     # ALTER TABLE rewrites view and FK targets. DROP TABLE also executes
