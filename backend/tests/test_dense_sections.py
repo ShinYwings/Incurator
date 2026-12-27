@@ -166,3 +166,32 @@ def test_second_group_cannot_spend_the_leader_slot(paths, monkeypatch):
     assert result.retrieval_trace["lists"]["vec_section"]["count"] == 2
     assert [hit.record_id for hit in result.hits[1:3]] in (sibling, [paragraph, display])
     assert result.hits[-1].record_id == "runner"
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+def test_private_equation_page_keeps_primary_rank_and_never_splits_a_section(paths, monkeypatch, oversized):
+    from curator import search
+    from curator.retrieval import model_startup
+
+    # Seven equations plus their paragraph would fit only by spending
+    # the private page. Even a smaller group must leave a primary display
+    # ahead of the fallback candidates selected later by evidence.py.
+    if oversized:
+        for j in range(6):
+            span(paths, f"$$q_{j}=u$$")
+    primary = span(paths, "$$b=e+f$$", source=2)
+    encoder, paragraph, display = corpus(paths, distractors=12)
+    calls = []
+
+    class Ranker:
+        def score(self, query, passages):
+            calls.append(len(passages))
+            return [2.0 if t == "runner" else float(t.endswith("$$b=e+f$$")) for t in passages]
+
+    monkeypatch.setattr(model_startup, "take", lambda cfg: (encoder, Ranker()))
+    reserve = []
+    hits = search.query(paths, _QUERY, limit=8, persist=False, _equation_reserve=reserve).hits
+    assert len(calls) == 1 and calls[0] > 8
+    assert [h.docid for h in hits[:2]] == ["runner", primary]
+    assert all(h.docid not in (paragraph, display) for h in hits)
+    assert not reserve
