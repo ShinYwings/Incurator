@@ -1,5 +1,8 @@
 import modelsJson from "../../../backend/src/curator/data/models.json";
-import type { ModelCatalogue, ModelOption } from "../types";
+import {
+  getModelOption, normalizeModelEffort,
+  type LLMProvider, type ModelCatalogue, type ModelOption, type PluginSettings,
+} from "../types";
 
 type BackendModel = {
   id?: unknown;
@@ -12,7 +15,7 @@ type BackendModel = {
 };
 
 type BackendCatalogue = {
-  providers?: Record<string, { models?: BackendModel[] }>;
+  providers?: Record<string, { models?: BackendModel[]; replacements?: Record<string, string> }>;
 };
 
 const VALID_PROVIDERS = new Set(["antigravity", "claude", "openai", "ollama", "deepseek"]);
@@ -35,6 +38,13 @@ function normalizeModel(model: BackendModel): ModelOption | null {
   return option;
 }
 
+/** Resolve only declared preset replacements. Users can pin any other exact CLI ID. */
+export function resolveBundledModel(provider: LLMProvider, model: string): string {
+  const replacements = (modelsJson as BackendCatalogue).providers?.[provider]?.replacements;
+  const target = replacements?.[model];
+  return typeof target === "string" ? target : model;
+}
+
 export function getBundledModelCatalogue(): ModelCatalogue {
   const raw = modelsJson as BackendCatalogue;
   const catalogue: ModelCatalogue = {};
@@ -48,4 +58,13 @@ export function getBundledModelCatalogue(): ModelCatalogue {
     }
   }
   return catalogue;
+}
+
+// A one-off override must not inherit another model's effort or change saved settings.
+const launchCatalogue = getBundledModelCatalogue();
+export function getLaunchEffort(provider: LLMProvider, model: string, settings: PluginSettings): string {
+  const option = getModelOption(launchCatalogue, provider, model);
+  const stored = provider === "openai" ? settings.codexReasoningEffort
+    : provider === "claude" ? settings.claudeEffort : settings.agentEffort;
+  return normalizeModelEffort(option, stored, provider !== settings.provider || model !== settings.model);
 }

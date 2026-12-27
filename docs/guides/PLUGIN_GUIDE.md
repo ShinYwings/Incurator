@@ -45,11 +45,16 @@ session/profile commits use Obsidian's atomic adapter processing API. Obsidian
 ### Features
 
 - **Multi-turn conversation**: Session history is preserved. Create and switch between multiple sessions.
+- **CLI usage**. Gemini and Codex count the final reported totals once per call. Cache reads and reasoning are tracked separately when reported. Older counters stay unchanged. These figures describe provider reports and cannot establish a bill.
+- **Open document list**. Ask “list my open documents”, “열린 문서 목록 보여줘” or “내가 지금 열어둔 문서 목록 가져와” to see included tabs and the active tab locally. An enabled whole pin includes a ready hidden tab in the list. Closed or unloaded documents stay out. The chat saves the exchange without attaching document bodies or calling a model. Questions about what you are writing, filtered lists, combined requests and explicit one-off attachments use the usual model path.
+- **Repeated context**. The model can receive one copy of an unchanged pin or PDF passage with source pointers for repeats. Hiding a full pin excludes its matching automatic tab. Different revisions, explicit selections and edits stay distinct. An identical long plain reply repeated in history can refer back to its first copy. The saved messages remain complete.
 - **Codex-style sidebar**: New chat and conversation history live in the top thread header; history opens as an in-sidebar searchable drawer.
 - **Streaming responses**: Enabled by default; can be turned off in settings.
 - **Sticky scroll**: While a response streams, the view follows the new text only when you are already scrolled to the bottom. If you scroll up to read earlier text, your position is preserved — completing a response no longer yanks the view down to the latest message.
 - **Context references**: Attach text, PDF pages, or image snippets to your messages.
-- **Knowledge on/off**: The composer’s **Knowledge: On / Off** button controls automatic prior-knowledge lookup and remembers your choice. On is the default. Off skips automatic vault evidence, project-note search, and PDF semantic suggestions; selected/open/pinned context, explicit document references and links, and deliberate tool requests remain available. The choice is captured when you send, so changing it affects the next turn. Chat/Plan mode has been removed, including previously saved Plan behavior.
+- **Knowledge** is a saved selector in the composer. The setting at Send applies throughout the turn. Choose **Off** to skip automatic vault evidence, project notes and PDF suggestions. Selected, open or pinned material, references and explicitly requested tools remain available. Older disabled settings stay Off. Chat/Plan remains retired.
+- **Context sent with the question**. The sidebar keeps the conversation and live text of included tabs. It sends prior answers without provider thinking blocks (including interrupted ones) or empty loading rows. Literal tags in code examples stay intact. It lists paths and the active tab without copying recent replies or tab bodies into system instructions. Excluded tab text does not seed link lookups. Edit requests, including bulk link removal, keep selection labels outside the source lines to preserve equations and indentation. A whole-file selection needs only a label. For a long selection already present or too large for the window, only its beginning and end are repeated as a cue.
+- Turning Knowledge off also skips automatic vault lookup and reuse of cached evidence from the next popup question. Selections, pins, document references, wikilinks and follow-ups remain available.
   The answering provider reuses supplied evidence and synthesizes the response directly. It requests additional evidence only for missing information; a second backend synthesis is reserved for an explicit request.
 - **Incurator integration**: When connected to a Curator backend, traceable DAG evidence is injected as context.
 
@@ -57,6 +62,18 @@ Knowledge lookup starts alongside document preparation, and project notes are
 consulted once per turn, including when reading Markdown. This removes serial
 preparation waits without reducing the enabled lookup’s evidence quality.
 Provider generation time is separate from context preparation.
+
+If an automatic Knowledge lookup fails or its result is still pending when
+Quick Query answers, the model receives a short notice without the backend
+error text. It can still use supplied documents and selections. A failed
+lookup gives no indication of whether matching notes exist. Turning
+Knowledge off skips both the lookup and the notice.
+
+If a response contains a search failure alongside usable evidence, the
+sidebar and Quick Query keep that evidence and tell the model which search
+failed. Backend diagnostics stay out of the prompt. When Quick Query runs
+short of space, it leaves out whole evidence items and flags the omission
+so the model does not receive half of a displayed equation.
 
 ---
 
@@ -172,6 +189,10 @@ fetch anything mid-answer:
   `[[#A heading in this note]]` and `![[embeds]]` are followed and read, so
   "what did I conclude in [[X]]?" is answered from X, not from its title.
   Attachments are skipped — an image is not prose.
+  Links in the question and selection have priority. Nearby discovery stays
+  within a bounded part of the selection's section or unheaded paragraph.
+  Explicit heading links still search the full captured note. Identical PDF
+  passages can share one excerpt while retaining their page and labels.
 
 Nothing here goes to the network. If a pointer cannot be resolved it is named
 rather than dropped, so the answer says what it could not reach instead of
@@ -181,6 +202,91 @@ inventing it.
 in, not the part it happens to start with: a book's outline is windowed on your
 current page, and a long note is windowed on your selection and your question.
 Where material is left out, the prompt says so.
+
+**Asking about a long Markdown note in the sidebar.** Ask directly, even
+with Knowledge off. The agent searches the current editor text, including
+unsaved changes, for words in your question. Open notes, pinned files and
+attachments share space after the conversation and instructions. If you
+select more than fits, the agent looks within the selection. It marks gaps
+for the model and leaves your notes and saved conversation intact.
+
+For a precise answer, include a distinctive term, select a passage or name
+`[[#Section]]`. The agent favors a matching heading over a mention in the
+table of contents. Your current selection takes priority over earlier files.
+A line attached with Cmd+Shift+L can still locate the surrounding passage
+after you clear the highlight, provided the text remains on that line.
+If a short quote moves one line up or down, the agent can still read its
+surroundings when the exact quote occurs only once in that note and fits
+the excerpt. This extra check covers up to 2,048 UTF-16 units. The saved
+reference and edit location stay on the original line.
+An excerpt cannot establish that something is absent from the whole file.
+
+**Reading the whole note.** Ask “Analyze the entire note” or “이 노트 전체를
+분석해줘”. For a file you just attached, ask “Summarize the entire attached
+Markdown file”. Identify the file if several could match. For requests
+that exclude a file, turn off that file in the context chips and ask for
+the included files or name the file you want. Quick Query can
+read the Markdown note that owns the selection. Ordinary passage questions
+still use local excerpts. A whole-note reading request can send the entire
+included text, including unsaved changes, to your configured model even
+with Knowledge off. This does not enable automatic vault search.
+The source is fixed when you send. If a whole-note answer is cut off,
+Continue can reuse its original evidence in that live chat. After a reload
+or chat switch, reopen or attach the original note and ask again if the
+temporary evidence is no longer available.
+
+**Continuing a long chat.** Keep asking in the same chat. When the input
+fits, the sidebar replays it as usual. When the conversation or requested
+note would overflow, the agent reads the text in ordered sections, keeps
+recent exchanges where possible and combines the findings for your question.
+Your original messages remain available. The intermediate findings are
+temporary and a later question can read the original history again.
+
+Multiple passes take extra time and may cost more. You can stop during
+preparation. Changing the provider, model or active Ollama host during
+preparation interrupts the request. To continue a cut-off whole-note reply,
+use the same model and provider destination. If a section fails, the agent reports the interruption.
+A synthesis can miss details even when every section was processed. Select
+the original lines for exact quotations or edits. If the question itself
+or required images exceed the allowance, shorten the question or include
+fewer images.
+
+**Follow-up questions and sources.**
+
+You can ask in plain language without a filename or a formula. For
+example, ask how to update the weight of a point close to an estimated
+center. Local answers can cite an indexed equation via a verified claim
+or show candidate equations from the matching section. Check the separate
+source link. A candidate alone cannot verify a derivation.
+
+A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question. If an English query misses the original Korean wording, the lookup can also find Korean passages sharing several terms with the question and include equations from those sections. It checks equations cited by the graph against their source passages.
+
+Knowledge passes valid workspace filters and persona information through to the answer model. A bounded original equation appended to an excerpt stays intact even when it would cross the usual detail limit. The overall request budget still applies.
+
+With Knowledge on, ask about an indexed note using a link like
+`[[03_Notes/Geometry#Constraints]]` and include the equation in dollar
+signs. Local Wiki evidence can include the expression, its source and
+a definition from the same section. The model sees claim verification and
+available formula status separately. This also applies to Quick Query when
+Wiki evidence arrives in time. Turning Knowledge off still skips automatic
+Wiki lookup.
+
+Ask “What is the evidence for that?”
+in the same note to look up the previous topic again. Use the new term
+when changing topics. A question about what would happen if a value changed
+stays a reading question. Quick Query keeps the source you selected when
+you switch tabs. A previous PDF attachment cannot fetch a page of another
+open PDF.
+
+With Knowledge on, an included selection can supply up to 600 UTF-16 units
+to project and vault search, including the configured query processing
+provider. A refreshed result uses the same search and workspace. Knowledge
+off keeps automatic lookup disabled. The original question stays visible.
+Sources & Trace shows latency and L3 completeness only when reported.
+Switching chats clears the live lookup. If you leave a chat while Continue
+is preparing an answer, you can still retry from that reply when you return.
+The popup follows the selection even if focus changes before you click Ask AI.
+
 
 
 - **Mouse or keyboard selection**: Both a mouse drag and a keyboard selection
@@ -199,7 +305,7 @@ Where material is left out, the prompt says so.
   ride Obsidian Sync or Syncthing, which means you enter it once on each machine
   you use. It survives updates and reinstalls on that machine, not a move to a
   new one.
-- **It looks at your other notes too** (v0.62.3): before answering, the popover
+- **With Knowledge on, it looks at your other notes too** (v0.62.3). Before answering, the popover
   searches your vault for passages that bear on the question and names the note
   each one came from, so "what else have I written about this?" reaches beyond
   the file you are reading. It is one lookup done up front — the popover still
@@ -222,7 +328,9 @@ Where material is left out, the prompt says so.
   follow-up input returns in the same popover.
 - **Follow-up questions**: Follow-ups in the same popover keep a short
   in-memory trace of the prior quick-query turns. Closing the popover discards
-  that trace; it is never written to chat history.
+  that trace; it is never written to chat history. The latest exchange
+  gets space first within the three-turn, 4,000-character allowance. The
+  retained exchanges appear in chronological order.
 - **Current page + ToC context**: The selected passage is always the primary
   focus. The active Markdown/PDF page, nearby PDF window text, and available
   Markdown/PDF outline are sent as background context so references like
@@ -245,6 +353,40 @@ Where material is left out, the prompt says so.
   a question while working inside `01_Workspaces/<project>/`, the assistant also
   looks through the notes you wrote in that project and surfaces what you
   already concluded, attributed to you.
+
+  With Knowledge on, name a Markdown file in your question to put it first
+  among the four workspace excerpts. Use a unique filename such as
+  `methodology.md`, or give the path from the project folder or vault
+  root when several notes have the same name. Quoting a name separates
+  it from nearby text such as `A/B`. A complete name such as
+  `plan.md final.md` takes priority over its shorter parts. Only readable,
+  nonempty notes qualify. A name in selected text alone does not take priority.
+  If you name several files, their excerpts follow mention order. Search
+  still looks for the relevant passage in each file and fills the remaining
+  slots by content. Wikilinks and embeds keep their separate lookup.
+  For a named note, the excerpt focuses on the remaining question. For
+  example, `design.md AX42` searches inside that file for AX42 even if
+  several unrelated lines mention the filename. Only returned pages need
+  line-by-line preview generation.
+  A matching question term takes precedence over a selected hint. If
+  neither matches, the excerpt keeps the original filename terms.
+
+  Research and Discovery also use dates at the start of filenames such
+  as `2026-05-12_results.md`. After explicitly named notes, matching
+  notes for a date in your question take priority. You can use
+  `2026-05-12` or `5월 12일`. Without a requested date, these modes
+  make room for a recent experiment and an undated reference when both
+  rank well for the topic. The four-excerpt limit still applies.
+  For Korean questions these two modes also match words with attached
+  particles when choosing a line to quote. The original text is preserved.
+  In all three modes, a long project note can show a passage where several
+  question terms occur together, including measurements across neighboring
+  table rows. The excerpt keeps clustered numbers together and can show
+  separate passages for distant terms in prose. Each passage includes
+  its original Markdown line range, counted from 1. In Research and Discovery, if you ask
+  for recent records, a dated note beyond the first 16 matches can fill
+  the recent slot if it scores at least half as high as the top match.
+  The limit stays at four notes and 1,200 characters per note.
 
   Three things about how it is scoped:
 
@@ -278,6 +420,8 @@ Where material is left out, the prompt says so.
   scan. Author-year lists are supplied as actual page excerpts. A typed request
   such as “reference 90” retrieves that matching entry before general-list
   limits, and same-document followups keep the bibliography evidence available.
+  When one numbered entry is complete and unambiguous, the popup can send
+  just that entry and its page. Broad or uncertain requests retain excerpts.
   Temporary failed reads are retried. Source page labels distinguish retrieved
   excerpts, failed reads, and text clipped for the prompt; the scan does not
   claim to have searched every page.
@@ -360,12 +504,13 @@ Where material is left out, the prompt says so.
   The popover has no filesystem access, so it never lists or invents folder/file
   names — asking for the "top of the document" summarizes that region's text
   instead of browsing the parent directory.
-- **Tool-isolated (v0.19.0)**: The popover is hard-isolated from MCP tools — even
-  if you have MCP servers (including Incurator) enabled for the chat sidebar, the
-  popover injects **zero** MCP tools. It can never run a script, create a file, or
-  reach the filesystem, your vault, or your Zotero library. If you want full agent
-  capabilities (RAG over the knowledge base, file edits, MCP tools), use the chat
-  sidebar instead of the popover.
+- **Read-only questions**. The popover sends one final reminder to focus on
+  the selected text or its reference, answer without editing and avoid file
+  or shell operations. The plugin injects **zero** MCP tools. CLI providers
+  can have their own registry, so this prompt does not revoke CLI permissions.
+  Only API providers can receive the plugin's local PDF reader, and the
+  instructions mention it only for PDF questions. Use the sidebar for edits
+  and explicit tool requests.
 - **Page-turning without you (v0.41.0)**: the popover can now turn pages of the
   PDF you already have open. The assistant always receives the document's table
   of contents with page numbers, so it can reason "that result is in Appendix 4,
@@ -385,6 +530,19 @@ Where material is left out, the prompt says so.
   open, the ability is not offered at all. CLI providers (Antigravity `agy`,
   Claude, Codex) do not get the page reader — they keep automatic
   reference-following only.
+- **Codex vault reads (v0.87.4)**: Codex uses its native sandbox. A second
+  OS sandbox can prevent even a file read from starting on macOS
+  (`sandbox_apply: Operation not permitted`). The plugin retains the
+  `obsidian` profile and sets a fresh permission profile for each request.
+  It disables approval prompts. The sidebar can write to the vault and its
+  operational cache, including its temporary directory. Ephemeral calls
+  have read access only. External Zotero libraries remain readable without
+  a write grant. The plugin blocks history and the active Obsidian configuration
+  folder, including a custom folder, even when Knowledge is off. Requests
+  for collection notes can still use `.curator/Collections` and `.curator/index.md`.
+  On Linux and Windows, wildcard exclusions cover matches at command start.
+  No global Codex settings change.
+  These rules apply to every CLI fallback that executes Codex.
 - **Sandboxed CLI providers (v0.23.0)**: when your provider is a CLI agent
   (Antigravity `agy`, Claude, or Codex), that agent has its own built-in tools the
   v0.19.0 MCP isolation doesn't govern. The plugin now contains them: the popover
@@ -396,8 +554,9 @@ Where material is left out, the prompt says so.
   plugin wraps it in an OS sandbox (macOS built-in; **Linux requires `bubblewrap` —
   install it with `sudo apt install bubblewrap` or `sudo dnf install bubblewrap`**).
   If no OS sandbox is available, **Antigravity is blocked** (it would have no
-  containment at all), while **Claude and Codex still run** under their own weaker
-  built-in limits. Windows CLI sandboxing is not yet supported.
+  containment at all), while **Claude still runs** under its own weaker built-in limits. Codex uses
+  its native sandbox directly, without this wrapper on any platform. The
+  plugin-provided OS wrapper does not support Windows.
 
   Antigravity 1.1.3 and later also deny tools that need an interactive approval
   when the plugin launches `agy` in headless (`-p`) mode. The plugin therefore
@@ -638,6 +797,22 @@ PDF outline/window context is included when available. These outline/page blocks
 are supplementary; the selected text, line range, or crop remains the answer's
 target.
 
+**Shorter instructions.** The sidebar keeps the reading role, grounded
+wikilinks, math formatting and a rule against writing files directly. It gives
+the answer language with the latest question and includes the detailed diff
+example and review steps only when an edit is likely. The popover asks for
+a concise answer in the question's language. It describes pinned sources,
+earlier popup questions and vault evidence only when supplied. Short labels
+on citations, linked notes and project drafts preserve their source text.
+
+**Direct questions with Knowledge on.** The sidebar gives the result first,
+shows the key equation once when relevant and explains the essential reasoning
+and assumptions. It cites supporting notes using the exact links supplied.
+Two to four sentences usually suffice. Ask for a full derivation or a specific
+format whenever you need one. The assistant can also go into more detail when
+the problem is complex or sources disagree. This guidance sets no length cap
+and leaves your model, reasoning effort, tools and Quick Query unchanged.
+
 **Localized focus in long sessions (v0.19.0):** In a long chat — especially after
 earlier whole-document edits — a freshly added `Cmd+Shift+L` selection used to be
 ignored, with the agent reverting to modifying the whole file. The plugin now
@@ -671,6 +846,12 @@ navigation.
 
 ### Assistant Vault-Page Wikilinks
 
+The sidebar and Quick Query keep aliased citations together inside Markdown
+tables. This display adjustment leaves the saved answer intact. In the
+sidebar, a heading or label such as `P11` or `§44` on a resolved Markdown
+note keeps its native note destination. PDF navigation and explicit block
+links still work.
+
 When the Sidechat provider has an exact vault-relative path from the context you
 included, a usable Incurator evidence locator, or a tool result, it can cite that
 page as an Obsidian wikilink such as
@@ -687,7 +868,16 @@ links are rendered and opened by Obsidian itself, preserving native click,
 modifier-click, and hover behavior. For included Markdown/PDF context, the plugin
 supplies the completed safe `vault_link_target` literal so smaller local models
 can copy the exact link instead of rebuilding a path from its display label;
-external or unsupported file paths never receive such a target.
+external or unsupported file paths never receive such a target. For a Markdown heading, the plugin checks the headings Obsidian recorded for that exact note. If it cannot verify the heading, the citation opens the file. A title assigned during import may not be an actual heading. When the operating system spells an accented filename differently, the link uses the path confirmed by Obsidian.
+
+For a verified original passage from a Zotero PDF, the sidebar and Quick
+Query can give the answering model a reference label and indexed PDF page number.
+The page number counts from the first page of the PDF. For older indexes,
+run `wiki reindex` to verify page locations against the original passages.
+If only a section start is known, the citation omits the page number.
+The label comes from the reference note's filename and may differ from the
+published title. This citation includes no folder, attachment URI or
+wikilink. Use **Sources & Trace** in the sidebar to open the original PDF.
 
 ### Curator DAG Wikilinks
 
@@ -863,9 +1053,15 @@ Treat PDF chat and PDF knowledge refinement as separate workflows:
 ## 7. AI Provider Settings
 
 The plugin supports Antigravity, Claude, OpenAI Codex, Ollama, and DeepSeek. In settings, provider and model can be adjusted separately. In the chat sidebar footer, a single model menu switches both at once using `Provider · Model` labels. Reasoning/effort appears only for models whose backend catalogue entry declares effort levels.
-For Antigravity CLI 1.1.5+, chat passes the selected model with `--model` and
-the selected level with `--effort`; the latter is required for a base slug such
-as `gemini-3.6-flash`.
+Use an Antigravity CLI that supports `--input-format stream-json` (verified
+on 1.2.11). Chat and popup questions send the full request through stdin to
+avoid command-line length limits. The plugin passes the selected `--model`
+and a supported `--effort` for that model. Custom IDs and fixed variants
+omit the effort flag.
+
+When running from the Incurator cache, Antigravity and Claude skip the
+repository's development instructions. The plugin leaves your vault rules
+and global CLI preferences in place.
 
 > [!NOTE]
 > **Built-in web search is a CLI-provider capability only.** Antigravity
@@ -879,9 +1075,9 @@ as `gemini-3.6-flash`.
 > web, switch to a CLI provider for that question.
 
 The Settings page shows the selected model's context window on the **Model**
-row instead of as a separate setting. This is the provider/CLI token capacity;
-individual attached documents are still clipped by a conservative character
-guard, not an exact tokenizer-aware allocation of the whole model window.
+row. This is the provider's token capacity. The sidebar estimates remaining
+space for Markdown questions conservatively using UTF-8 text size. Other
+document limits use character counts. Actual token use varies by provider.
 
 **Vision extraction models (v0.22.0):** PDF math extraction uses dedicated
 **vision** models, configured in the **Incurator Dashboard → LLM Provider** card,
@@ -949,6 +1145,10 @@ numbers converts instead of coming back empty.
 Ingest vision runs on your existing provider's **CLI subscription** (Ollama, or the
 `claude`/`agy`/`codex` CLIs) — **no extra API keys**. Only vision-capable models
 appear in the dropdowns. This replaces the v0.21.0 `latexModel` plugin setting.
+DeepSeek Flash accepts images directly in chat. For PDF ingest and region
+extraction, choose a vision model from Ollama or one of the three CLIs.
+If a saved extraction model is unavailable, the Dashboard retains its ID
+until you select another model or clear the field.
 
 > [!NOTE]
 > The **Incurator Dashboard → Overview → LLM Provider** card edits the current
@@ -968,21 +1168,18 @@ Accesses Google Gemini models via the Antigravity CLI (`agy`).
 
 ```bash
 # Login
-agy login
+agy
 # Or use the plugin command: Login to Antigravity CLI
 ```
 
 | Model | Description |
 |-------|-------------|
-| `gemini-3.8-flash` | Default. Fast Gemini vision model |
-| `gemini-3.7-flash` | Supported earlier Flash model |
-| `gemini-3.6-flash` | Current fast Gemini vision model |
-| `gemini-3.1-pro` | High-quality reasoning |
-| `claude-sonnet-4-6` | Fixed-thinking Claude variant exposed by `agy` |
-| `claude-opus-4-6-thinking` | Fixed-thinking Opus variant exposed by `agy` |
-| `gpt-oss-120b` | Text-only medium-effort model |
+| `gemini-4-hydrogen` | Default, available on all plans |
+| `gemini-4-neon` | Eligible paid plans |
+| `gemini-4-carbon` | Eligible paid plans |
+| `claude-sonnet-5-5`, `claude-opus-5-5` | Claude through Antigravity |
 
-The catalogue was verified on 2026-09-10 against the [Antigravity model list](https://antigravity.google/docs/models/), [Claude Fable 5.1 documentation](https://platform.claude.com/docs/en/models/fable-5-1/overview), and the installed Codex model inventory ([GPT-6 Astra](https://developers.openai.com/api/docs/models/gpt-6-astra)). Gemini 3.5 Flash is retired; loading a saved plugin selection of that model uses Gemini 3.8 Flash through the existing unavailable-model normalization. Still-supported choices remain selected. No model discovery runs during chat.
+Based on [Google's models](https://antigravity.google/docs/models/) and `agy models` on 2026-12-16. Default effort is `medium`. Hydrogen and Neon also support `xhigh`. The plugin and backend resolve earlier Gemini 3.5–3.8 Flash presets to Hydrogen, 3.1 Pro to Neon and Antigravity Claude 4.6 presets to their 5.5 counterparts. Valid efforts and other custom IDs are preserved. To pin a plan-specific variant use its full ID from `agy models`. The dashboard shows the resolved presets. No list fetch runs during chat.
 
 `antigravityPrintTimeoutSec`: Maximum wait time for CLI response (default 300 seconds)
 
@@ -998,16 +1195,18 @@ Accesses Anthropic models via Claude Code CLI (`claude`).
 
 ```bash
 # Login
-claude login
+claude auth login
 # Or use the plugin command: Login to Claude CLI
 ```
 
-Effort is model-specific. Sonnet 4.6 supports `low` / `medium` / `high` / `max`;
+[Claude Code](https://code.claude.com/docs/en/model-config) requires 2.1.280+ for Opus 5.5, 2.1.284+ for Sonnet 5.5 and 2.1.293+ for Haiku 5.5. These and Fable 5.2 support `low` through `max`. Sonnet 4.6 supports `low` / `medium` / `high` / `max`;
 Fable 5.1, Fable 5, Opus 5 and Opus 4.8 also support `xhigh`; Haiku 4.5 has no effort control.
 
 | Model | Default effort |
 | --- | --- |
-| `claude-opus-5` | `high` (plugin default) |
+| `claude-opus-5-5` | `medium` (default) |
+| `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | `medium` |
+| `claude-opus-5` | `high` |
 | `claude-sonnet-5` | `high` |
 | `claude-sonnet-4-6` | `high` |
 | `claude-fable-5-1` | `high` |
@@ -1025,17 +1224,16 @@ codex login
 # Or use the plugin command: Login to OpenAI Codex CLI
 ```
 
-`codexReasoningEffort` is model-specific. Astra, Sol and Terra support `low` /
-`medium` / `high` / `xhigh` / `max` / `ultra`; Luna stops at `max`; GPT-5.5
-stops at `xhigh`. `ultra` may automatically delegate work in Codex.
+[Codex models](https://learn.chatgpt.com/docs/models) depend on the account and CLI version. On macOS Incurator looks for the Codex binary bundled with ChatGPT before Node version manager paths. Requests skip automatic inclusion of Incurator's developer `AGENTS.md`. Both streaming chat and popup completions pass the request on stdin. Codex may delegate work at `ultra`.
 
-| Model | Description |
+| Model | Default effort |
 | --- | --- |
-| `gpt-6-astra` | Default; complex reasoning and agentic work (`low` default effort) |
-| `gpt-5.6-sol` | Agentic coding (`low` default effort) |
-| `gpt-5.6-terra` | Balanced everyday agentic coding (`medium` default) |
-| `gpt-5.6-luna` | Lighter-weight agentic coding (`medium` default) |
-| `gpt-5.5` | Visible compatibility model (`medium` default) |
+| `gpt-6.2-sol` | `low` (default model) |
+| `gpt-6.3-astra` | `medium` |
+| `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra` | `low` |
+| `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna` | `medium` |
+| `gpt-5.6-sol` (legacy) | `low` |
+| `gpt-5.6-terra` (legacy) | `medium` |
 
 ### 7.4 Ollama (Local)
 
@@ -1055,10 +1253,16 @@ Settings:
 - **Model**: Type a model name directly or click **Fetch models** to list installed models
 - Vision support varies by model (e.g. `gemma3:12b` supports vision, `qwen2.5:7b` does not)
 
+- Local vision suggestions include [Gemma 4](https://ollama.com/library/gemma4) (`e4b`, `12b`) and [Qwen 3.5](https://ollama.com/library/qwen3.5) (`4b`, `9b`).
+
 ### 7.5 DeepSeek API
 
 Connects to DeepSeek's OpenAI-compatible API with an API key. It does not use
 OAuth or a browser CLI login.
+
+The effort picker controls both streaming chat and single-response requests.
+During tool calls the plugin passes DeepSeek's reasoning separately from the
+answer so the next round receives each part once.
 
 Settings:
 
@@ -1067,13 +1271,7 @@ Settings:
   settings is saved when the field loses focus, encrypted under the machine-local
   `.cache/config/secrets/` — never in the vault, so it is not synced and must be
   entered once per device.
-- **Model**: Choose from the backend catalogue. As of 2026-08-23 the current
-  DeepSeek API model ids are `deepseek-v4-flash`, `deepseek-v4-pro`, and
-  `deepseek-v4-flash-vision-exp` (experimental, vision-capable). All three carry
-  a **1M-token context window** — the catalogue previously recorded 128K, which
-  under-reported the window on the Model row by a factor of eight.
-- Legacy aliases `deepseek-chat` and `deepseek-reasoner` are not preferred
-  because DeepSeek schedules them for deprecation on 2026-07-24.
+- [DeepSeek models](https://api-docs.deepseek.com/quick_start/pricing/) include `deepseek-flash` with vision and text-only `deepseek-v4-pro`. Both have a 1M context window and support `low`, `high` and `max`. Both previous Flash IDs resolve to `deepseek-flash`.
 
 Quota or capacity errors from any provider are rendered directly in sidechat so
 the user can switch provider/model or configure a fallback instead of seeing an
@@ -1365,6 +1563,11 @@ operations allow up to 60 minutes and 64 MiB. Reaching a bound stops the process
 and reports a visible failure; long operations keep their larger policy instead
 of being truncated by the normal-command limits.
 
+The plugin decodes each output stream continuously. A Korean character,
+equation symbol or emoji split across two reads stays intact in a result
+or diagnostic. Both streams count toward the same byte limit. MCP connection
+checks and server responses also preserve characters split across reads.
+
 ### Dashboard tabs (v0.3.3)
 
 - **Overview → System** card shows the DB-native search engine plus the live
@@ -1511,7 +1714,19 @@ array rather than crashing.
 
 ### Session history (`sessions.json`)
 
-From v0.83.0, saved chat links also protect their complete recorded prompt
+**Sending and stopping a question.** While a question is being saved,
+you can start another draft. Send clears only the original text and consumes
+only the original unpinned attachments after the save succeeds. A failed
+initial save leaves the draft and attachments available for retry and
+prevents a model request. If a later save fails, the sidebar reports the
+error and keeps the conversation in view.
+
+During Knowledge lookup, **Stop** cancels the current search. You can send
+the next question without waiting for the search timeout. A late result
+cannot replace the next answer's sources or start a model request.
+
+**Saved chat diagnostics (unreleased design).** Under the proposed retention
+policy, saved chat links also protect their complete recorded prompt
 diagnostics. The accepted session and exact assistant turn own an attached
 diagnostic receipt; replacing that turn releases its active ownership, while
 the receipt remains recoverable until the session is terminally deleted.
@@ -1551,6 +1766,15 @@ temporary sibling and rename; partial temp-write and rename failures clean the
 sibling and never publish partial JSON. Obsidian's portable adapter has no
 simultaneous create-if-absent guarantee, so conflict-free first creation is not
 claimed.
+
+Once the session file has loaded successfully, the plugin normally reads
+its latest contents inside the atomic update, avoiding a separate full
+read. Edits queued during that save are kept for the next update. If another device removes
+or replaces the active chat, review the synced transcript before resending.
+Confirmation of a send uses the committed messages even when another save
+is waiting. If the
+known store disappears, saving fails instead of recreating it from a stale
+copy. Restore the file and reload before continuing.
 
 Session sync does not make absolute PDF/Zotero paths portable. Context attached
 to chat messages may preserve portable identity such as a Zotero attachment key,
@@ -1999,6 +2223,13 @@ offers **Refetch**; refetch runs `wiki plugin context fetch` for the original
 question and replaces the displayed pack instead of merging evidence across
 snapshots. A backend synthesized answer is not injected by default.
 
+Use **Verify** on a displayed item and **Expand** beside an omitted item.
+An expansion adds evidence to the panel and leaves the original answer's
+citations intact. If no item is added, the panel keeps the handle available.
+If the item exceeds the budget, retry after increasing the available context
+or fetch a fresh pack. For a stale pack, use **Refetch** before acting on
+the evidence. A late response cannot change another chat or a refreshed pack.
+
 Each evidence item in Sources & Trace carries a feedback affordance: 👍
 (relevant) / 👎 (irrelevant) plus a **Report…** menu for incorrect, stale,
 insufficient, or duplicate. Choosing one appends an event through
@@ -2165,3 +2396,148 @@ be trusted until the path is corrected.
 - [Full Workflow](WORKFLOW_GUIDE.md) — How the entire system fits together
 - [MCP User Guide](MCP_USER_GUIDE.md) — Connecting AI agents via MCP
 - [User Guide](USER_GUIDE.md) — wiki CLI command reference
+
+### Choosing a Knowledge mode
+
+| Mode | When to use it | What it does |
+|---|---|---|
+| Search (default when enabled) | Locate a named note, phrase or equation | Looks up original passages and sections locally. No automatic query translation, model loading, vector search, reranking or extra semantic PDF suggestions. The answer still uses your selected provider. Use Research if words or languages differ. |
+| Research | Check a claim against papers and experiments | Uses the deeper retrieval pipeline. Compares project observations with primary passages, conditions, competing explanations and gaps. |
+| Discovery | Find a testable connection | Requests exploration within the workspace policy. Checks for an existing conclusion, distinguishes inference from observation and proposes a control, measurable prediction and rejection criterion when supported. It can find no new candidate. |
+| Off | Read supplied material directly | Bypasses automatic retrieval. It does not delete the index. |
+
+Off still allows the current conversation, attached documents and direct
+lookups you request. Start a fresh chat for an independent question. In
+every mode the sidebar tells the model to keep searches out of conversation
+archives, settings and logs. The Codex CLI also blocks direct reads of the
+vault's session store in its filesystem sandbox. This protection does not
+extend to unrelated copies, other providers or external tool servers.
+
+On narrow desktop sidebars the model controls wrap below the mode selector.
+Open a project note before requesting a project comparison in the sidebar.
+Name the observation and the topic of the paper in the question. The two
+lookups share that subject. Retrieved project text is used in the answer
+context and is not automatically forwarded for query translation.
+Research respects the project's allowed routes. If the intended route is
+unavailable, it tries permitted local, global and enabled graph exploration
+in that order. If none applies the lookup reports an error.
+The answer model receives a notice when deep retrieval has no original
+passage or when Discovery falls back to local lookup.
+For questions about methods, Research and Discovery prefer passages that
+explain the work over standalone bibliography entries. A reference lookup
+keeps the original ranking, as does a result with only bibliography entries.
+Asking for a method's paper title, publication year or venue counts as a
+reference lookup. This also applies to grouped citations such as `[12, 13–15]`.
+When a method question names one paper, a graph search can look up its
+indexed paragraphs directly. It favors passages that explain the requested
+topic under a matching heading. This saves a second search across the vault
+when the passages provide enough evidence. Ambiguous titles, comparisons
+between papers and weak matches still use the broader search.
+A method may have a separate condition in an appendix or another section.
+Research and Discovery can provide one related passage with its own page
+and a reference to the primary excerpt. Check both passages before drawing
+a contrast. A missing match does not establish that no exception exists.
+Asking for page numbers in a Korean method explanation can still retrieve
+both the main text and appendix. Naming an actual page restricts the
+lookup. A complete, distinctive title can resolve a short overlapping
+phrase when the question does not identify a second paper.
+When two requested methods share a numerical boundary, a separate
+definition can replace a redundant third passage from the same page.
+The definition must have its own matching heading and corroborating text.
+If the longer quotation would exceed the remaining space, the shorter
+verified condition can still accompany its main passage when both fit.
+When excerpts answer the question, the model can cite them directly.
+Independent missing details can be checked together. A request for
+verification, uncertain evidence or an unresolved conflict still needs a
+source check.
+
+For a method question, an exception can rank above the original rule.
+When the same PDF also contains a matching statement of the method,
+the lookup can include that passage separately. Check each page. Two
+excerpts from one paper do not by themselves establish an exception.
+
+A named paper may contain a whole page of text in one paragraph.
+For a method question, deep retrieval can take a short continuous
+excerpt from that page when shorter paragraphs provide too little
+evidence. A change in the wording of a condition can also bring in
+separate passages describing a method, a failure or a relaxed minimum.
+Check the exact wording and the scope of each passage.
+
+Discovery can use an original paper excerpt to find the corresponding
+implementation details in an already selected workspace note. It gives
+topical descriptions priority over repeated graph labels. These are
+leads to check against the original. To assess a new idea, compare it
+with the closest recorded experiment or proposal. Ask what changes
+when just one factor varies, and whether another explanation predicts
+the same result. The comparison is limited to the material checked.
+
+For a passage marked `pdf_excerpt`, the supplied label and indexed PDF page
+are enough to cite the supplied text without looking for a missing link.
+This does not verify omitted figures or other pages. The model can cite
+your working notes by path and line range when available. It still checks whether a
+proposed connection already appears in your notes.
+
+A report is a lead. Check the underlying passage before relying on its
+assumptions. Discovery results stay in the conversation until you choose
+to act. They are neither validated experiments nor claims of publication
+priority. Quick Query keeps its selected-passage focus, short evidence
+wait and read-only boundaries. It reuses pending and successful lookups
+for the same mode and backend launcher. After a failed lookup, the next
+question that needs evidence can try again.
+Use the sidebar for full project consultation.
+
+### Knowledge startup
+
+For Research and Discovery, Obsidian checks whether a message needs stored knowledge. When Codex
+extracts search terms, that short classifier run can omit optional app,
+plugin and shell startup and avoid saving a CLI session. Ordinary answers
+keep their configured tools. On Apple Silicon with the bundled Qwen3 search
+models and a supported external CLI, the one-shot Knowledge command can load
+the local weights while it waits. A negative classification returns no
+evidence. No source lookup runs ahead of the decision.
+
+### Knowledge follow-ups, coverage and Verify
+
+For a short follow-up such as “Why?”, the sidebar can search again with the
+immediately preceding question in the same conversation. This applies when
+both turns have no document or the same single Markdown note. A new selection
+takes priority. Changing notes, adding attachments or asking a new question
+prevents topic carryover. The transcript keeps the literal question.
+
+On matching builds, the sidebar requests up to twelve initial items with
+`wiki plugin context fetch --max-items 12`. The flag is optional. Omit it to
+use the token budget alone. The cap applies after the chosen retrieval and any reranking. Additional items remain available via Expand within the
+cumulative token budget. Coverage is partial when items were omitted.
+A shorter provider window can omit further items. The prompt reports that
+separately. A mode request requires a matching backend. If it cannot be verified, the answer discloses the unavailable lookup.
+After a version mismatch, the next lookup checks the backend again.
+If you disable the Incurator backend, the sidebar and Quick Query tell
+the answering model when a requested lookup is unavailable. Your supplied
+context remains available. Off and turns that skip retrieval stay quiet.
+
+Verify distinguishes recorded dependencies and conflicts from a legacy
+reply without a check. A working link or a supported quotation cannot settle
+a mathematical disagreement. Compare primary equations and disclose competing
+interpretations. For a direct question the answer prioritizes the result,
+its essential assumptions and the applicable source.
+
+Large chat histories retain the same merge and corruption checks. Session
+loading validates each JSON object once and the writer checks the fresh
+on-disk value again inside the atomic update.
+
+Changing the backend command, arguments or repository invalidates the
+item-limit capability until the launcher version is confirmed again.
+A caller without a mode can still fetch with the original token-only budget.
+
+If a sync deletes or replaces a conversation while Send is saving the
+question, the sidebar keeps the draft and shows the surviving conversation.
+It does not submit the question to the model or move the old transcript into
+another chat. Later saves check the same owner before updating the display.
+A partial answer stopped by the reader remains visible with an interruption
+notice. Knowledge skips interrupted, failed or truncated answers when
+choosing a topic for a follow-up.
+
+A fresh search can return different reports. When you ask for evidence
+in the same conversation, the sidebar distinguishes IDs cited from the
+preceding pack from new results. It retains only the relevant IDs in memory.
+Missing from the new selection alone cannot invalidate a previous citation.

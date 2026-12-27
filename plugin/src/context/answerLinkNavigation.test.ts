@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAnswerLinkTarget } from "./answerLinkNavigation";
+import { escapeTableWikilinkAliases, parseAnswerLinkTarget } from "./answerLinkNavigation";
 
 describe("parseAnswerLinkTarget", () => {
   it("parses markdown page links and plain page labels", () => {
@@ -51,4 +51,42 @@ describe("parseAnswerLinkTarget", () => {
     expect(parseAnswerLinkTarget("", "Hartley and Zisserman")).toBeNull();
     expect(parseAnswerLinkTarget("Auto Calibration")).toBeNull();
   });
+});
+
+describe("assistant table citations", () => {
+  it("protects alias separators exactly once, including the header and multiple citations", () => {
+    const raw = [
+      "| [[기하|Notes]] | Detail |",
+      "|:---|---:|",
+      "| [[폴더/제목#P11. 증명|§44]] [[B|B]] | [[C\\|C]] |",
+      "",
+      "[[Outside|Label]]",
+    ].join("\n");
+    const shown = raw.replace("|Notes", "\\|Notes").replace("|§", "\\|§").replace("|B", "\\|B");
+    expect(escapeTableWikilinkAliases(raw)).toBe(shown);
+    expect(escapeTableWikilinkAliases(shown)).toBe(shown);
+  });
+
+  it("keeps prose, fences, code, math, and incomplete links literal", () => {
+    const raw = [
+      "A | [[B|C]]", "",
+      "~~~text", "| a | b |", "|---|---|", "| [[D|E]] | f |", "~~~",
+      "a | b", "--- | :--:", "`[[A|B]]` | $[[x|y]]$", "abc | [[incomplete|x",
+    ].join("\n");
+    expect(escapeTableWikilinkAliases(raw)).toBe(raw);
+    expect(escapeTableWikilinkAliases(raw + "\n[[X|Y]] | z")).toBe(raw + "\n[[X\\|Y]] | z");
+  });
+});
+
+it("keeps indentation, block boundaries and alias text outside table handling", () => {
+  const raw = [
+    "    | A | B |", "    |---|---|", "    | [[code|raw]] | x |", "",
+    "| A | B |", "|---|---|", "| [[note|cell]] | x |",
+    "- [[list|label]]", "# [[heading|label]]", "> [[quote|label]]", "",
+    "> | C | D |", "> |---|---|", "> | [[note|quoted]] | d |",
+    "[[out|text]]",
+  ].join("\n");
+  expect(escapeTableWikilinkAliases(raw)).toBe(raw.replace("|cell", "\\|cell").replace("|quoted", "\\|quoted"));
+  expect(parseAnswerLinkTarget("A#P11", "B > ^xyz", true)).toBeNull();
+  expect(parseAnswerLinkTarget("P11#^abc", "§44", true)).toEqual({kind: "vault", linkpath: "P11#^abc"});
 });

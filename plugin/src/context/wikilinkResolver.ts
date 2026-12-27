@@ -46,7 +46,9 @@ const MAX_LINKS = 4;
  * required a character before the hash and so matched none of them. Found by
  * opening the vault rather than by writing another fixture.
  */
-const WIKILINK = /\[\[([^\]\[|#]*)(?:#([^\]\[|]+))?(?:\|[^\]\[]*)?\]\]/g;
+// Each input occupies its own line. An unfinished link in a question must
+// never consume a closing bracket from the selection or the active note.
+const WIKILINK = /\[\[([^\]\[|#\r\n]*)(?:#([^\]\[|\r\n]+))?(?:\|[^\]\[\r\n]*)?\]\]/g;
 
 /**
  * Targets that are not prose. A wikilink can point at anything in the vault, and
@@ -167,8 +169,6 @@ export function buildWikilinksBlock(links: ResolvedWikilink[]): string {
     })
     .join("\n");
   return (
-    `<resolved_wikilinks note="Notes the reader's own text links to. Answer ` +
-    `about a linked note from its content here rather than from its title.">\n` +
-    `${body}\n</resolved_wikilinks>`
+    `<resolved_wikilinks note="Use the linked text, not just titles.">\n${body}\n</resolved_wikilinks>`
   );
 }

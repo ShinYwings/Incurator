@@ -1,5 +1,6 @@
 import { App, Modal, Notice, parseYaml, setIcon } from "obsidian";
 import type ObsidianAIAgent from "../../main";
+import { resolveBundledModel } from "../utils/bundledModelCatalogue";
 import { normalizeModelEffort, type LLMProvider, type ModelOption } from "../types";
 import { resolveModelSelectValue } from "../utils/modelSelect";
 import type { AccessReport, AccessRoot } from "../agent/incuratorClient";
@@ -926,7 +927,8 @@ export class IncuratorDashboardModal extends Modal {
     if (sep < 0) return raw ? `${PRIMARY_TO_PROVIDER[raw] ?? raw}::` : "";
     const prov = raw.slice(0, sep);
     const model = raw.slice(sep + 2);
-    return `${PRIMARY_TO_PROVIDER[prov] ?? prov}::${model}`;
+    const provider = PRIMARY_TO_PROVIDER[prov];
+    return provider ? `${provider}::${resolveBundledModel(provider, model)}` : raw;
   }
 
   /** Convert a catalogue value 'catProv::model' into the stored 'backend-provider::model'. */
@@ -1014,6 +1016,8 @@ export class IncuratorDashboardModal extends Modal {
       sel.empty();
       sel.createEl("option", { value: "", text: emptyLabel });
       for (const provKey of Object.keys(cat) as LLMProvider[]) {
+        // DeepSeek accepts images in plugin chat but lacks a backend extractor.
+        if (provKey === "deepseek") continue;
         const models: ModelOption[] = cat[provKey] || [];
         const vision = models.filter((m) => m.supportsVision);
         if (!vision.length) continue;
@@ -1022,7 +1026,12 @@ export class IncuratorDashboardModal extends Modal {
           grp.createEl("option", { value: `${provKey}::${m.id}`, text: `${PROVIDER_LABELS[provKey]} · ${m.label || m.id}` });
         }
       }
-      sel.value = Array.from(sel.options).some((o) => o.value === current) ? current : "";
+      // Applying unrelated changes must not erase a saved model missing from the new menu.
+      const decision = resolveModelSelectValue(Array.from(sel.options, (o) => o.value), current);
+      if (decision.action === "inject") {
+        sel.createEl("option", { value: current, text: `${current} (unlisted)` }).disabled = true;
+      }
+      sel.value = decision.value;
     };
 
     const populate = (cat: any) => {

@@ -83,7 +83,7 @@ import {
   normalizeFileScrollPosition,
   upsertFileScrollPosition,
 } from "./src/utils/scrollPositions";
-import { getBundledModelCatalogue } from "./src/utils/bundledModelCatalogue";
+import { getBundledModelCatalogue, resolveBundledModel } from "./src/utils/bundledModelCatalogue";
 import { hashFileSha256 } from "./src/utils/fileHash";
 import { assessPluginActivation } from "./src/utils/pluginActivation";
 import { isSelectionRelevantKey } from "./src/utils/selectionKeys";
@@ -113,7 +113,12 @@ import {
   collectBackendProcess,
 } from "./src/utils/backendProcess";
 import { createCoalescedWriter } from "./src/utils/coalescedWriter";
-import { normalizeSessionData } from "./src/utils/sessionData";
+import {
+  normalizeSessionData,
+  reconcileSessionData,
+  sessionReceipt,
+  type SessionReceipt,
+} from "./src/utils/sessionData";
 import { vaultMachineCacheDir } from "./src/utils/machineCache";
 import {
   mergeDeviceRegistry,
@@ -166,6 +171,7 @@ export default class ObsidianAIAgent extends Plugin {
   private settingsPersistPromise: Promise<void> = Promise.resolve();
   private zoteroProfilesPersistPromise: Promise<void> = Promise.resolve();
   private sessionStoreWritable = false;
+  private sessionStoreExists = false;
   private deletedZoteroProfiles: Record<string, number> = {};
   private localIncuratorRepoPathHint = "";
   private runtimePluginBundleHash: string | null = null;
@@ -199,13 +205,15 @@ export default class ObsidianAIAgent extends Plugin {
       this.vaultRoot,
       () => this.persistSettings(),
       this.mcpManager,
-      () => this.assertActivePluginBundle()
+      () => this.assertActivePluginBundle(),
+      { configDir: this.app.vault.configDir, pluginDir: this.manifest.dir }
     );
     this.llmClient.setLocalPdfToolRunner(this.buildLocalPdfToolRunner());
     this.incuratorClient = new IncuratorClient(
       this.settings,
       this.manifest.version,
-      this.runBackendJsonCommand.bind(this)
+      this.runBackendJsonCommand.bind(this),
+      this.app?.metadataCache
     );
     // The key lives in the backend's encrypted store, so it can only be read
     // once the client exists. AWAITED: the first request must not race the
@@ -487,42 +495,31 @@ export default class ObsidianAIAgent extends Plugin {
           return true;
         } else if (view.getViewType() === EXTERNAL_PDF_VIEW_TYPE || view.getViewType() === "pdf") {
           if (!checking) {
-            let selectedText = window.getSelection()?.toString().trim();
-            if (!selectedText) {
-              const pdfSel = getPdfSelection(leaf);
-              if (pdfSel) selectedText = pdfSel.text;
-            }
-            this.ensureChatOpen().then(() => {
-              const chatView = this.getChatView();
-              if (!chatView) return;
-
-              if (selectedText) {
-                chatView.addContextRef({
-                  type: "text",
-                  label: "Selected Text",
-                  content: selectedText,
-                });
-              } else if (asLoadedExternalPdfView(view)) {
-                const pdfView = asLoadedExternalPdfView(view)!;
-                const pdfCtx = withVisionFallback(
+            // A window selection may belong to a different split. Capture
+            // this leaf's text and identity together before opening chat.
+            const selectedText = getPdfSelection(leaf)?.text;
+            const pdfView = asLoadedExternalPdfView(view);
+            const pdfCtx = selectedText
+              ? (pdfView ? pdfView.getActivePdfContext("text") : getPdfContext(leaf, "text"))
+              : pdfView ? withVisionFallback(
                   pdfView.getActivePdfContext(this.settings.pdfCaptureMode),
                   this.settings.pdfCaptureMode,
                   this.settings.pdfVisionFallback,
                   () => pdfView.getActivePdfContext("image")?.imageBase64
-                );
-                if (pdfCtx) {
-                  chatView.addContextRef({
-                    type: "pdf-page",
-                    label: `${pdfView.getDisplayText()} p.${pdfCtx.pageNum} (Selection)`,
-                    content: pdfCtx.text,
-                    imageBase64: pdfCtx.imageBase64,
-                    pageNum: pdfCtx.pageNum,
-                    pageLabels: pdfCtx.pageLabels,
-                    filePath: pdfView.getRuntimePath(),
-                  });
-                }
-              }
-            });
+                ) : undefined;
+            if (!selectedText && !pdfCtx) return false;
+            const ref: ContextRef = {
+              type: "pdf-page",
+              label: selectedText ? "Selected Text" : `${pdfView?.getDisplayText()} p.${pdfCtx?.pageNum} (Selection)`,
+              content: selectedText || pdfCtx?.text || "",
+              imageBase64: selectedText ? undefined : pdfCtx?.imageBase64,
+              pageNum: pdfCtx?.pageNum,
+              pageLabels: pdfCtx?.pageLabels,
+              filePath: pdfCtx?.filePath || this.getLeafFile(leaf)?.path,
+              fileHash: pdfCtx?.fileHash,
+              zoteroAttachmentKey: pdfCtx?.zoteroAttachmentKey,
+            };
+            this.ensureChatOpen().then(() => this.getChatView()?.addContextRef(ref));
           }
           return true;
         }
@@ -545,26 +542,22 @@ export default class ObsidianAIAgent extends Plugin {
           if (!checking) {
             const pdfView = snipView;
             pdfView.startSnippingMode(async (base64: string, pageNum: number, regionText: string) => {
-              this.ensureChatOpen().then(() => {
-                const chatView = this.getChatView();
-                if (chatView) {
-                  const pdfCtx = pdfView.getActivePdfContext("image");
-                  // Add the crop immediately with the image thumbnail so the
-                  // user sees the "Selected Area" chip right away.  VLM
-                  // transcription is deferred to send-time (handleSend →
-                  // materializeContextRefs) via the pendingCropBase64 field.
-                  chatView.addContextRef({
-                    type: "pdf-page",
-                    label: `${pdfView.getDisplayText()} p.${pageNum} (Crop)`,
-                    content: regionText,
-                    imageBase64: base64,
-                    pageNum: pageNum,
-                    pageLabels: pdfCtx?.pageLabels,
-                    filePath: pdfView.getRuntimePath(),
-                    pendingCropBase64: base64,
-                  });
-                }
-              });
+              // Freeze the source with the crop. Keep the thumbnail immediate
+              // and defer VLM transcription to materializeContextRefs at Send.
+              const pdfCtx = pdfView.getActivePdfContext("image");
+              const ref: ContextRef = {
+                type: "pdf-page",
+                label: `${pdfView.getDisplayText()} p.${pageNum} (Crop)`,
+                content: regionText,
+                imageBase64: base64,
+                pageNum,
+                pageLabels: pdfCtx?.pageLabels,
+                filePath: pdfView.getRuntimePath(),
+                fileHash: pdfCtx?.fileHash,
+                zoteroAttachmentKey: pdfCtx?.zoteroAttachmentKey,
+                pendingCropBase64: base64,
+              };
+              this.ensureChatOpen().then(() => this.getChatView()?.addContextRef(ref));
             });
           }
           return true;
@@ -1037,6 +1030,7 @@ export default class ObsidianAIAgent extends Plugin {
   async runBackendCommand(
     cmdArgs: string[],
     stdinData?: string,
+    signal?: AbortSignal,
   ): Promise<{ ok: boolean; output?: string; error?: string }> {
     const cwd = this.vaultRoot || (this.app.vault.adapter as any).getBasePath?.() || "";
     if (!cwd) return { ok: false, error: "Not a local vault" };
@@ -1049,6 +1043,10 @@ export default class ObsidianAIAgent extends Plugin {
     }
     const prefixArgs = this.settings.incuratorBackendArgs || [];
     try {
+      // Resolution is asynchronous. A canceled turn must not launch a
+      // late backend, and only a cancellable read owns a process group.
+      signal?.throwIfAborted();
+      const detached = !!signal && process.platform !== "win32";
       // Keep secrets out of argv. The default spawn stdio is already piped for
       // ordinary commands; make it explicit when a caller provides private
       // stdin so the value can be written and closed before collection starts.
@@ -1056,11 +1054,11 @@ export default class ObsidianAIAgent extends Plugin {
         command,
         [...prefixArgs, ...cmdArgs],
         stdinData === undefined
-          ? { cwd, env: process.env }
-          : { cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"] },
+          ? { cwd, env: process.env, detached }
+          : { cwd, env: process.env, detached, stdio: ["pipe", "pipe", "pipe"] },
       );
       if (stdinData !== undefined) cp.stdin?.end(stdinData);
-      return await collectBackendProcess(cp, backendCommandPolicy(cmdArgs));
+      return await collectBackendProcess(cp, backendCommandPolicy(cmdArgs), signal, detached);
     } catch (error) {
       return {
         ok: false,
@@ -1069,8 +1067,9 @@ export default class ObsidianAIAgent extends Plugin {
     }
   }
 
-  async runBackendJsonCommand(cmdArgs: string[], stdinData?: string): Promise<any> {
-    const result = await this.runBackendCommand(cmdArgs, stdinData);
+  async runBackendJsonCommand(cmdArgs: string[], stdinData?: string, signal?: AbortSignal): Promise<any> {
+    const result = await this.runBackendCommand(cmdArgs, stdinData, signal);
+    signal?.throwIfAborted();
     const text = (result.output || "").trim();
     if (!text) {
       throw new Error(result.error || "Backend command returned no JSON");
@@ -1658,6 +1657,7 @@ export default class ObsidianAIAgent extends Plugin {
       this.app.vault.adapter,
       this._sessionsPath
     );
+    this.sessionStoreExists = canonical.kind === "valid";
     if (canonical.kind === "valid") {
       this.sessionData = canonical.value;
       this.sessionStoreWritable = true;
@@ -1707,8 +1707,8 @@ export default class ObsidianAIAgent extends Plugin {
     }
   }
 
-  // Sending ONE chat message calls persistCurrentSession() six times (user
-  // message, assistant placeholder, materialized refs, and the finally blocks).
+  // Historical baseline before the sidebar stopped saving the placeholder
+  // and duplicate automatic refs. A Send used to trigger six session writes.
   // Each call deep-cloned the entire session structure through
   // JSON.parse(JSON.stringify(...)) and then did a full read + parse + merge +
   // stringify + write of sessions.json. On a 14.5 MB file that is roughly a
@@ -1718,33 +1718,40 @@ export default class ObsidianAIAgent extends Plugin {
   // The writes are redundant, not merely frequent: they all persist the same
   // mutable object, so the last subsumes the rest. Coalescing is lossless.
   // See createCoalescedWriter for the ordering guarantee.
-  private readonly sessionWriter = createCoalescedWriter<SessionData>(
-    () =>
-      normalizeSessionData(
-        JSON.parse(JSON.stringify(this.sessionData)) as Partial<SessionData>
-      ),
+  // Serialize once, before any asynchronous I/O. Each batch returns its own
+  // commit so Send never verifies against a newer, still-pending local edit.
+  private readonly sessionWriter = createCoalescedWriter<string, SessionReceipt>(
+    () => JSON.stringify(this.sessionData),
     (snapshot) => this.writeSessionData(snapshot)
   );
 
-  async saveSessionData(): Promise<void> {
+  async saveSessionData(): Promise<SessionReceipt> {
     return this.sessionWriter.save();
   }
 
-  private async writeSessionData(snapshot: SessionData): Promise<void> {
+  private async writeSessionData(snapshot: string): Promise<SessionReceipt> {
     if (!this.sessionStoreWritable) {
       throw new Error("canonical session store is read-only this session");
     }
 
-    if (!(await this.app.vault.adapter.exists(".curator"))) {
+    if (!this.sessionStoreExists && !(await this.app.vault.adapter.exists(".curator"))) {
       await this.app.vault.adapter.mkdir(".curator");
     }
 
     try {
-      this.sessionData = await writeMergedSessionStore(
+      const committed = await writeMergedSessionStore(
         this.app.vault.adapter,
         this._sessionsPath,
-        snapshot
+        snapshot,
+        this.sessionStoreExists
       );
+      this.sessionStoreExists = true;
+      // Rebind the view to peer winners immediately, preserving local edits
+      // and tombstones queued during this commit for the next atomic merge.
+      this.sessionData = this.sessionWriter.pending()
+        ? reconcileSessionData(this.sessionData, committed)
+        : committed;
+      return sessionReceipt(committed);
     } catch (error) {
       if (error instanceof SessionStoreBlockedError) {
         this.sessionStoreWritable = false;
@@ -1807,22 +1814,13 @@ export default class ObsidianAIAgent extends Plugin {
     if (this.settings.model && knownModel) {
       return normalizePluginModelEffort(this.settings, this.availableModels, false);
     }
-    // Ollama serves arbitrary user-pulled model ids the bundled catalogue
-    // cannot enumerate; never reset a non-empty custom Ollama model.
-    if (this.settings.model && this.settings.provider === "ollama") return false;
-
-    const backendDefault = getDefaultModel(this.availableModels, this.settings.provider) || "";
-    let modelChanged = false;
-    if (this.settings.model !== backendDefault) {
-      this.settings.model = backendDefault;
-      modelChanged = true;
-    }
-    const effortChanged = normalizePluginModelEffort(
-      this.settings,
-      this.availableModels,
-      modelChanged
-    );
-    return modelChanged || effortChanged;
+    const { provider, model } = this.settings;
+    const target = resolveBundledModel(provider, model) || getDefaultModel(this.availableModels, provider);
+    if (target === model) return false;
+    this.settings.model = target;
+    // A preset refresh preserves valid effort. An explicit menu switch resets it.
+    normalizePluginModelEffort(this.settings, this.availableModels, !model);
+    return true;
   }
 
   getAvailableModels(): ModelCatalogue {
@@ -1833,23 +1831,7 @@ export default class ObsidianAIAgent extends Plugin {
     const catalogue = getBundledModelCatalogue();
     if (Object.keys(catalogue).length === 0) return false;
     this.availableModels = catalogue;
-    let modelChanged = false;
-    if (!this.settings.model) {
-      this.settings.model = getDefaultModel(catalogue, this.settings.provider);
-      modelChanged = true;
-    } else if (!getModelOption(catalogue, this.settings.provider, this.settings.model)) {
-      const fallback = getDefaultModel(catalogue, this.settings.provider);
-      if (fallback) {
-        this.settings.model = fallback;
-        modelChanged = true;
-      }
-    }
-    const effortChanged = normalizePluginModelEffort(
-      this.settings,
-      catalogue,
-      modelChanged
-    );
-    if (modelChanged || effortChanged) await this.saveSettings();
+    if (this.migrateUnavailableModelDefaults()) await this.saveSettings();
     return true;
   }
 
@@ -1890,7 +1872,11 @@ export default class ObsidianAIAgent extends Plugin {
   /** Bind page reads to the same leaf captured by refreshActiveContext, even
    * when popover focus or another tab changes during the backend request. */
   createActivePdfReader(context: ActiveContext) {
-    const view = this.lastContentLeaf ? asLoadedExternalPdfView(this.lastContentLeaf.view) : undefined;
+    // A popover can outlive focus on its original leaf. Only a viewer that
+    // produced this capture may supply a fallback page or its search index.
+    const candidate = this.lastContentLeaf ? asLoadedExternalPdfView(this.lastContentLeaf.view) : undefined;
+    const view = candidate && context.pdfPage?.documentId === candidate.getDocumentId()
+      ? candidate : undefined;
     const documentId = view?.getDocumentId();
     const reader = createPdfDocumentReader(
       context,
@@ -1934,6 +1920,8 @@ export default class ObsidianAIAgent extends Plugin {
     if (expectedDocumentId !== undefined && pinnedDocumentId !== expectedDocumentId) {
       return undefined;
     }
+    // The viewer and the cached backend path can update at different times.
+    if (expectedDocumentId !== undefined && pdf?.documentId !== expectedDocumentId) return undefined;
     if (this.incuratorClient?.available && pdf) {
       try {
         const backendCtx = await this.incuratorClient.getPdfContext({
@@ -1957,7 +1945,8 @@ export default class ObsidianAIAgent extends Plugin {
     // identity rather than trusting the pinned reference alone.
     if (pinnedView.getDocumentId() !== pinnedDocumentId) return undefined;
     const page = await pinnedView.fetchPage(pageNum);
-    return page?.text ?? undefined;
+    if (pinnedView.getDocumentId() !== pinnedDocumentId || page?.pageNum !== pageNum) return undefined;
+    return page.text;
   }
 
   /** Return the full document BM25 index from the active ExternalPdfView (all seen pages). */
@@ -1984,7 +1973,7 @@ export default class ObsidianAIAgent extends Plugin {
       describeContext: (): LocalPdfToolContext => {
         const pdf = this.activeContext.pdfPage;
         const documentId = this.getActivePdfDocumentId();
-        const hasActivePdf = Boolean(pdf) && Boolean(documentId);
+        const hasActivePdf = Boolean(documentId) && pdf?.documentId === documentId;
         // An empty outline array is ambiguous — the viewer resets it to [] on
         // load and fills it from an async parse — so absence is only *proven*
         // once `outlineResolved` says the lookup finished. Anything else counts
@@ -2000,7 +1989,7 @@ export default class ObsidianAIAgent extends Plugin {
           hasActivePdf,
           pageCount: pdf?.pageCount,
           currentPage: pdf?.pageNum,
-          documentId,
+          documentId: hasActivePdf ? documentId : undefined,
           outlineState,
         };
       },

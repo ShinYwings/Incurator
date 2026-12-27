@@ -327,6 +327,40 @@ def test_accepted_merge_redirects_origin_and_writes_lineage(vault: Path) -> None
     )
 
 
+def test_name_search_follows_redirects_before_limit_and_reversal(vault: Path) -> None:
+    # Two aliases collapse into one survivor. A third matching entity
+    # must still fill the requested second slot with its own provenance.
+    origin = db.upsert_graph_entity(
+        vault, canonical_name="alias a", entity_type="concept", source_span_ids=["SPAN-old"]
+    )
+    intermediate = _seed_entity(vault, "alias b")
+    other = _seed_entity(vault, "alias c")
+    survivor = db.upsert_graph_entity(
+        vault, canonical_name="survivor", entity_type="concept", source_span_ids=["SPAN-live"]
+    )
+    for source, target in [(origin, intermediate), (intermediate, survivor)]:
+        decision = db.propose_entity_merge(
+            vault, source_entity_id=source, target_entity_id=target, rationale="synonymous"
+        )
+        db.accept_entity_merge(vault, decision_id=decision)
+    hits = db.find_graph_entities(vault, "alias", limit=2)
+    assert [hit["id"] for hit in hits] == [survivor, other]
+    assert hits[0]["source_span_ids"] == ["SPAN-live"]
+    assert db.get_graph_entity(vault, origin)["resolution_state"] == "redirected"
+    db.reverse_entity_merge(vault, decision_id=decision)
+    assert db.find_graph_entities(vault, "alias a")[0]["id"] == intermediate
+
+
+def test_name_search_omits_dangling_and_cyclic_redirects(vault: Path) -> None:
+    a, b, c = [_seed_entity(vault, f"alias {i}") for i in range(3)]
+    with db.connect(vault) as conn:
+        conn.executemany(
+            "UPDATE graph_entities SET resolution_state='redirected', "
+            "redirect_to_entity_id=? WHERE id=?", [(a, b), (b, a), ("missing", c)],
+        )
+    assert db.find_graph_entities(vault, "alias") == []
+
+
 def test_merge_reversal_restores_origin_and_provenance(vault: Path) -> None:
     propose = getattr(db, "propose_entity_merge", None)
     accept = getattr(db, "accept_entity_merge", None)

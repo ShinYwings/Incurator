@@ -92,6 +92,28 @@ does not reliably inherit the shell `PATH` that finds a bare `wiki`.
 ### 3.1 Search & Discovery
 
 #### `search_curator`
+Long hits use a passage around a matching query term when available.
+The same rule applies to search hits in `curator_fetch_context`. The source
+identifiers and full content are preserved.
+
+In lexical and hybrid modes, include a registered note reference such as
+`[[03_Notes/Geometry#Constraints]]` and the original expression
+`$x^T F y = 0$` to bring matching L1 passages forward. Explicit source
+references survive translation. Use `curator_fetch_context` for source
+locators, claim support and optional `formula_state`. The local context
+can pair an expression with a separately identified definition in its section.
+With a source filter, search results need permitted backing spans.
+Canonically equivalent Unicode paths match the same source patterns.
+A retry in the original language leaves one final workspace trace.
+
+You can ask in plain language without a filename or a formula. For
+example, ask how to update the weight of a point close to an estimated
+center. Local answers can cite an indexed equation via a verified claim
+or show candidate equations from the matching section. Check the separate
+source link. A candidate alone cannot verify a derivation.
+
+A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question. If an English query misses the original Korean wording, the lookup can also find Korean passages sharing several terms with the question and include equations from those sections. It checks equations cited by the graph against their source passages. If a graph refresh briefly blocks the final trace write, the service can retry that write twice using the same evidence.
+
 - **Role**: Search the entire vault using DB-native hybrid search: FTS5 lexical
   retrieval, chunk-level vectors, typed query expansion, RRF, and configured
   reranking. Tier-2 LLM/HyDE expansion is recovery-only by default, engaging when
@@ -430,6 +452,35 @@ and plugin, and they never edit read-only source truth (`03_Notes/`,
   records no `curation_plans` row. Validation always precedes persistence.
 
 #### `curator_fetch_context`
+
+Read `items[].truth_state`, `support_state`, `freshness_state` and any
+`formula_state` separately. A verified quotation can support a derived
+interpretation or a recorded contradiction. Reports and syntheses are
+derived. If any citation fails to resolve, the item becomes
+`orphaned_support` and stale even when its displayed link still works.
+Compare conflicting values against the original passage. Verification
+handles check recorded dependencies and conflicts within the permitted
+scope. An empty list does not prove that the sources agree.
+An extracted contradiction must still have verified support. If only one
+of two claims still supports that link, verification reports the link for
+that claim and the related entities. Directly authored contradictions
+remain visible while active and in scope.
+Refetch after a claim or graph item changes, even if it cites exactly the
+same passages. For a clipped search excerpt, verification compares the
+complete indexed text with the current record before joining its links.
+A snapshot conflict leaves the original trace intact.
+
+If the global route falls back to search, original references and workspace
+filters still apply. Concurrent pack actions share one cumulative budget and
+ordered history. Refetch after a source or span change before reusing handles.
+
+When a workspace filters sources, the global and explore routes check each
+report and synthesis node before filling their result slots. Every cited
+span must resolve to an allowed source. A report or synthesis without
+citations cannot qualify. If no eligible graph evidence remains, the global
+route searches the underlying records. Explore starts from entities with
+in-scope citations and records only paths with in-scope supporting spans.
+An unrestricted workspace keeps its existing selection behavior.
 
 - **Role**: Return the **curated evidence pack** — the workspace-KRS-biased
   selection of evidence the agent's own reasoning LLM should ground on — **without

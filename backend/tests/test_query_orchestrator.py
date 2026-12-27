@@ -17,6 +17,8 @@ from curator.prompting.trace import hash_prompt_output
 from curator.retrieval import QueryOrchestrator, QueryRequest, QueryResultV031
 from curator.retrieval.orchestrator import _context_evidence_block
 
+from .graph_support import support_existing
+
 
 class DynamicFakeClient:
     """Branches on the rendered prompt; cites span ids it sees."""
@@ -117,10 +119,11 @@ def vault():
                                    entity_type="concept", source_span_ids=[span])
         b = db.upsert_graph_entity(paths.state_db, canonical_name="Euler discretization",
                                    entity_type="concept", source_span_ids=[span])
-        db.upsert_graph_relation(paths.state_db, source_entity_id=a, target_entity_id=b,
+        rel = db.upsert_graph_relation(paths.state_db, source_entity_id=a, target_entity_id=b,
                                  relation_type="reinterpreted_as", confidence=0.8,
                                  source_span_ids=[span], assertion_source="system_infers",
                                  lifecycle_status="active")
+        support_existing(paths.state_db, rel, [span])
         db.upsert_community_report(
             paths.state_db, community_key="comm-1", title="Residual community",
             summary="ResNet eases optimization.", full_content="...",
@@ -552,3 +555,14 @@ def test_source_section_route(vault) -> None:
     assert res.route == "source-section"
     assert span in res.source_span_ids
     assert len(db.list_query_traces(paths.state_db)) == 1
+
+
+def test_finalized_trace_has_a_newer_peer_revision(vault):
+    paths, _ = vault
+    prior = "2039-01-01T00:00:00.000000Z"
+    tid = db.insert_query_trace(paths.state_db, route="local", question_hash="test", created_at=prior)
+    result = QueryResultV031(question="q", route="local", trace_id=tid, prompt_trace_ids=["PTR-A"])
+    QueryOrchestrator(paths, DynamicFakeClient())._update_context_trace_after_synthesis(result, latency_ms=1)
+    updated = db.get_query_trace(paths.state_db, tid)
+    assert updated["created_at"] > prior
+    assert updated["prompt_trace_ids"] == ["PTR-A"]

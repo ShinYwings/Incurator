@@ -474,6 +474,27 @@ describe("resolveSelectionReferencesAsync", () => {
  * test green and the feature dead.
  */
 describe("resolveSelectionContextAsync — citations and provenance join the block", () => {
+  it("carries the exact numbered source page into the provenance record", async () => {
+    const { block, provenance } = await resolveSelectionContextAsync("", {
+      documentKey: "numbered-lookup", pageCount: 11,
+    }, async n => n === 10 ? "References\n[12] Located. 2020.\n[13] Other."
+      : n === 11 ? "[14] Another." : "Body", undefined, "reference 12");
+    expect(block).not.toContain("Other.");
+    expect(provenance.items.map(i => i.label)).toContain("[12]");
+    expect(provenance.items.map(i => i.detail)).toContain("p.10");
+    expect(provenance.items.map(i => i.detail)).not.toContain("p.11");
+  });
+
+  it("shares text for two resolved figures on one page while keeping both labels and page observations", async () => {
+    const { block, provenance } = await resolveSelectionContextAsync("Figure 4", {
+      windowPages: [page(5, "Figure 4. UNIQUE\nFigure 5. Details")], pageNum: 5,
+    }, async () => "", undefined, "Explain Figure 5 and Figure 4");
+    expect(block.match(/UNIQUE/g)).toHaveLength(1);
+    expect(block).toContain('label="Figure 4"');
+    expect(block).toContain('label="Figure 5"');
+    expect(provenance.items.map(i => i.detail)).toEqual(["p.5", "p.5", "p.5"]);
+  });
+
   const BIB = "References\n[8] A. Author. The cited work. In CVPR, 2023.";
 
   function source(documentId: string) {

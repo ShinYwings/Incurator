@@ -118,6 +118,9 @@ class QueryRequest:
     mode: str = "auto"  # auto | local | global | explore | source-section
     source_key: str = ""  # source id / relpath for source-section
     session_id: str | None = None
+    # The user-selected retrieval cost and scope are independent of the
+    # underlying route. Omission keeps the original automatic pipeline.
+    knowledge_mode: str | None = None
 
     @property
     def working_query(self) -> str:
@@ -136,7 +139,7 @@ class StructuredLocator:
     relpath: str | None            # vault-relative path (None for external_uri)
     heading: str | None            # nearest heading above the span (Markdown)
     block_id: str | None           # Obsidian block anchor ^block-id (Markdown)
-    page_number: int | None        # verified printed page number (PDF)
+    page_number: int | None        # verified 1-based physical page (PDF)
     toc_id: str | None             # PDF table-of-contents section id
     external_uri: str | None       # reference-mode external URI
     # exact | fallback_file | fallback_source | duplicate_anchor | stale | unavailable
@@ -166,6 +169,19 @@ class EvidenceItem:
     support_status: str = ""
     # §29.5: resolved sub-document locator; None when no backing source_span_id.
     locator: StructuredLocator | None = None
+    # Indexed formula preservation verdict, independent of claim support.
+    formula_status: str = ""
+    truth_status: str = ""
+    # A projected page may stand for more than one typed artifact.
+    artifact_id: str = ""
+    # A preview can omit a changed prefix or suffix. Keep the complete
+    # search body's fingerprint only in internal trace diagnostics.
+    artifact_body_hash: str = ""
+    # Transient (anchor ID, verified condition) for admission only. Omit
+    # this alternative from stored evidence and provider payloads.
+    compact_condition: tuple[str, str] | None = field(default=None, repr=False, compare=False)
+    # Optional verified expansion of this exact preview after admission.
+    expanded_claim: str = field(default="", repr=False, compare=False)
 
 
 @dataclass
@@ -182,6 +198,9 @@ class EvidencePack:
     retrieval_execution_id: str = ""
     # §28.4: per-route omission counts (e.g. {"global_reports": 5}).
     omitted_counts: dict = field(default_factory=dict)
+    # Transient (method span, qualifying span). Join them only after
+    # final scope, page verification and budget selection.
+    qualification: tuple[str, str] | None = None
 
     def evidence_block(self, *, max_chars: int = 16000) -> str:
         """Render items within max_chars; append explicit omission marker (§28.3).

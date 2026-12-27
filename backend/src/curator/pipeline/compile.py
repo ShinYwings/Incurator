@@ -18,15 +18,20 @@ from __future__ import annotations
 import json
 import logging
 import hashlib
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 from collections.abc import Callable
+from functools import lru_cache
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 from .. import config as cfg
 from .. import constants as consts
-from .. import db, parsers
+from .. import db, durable_io, parsers
 from ..retrieval import materializer
+from ..source_identity import normalize_relpath
 from . import (
     authored_topology,
     community_reports,
@@ -118,13 +123,12 @@ class CompileResult:
         return self.error is None
 
 
-def _section_dicts(paths: cfg.WikiPaths, relpath: str):
-    """Re-parse a source into structural sections (full text)."""
+def _source_records(paths: cfg.WikiPaths, relpath: str) -> tuple[str, list[source_spans.SpanRecord]]:
+    """Compile the same page-local evidence that instant L1 registers."""
     from ..ingest_raw import _extract_structural_sections, _resolve_reference_source
 
-    file_path = paths.root / relpath
-    parsed = parsers.parse(_resolve_reference_source(paths, file_path))
-    return parsed.title, _extract_structural_sections(parsed)
+    parsed = parsers.parse(_resolve_reference_source(paths, paths.root / relpath))
+    return parsed.title, source_spans.spans_from_parsed(parsed, _extract_structural_sections(parsed))
 
 
 def _audit_content_hash(generation: dict[str, Any]) -> str:
@@ -141,7 +145,7 @@ def _audit_content_hash(generation: dict[str, Any]) -> str:
 #
 # The DB stores only a 200-char `text_preview`; the full span text is hydrated
 # on demand from the registered source file. Hydration re-parses the source with
-# the SAME deterministic parser + `spans_from_sections` that produced the stored
+# the SAME deterministic parser + `spans_from_parsed` that produced the stored
 # spans, so every re-derived `content_hash` matches a stored span's hash — which
 # IS the verification key. The preview is never silently substituted: an
 # unreadable source or a content-hash drift raises `SpanTextUnavailable`, and
@@ -223,13 +227,159 @@ def _paths_from_state_db(db_path: Path) -> cfg.WikiPaths:
     return cfg.paths_from_config(root)
 
 
-def _reparse_hash_index(paths: cfg.WikiPaths, relpath: str) -> dict[str, str]:
-    """Map ``content_hash -> exact full span text`` by re-parsing one source."""
-    _title, sections = _section_dicts(paths, relpath)
-    return {
-        record.content_hash: record.text
-        for record in source_spans.spans_from_sections(sections)
-    }
+class _SpanTextIndex(dict[str, str]):
+    """Full text and its independently verified first physical page, keyed by hash."""
+
+    def __init__(self, texts: dict[str, str], pages: dict[str, int]) -> None:
+        super().__init__(texts)
+        self.pages = pages
+        self.anchors: dict[str, list[str | None]] = {}
+
+
+def _span_text_index(target: Path) -> _SpanTextIndex:
+    from ..ingest_raw import _extract_structural_sections, _infer_sections_from_layout
+
+    # Parse once. Keep the first physical occurrence for repeated text,
+    # matching the source-local uniqueness constraint on registered spans.
+    parsed = parsers.parse(target)
+    sections = _extract_structural_sections(parsed)
+    records = source_spans.spans_from_parsed(parsed, sections)
+    index = _SpanTextIndex({record.content_hash: record.text for record in records}, {})
+    pages = parsed.metadata.get("pdf_pages") if parsed.file_type == "pdf" else None
+    if pages:
+        for record in records:
+            if record.page_number:
+                index.pages.setdefault(record.content_hash, record.page_number)
+                index.anchors.setdefault(record.content_hash, [record.section_title, record.toc_id])
+        # Earlier releases split at inferred headings or joined whole pages
+        # under a bookmark. Recover their exact text hashes for old citations
+        # without treating a chapter start as the location of a passage.
+        if not parsed.metadata.get("pdf_toc"):
+            sections.extend(_infer_sections_from_layout(pages, legacy=True))
+        for record in source_spans.spans_from_sections(sections):
+            index.setdefault(record.content_hash, record.text)
+    return index
+
+
+def _pdf_digest(target: Path) -> bytes:
+    # Cache hits must respect the parser's regular-file and cloud access checks.
+    from .. import file_access
+
+    if file_access.probe(target) is not file_access.Reachability.OK:
+        raise SpanTextUnavailable(f"PDF unavailable: {target.name}")
+    digest = hashlib.sha256()
+    with target.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.digest()
+
+
+def _pdf_cache_identity(target: Path, digest: bytes) -> str:
+    # An unreadable or malformed distribution must disable reuse, not parsing.
+    versions = []
+    try:
+        from packaging.version import Version
+
+        for package in ("pymupdf", "pymupdf4llm"):
+            version = metadata.version(package)
+            if not isinstance(version, str):
+                return ""
+            Version(version)  # Validate but retain the exact version in the key.
+            versions.append(version)
+    except (ImportError, OSError, KeyError, ValueError):
+        return ""
+    # Bump the segmentation revision if the parser or span boundaries change.
+    key = json.dumps(["pdf-spans-v4", *versions, str(target), digest.hex()])
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _read_pdf_map(cache: Path, identity: str) -> _SpanTextIndex | None:
+    # Bind the complete map (including omissions) to the current PDF revision.
+    # A partially copied map must never make a genuine citation look missing.
+    try:
+        checksum, body = cache.read_text(encoding="utf-8").split("\n", 1)
+        if checksum != hashlib.sha256((identity + body).encode()).hexdigest():
+            return None
+        data = json.loads(body)
+        if not isinstance(data, dict):
+            return None
+        index, pages = data.get("texts"), data.get("pages")
+        if isinstance(index, dict) and isinstance(pages, dict) and all(
+            isinstance(text, str) and source_spans._hash(text) == key for key, text in index.items()
+        ) and all(
+            key in index and type(page) is int and page > 0 for key, page in pages.items()
+        ):
+            anchors = data.get("anchors")
+            if not isinstance(anchors, dict) or anchors.keys() != pages.keys() or not all(
+                isinstance(pair, list) and len(pair) == 2
+                and all(x is None or isinstance(x, str) for x in pair)
+                for pair in anchors.values()
+            ):
+                return None
+            result = _SpanTextIndex(index, pages)
+            result.anchors = anchors
+            return result
+    except (OSError, ValueError, RecursionError):
+        return None
+    return None
+
+
+@lru_cache(maxsize=8)
+def _pdf_span_index(
+    _source: Path, target: Path, digest: bytes, cache: Path | None, identity: str,
+) -> _SpanTextIndex:
+    # Each L2 publish hydrates the whole corpus. Keep only private span indexes,
+    # isolated by registered path, and never cache a PDF that changed mid-parse.
+    # Each Obsidian question starts a new CLI. Reuse exactly one disposable
+    # per-source copy in the machine PDF cache, never in the synced vault.
+    if cache:
+        cached = _read_pdf_map(cache, identity)
+        if cached is not None:
+            return cached
+    index = _span_text_index(target)
+    if _pdf_digest(target) != digest:
+        raise SpanTextUnavailable("PDF changed during hydration")
+    if cache:
+        body = json.dumps(
+            {"texts": index, "pages": index.pages, "anchors": index.anchors},
+            ensure_ascii=False, separators=(",", ":"),
+        )
+        checksum = hashlib.sha256((identity + body).encode()).hexdigest()
+        try:
+            durable_io.atomic_write_text(cache, checksum + "\n" + body, mode=0o600)
+        except OSError:
+            logger.warning("PDF hydration cache unavailable", exc_info=True)
+    return index
+
+
+def _reparse_hash_index(paths: cfg.WikiPaths, relpath: str) -> _SpanTextIndex:
+    """Map content hashes to full text at the current reference target."""
+    from ..ingest_raw import _resolve_reference_source
+
+    source = paths.root / relpath
+    target = _resolve_reference_source(paths, source)
+    if target.suffix.lower() != ".pdf":
+        return _span_text_index(target)
+    resolved = target.resolve(strict=True)
+    if resolved.suffix.lower() != ".pdf":
+        # Preserve extension-based dispatch for a link to an extensionless file.
+        return _span_text_index(target)
+    cache = None
+    if paths.config_file.is_file():
+        name = hashlib.sha256(str(source).encode()).hexdigest()
+        cache = paths.pdf_pages / "spans" / f"{name}.json"
+    digest = _pdf_digest(resolved)
+    identity = _pdf_cache_identity(resolved, digest)
+    index = (
+        _pdf_span_index(source, resolved, digest, cache, identity)
+        if identity else _span_text_index(resolved)
+    )
+    if _resolve_reference_source(paths, source).resolve(strict=True) != resolved:
+        raise SpanTextUnavailable("PDF reference changed during hydration")
+    # Reading a large map can race an in-place edit even on a cache hit.
+    if _pdf_digest(resolved) != digest:
+        raise SpanTextUnavailable("PDF changed during hydration")
+    return index
 
 
 def hydrate_span_text(db_path: Path, span_id: str) -> str:
@@ -241,27 +391,63 @@ def hydrate_span_text(db_path: Path, span_id: str) -> str:
     source is missing/unreadable or no current span matches the stored hash
     (content drift).
     """
-    with db.connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT relpath, content_hash FROM source_spans WHERE id = ?",
-            (span_id,),
-        ).fetchone()
-    if row is None:
-        raise SpanTextUnavailable(f"unknown source span: {span_id}")
-    paths = _paths_from_state_db(db_path)
-    try:
-        index = _reparse_hash_index(paths, row["relpath"])
-    except Exception as e:  # missing / unreadable / unparseable source file
-        raise SpanTextUnavailable(f"source unreadable for span {span_id}: {e}") from e
-    text = index.get(row["content_hash"])
+    text = hydrate_spans(db_path, [span_id]).get(span_id)
     if text is None:
-        raise SpanTextUnavailable(
-            f"span {span_id} not found in current source (content-hash drift)"
-        )
+        raise SpanTextUnavailable(f"span {span_id} unavailable or no longer matches its source")
     return text
 
 
-def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
+def _unchanged_blocks(
+    paths: cfg.WikiPaths, rows: list[Any], locations: dict[str, dict],
+) -> dict[str, str]:
+    """Recover exact Markdown blocks if the parser now splits them differently."""
+    # A changed heading/fence boundary can leave the entire original passage
+    # intact. Require one complete block in the unchanged registered source.
+    # The preview checks identity only. Return the exact parsed block.
+    relpath = rows[0]["current_path"]
+    root = paths.root.resolve()
+    target = root / relpath
+    if (target.suffix.lower() != ".md" or Path(relpath).is_absolute()
+            or not target.is_relative_to(root) or target.resolve() != target):
+        return {}
+    with db.connect(paths.state_db) as conn:
+        owners = [r for r in conn.execute("SELECT id, relpath FROM sources")
+                  if normalize_relpath(r["relpath"]) == normalize_relpath(relpath)]
+    if len(owners) != 1 or owners[0]["id"] != rows[0]["source_id"]:
+        return {}
+    parsed = parsers.parse(target)
+    if parsed.content_hash != rows[0]["source_hash"]:
+        return {}
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", parsed.text) if b.strip()]
+    counts = Counter(blocks)
+    # A historical heading can be inside a code fence today. The hash
+    # proves text, never its heading or role. Retain such a block as code
+    # only. Do not infer structure for a block crossing a fence boundary.
+    regions = list(source_spans.markdown_regions(parsed.text))
+    wanted = {r["content_hash"]: r for r in rows}
+    out: dict[str, str] = {}
+    cursor = 0
+    for block in blocks:
+        start = parsed.text.index(block, cursor)
+        cursor = start + len(block)
+        row = wanted.get(source_spans._hash(block))
+        if (not row or counts[block] != 1
+                or " ".join(block.split())[:source_spans._PREVIEW_CHARS] != row["text_preview"]):
+            continue
+        fenced = next((code for a, b, code in regions if a <= start and cursor <= b), None)
+        if fenced is None or (row["span_type"] == "code" and not fenced):
+            continue
+        locations[row["id"]] = {
+            "section_title": None, "toc_id": None, "page_number": None,
+            "span_type": "code" if fenced else row["span_type"],
+        }
+        out[row["id"]] = block
+    return out
+
+
+def hydrate_spans(
+    db_path: Path, span_ids: list[str], locations: dict[str, dict] | None = None,
+) -> dict[str, str]:
     """Best-effort batch hydration, re-parsing each cited source only once.
 
     Returns ``span_id -> full text`` for every span that hydrates and verifies;
@@ -271,6 +457,10 @@ def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
     """
     if not span_ids:
         return {}
+    # Location overrides belong to this proof only. Never mutate the
+    # registered path or heading, which remain inputs to scope checks.
+    if locations is None:
+        locations = {}
     # Chunk the IN (...) parameter list under SQLite's variable cap so a source
     # with thousands of spans does not crash bulk hydration.
     rows: list[Any] = []
@@ -280,19 +470,53 @@ def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
             placeholders = ",".join("?" for _ in chunk)
             rows.extend(
                 conn.execute(
-                    f"SELECT id, relpath, content_hash FROM source_spans "
-                    f"WHERE id IN ({placeholders})",
+                    "SELECT s.id, s.relpath, s.content_hash, s.text_preview, s.span_type, "
+                    "s.source_id, s.metadata, s.section_title, s.toc_id, "
+                    "src.relpath AS current_path, src.file_type, "
+                    "src.is_reference, src.content_hash AS source_hash FROM source_spans s "
+                    f"LEFT JOIN sources src ON src.id=s.source_id WHERE s.id IN ({placeholders})",
                     tuple(chunk),
                 ).fetchall()
             )
     paths = _paths_from_state_db(db_path)
     by_relpath: dict[str, list[Any]] = {}
+    moved: list[str] = []
     for row in rows:
-        by_relpath.setdefault(row["relpath"], []).append(row)
+        # An old section start is not proof of a physical location. Clear
+        # it even when the file is missing, inaccessible or has drifted.
+        if row["file_type"] == "pdf":
+            locations[row["id"]] = {"page_number": None}
+            if (not row["current_path"]
+                    or normalize_relpath(row["relpath"]) != normalize_relpath(row["current_path"])):
+                continue
+        # Do not reparse a reassigned old path, even if the same paragraph
+        # exists there. A move needs the same proof as a local query.
+        if (row["current_path"] and row["file_type"] == "md"
+                and normalize_relpath(row["relpath"]) != normalize_relpath(row["current_path"])):
+            moved.append(row["id"])
+        else:
+            by_relpath.setdefault(row["relpath"], []).append(row)
     out: dict[str, str] = {}
+    if moved and paths.state_db.resolve() == db_path.resolve():
+        from ..retrieval.evidence import _moved_passages
+
+        verified = _moved_passages(paths, moved, None)
+        for sid in moved:
+            item = verified.get(sid)
+            if item and item.locator:
+                out[sid] = item.text
+                locations[sid] = {"relpath": item.locator.relpath}
     for relpath, group in by_relpath.items():
         try:
             index = _reparse_hash_index(paths, relpath)
+            missing = [
+                row for row in group if row["content_hash"] not in index
+                and row["file_type"] == "md" and not row["is_reference"]
+                and row["span_type"] in ("heading_section", "code")
+                and not row["metadata"]
+            ]
+            if missing and paths.state_db.resolve() == db_path.resolve():
+                out.update(_unchanged_blocks(paths, missing, locations))
         except Exception as e:
             # KEEP broad: best-effort batch hydration — a source that is missing
             # or unparseable just omits its spans (caller flags them); now logged
@@ -303,6 +527,14 @@ def hydrate_spans(db_path: Path, span_ids: list[str]) -> dict[str, str]:
             text = index.get(row["content_hash"])
             if text is not None:
                 out[row["id"]] = text
+                if row["file_type"] == "pdf":
+                    location = locations[row["id"]]
+                    location["page_number"] = index.pages.get(row["content_hash"])
+                    # An exact page can still contain several sections. Do
+                    # not grant the historical heading a stronger proof.
+                    if (location["page_number"] and (row["section_title"] or row["toc_id"])
+                            and index.anchors.get(row["content_hash"]) != [row["section_title"], row["toc_id"]]):
+                        location["file_only"] = True
     return out
 
 
@@ -355,14 +587,13 @@ def compile_source_l2(
         )
     db.set_source_layer_status(paths.state_db, source_id, "l2", "running")
     try:
-        title, sections = _section_dicts(paths, relpath)
+        title, spans = _source_records(paths, relpath)
     except Exception as e:
         # KEEP broad: L2 parse boundary — any parse failure is surfaced (l2 status
         # set to error + returned as a CompileResult error), never swallowed.
         db.set_source_layer_status(paths.state_db, source_id, "l2", "error", error=str(e))
         return CompileResult(source_id=source_id, error=f"parse failed: {e}")
 
-    spans = source_spans.spans_from_sections(sections)
     span_ids = source_spans.store_source_spans(paths.state_db, source_id, relpath, spans)
     span_inputs = [
         {"id": span_ids[i], "text": spans[i].text, "section_title": spans[i].section_title}
@@ -424,15 +655,21 @@ def compile_source_l2(
                 str(relpath),
                 source_text,
             )
-        with db.connect(paths.state_db) as conn:
-            for uid in ku_result.unit_ids:
-                conn.execute(
-                    "UPDATE knowledge_units SET generation_id = ? WHERE id = ?",
-                    (gen_id, uid),
-                )
+        db_path = paths.state_db
+        with db.connect(db_path) as conn:
+            conn.executemany(
+                "UPDATE knowledge_units SET generation_id = ? WHERE id = ?",
+                ((gen_id, uid) for uid in ku_result.unit_ids),
+            )
         span_texts = {str(item["id"]): str(item["text"]) for item in span_inputs}
-        for unit_id in ku_result.unit_ids:
-            validate_claim_support(paths.state_db, unit_id, span_texts=span_texts)
+        # One transaction per group amortizes validation reads and writes
+        # while releasing the writer between groups on book-length sources.
+        # All groups remain staged and resumable until the publish gate.
+        group_size = 256
+        for start in range(0, len(ku_result.unit_ids), group_size):
+            with db.connect(db_path) as conn:
+                for uid in ku_result.unit_ids[start:start + group_size]:
+                    validate_claim_support(db_path, uid, span_texts=span_texts, conn=conn)
         # Graph LLM extraction runs DURING staging (returning data IN MEMORY) so a
         # graph failure occurs BEHIND the publish gate: it discards the staged
         # units and never leaves a published generation without its graph (§26.3).
@@ -455,13 +692,16 @@ def compile_source_l2(
         fingerprint = _source_content_hash(paths.state_db, source_id)
         authored_graph = authored_topology.AuthoredPersistence()
         with db.connect(paths.state_db) as conn:
+            # Bind graph support to the final ids of exactly the units the
+            # extractor saw. A carried omission never asserted this relation.
+            stable_ids: dict[str, str] = {}
             reconcile_source(
                 paths.state_db, source_id,
                 current_span_ids=span_ids, candidate_unit_ids=ku_result.unit_ids,
-                generation_id=gen_id, conn=conn,
+                generation_id=gen_id, stable_ids=stable_ids, conn=conn,
             )
             graph = graph_index.persist_graph_data(
-                paths.state_db, graph_data, conn=conn,
+                paths.state_db, graph_data, conn=conn, stable_ids=stable_ids,
                 units=staged_units, source_lineage_hash=source["content_hash"],
             )
             authored_graph = authored_topology.persist_authored_topology(
@@ -471,6 +711,9 @@ def compile_source_l2(
                 generation_id=gen_id,
                 conn=conn,
             )
+            # A full source extraction supersedes its old claims. The
+            # DB-only revalidator, in contrast, cannot retire checkpoints.
+            _retire_prior_generation_units(paths.state_db, source_id, gen_id, conn=conn)
             _publish_generation(
                 paths.state_db,
                 source_id,
@@ -571,7 +814,7 @@ def compile_source_l2(
         atom_ids=atom_ids,
         knowledge_unit_ids=[str(unit["id"]) for unit in units],
         entity_ids=sorted(
-            set(graph.entity_ids.values()) | set(authored_graph.entity_ids)
+            graph.resolved_entity_ids | set(authored_graph.entity_ids)
         ),
         prompt_trace_ids=trace_ids,
     )
@@ -963,11 +1206,7 @@ def _publish_generation(
     authored_relation_ids: tuple[str, ...] = (),
     conn: Any = None,
 ) -> None:
-    """Atomically publish a staged generation: retire the source's prior-generation
-    units, then flip this generation authoritative (prior → discarded). Assumes the
-    generation's units are already attributed and the publish gate has passed.
-    Pass ``conn`` so the retire + flip run in the caller's single transaction."""
-    _retire_prior_generation_units(db_path, source_id, generation_id, conn=conn)
+    """Record the verified set and flip ownership inside the caller's transaction."""
     verified_ids = sorted(
         str(u["id"]) for u in db.list_generation_units(db_path, generation_id, conn=conn)
     )
@@ -1048,8 +1287,8 @@ def recompile_source(
 ) -> dict:
     """Stage, validate, and atomically publish one source's compiled claims as a
     `GEN-` generation (SYSTEM_BEHAVIOR §26.3) — the DB-level re-publish path (no
-    LLM). It re-validates the source's active units, and on a passing gate
-    attributes them to a staged generation and publishes.
+    LLM). Revalidate published units plus unowned legacy seeds. Exclude
+    interrupted checkpoints and discarded or in-flight generations.
 
     - Unchanged rebuild — same source `content_hash` + same prompt contract
       version — reuses the existing authoritative generation and returns the
@@ -1057,7 +1296,7 @@ def recompile_source(
     - A failed compile (`_inject_failure`, an audit violation, or any raised
       error) discards the staged generation and re-raises; the prior
       authoritative generation, projections, and search state are untouched
-      (attribution happens only AFTER the gate clears — Flaw-2-safe).
+      (the attribution and gate share one rollback boundary).
 
     `_inject_failure` is a test seam that simulates a failure at the staged
     compile boundary.
@@ -1079,31 +1318,25 @@ def recompile_source(
     try:
         if _inject_failure:
             raise RuntimeError(f"compile failure injected: {_inject_failure}")
-        # Validate, audit, attribute, and flip atomically in ONE transaction
-        # (DB-level re-publish: all of the source's active units belong to this
-        # generation). The publish gate runs INSIDE the transaction, AFTER
-        # re-validation, so it audits the exact uncommitted state about to be
-        # published — never a pre-validation snapshot. This lets a re-validation
-        # heal a transiently-dangling support (re-write it against the live span)
-        # instead of the gate refusing to republish, while a genuine structural
-        # break still raises and rolls the whole transaction back: no partial
-        # publish, no mutated served state (§26.3).
+        # Attribute exactly the claims being revalidated, then check their
+        # uncommitted state. The discarded-history exemption must never
+        # apply to an incoming claim. Legacy seeds lack a producer trace.
         with db.connect(db_path) as conn:
-            unit_ids = [
-                str(r[0]) for r in conn.execute(
-                    "SELECT id FROM knowledge_units "
-                    "WHERE source_id = ? AND retired_at IS NULL ORDER BY created_at",
-                    (source_id,),
-                ).fetchall()
-            ]
-            for uid in unit_ids:
-                validate_claim_support(db_path, uid, conn=conn)
-            _run_publish_gate(db_path, source_id, conn=conn)
             conn.execute(
                 "UPDATE knowledge_units SET generation_id = ? "
-                "WHERE source_id = ? AND retired_at IS NULL",
-                (gen_id, source_id),
+                "WHERE source_id = ? AND retired_at IS NULL AND ("
+                "generation_id IN (SELECT id FROM compiler_generations WHERE source_id = ? "
+                "AND status = 'authoritative') OR "
+                "(generation_id IS NULL AND COALESCE(prompt_run_id, '') = ''))",
+                (gen_id, source_id, source_id),
             )
+            unit_ids = conn.execute(
+                "SELECT id FROM knowledge_units WHERE generation_id = ? AND retired_at IS NULL "
+                "ORDER BY created_at, id", (gen_id,),
+            ).fetchall()
+            for row in unit_ids:
+                validate_claim_support(db_path, str(row[0]), conn=conn)
+            _run_publish_gate(db_path, source_id, conn=conn)
             authored_relation_ids = _reconcile_db_only_authored_membership(
                 source_id=source_id,
                 prior=prior,
@@ -1167,7 +1400,7 @@ def compile_global_l3(
     paths.concepts.mkdir(parents=True, exist_ok=True)
     l3_errors: list[str] = []
     l4_errors: list[str] = []
-    # (2) Prose pass over each SERVED (non-retired) report, merge-upserted by key.
+    # (2) Prose pass over each served report, guarded by exact revision.
     # rebuild_graph_generation already recorded the report's precise artifact
     # dependencies (report->relation, report->span), so the prose pass adds no
     # broad dependency rows.
@@ -1179,7 +1412,7 @@ def compile_global_l3(
             if not rep_id:
                 continue
             full = db.get_community_report(paths.state_db, rep_id)
-            if not full:
+            if not full or full["retired_at"] is not None:
                 continue
             concept_id = _concept_id_for_report(full)
             full["atom_ids"] = _atom_ids_for_report(paths, full)
@@ -1190,7 +1423,7 @@ def compile_global_l3(
         except Exception as e:
             # KEEP broad: per-report prose is best-effort — collect the error and
             # continue so one bad report does not abort the whole L3 pass; the
-            # aggregated errors gate the synthesis step below.
+            # synthesis below can still consume the completed reports.
             logger.warning("Community report prose failed: %s", e)
             l3_errors.append(str(e))
 
@@ -1244,12 +1477,7 @@ def compile_global_l3(
     # had succeeded, and the L4 message claimed "synthesis not attempted" in the
     # one case where it demonstrably had been attempted and had thrown.
     l3_error_msg = "; ".join(l3_errors) if l3_errors else None
-    if l3_errors:
-        l4_error_msg = "L3 prerequisite failed; synthesis not attempted"
-    elif l4_errors:
-        l4_error_msg = "; ".join(l4_errors)
-    else:
-        l4_error_msg = None
+    l4_error_msg = "; ".join(l4_errors) if l4_errors else None
     error_msg = "; ".join(
         part
         for part in (
@@ -1279,7 +1507,7 @@ def compile_global_l3(
     # `l4_status='done'` in the same round it was marked `l3_status='error'`.
     synthesis_report_ids = {
         report_id
-        for node in db.list_synthesis_nodes(paths.state_db)
+        for node in synthesis.current_synthesis_nodes(paths.state_db)
         for report_id in (node.get("community_report_ids") or [])
     }
     synthesis_span_ids = {
@@ -1320,10 +1548,12 @@ def compile_global_l3(
             paths.state_db, sid, "l4", source_l4_status, error=db.UNSET
         )
 
+    # L3 commits per report. Even if other reports failed, publish the
+    # committed subset and drop invalidated search rows before reporting it.
+    materializer.materialize_search_documents(paths.state_db)
     if l3_errors or l4_errors:
         raise RuntimeError(f"L3 global clustering encountered errors: {error_msg}")
 
-    materializer.materialize_search_documents(paths.state_db)
     return concept_ids
 
 
@@ -1363,7 +1593,7 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
     }
     synthesis_span_ids = {
         span_id
-        for node in db.list_synthesis_nodes(paths.state_db)
+        for node in synthesis.current_synthesis_nodes(paths.state_db)
         for report_id in (node.get("community_report_ids") or [])
         for report in live_reports
         if report.get("id") == report_id
@@ -1390,10 +1620,6 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
             report_source_ids = _source_ids_for_span_ids(conn, report_span_ids)
         if synthesis_span_ids:
             synthesis_source_ids = _source_ids_for_span_ids(conn, synthesis_span_ids)
-        has_synthesis = (
-            conn.execute("SELECT 1 FROM synthesis_nodes LIMIT 1").fetchone()
-            is not None
-        )
         completed_rows = conn.execute(
             "SELECT id, l2_status, l3_status, l4_status, layer_error FROM sources "
             "WHERE l2_status IN ('done', 'skipped')"
@@ -1427,7 +1653,7 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
         else:
             desired_l4 = (
                 "done"
-                if desired_l2 == "done" and has_synthesis and source_id in synthesis_source_ids
+                if desired_l2 == "done" and source_id in synthesis_source_ids
                 else "skipped"
             )
         if row["l4_status"] != desired_l4:
@@ -1480,7 +1706,7 @@ def reemit_projections(paths: cfg.WikiPaths) -> dict[str, int]:
         report_concept_ids[report["id"]] = concept_id
         n_concepts += 1
 
-    synthesis_nodes = db.list_synthesis_nodes(paths.state_db)
+    synthesis_nodes = synthesis.current_synthesis_nodes(paths.state_db)
     with db.connect(paths.state_db) as conn:
         for node in synthesis_nodes:
             concept_ids = sorted(

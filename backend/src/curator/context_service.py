@@ -5,15 +5,21 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from . import config as cfg
 from . import curate_yml, db, asset_identity
+from .db.schema import _chunked
 from .retrieval import evidence as evidence_mod
 from .retrieval import router
+from .source_identity import normalize_relpath
 from .retrieval.models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
 
 __all__ = ["ContextService"]
@@ -133,8 +139,12 @@ def _hash_epoch_rows(conn, sql: str) -> tuple[int, str]:
     return count, hasher.hexdigest()
 
 
-def _source_epoch(paths: cfg.WikiPaths) -> dict[str, Any]:
-    with db.connect(paths.state_db) as conn:
+def _source_epoch(paths: cfg.WikiPaths, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    # Both halves describe the same committed corpus. A child action already
+    # owns the write transaction for its snapshot check and handle admission.
+    with db._maybe_conn(paths.state_db, conn) as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
         source_count, source_hash = _hash_epoch_rows(
             conn,
             "SELECT id, content_hash FROM sources ORDER BY id",
@@ -152,12 +162,17 @@ def _source_epoch(paths: cfg.WikiPaths) -> dict[str, Any]:
     }
 
 
-def _snapshot(paths: cfg.WikiPaths, *, policy_hash: str, request: QueryRequest) -> dict[str, Any]:
-    closure = {
+def _digest(epoch: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(epoch, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _snapshot_scope(paths: cfg.WikiPaths, policy_hash: str, request: QueryRequest) -> str:
+    # Preserve the original request scope without persisting the question
+    # or raw source and workspace paths. Only the source epoch varies on rebase.
+    closure: dict[str, Any] = {
         "contract_version": "1",
         "schema_version": db.SCHEMA_VERSION,
         "workspace_path": str(paths.root.resolve()),
-        "source_epoch": _source_epoch(paths),
         "policy_hash": policy_hash,
         "request": {
             "mode": request.mode,
@@ -166,12 +181,22 @@ def _snapshot(paths: cfg.WikiPaths, *, policy_hash: str, request: QueryRequest) 
         },
         "tokenizer": "conservative",
     }
-    digest = hashlib.sha256(json.dumps(closure, sort_keys=True).encode("utf-8")).hexdigest()
+    if request.knowledge_mode:
+        closure["request"]["knowledge_mode"] = request.knowledge_mode
+    return _digest(closure)
+
+
+def _snapshot_id(scope: str, epoch: str) -> str:
+    digest = _digest({"scope": scope, "source_epoch": epoch})
+    return f"SNAP-{digest[:12]}"
+
+
+def _snapshot(paths: cfg.WikiPaths, *, policy_hash: str, request: QueryRequest) -> dict[str, Any]:
+    scope = _snapshot_scope(paths, policy_hash, request)
+    epoch = _digest(_source_epoch(paths))
     return {
-        "snapshot_id": f"SNAP-{digest[:12]}",
-        "source_epoch_hash": hashlib.sha256(
-            json.dumps(closure["source_epoch"], sort_keys=True).encode("utf-8")
-        ).hexdigest(),
+        "snapshot_id": _snapshot_id(scope, epoch),
+        "source_epoch_hash": epoch,
         "db_schema_version": db.SCHEMA_VERSION,
         "policy_hash": policy_hash,
         "tokenizer": "conservative",
@@ -196,20 +221,49 @@ def _apply_budget(
     items: list[EvidenceItem],
     *,
     limit_tokens: int,
+    max_items: int | None = None,
 ) -> tuple[list[EvidenceItem], list[EvidenceItem], dict[str, int | str]]:
     limit = max(0, limit_tokens)
     reserved = min(_DEFAULT_RESERVED_TOKENS, max(0, limit // 4))
     available = max(0, limit - reserved)
     selected: list[EvidenceItem] = []
     omitted: list[EvidenceItem] = []
+
+    def current(it: EvidenceItem) -> bool:
+        return (it.source_span_ids == [it.id] and it.evidence_status == "ok"
+                and it.truth_status in ("", "source_supported") and bool(it.text.strip()))
+
     used = 0
     for item in items:
+        if max_items is not None and len(selected) >= max_items:
+            omitted.append(item)
+            continue
         cost = _estimate_tokens(item.text)
+        # A longer ranked quote may no longer fit beside its rule. Only
+        # project a verified alternative when the rule survived admission.
+        # Keep the original intact for expansion if neither version fits.
+        if used + cost > available and item.compact_condition and current(item):
+            anchor, excerpt = item.compact_condition
+            if (excerpt and excerpt in item.text and any(it.id == anchor and current(it) for it in selected)
+                    and used + (short_cost := _estimate_tokens(excerpt)) <= available):
+                item = replace(item, text=excerpt, compact_condition=None)
+                cost = short_cost
+        # Only constrain admission after ranking. The original omitted order
+        # and full payloads belong to this snapshot for later expansion.
         if used + cost <= available:
             selected.append(item)
             used += cost
         else:
             omitted.append(item)
+    # A longer same-span preview must never cost a later passage its
+    # place. Spend only what remains after the original admission pass.
+    for i, item in enumerate(selected):
+        expanded = item.expanded_claim
+        if expanded and len(expanded) <= 1200 and current(item) and item.text in expanded:
+            extra = _estimate_tokens(expanded) - _estimate_tokens(item.text)
+            if used + extra <= available:
+                selected[i] = replace(item, text=expanded, expanded_claim="")
+                used += extra
     budget: dict[str, int | str] = {
         "limit_tokens": limit_tokens,
         "used_tokens": used,
@@ -292,23 +346,6 @@ def _selected_refs_from_payloads(items: list[dict[str, Any]]) -> dict[str, list[
     }
 
 
-def _source_meta_by_ids(db_path: Path, source_ids: list[int]) -> dict[int, dict[str, Any]]:
-    if not source_ids:
-        return {}
-    with db.connect(db_path) as conn:
-        placeholders = ",".join("?" for _ in source_ids)
-        rows = conn.execute(
-            f"""
-            SELECT id, relpath, file_type, external_ref, import_origin_ref,
-                   logical_source_id, is_reference
-              FROM sources
-             WHERE id IN ({placeholders})
-            """,
-            tuple(source_ids),
-        ).fetchall()
-    return {int(row["id"]): dict(row) for row in rows}
-
-
 def _locator_from_span(span: dict[str, Any], source: dict[str, Any] | None) -> StructuredLocator:
     # Single identity authority (SYSTEM_BEHAVIOR §29.6): is_reference and the
     # authoritative external open target (abs_path) come from one place.
@@ -358,13 +395,64 @@ def _locator_from_span(span: dict[str, Any], source: dict[str, Any] | None) -> S
 
 def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, StructuredLocator]:
     span_ids = sorted({span_id for item in items for span_id in item.source_span_ids})
-    spans = db.get_source_spans_by_ids(db_path, span_ids)
-    sources = _source_meta_by_ids(
-        db_path,
-        sorted({int(span["source_id"]) for span in spans if span.get("source_id") is not None}),
-    )
+    if not span_ids:
+        return {}
+    from .db._entities import _loads_obj
+    from .retrieval.materializer import pdf_page_revision
+
+    # A span with a deleted parent cannot authorize a locator. Resolve
+    # citations and source metadata together in one bounded read snapshot.
+    spans = []
+    sources = {}
+    with db.connect(db_path) as conn:
+        conn.execute("BEGIN")
+        for chunk in _chunked(span_ids):
+            marks = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                "SELECT s.id,s.relpath,s.span_type,s.section_title,s.page_number,s.toc_id,s.source_id,"
+                "s.content_hash,src.content_hash AS source_hash,d.provenance_json,"
+                "src.relpath AS current_path,src.file_type,src.external_ref,src.import_origin_ref,"
+                "src.logical_source_id,src.is_reference FROM source_spans s "
+                "JOIN sources src ON src.id=s.source_id "
+                "LEFT JOIN search_documents d ON src.file_type='pdf' AND d.doc_id='DOC-source_span-'||s.id "
+                "AND d.record_type='source_span' AND d.record_id=s.id AND d.source_id=s.source_id "
+                f"WHERE s.id IN ({marks})", chunk,
+            )
+            for row in rows:
+                span = dict(row)
+                if row["file_type"] == "pdf":
+                    # An indirect citation must not reopen every referenced
+                    # PDF. Use only a proof from this indexed source revision.
+                    proof = _loads_obj(row["provenance_json"])
+                    page = proof.get("page_number") if isinstance(proof, dict) else None
+                    file_only = isinstance(proof, dict) and proof.get("file_only") is True
+                    if type(page) is not int or proof.get("pdf_page_revision") != pdf_page_revision(
+                        span, row["source_hash"], page, file_only=file_only,
+                    ):
+                        page = None
+                    target = evidence_mod._pdf_locator_span(span, row["current_path"], page, file_only=file_only)
+                    if target is None:
+                        continue
+                    span = target
+                spans.append(span)
+                if row["source_id"] not in sources:
+                    sources[row["source_id"]] = {**span, "id": row["source_id"], "relpath": row["current_path"]}
+    # An indirect citation has no item locator of its own. Reverify only
+    # the Markdown spans whose persisted path or section can be obsolete.
+    locations: dict[str, dict] = {}
+    candidates = [
+        s["id"] for s in spans if (src := sources.get(s["source_id"]))
+        and src["file_type"] == "md" and (
+            s["span_type"] in ("heading_section", "code")
+            or normalize_relpath(s["relpath"]) != normalize_relpath(src["relpath"])
+        )
+    ]
+    if candidates:
+        evidence_mod._hydrate_full_texts(db_path, candidates, locations)
     return {
-        span["id"]: _locator_from_span(span, sources.get(int(span["source_id"])))
+        span["id"]: _locator_from_span(
+            {**span, **locations.get(span["id"], {})}, sources.get(int(span["source_id"]))
+        )
         for span in spans
         if span.get("id") is not None and span.get("source_id") is not None
     }
@@ -390,11 +478,20 @@ def _item_locator(
     item: EvidenceItem,
     locators_by_span: dict[str, StructuredLocator],
 ) -> StructuredLocator | None:
-    if item.locator is not None:
+    # A direct locator can carry a proven moved path. Keep it only when
+    # a cited span still belongs to that registered source.
+    if item.locator and any(
+        (current := locators_by_span.get(sid)) is not None and current.source_id == item.locator.source_id
+        and (item.locator.source_kind != "vault_pdf" or (
+            normalize_relpath(item.locator.relpath or "") == normalize_relpath(current.relpath or "")
+            and item.locator.external_uri == current.external_uri
+        ))
+        for sid in item.source_span_ids
+    ):
         return item.locator
     for span_id in item.source_span_ids:
         locator = locators_by_span.get(span_id)
-        if locator is not None:
+        if locator is not None and locator.source_id is not None:
             return locator
     if item.source_span_ids:
         return StructuredLocator(
@@ -416,19 +513,26 @@ def _item_payload(
     locators_by_span: dict[str, StructuredLocator],
 ) -> dict[str, Any]:
     locator = _locator_payload(_item_locator(item, locators_by_span))
-    orphaned_support = bool(
-        item.source_span_ids
-        and (
-            locator is None
-            or locator.get("locator_status") == "unavailable"
-            or locator.get("source_id") is None
-        )
-    )
-    truth_state = (
-        "orphaned_support"
-        if orphaned_support
-        else "source_supported" if item.source_span_ids else "derived"
-    )
+    # Ranking can use an old section title, but a provider renders the
+    # summary as a heading. Keep it only when the anchor is still valid.
+    # Reference filenames have a separate, validated citation channel.
+    title = item.title
+    if (locator and locator["source_kind"] == "vault_pdf" and not locator["heading"]
+            and item.source_span_ids == [item.id] and item.kind in {"source_span", "search_hit"}):
+        title = item.id if locator["external_uri"] else Path(locator["relpath"] or item.id).name
+    # A representative link serves navigation only. Every declared span
+    # must resolve before we can present a complete set of evidence.
+    orphaned_support = any(
+        (ref := locators_by_span.get(sid)) is None or ref.source_id is None
+        or ref.locator_status in {"unavailable", "stale"}
+        for sid in item.source_span_ids
+    ) or (item.truth_status == "source_supported" and not item.source_span_ids)
+    if orphaned_support:
+        truth_state = "orphaned_support"
+    elif item.community_report_id or item.synthesis_node_id:
+        truth_state = "derived"
+    else:
+        truth_state = item.truth_status or ("source_supported" if item.source_span_ids else "derived")
     freshness_state = "stale" if orphaned_support else item.evidence_status
     return {
         "item_id": item.id,
@@ -438,9 +542,9 @@ def _item_payload(
         ).hexdigest(),
         "kind": item.kind,
         "layer": item.kind,
-        "summary": item.title,
+        "summary": title,
         "detail": item.text,
-        "title": item.title,
+        "title": title,
         "text": item.text,
         "score": item.score,
         "community_report_id": item.community_report_id,
@@ -458,12 +562,182 @@ def _item_payload(
         # "unchecked" would report a validation failure that never applied to
         # them — the same overstatement in the opposite direction.
         "support_state": item.support_status or "not_applicable",
+        **({"formula_state": item.formula_status} if item.formula_status else {}),
         "freshness_state": freshness_state,
         "source_span_ids": item.source_span_ids,
         "locator": locator,
         "token_cost": _estimate_tokens(item.text),
         "expansion_handle": _expansion_handle(item.id),
         "verification_handle": _verification_handle(item.id),
+    }
+
+
+def _live_contradictions(conn: sqlite3.Connection, artifact: str) -> set[str]:
+    """Check the artifact's own assertions in one batch under the verification snapshot."""
+    from .db._entities import _graph_supports
+
+    # A claim may lose its support before the graph is rebuilt. The edge
+    # can still be valid for both endpoints through an independent claim.
+    if artifact.startswith("KNU-"):
+        ids = [row[0] for row in conn.execute(
+            "SELECT DISTINCT r.id FROM graph_relations r JOIN graph_relation_supports s ON s.relation_id=r.id "
+            "WHERE r.relation_type='contradicts' AND s.knowledge_unit_id=? AND s.support_status='verified'",
+            (artifact,),
+        )]
+        live, _ = _graph_supports(conn, ids, serving=True)
+        return {rid for rid, rows in live.items() if any(row["knowledge_unit_id"] == artifact for row in rows)}
+
+    # Authored links do not carry extracted claim supports. Both endpoints
+    # must still be canonical, including the one outside this item.
+    edges = conn.execute(
+        "SELECT r.id,r.edge_class FROM graph_relations r "
+        "JOIN graph_entities a ON a.id=r.source_entity_id AND a.resolution_state='canonical' "
+        "JOIN graph_entities b ON b.id=r.target_entity_id AND b.resolution_state='canonical' "
+        "WHERE r.relation_type='contradicts' AND r.lifecycle_status='active' "
+        "AND (r.source_entity_id=? OR r.target_entity_id=?)", (artifact, artifact),
+    ).fetchall()
+    live, _ = _graph_supports(conn, [rid for rid, kind in edges if kind == "extracted"], serving=True)
+    return {rid for rid, kind in edges if kind == "authored" or rid in live}
+
+
+def _recorded_links(
+    path: Path, conn: sqlite3.Connection, context: dict, item: dict, candidates: list[dict],
+) -> dict[str, list[str]] | None:
+    """Check explicit links under the same writer as the matching snapshot."""
+    warnings = ["checked recorded links only; semantic consistency not evaluated"]
+
+    def ids(raw: str | None) -> set[str]:
+        # Older atoms allow NULL. Malformed lists must never look like a
+        # successful negative check or contribute arbitrary nested values.
+        if raw is None:
+            return set()
+        try:
+            values = json.loads(raw)
+            if isinstance(values, list) and all(isinstance(v, str) and v.strip().encode() for v in values):
+                return set(values)
+        except (ValueError, RecursionError):
+            pass
+        warnings.append("recorded link list unreadable")
+        return set()
+
+    artifacts = context.get("artifact_ids", {})
+    key = item["record_id"]
+    artifact = artifacts.get(key, key)
+    indexed = item["kind"] == "search_hit"
+
+    def same_projection(title: str, body: str) -> bool:
+        # Direct graph rows carry the complete display. Search previews
+        # may be clipped inside an equation or omit a changed negation.
+        # Compare their pre-clipping digest to the *authoritative* text,
+        # since the index itself can still hold the previous revision.
+        if not indexed:
+            return item["title"] == title and item["detail"] == body
+        digest = context.get("artifact_body_hashes", {}).get(key)
+        return (item["title"] == (title.strip() or artifact)
+                and digest == hashlib.sha256(body.strip().encode()).hexdigest())
+
+    # A raw source span is its own evidence, never its own dependency.
+    dependencies = set(item.get("source_span_ids", [])) - {artifact}
+    dependencies.update(row[0] for row in conn.execute(
+        "SELECT depends_on_id FROM artifact_dependencies WHERE artifact_id=?", (artifact,),
+    ))
+    # Generation changes can invalidate one item even if the source epoch
+    # is unchanged. Reuse the same serving gates for L3 and the stamped L4
+    # layer. Never resolve an old entity through a replacement's edges.
+    spans = item.get("source_span_ids", [])
+    # Sharing a span with another claim cannot establish a conflict.
+    conflicts: set[str] = set()
+    if item.get("synthesis_node_id"):
+        from .pipeline.synthesis import current_synthesis_nodes
+        from .retrieval.materializer import synthesis_document
+
+        node = next((n for n in current_synthesis_nodes(path, conn=conn) if n["id"] == artifact), None)
+        if not node or node["source_span_ids"] != spans:
+            return None
+        body = synthesis_document(node, {})["body"] if indexed else evidence_mod._synthesis_body(node)
+        if not same_projection(node["title"], body):
+            return None
+        dependencies.update(node["community_report_ids"])
+    elif item.get("community_report_id"):
+        from .db._entities import _supported_reports
+        from .retrieval.materializer import report_document
+
+        reports = _supported_reports(conn, conn.execute("SELECT * FROM community_reports WHERE id=?", (artifact,)))
+        if not reports or reports[0]["source_span_ids"] != spans:
+            return None
+        body = report_document(reports[0], {})["body"] if indexed else evidence_mod._report_body(reports[0])
+        if not same_projection(reports[0]["title"], body):
+            return None
+        dependencies.update(reports[0]["entity_ids"])
+        dependencies.update(reports[0]["relation_ids"])
+    elif item["kind"] == "entity" or artifact.startswith("ENT-"):
+        entity = conn.execute(
+            "SELECT source_span_ids,knowledge_unit_ids,canonical_name,entity_type,description FROM graph_entities "
+            "WHERE id=? AND resolution_state='canonical'", (artifact,),
+        ).fetchone()
+        if not entity or ids(entity["source_span_ids"]) != set(spans):
+            return None
+        name = entity["canonical_name"]
+        title = name if indexed else f'{name} ({entity["entity_type"]})'
+        if not same_projection(title, entity["description"]):
+            return None
+        dependencies.update(ids(entity["knowledge_unit_ids"]))
+        conflicts = _live_contradictions(conn, artifact)
+    elif artifact.startswith("REL-"):
+        from .db._entities import _graph_supports, _supported_relations
+
+        supports, _ = _graph_supports(conn, [artifact], serving=True)
+        rows = conn.execute(
+            "SELECT r.*,a.canonical_name AS lhs,b.canonical_name AS rhs FROM graph_relations r "
+            "JOIN graph_entities a ON a.id=r.source_entity_id AND a.resolution_state='canonical' "
+            "JOIN graph_entities b ON b.id=r.target_entity_id AND b.resolution_state='canonical' "
+            "WHERE r.id=? AND r.lifecycle_status='active'", (artifact,),
+        )
+        relations = _supported_relations(conn, [dict(row) for row in rows], supports)
+        if not relations or ids(relations[0]["source_span_ids"]) != set(spans):
+            return None
+        # Match the materializer after serving-time evidence can remove
+        # stale descriptions and fall back to the proposition itself.
+        relation = relations[0]
+        title = f'{relation["lhs"]} {relation["relation_type"]} {relation["rhs"]}'.strip()
+        if not same_projection(title, relation["description"] or title):
+            return None
+        dependencies.update(row["knowledge_unit_id"] for row in supports.get(artifact, []))
+        if relation["relation_type"] == "contradicts":
+            conflicts.add(artifact)
+
+    if artifact.startswith("KNU-"):
+        unit = conn.execute(
+            "SELECT k.canonical_name,k.truth_status,k.support_status,k.formula_status,k.statement,k.source_span_ids,a.contradicts "
+            "FROM knowledge_units k JOIN compiler_generations g ON g.id=k.generation_id AND g.source_id=k.source_id "
+            "LEFT JOIN atoms a ON a.id=k.atom_node_id "
+            "WHERE k.id=? AND k.retired_at IS NULL AND g.status='authoritative'", (artifact,),
+        ).fetchone()
+        if (not unit or not same_projection(unit["canonical_name"], unit["statement"])
+                or ids(unit["source_span_ids"]) != set(spans)
+                or item["support_state"] != unit["support_status"]
+                or item.get("formula_state", unit["formula_status"]) != unit["formula_status"]
+                or item["truth_state"] not in {unit["truth_status"], "orphaned_support"}):
+            return None
+        conflicts = _live_contradictions(conn, artifact)
+        conflicts.update(ids(unit["contradicts"]))
+        if unit["truth_status"] == "contradiction":
+            conflicts.add(artifact)
+    if "artifact_ids" not in context and item["kind"] == "search_hit":
+        warnings.append("legacy search identity unavailable; refetch for complete links")
+
+    # A scoped synthesis can depend on out-of-scope reports. Never reveal
+    # their IDs through verification. Older traces have only a policy hash.
+    if context.get("source_restricted", bool(context["snapshot"].get("policy_hash"))):
+        allowed = {sid for row in candidates for sid in row.get("source_span_ids", [])}
+        allowed.update(artifacts.get(row["record_id"], row["record_id"]) for row in candidates)
+        dependencies.intersection_update(allowed)
+        conflicts.intersection_update(allowed)
+        warnings.append("links restricted to admitted pack records")
+    return {
+        "dependencies": sorted(dependencies),
+        "contradictions": sorted(conflicts),
+        "warnings": warnings,
     }
 
 
@@ -682,11 +956,13 @@ class ContextService:
         *,
         expected_snapshot_id: str | None = None,
         limit_tokens: int = _DEFAULT_BUDGET_LIMIT,
+        max_items: int | None = None,
     ) -> dict[str, Any]:
         started = time.monotonic()
         policy, policy_hash = curate_yml.resolve_curate_policy(
             request.workspace_path
         )
+        scope = _snapshot_scope(self.paths, policy_hash, request)
         snapshot = _snapshot(self.paths, policy_hash=policy_hash, request=request)
         if expected_snapshot_id and expected_snapshot_id != snapshot["snapshot_id"]:
             return _conflict_response(expected_snapshot_id, snapshot["snapshot_id"])
@@ -694,8 +970,6 @@ class ContextService:
         # Imported here, not at module scope: `query` reaches `retrieval` and
         # this module is reached from `retrieval.orchestrator`, which is the
         # cycle the rest of this codebase also breaks with a local import.
-        from dataclasses import replace
-
         from . import query as query_mod
 
         # Derive here, in the one place every surface passes through.
@@ -720,6 +994,7 @@ class ContextService:
         # worth paying for.
         if (
             self.client is not None
+            and request.knowledge_mode != "search"
             and request.english_query_status == "unset"
             # A caller may supply an english_query WITHOUT a status --
             # `plugin_api/query_api.py` does exactly that, from the plugin's
@@ -759,9 +1034,27 @@ class ContextService:
                 ),
             )
 
-        status = router.graph_status(self.paths.state_db)
-        route, reason = router.choose_route(request, policy, status)
+        # A literal lookup never needs a graph census. Discovery can
+        # override a lookup intent, but cannot override exploration policy.
+        if request.knowledge_mode == "search":
+            route, reason = "local", "Search: local source lookup"
+        else:
+            status = router.graph_status(self.paths.state_db)
+            if request.knowledge_mode == "discovery":
+                if policy.exploration_enabled and "explore" in policy.allowed_routes and status.has_relations:
+                    route, reason = "explore", "Discovery: scoped exploration"
+                else:
+                    route, reason = "local", "Discovery: exploration unavailable under current policy or graph → local"
+            else:
+                route, reason = router.choose_route(request, policy, status)
         route, reason, downgraded_from = _admit_route(route, reason, self.disabled_routes)
+        # A rollback to the safe local baseline still needs permission.
+        # Never substitute a different, potentially expensive route for Search.
+        if request.knowledge_mode and (route not in policy.allowed_routes or route == "source-section"):
+            return {
+                "ok": False, "operation": "context_fetch",
+                "error": f"{request.knowledge_mode} cannot use route '{route}' under current workspace policy",
+            }
         # What the derivation produced, recorded because it was measured wrong
         # twice (ROADMAP A7). Two single-run observations of one question showed
         # an empty derived search query, and a routing design was built on the
@@ -824,9 +1117,14 @@ class ContextService:
             )
         else:
             pack = evidence_mod.build_evidence(self.paths, request, route, policy=policy)
+        if request.knowledge_mode == "discovery" and route != "explore":
+            # Keep rollback details in route_admission. Only this fixed
+            # message is allowlisted for forwarding to an answer provider.
+            pack.warnings.append("Discovery: exploration unavailable, using local retrieval")
         selected_items, budget_omitted_items, budget = _apply_budget(
             pack.items,
             limit_tokens=limit_tokens,
+            max_items=max_items,
         )
         selected_refs = _selected_refs(selected_items)
         omitted_counts = {
@@ -845,6 +1143,27 @@ class ContextService:
         selected_payloads = [
             _item_payload(item, locators_by_span) for item in selected_items
         ]
+        # Never name a hidden anchor. Link only the projected summaries,
+        # leaving both verbatim bodies and their independent handles intact.
+        if pack.qualification:
+            anchor, condition = pack.qualification
+            visible = {it["record_id"]: it for it in selected_payloads
+                       if it["truth_state"] == "source_supported" and it["freshness_state"] == "ok"
+                       and it["locator"] and it["locator"]["source_kind"] == "vault_pdf"
+                       and it["locator"]["locator_status"] == "exact" and it["locator"]["page_number"]}
+            if anchor in visible and condition in visible:
+                left, right = visible[anchor]["locator"], visible[condition]["locator"]
+                if left["source_id"] == right["source_id"] and left["page_number"] != right["page_number"]:
+                    row = visible[condition]
+                    row["summary"] = f"Related condition for {anchor} — {row['summary']}"
+        # Assess what the chat provider can actually read. A derived item
+        # citing a span, or an original omitted for budget, is insufficient.
+        if request.knowledge_mode in ("research", "discovery") and not any(
+            item["source_span_ids"] == [item["record_id"]] and item["text"].strip()
+            and item["freshness_state"] == "ok" and item["truth_state"] == "source_supported"
+            for item in selected_payloads
+        ):
+            pack.warnings.append("no primary source passage in selected evidence")
         omitted_payloads = [
             _item_payload(item, locators_by_span) for item in budget_omitted_items
         ]
@@ -886,12 +1205,24 @@ class ContextService:
             "snapshot": snapshot,
             "actions": actions,
             "budget": budget,
+            "snapshot_scope_hash": scope,
+            # Paths are presentation IDs. Keep the exact typed IDs for
+            # later verification without guessing from filenames or spans.
+            "artifact_ids": {it.id: it.artifact_id for it in pack.items if it.artifact_id and it.artifact_id != it.id},
+            "artifact_body_hashes": {it.id: it.artifact_body_hash for it in pack.items if it.artifact_body_hash},
+            "source_restricted": bool(policy.source_include or policy.source_exclude),
             "route_admission": route_admission,
             "derivation": derivation,
             "selected_items": selected_payloads,
             "omitted_items": omitted_payloads,
         }
-        db.insert_query_trace(
+        if request.knowledge_mode:
+            retrieval_trace["context_service"]["knowledge_mode"] = request.knowledge_mode
+        # A concurrent graph projection may hold SQLite's writer longer
+        # than one busy timeout. Keep the same trace identity and pack for
+        # each attempt. Repeating retrieval could mix two graph generations.
+        write_trace = partial(
+            db.insert_query_trace,
             self.paths.state_db,
             trace_id=trace_id,
             workspace_id=policy.workspace_id,
@@ -907,6 +1238,16 @@ class ContextService:
             warnings=pack.warnings,
             latency_ms=int((time.monotonic() - started) * 1000),
         )
+
+        for attempt in range(3):
+            try:
+                write_trace()
+                break
+            except sqlite3.OperationalError as exc:
+                # Python 3.10 does not expose sqlite_errorname.
+                busy = getattr(exc, "sqlite_errorname", "") == "SQLITE_BUSY" or str(exc) == "database is locked"
+                if not busy or attempt == 2:
+                    raise
 
         items = selected_payloads
         coverage = "partial" if pack.warnings or omitted_counts else "sufficient"
@@ -1028,120 +1369,120 @@ class ContextService:
         expected_snapshot_id: str,
         limit_tokens: int = _DEFAULT_BUDGET_LIMIT,
     ) -> dict[str, Any]:
-        trace, context = self._find_context_pack_by_pack_id(pack_id)
-        if trace is None or context is None:
-            return {"ok": False, "error_type": "pack_not_found", "pack_id": pack_id}
-        snapshot = context["snapshot"]
-        current_snapshot_id = str(snapshot["snapshot_id"])
-        if expected_snapshot_id != current_snapshot_id:
-            return _conflict_response(expected_snapshot_id, current_snapshot_id)
+        with self._pack_writer(pack_id) as (conn, trace, context):
+            if trace is None or context is None:
+                return {"ok": False, "error_type": "pack_not_found", "pack_id": pack_id}
+            snapshot = context["snapshot"]
+            if conflict := self._snapshot_conflict(conn, context, expected_snapshot_id):
+                return conflict
 
-        omitted_candidates = list(context.get("omitted_items", []))
-        selected_candidates = list(context.get("selected_items", []))
-        wanted = set(handles)
-        matched = [
-            item for item in omitted_candidates if item.get("expansion_handle") in wanted
-        ]
-        already_selected = [
-            handle
-            for handle in handles
-            if any(
-                item.get("expansion_handle") == handle for item in selected_candidates
+            omitted_candidates = list(context.get("omitted_items", []))
+            selected_candidates = list(context.get("selected_items", []))
+            wanted = set(handles)
+            matched = [
+                item for item in omitted_candidates if item.get("expansion_handle") in wanted
+            ]
+            already_selected = [
+                handle
+                for handle in handles
+                if any(
+                    item.get("expansion_handle") == handle for item in selected_candidates
+                )
+            ]
+            already_used = sum(_payload_token_cost(item) for item in selected_candidates)
+            selected, omitted, budget = _budget_payloads(
+                matched, limit_tokens=limit_tokens, already_used=already_used
             )
-        ]
-        already_used = sum(_payload_token_cost(item) for item in selected_candidates)
-        selected, omitted, budget = _budget_payloads(
-            matched, limit_tokens=limit_tokens, already_used=already_used
-        )
-        if not selected and not omitted:
-            warning = (
-                "expansion handles already selected"
-                if already_selected
-                else "no expansion handles matched"
+            if not selected and not omitted:
+                warning = (
+                    "expansion handles already selected"
+                    if already_selected
+                    else "no expansion handles matched"
+                )
+                return {
+                    "ok": True,
+                    "contract_version": "1",
+                    "operation": "context_expand",
+                    "root_pack_id": pack_id,
+                    "pack_id": _new_prefixed_id(
+                        "PACK",
+                        f"{pack_id}:expand-empty:{','.join(handles)}",
+                    ),
+                    "trace_id": trace["trace_id"],
+                    "snapshot": snapshot,
+                    "budget": budget,
+                    "items": [],
+                    "source_span_ids": [],
+                    "warnings": [warning],
+                    "next": [],
+                    "expansion_refused": [],
+                }
+            expanded_pack_id = _new_prefixed_id(
+                "PACK",
+                f"{pack_id}:expand:{','.join(handles)}:{len(context.get('actions', []))}",
             )
+            selected_handles = {str(item.get("expansion_handle")) for item in selected}
+            expansion_refused = [
+                {
+                    "handle": item["expansion_handle"],
+                    "reason": "budget_exhausted",
+                    "item_id": item["record_id"],
+                    "snapshot_id": expected_snapshot_id,
+                    "retry": "increase_limit_tokens_or_refetch",
+                }
+                for item in omitted
+            ]
+            if selected:
+                selected_record_ids = {
+                    str(item.get("record_id")) for item in selected_candidates
+                }
+                updated_selected = [
+                    *selected_candidates,
+                    *[
+                        item
+                        for item in selected
+                        if str(item.get("record_id")) not in selected_record_ids
+                    ],
+                ]
+                updated_omitted = [
+                    item
+                    for item in omitted_candidates
+                    if str(item.get("expansion_handle")) not in selected_handles
+                ]
+                self._append_context_action(
+                    trace,
+                    context,
+                    conn=conn,
+                    action_type="expansion",
+                    child_id=expanded_pack_id,
+                    payload={
+                        "handles": handles,
+                        "selected_item_ids": [item["record_id"] for item in selected],
+                        "omitted_item_ids": [item["record_id"] for item in omitted],
+                        "budget": budget,
+                        "expansion_refused": expansion_refused,
+                    },
+                    context_updates={
+                        "selected_items": updated_selected,
+                        "omitted_items": updated_omitted,
+                    },
+                )
+            refs = _selected_refs_from_payloads(selected)
             return {
                 "ok": True,
                 "contract_version": "1",
                 "operation": "context_expand",
                 "root_pack_id": pack_id,
-                "pack_id": _new_prefixed_id(
-                    "PACK",
-                    f"{pack_id}:expand-empty:{','.join(handles)}",
-                ),
+                "pack_id": expanded_pack_id,
                 "trace_id": trace["trace_id"],
                 "snapshot": snapshot,
                 "budget": budget,
-                "items": [],
-                "source_span_ids": [],
-                "warnings": [warning],
+                "items": selected,
+                "source_span_ids": refs["source_span_ids"],
+                "warnings": [] if matched else ["no expansion handles matched"],
                 "next": [],
-                "expansion_refused": [],
+                "expansion_refused": expansion_refused,
             }
-        expanded_pack_id = _new_prefixed_id(
-            "PACK",
-            f"{pack_id}:expand:{','.join(handles)}:{len(context.get('actions', []))}",
-        )
-        selected_handles = {str(item.get("expansion_handle")) for item in selected}
-        expansion_refused = [
-            {
-                "handle": item["expansion_handle"],
-                "reason": "budget_exhausted",
-                "item_id": item["record_id"],
-                "snapshot_id": current_snapshot_id,
-                "retry": "increase_limit_tokens_or_refetch",
-            }
-            for item in omitted
-        ]
-        if selected:
-            selected_record_ids = {
-                str(item.get("record_id")) for item in selected_candidates
-            }
-            updated_selected = [
-                *selected_candidates,
-                *[
-                    item
-                    for item in selected
-                    if str(item.get("record_id")) not in selected_record_ids
-                ],
-            ]
-            updated_omitted = [
-                item
-                for item in omitted_candidates
-                if str(item.get("expansion_handle")) not in selected_handles
-            ]
-            self._append_context_action(
-                trace,
-                context,
-                action_type="expansion",
-                child_id=expanded_pack_id,
-                payload={
-                    "handles": handles,
-                    "selected_item_ids": [item["record_id"] for item in selected],
-                    "omitted_item_ids": [item["record_id"] for item in omitted],
-                    "budget": budget,
-                    "expansion_refused": expansion_refused,
-                },
-                context_updates={
-                    "selected_items": updated_selected,
-                    "omitted_items": updated_omitted,
-                },
-            )
-        refs = _selected_refs_from_payloads(selected)
-        return {
-            "ok": True,
-            "contract_version": "1",
-            "operation": "context_expand",
-            "root_pack_id": pack_id,
-            "pack_id": expanded_pack_id,
-            "trace_id": trace["trace_id"],
-            "snapshot": snapshot,
-            "budget": budget,
-            "items": selected,
-            "source_span_ids": refs["source_span_ids"],
-            "warnings": [] if matched else ["no expansion handles matched"],
-            "next": [],
-            "expansion_refused": expansion_refused,
-        }
 
     def context_verify(
         self,
@@ -1150,53 +1491,57 @@ class ContextService:
         verification_handle: str,
         expected_snapshot_id: str,
     ) -> dict[str, Any]:
-        trace, context = self._find_context_pack_by_pack_id(pack_id)
-        if trace is None or context is None:
-            return {"ok": False, "error_type": "pack_not_found", "pack_id": pack_id}
-        snapshot = context["snapshot"]
-        current_snapshot_id = str(snapshot["snapshot_id"])
-        if expected_snapshot_id != current_snapshot_id:
-            return _conflict_response(expected_snapshot_id, current_snapshot_id)
+        with self._pack_writer(pack_id) as (conn, trace, context):
+            if trace is None or context is None:
+                return {"ok": False, "error_type": "pack_not_found", "pack_id": pack_id}
+            snapshot = context["snapshot"]
+            if conflict := self._snapshot_conflict(conn, context, expected_snapshot_id):
+                return conflict
 
-        candidates = list(context.get("selected_items", [])) + list(
-            context.get("omitted_items", [])
-        )
-        item = next(
-            (
-                candidate
-                for candidate in candidates
-                if candidate.get("verification_handle") == verification_handle
-            ),
-            None,
-        )
-        if item is None:
+            candidates = list(context.get("selected_items", [])) + list(
+                context.get("omitted_items", [])
+            )
+            item = next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if candidate.get("verification_handle") == verification_handle
+                ),
+                None,
+            )
+            if item is None:
+                return {
+                    "ok": False,
+                    "error_type": "verification_handle_not_found",
+                    "pack_id": pack_id,
+                    "verification_handle": verification_handle,
+                }
+
+            links = _recorded_links(self.paths.state_db, conn, context, item, candidates)
+            if links is None:
+                # A new graph generation has no rebased source-only ID.
+                # Refetch rather than appending a false verification.
+                return _conflict_response(expected_snapshot_id, "")
+            self._append_context_action(
+                trace,
+                context,
+                conn=conn,
+                action_type="verification",
+                child_id=verification_handle,
+                payload={"record_id": item["record_id"]},
+            )
             return {
-                "ok": False,
-                "error_type": "verification_handle_not_found",
+                "ok": True,
+                "contract_version": "1",
+                "operation": "context_verify",
                 "pack_id": pack_id,
-                "verification_handle": verification_handle,
+                "trace_id": trace["trace_id"],
+                "snapshot": snapshot,
+                "item": item,
+                "source_span_ids": item.get("source_span_ids", []),
+                "locator": item.get("locator"),
+                **links,
             }
-
-        self._append_context_action(
-            trace,
-            context,
-            action_type="verification",
-            child_id=verification_handle,
-            payload={"record_id": item["record_id"]},
-        )
-        return {
-            "ok": True,
-            "contract_version": "1",
-            "operation": "context_verify",
-            "pack_id": pack_id,
-            "trace_id": trace["trace_id"],
-            "snapshot": snapshot,
-            "item": item,
-            "source_span_ids": item.get("source_span_ids", []),
-            "locator": item.get("locator"),
-            "dependencies": [],
-            "contradictions": [],
-        }
 
     def context_feedback(
         self,
@@ -1227,133 +1572,147 @@ class ContextService:
                 "feedback_type": feedback_type,
                 "allowed": sorted(_FEEDBACK_TYPES),
             }
-        trace, context = self._find_context_pack(trace_id, pack_id)
-        if trace is None or context is None:
-            return {
-                "ok": False,
-                "error_type": "pack_not_found",
-                "trace_id": trace_id,
+        with self._pack_writer(pack_id, trace_id=trace_id) as (conn, trace, context):
+            if trace is None or context is None:
+                return {
+                    "ok": False,
+                    "error_type": "pack_not_found",
+                    "trace_id": trace_id,
+                    "pack_id": pack_id,
+                }
+
+            snapshot = context["snapshot"]
+            snapshot_id = str(snapshot["snapshot_id"])
+            order = len(context.get("actions", [])) + 1
+            feedback_id = _new_prefixed_id(
+                "FBK",
+                f"{trace['trace_id']}:{pack_id}:{feedback_type}:{order}:{statement}",
+            )
+            normalized_target = {
+                "item_id": (target or {}).get("item_id"),
+                "record_id": (target or {}).get("record_id"),
+                "claim_id": (target or {}).get("claim_id"),
+            }
+            resulting_lineage: dict[str, Any] = {
+                "insight_candidate_id": None,
+                "promotion_relpath": None,
+                "correction_node_ids": [],
+            }
+            event = {
+                "feedback_id": feedback_id,
+                "feedback_type": feedback_type,
+                "trace_id": trace["trace_id"],
                 "pack_id": pack_id,
+                "snapshot_id": snapshot_id,
+                "client": client,
+                "purpose": purpose,
+                "target": normalized_target,
+                "reviewed_source_span_ids": list(reviewed_source_span_ids or []),
+                "statement": statement,
+                "review_status": review_status,
+                # Quarantined: resolved only when a reviewed policy explicitly applies
+                # the feedback (classification, insight candidate, promotion, or
+                # correction). Recording feedback alone changes nothing downstream.
+                "classification": None,
+                "review_actor": None,
+                "review_time": None,
+                "resulting_lineage": resulting_lineage,
+            }
+            # Lifecycle integration (quarantined): a `new_insight` event records a
+            # provisional `pending` insight candidate for later human review. This
+            # never edits source truth, generated records, or ranking — it only
+            # enqueues a candidate, exactly like `curator_propose_correction`.
+            # `correction` patching and `02_Wiki/` promotion stay behind their
+            # existing explicit human-approval tools.
+            if feedback_type == "new_insight":
+                from . import insight_lifecycle
+                from .backprop_classifier import BackpropClassification
+
+                record_id = normalized_target.get("record_id")
+                affected_nodes = [str(record_id)] if record_id else []
+                classification = BackpropClassification(
+                    classification="derived_insight",
+                    affected_nodes=affected_nodes,
+                    recommended_action="create_insight_candidate",
+                    reason="context_feedback new_insight",
+                    trace_id=feedback_id,
+                    ok=True,
+                )
+                candidate_id = insight_lifecycle.create_insight_from_classification(
+                    self.paths.state_db,
+                    classification,
+                    statement=statement,
+                    source_event_id=feedback_id,
+                    conn=conn,
+                    evidence=list(reviewed_source_span_ids or []),
+                )
+                event["resulting_lineage"]["insight_candidate_id"] = candidate_id
+            self._append_context_action(
+                trace,
+                context,
+                conn=conn,
+                action_type="feedback",
+                child_id=feedback_id,
+                payload=event,
+            )
+            return {
+                "ok": True,
+                "contract_version": "1",
+                "operation": "context_feedback",
+                "feedback_id": feedback_id,
+                "feedback_type": feedback_type,
+                "trace_id": trace["trace_id"],
+                "pack_id": pack_id,
+                "snapshot": snapshot,
+                "target": normalized_target,
+                "reviewed_source_span_ids": list(reviewed_source_span_ids or []),
+                "review_status": review_status,
+                "resulting_lineage": event["resulting_lineage"],
+                "ranking_or_truth_mutated": False,
             }
 
+    @contextmanager
+    def _pack_writer(
+        self, pack_id: str, *, trace_id: str | None = None,
+    ) -> Iterator[tuple[sqlite3.Connection, dict | None, dict | None]]:
+        # Each CLI process has its own Python state. Acquire SQLite's writer
+        # before reading the cumulative budget, remaining handles or event
+        # order. The context manager commits only on a successful return.
+        path = self.paths.state_db
+        with db.connect(path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            trace = (
+                db.get_query_trace(path, trace_id, conn=conn) if trace_id is not None
+                else db.get_query_trace_by_context_pack(path, pack_id, conn=conn)
+            )
+            context = ((trace or {}).get("retrieval_trace") or {}).get("context_service")
+            if not isinstance(context, dict) or context.get("pack_id") != pack_id:
+                context = None
+            yield conn, trace, context
+
+    def _snapshot_conflict(
+        self, conn: sqlite3.Connection, context: dict, expected: str,
+    ) -> dict[str, Any] | None:
         snapshot = context["snapshot"]
-        snapshot_id = str(snapshot["snapshot_id"])
-        order = len(context.get("actions", [])) + 1
-        feedback_id = _new_prefixed_id(
-            "FBK",
-            f"{trace['trace_id']}:{pack_id}:{feedback_type}:{order}:{statement}",
-        )
-        normalized_target = {
-            "item_id": (target or {}).get("item_id"),
-            "record_id": (target or {}).get("record_id"),
-            "claim_id": (target or {}).get("claim_id"),
-        }
-        resulting_lineage: dict[str, Any] = {
-            "insight_candidate_id": None,
-            "promotion_relpath": None,
-            "correction_node_ids": [],
-        }
-        event = {
-            "feedback_id": feedback_id,
-            "feedback_type": feedback_type,
-            "trace_id": trace["trace_id"],
-            "pack_id": pack_id,
-            "snapshot_id": snapshot_id,
-            "client": client,
-            "purpose": purpose,
-            "target": normalized_target,
-            "reviewed_source_span_ids": list(reviewed_source_span_ids or []),
-            "statement": statement,
-            "review_status": review_status,
-            # Quarantined: resolved only when a reviewed policy explicitly applies
-            # the feedback (classification, insight candidate, promotion, or
-            # correction). Recording feedback alone changes nothing downstream.
-            "classification": None,
-            "review_actor": None,
-            "review_time": None,
-            "resulting_lineage": resulting_lineage,
-        }
-        # Lifecycle integration (quarantined): a `new_insight` event records a
-        # provisional `pending` insight candidate for later human review. This
-        # never edits source truth, generated records, or ranking — it only
-        # enqueues a candidate, exactly like `curator_propose_correction`.
-        # `correction` patching and `02_Wiki/` promotion stay behind their
-        # existing explicit human-approval tools.
-        if feedback_type == "new_insight":
-            from . import insight_lifecycle
-            from .backprop_classifier import BackpropClassification
-
-            record_id = normalized_target.get("record_id")
-            affected_nodes = [str(record_id)] if record_id else []
-            classification = BackpropClassification(
-                classification="derived_insight",
-                affected_nodes=affected_nodes,
-                recommended_action="create_insight_candidate",
-                reason="context_feedback new_insight",
-                trace_id=feedback_id,
-                ok=True,
-            )
-            candidate_id = insight_lifecycle.create_insight_from_classification(
-                self.paths.state_db,
-                classification,
-                statement=statement,
-                source_event_id=feedback_id,
-                evidence=list(reviewed_source_span_ids or []),
-            )
-            event["resulting_lineage"]["insight_candidate_id"] = candidate_id
-        self._append_context_action(
-            trace,
-            context,
-            action_type="feedback",
-            child_id=feedback_id,
-            payload=event,
-        )
-        return {
-            "ok": True,
-            "contract_version": "1",
-            "operation": "context_feedback",
-            "feedback_id": feedback_id,
-            "feedback_type": feedback_type,
-            "trace_id": trace["trace_id"],
-            "pack_id": pack_id,
-            "snapshot": snapshot,
-            "target": normalized_target,
-            "reviewed_source_span_ids": list(reviewed_source_span_ids or []),
-            "review_status": review_status,
-            "resulting_lineage": event["resulting_lineage"],
-            "ranking_or_truth_mutated": False,
-        }
-
-    def _find_context_pack(
-        self,
-        trace_id: str,
-        pack_id: str,
-    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        trace = db.get_query_trace(self.paths.state_db, trace_id)
-        if not trace:
-            return None, None
-        context = (trace.get("retrieval_trace") or {}).get("context_service")
-        if isinstance(context, dict) and context.get("pack_id") == pack_id:
-            return trace, context
-        return trace, None
-
-    def _find_context_pack_by_pack_id(
-        self,
-        pack_id: str,
-    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        trace = db.get_query_trace_by_context_pack(self.paths.state_db, pack_id)
-        if not trace:
-            return None, None
-        context = (trace.get("retrieval_trace") or {}).get("context_service")
-        if isinstance(context, dict) and context.get("pack_id") == pack_id:
-            return trace, context
-        return trace, None
+        stored = str(snapshot["snapshot_id"])
+        # An echoed id alone proves nothing about changes since fetch.
+        # Read both parts of the source epoch under the same writer lock as
+        # the action. Older packs have no scope digest to rebase a changed
+        # corpus. Require a fresh lookup in that case.
+        epoch = _digest(_source_epoch(self.paths, conn))
+        if epoch != snapshot.get("source_epoch_hash"):
+            scope = context.get("snapshot_scope_hash")
+            return _conflict_response(expected, _snapshot_id(scope, epoch) if scope else "")
+        if stored != expected:
+            return _conflict_response(expected, stored)
+        return None
 
     def _append_context_action(
         self,
         trace: dict[str, Any],
         context: dict[str, Any],
         *,
+        conn: sqlite3.Connection,
         action_type: str,
         child_id: str,
         payload: dict[str, Any],
@@ -1379,22 +1738,9 @@ class ContextService:
             updated_context.update(context_updates)
         updated_context["actions"] = actions
         retrieval_trace["context_service"] = updated_context
-        db.insert_query_trace(
-            self.paths.state_db,
-            trace_id=trace["trace_id"],
-            workspace_id=trace["workspace_id"],
-            question_hash=trace["question_hash"],
-            route=trace["route"],
-            route_reason=trace["route_reason"],
-            evidence=trace["evidence"],
-            source_span_ids=trace["source_span_ids"],
-            community_report_ids=trace["community_report_ids"],
-            synthesis_node_ids=trace["synthesis_node_ids"],
-            memory_path_ids=trace["memory_path_ids"],
-            prompt_trace_ids=trace["prompt_trace_ids"],
-            insight_candidate_ids=trace["insight_candidate_ids"],
-            retrieval_trace=retrieval_trace,
-            warnings=trace["warnings"],
-            latency_ms=trace["latency_ms"],
-            created_at=trace.get("created_at"),
+        # Only the action ledger and selection change. Preserve all other
+        # root fields, including any citations already written by synthesis.
+        conn.execute(
+            "UPDATE query_traces SET retrieval_trace_json=? WHERE trace_id=?",
+            (json.dumps(retrieval_trace), trace["trace_id"]),
         )

@@ -83,10 +83,19 @@ export interface MCPServerConfig {
  *  store, not the value. */
 export const OBSIDIAN_DEEPSEEK_SECRET = "obsidian-deepseek-api-key";
 
+export type KnowledgeMode = "search" | "research" | "discovery";
+
+// Missing and unrecognized profiles must stay on the lightweight path.
+export function knowledgeModeFor(settings: Pick<PluginSettings, "sidechatKnowledgeMode">): KnowledgeMode {
+  const mode = settings.sidechatKnowledgeMode;
+  return mode === "research" || mode === "discovery" ? mode : "search";
+}
+
 export interface PluginSettings {
   provider: LLMProvider;
   model: string;
   sidechatKnowledgeEnabled: boolean;
+  sidechatKnowledgeMode?: KnowledgeMode;
   codexReasoningEffort: CodexReasoningEffort;
   claudeEffort: ClaudeEffort;
   agentEffort: string;
@@ -141,8 +150,9 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   provider: "antigravity",
   model: "",
   sidechatKnowledgeEnabled: true,
+  sidechatKnowledgeMode: "search",
   codexReasoningEffort: "low",
-  claudeEffort: "high",
+  claudeEffort: "medium",
   agentEffort: "",
   antigravityPrintTimeoutSec: 300,
   providerUsage: {
@@ -566,6 +576,8 @@ export interface CuratorContextItem {
   claim?: string;
   truth_state?: string;
   freshness_state?: string;
+  support_state?: string;
+  formula_state?: string;
   source_span_ids?: string[];
   locator?: Record<string, unknown> | null;
   token_cost?: number;
@@ -618,6 +630,8 @@ export interface CuratorContextPack {
   operation?: "context_fetch" | "context_expand" | "context_verify" | string;
   contract_version?: string;
   pack_id?: string;
+  root_pack_id?: string;
+  expansion_refused?: Array<Record<string, unknown>>;
   trace_id?: string;
   retrieval_execution_id?: string;
   route?: "local" | "global" | "explore" | "source-section" | string;
@@ -629,6 +643,8 @@ export interface CuratorContextPack {
   actions?: Array<Record<string, unknown>>;
   items?: CuratorContextItem[];
   item?: CuratorContextItem;
+  dependencies?: string[];
+  contradictions?: string[];
   evidence?: CuratorContextEvidence[];
   source_span_ids?: string[];
   community_report_ids?: string[];
@@ -660,6 +676,10 @@ export type CuratorFeedbackType =
 export interface CuratorContextFeedbackResult {
   ok: boolean;
   operation?: "context_feedback" | string;
+  pack_id?: string;
+  trace_id?: string;
+  snapshot?: Record<string, unknown>;
+  target?: Record<string, unknown>;
   feedback_id?: string;
   feedback_type?: CuratorFeedbackType | string;
   review_status?: string;
@@ -850,6 +870,8 @@ export interface MCPToolResult {
 export interface LLMMessage {
   role: "user" | "assistant" | "system" | "tool";
   content: string | LLMContentPart[];
+  /** DeepSeek tool replay only. Never part of the saved chat session. */
+  reasoning_content?: string;
   name?: string;
   tool_calls?: Array<{
     id: string;

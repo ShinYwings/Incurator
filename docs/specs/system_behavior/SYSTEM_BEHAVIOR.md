@@ -1,4 +1,98 @@
-# Incurator - System Behavior (v0.82.0)
+# Incurator - System Behavior (v0.87.0)
+
+The v0.87 Knowledge selector applies to automatic lookups. Off remains
+independent of explicitly supplied material. Search runs local source
+and section retrieval without English derivation, model startup, vectors
+or semantic PDF suggestions. Research retains deeper translated retrieval.
+When a Research intent is disallowed, prefer permitted local, then global,
+then exploration with graph relations and exploration enabled. An unscoped
+message cannot use a synthetic source section. Reject unavailable choices
+and disallowed rollback targets before retrieving evidence.
+Discovery requests scoped exploration. Both deeper modes prioritize primary
+evidence alongside relevant project observations. Report missing conditions,
+conflicting sources and gaps. A Discovery hypothesis requires evidence and
+a falsifiable test. Never promote it or infer global novelty automatically.
+The CLI profile is optional. Omission preserves the existing retrieval path.
+No new storage schema or background indexing is involved.
+
+For a novel hypothesis, distinguish the nearest documented attempt or
+open proposal and compare different mechanisms before choosing one.
+The control isolates one factor and the observable separates the
+predictions. Permit a negative answer. Reuse verified passages and
+batch independent missing facts without imposing a tool limit.
+Within Discovery exploration, after reserved original passages and
+layer representatives, prefer up to three distinct topical, supported
+entity descriptions to repeated path labels for method questions.
+Retain all expansion candidates and mark promoted descriptions derived.
+Do not infer a causal direction from the traversal order.
+
+The sidebar restricts source searches to relevant documents. Stored
+conversations, runtime records and settings are excluded even when the
+reader authorizes direct source lookup with automatic retrieval off. This
+does not discard messages in the active thread. The native Codex launch
+adds filesystem restrictions for private history independent of the model's
+instructions. User-authorized collection notes remain searchable.
+Use only supplied line ranges. Other providers and independently configured tool servers
+have their own access controls.
+
+In deep modes a verified `pdf_excerpt` supplies original text for its
+displayed passage only. A reference label and indexed page suffice for a
+plain citation. Use a supplied link when available. Use working-note paths
+and line ranges for observations. Avoid a second lookup just to reconstruct
+a link. Continue checking missing material, conflicts and prior hypotheses.
+
+In a Korean question asking for the reason behind a method, requesting
+page numbers for the answer does not select a page. A standalone trailing
+page-number formatting phrase in the derived English terms may be ignored
+for topic proof and scope when the original explicitly requests it. Keep
+actual page constraints in both word orders, quoted phrases, exclusions and bibliographic
+lookups on the ordinary path. Retain the complete query for retrieval.
+
+For unconstrained Korean Search, recognize compound particles when finding
+Markdown sections. If no ranked or recovered display is available, try at
+most 18 additional source candidates using exact English terms from a small
+local technical glossary. Require three distinct concepts, at least two
+in the paragraph itself. A section heading may provide the third but cannot
+increase the allowed size of a derivation. Count bilingual repetitions once.
+Count whole English words in the prose and heading. An attached Korean
+particle is allowed. Parts of identifiers such as `vector_count` and
+`rotation2` cannot supply glossary concepts.
+Require a unique best section and the usual current-source, policy, code
+and group checks. Keep the first ranked result and record these additions in
+`translated_section_items` while query derivation stays unset.
+
+When Search independently finds a paragraph in a moved Markdown note,
+check the move only on a mismatch between the span and source paths.
+The workspace must permit both locations before reading the file.
+Require the former file to be absent and the current registration,
+file hash, passage content and section identity to match uniquely.
+Use verified current locators on the recovered group. Keep the original
+workspace filter and graph authorization unchanged.
+
+During a graph refresh, a context fetch may retry its final SQLite trace write twice on a busy writer. Reuse the trace ID and assembled evidence. Never repeat model calls or drop a failed trace silently. Propagate other errors and exhausted retries.
+
+**Repeated PDF hydration.** While a worker rematerializes search after each source, it may reuse up to eight PDF span indexes in memory. Resolve and check the current target and fingerprint its bytes before reuse. Verify the same target and contents after parsing. An unavailable or changed document cannot be hydrated from an earlier cache entry. Markdown stays uncached. Fresh sidebar processes can read one replaceable text map per PDF source in the vault’s machine-local PDF cache. Require the active reference, raw bytes, parser versions, map integrity and span hashes to match. Treat corrupt or unreadable files as misses. Write complete files atomically. This is disposable derived data.
+
+**Long source compilation (v0.85.0).** Keep first-occurrence identity
+when registering repeated spans. Batch SQLite work for registration and
+stage validation. No provider runs under that write lock. On a final
+malformed graph response with several units and separate valid evidence,
+try one deterministic split. Reuse validated results by exact input hash,
+scope relation endpoints to their producing batch, and publish only the
+complete graph. Refusals, transport failures, invalid evidence and further
+parse errors remain visible failures. A retry can reuse the valid child.
+Only prior authoritative rows are eligible for stable reuse or omission
+carry in a fresh staged compile. A missing span on an inactive discarded
+unit remains a lint finding without blocking a sound generation. This
+exception does not cover missing owners, retired claims, live claims or
+other audit findings.
+DB-only publication excludes discarded work and preserves resumable
+extractions. Each extracted entity and relation needs its own citation.
+A shared span does not transfer a relation to claims in another batch.
+New Markdown parsing excludes fenced code from equation segmentation.
+A future compile may therefore refresh an affected batch. Old indexes
+retain a same-section code check. Never discard an answering paragraph
+merely because its equation was also selected.
 
 This document represents the most concrete layer (`spec`) of the documentation hierarchy (`philosophy` -> `guides` -> `spec`). It is the absolute behavior source of truth. It defines how the backend, plugin, MCP tools, and workspace agents interact. Schema details live in `docs/specs/curator_schema/SCHEMA.md`.
 
@@ -11,6 +105,18 @@ Re-resolve from prior user intent, never treat a prior assistant answer as proof
 of a fetched page. The prompt identifies actual received pages and scopes any
 truncation marker to its source block. Retrieval is required before reporting
 that requested reference content could not be obtained.
+
+Obsidian CLI usage (v0.82.11). Streaming and completion read Gemini and Codex terminal usage once per invocation, falling back to progress only for missing fields. Explicit zero is authoritative. Track cache reads and thinking separately. No saved counter rewrite.
+
+Obsidian input reuse (v0.82.11). A plain request to enumerate open documents
+can be answered locally from included ready tabs and recorded as an ordinary
+exchange. Include a ready hidden tab with an enabled whole pin by source and page identity, regardless of its title. This inventory does not expand automatic model context. Writing-status judgments, filters, explicit one-off attachments and
+mixed asks use the regular path. Hiding a full pin suppresses its matching
+automatic tab at capture. Reuse identical retained PDF and pinned evidence
+only within the request. Preserve revision, source, page and clipping identity.
+Historical long identical plain assistant replies can refer to an earlier
+complete copy. Retain all user turns, edits and full saved replies. Popup
+source resolution and recency follow the plugin specification.
 
 Implementation plans under `.agents/plans/` are transient and strictly subordinate to this document. If a plan conflicts with this behavior contract, update the plan or bring the conflict back to review before coding.
 
@@ -801,6 +907,28 @@ synthesis. If the latest turn is centered on selected Markdown, a line-range
 edit, a PDF page reference, or a selected PDF/image crop, sidechat treats that
 selected context as primary.
 
+For explicit whole Markdown analysis, read the entire requested included
+snapshot in one call or in ordered sections followed by synthesis. The
+sidebar keeps fitting history intact. If replay overflows, analyze the
+older dialogue in order for that question while keeping recent turns as
+space permits. Never delete older messages to make the prompt fit.
+Intermediate evidence is temporary. Show progress, respect cancellation
+and surface incomplete reads. Multiple passes can increase provider cost.
+
+On an ordinary reading turn, long Markdown files share the remaining sidebar input
+allowance. The plugin finds passages in the captured text using the question
+and selection, including when automatic Knowledge is off. This requires no
+vault indexing. Omissions are marked in the provider copy. Stored dialogue,
+editable ranges and explicit heading resolution retain their original sources.
+For reading context only, a short unique quote that moved by one line in
+the same buffer can still locate the surrounding passage.
+On a short referential follow-up, a matching Markdown source can use the
+preceding user question to locate evidence. A fresh subject or selection
+takes priority. Query-matched search excerpts retain their original source
+identifiers. Historical attachments never trigger a lookup in another
+document. Quick Query keeps its selection, workspace and source together.
+
+
 Every Obsidian sidechat provider shares one grounded vault-link contract. When
 the prompt already contains the exact vault-relative path of an existing target
 from included open/pinned context, a usable ContextService locator, or a
@@ -993,17 +1121,17 @@ provider-native control:
   (`low|medium|high|xhigh|max|ultra`; availability is model-specific). Codex
   `ultra` is not merely a deeper scalar level: the CLI may automatically
   delegate tasks while it is selected.
-- `antigravity-cli` → Antigravity CLI 1.1.5+ receives
-  `agy --model <base-slug> --effort <level>`. Base slugs such as
-  `gemini-3.6-flash` require an explicit supported effort (`low|medium|high`);
-  normal chat and ingest calls use their explicit or catalogue-default effort.
+- `antigravity-cli` → `agy --model <base-slug> --effort <level>`. Supported
+  levels are model-specific, including `xhigh` on Neon and Hydrogen.
+  Normal chat and ingest calls use their explicit or catalogue-default effort.
   Interactive Convert-to-LaTeX is a task-scoped exception: an explicit
   `latex_extract_model` or `vision_model` fallback uses `low` when supported,
   otherwise omits the flag. Its final main-model fallback retains the
   user-selected effort. Fixed-thinking variants encode thinking in their model
-  slug and expose no selectable effort. The actual request is the value of
-  `agy --print`; it MUST NOT be replaced by a generic placeholder with the
-  request supplied only on stdin.
+  slug and expose no selectable effort. Backend calls pass the full request
+  as the value of `agy --print` because plain stdin is ignored in print mode.
+  The Obsidian plugin instead sends one newline-delimited JSON user message
+  on stdin with both formats set to `stream-json` (PLUGIN_SCHEMA §13.6).
 - `deepseek-api` → OpenAI-compatible `https://api.deepseek.com/chat/completions`
   with `DEEPSEEK_API_KEY`, `llm.deepseek-api.api_key_secret`, or the legacy
   plaintext `llm.deepseek-api.api_key`. Environment variables take precedence.
@@ -1029,38 +1157,39 @@ provider-native control:
   than being tightened only after credential data is written, so
   concurrent writers cannot lose unrelated credentials and interrupted writes
   leave the prior store intact.
-  Current catalogue
-  entries are `deepseek-v4-flash` and `deepseek-v4-pro`; legacy aliases
-  `deepseek-chat` and `deepseek-reasoner` are not preferred because DeepSeek
-  schedules them for deprecation on 2026-07-24.
+  Current models are vision-capable `deepseek-flash` for chat and text-only
+  `deepseek-v4-pro`. Both support 1M tokens and `low`, `high` or `max` effort
+  (default `high`). Former V4 Flash and Flash Vision Experimental IDs alias Flash.
 
 The interactive `wiki config provider` wizard and the plugin dashboard LLM card
 must offer only the efforts a chosen model declares, and changing the model must
 reset its effort to that model's `default_effort`.
 
-The CLI-backed catalogue (verified 2026-09-10) follows the installed runtime contract:
+The 2026-12-16 inventory uses the following effective context budgets. The
+Antigravity limits are conservative when the account supplies no window size.
+The first entry per provider is the default. CLI access depends on plan and version.
 
 | Provider | Model | Context | Efforts | Default |
 | --- | --- | ---: | --- | --- |
-| Antigravity | `gemini-3.8-flash` | 1,000,000 | `low`, `medium`, `high` | `medium` |
-| Antigravity | `gemini-3.7-flash` | 1,000,000 | `low`, `medium`, `high` | `medium` |
-| Antigravity | `gemini-3.6-flash` | 1,000,000 | `low`, `medium`, `high` | `medium` |
-| Antigravity | `gemini-3.1-pro` | 1,000,000 | `low`, `high` | `high` |
-| Antigravity | `claude-sonnet-4-6` | 200,000 | none (fixed thinking variant) | none |
-| Antigravity | `claude-opus-4-6-thinking` | 200,000 | none (fixed thinking variant) | none |
-| Antigravity | `gpt-oss-120b` | 128,000 | `medium` | `medium` |
-| Claude Code | `claude-sonnet-4-6` | 1,000,000 | `low`, `medium`, `high`, `max` | `high` |
-| Claude Code | `claude-opus-5` | 1,000,000 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
-| Claude Code | `claude-sonnet-5` | 1,000,000 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
-| Claude Code | `claude-fable-5-1` | 1,000,000 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
-| Claude Code | `claude-fable-5` | 1,000,000 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
-| Claude Code | `claude-opus-4-8` | 1,000,000 | `low`, `medium`, `high`, `xhigh`, `max` | `high` |
+| Antigravity | `gemini-4-hydrogen`, `gemini-4-neon` | 512,000 | low, medium, high, xhigh | medium |
+| Antigravity | `gemini-4-carbon` | 512,000 | low, medium, high | medium |
+| Antigravity | `claude-sonnet-5-5`, `claude-opus-5-5` | 200,000 | low, medium, high | medium |
+| Claude Code | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2` | 1,000,000 | low, medium, high, xhigh, max | medium |
+| Claude Code | `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5-1`, `claude-fable-5`, `claude-opus-4-8` | 1,000,000 | low, medium, high, xhigh, max | high |
+| Claude Code | `claude-sonnet-4-6` | 1,000,000 | low, medium, high, max | high |
 | Claude Code | `claude-haiku-4-5` | 200,000 | none | none |
-| Codex CLI | `gpt-6-astra` | 272,000 | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `low` |
-| Codex CLI | `gpt-5.6-sol` | 272,000 | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `low` |
-| Codex CLI | `gpt-5.6-terra` | 272,000 | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` | `medium` |
-| Codex CLI | `gpt-5.6-luna` | 272,000 | `low`, `medium`, `high`, `xhigh`, `max` | `medium` |
-| Codex CLI | `gpt-5.5` | 272,000 | `low`, `medium`, `high`, `xhigh` | `medium` |
+| Codex CLI | `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra` | 500,000 | low, medium, high, xhigh, max, ultra | low |
+| Codex CLI | `gpt-6.3-astra`, `gpt-6-astra`, `gpt-6-sol` | 272,000 | low, medium, high, xhigh, max, ultra | medium |
+| Codex CLI | `gpt-6.2-astra` | 272,000 | low, medium, high, xhigh, max, ultra | low |
+| Codex CLI | `gpt-6-luna`, `gpt-5.6-luna` | 272,000 | low, medium, high, xhigh, max | medium |
+| Codex CLI (legacy) | `gpt-5.6-sol`, `gpt-5.6-terra` | 272,000 | low, medium, high, xhigh, max, ultra | low (Sol), medium (Terra) |
+
+Only provider-scoped `replacements` in the bundled catalogue resolve obsolete
+presets. The backend resolves these before client creation and extraction effort
+lookup without rewriting stored provider strings. Custom identifiers, including
+fixed-effort variants, pass through. On macOS, include the ChatGPT app CLI before
+Node manager paths in GUI discovery. Codex requests set `project_doc_max_bytes=0`
+to avoid loading the Incurator development rules into generated prompts.
 
 These Codex context values are the installed CLI's effective window, not the
 larger public API limit. A deliberate model change resets to the target model's
@@ -2287,6 +2416,21 @@ whether the message is a knowledge question at all — a judgment about what the
 user's *message* is, which the retrieval layer should not make on behalf of four
 other callers. A request that arrives already `"derived"` is not derived again.
 
+**Codex launch for query derivation (v0.85.6).** Extracting terms and intent
+uses only the supplied message. For `curator.query_search_terms@v2`, the
+Codex CLI runs with `--ephemeral` and disables `apps`, `plugins`, `shell_tool`
+and `shell_snapshot` for that invocation. The same scope covers a JSON repair
+and a failover to Codex. The `incurator` profile, read-only sandbox, configured
+model and effort, prompt text, validation and provider attribution stay intact.
+No MCP configuration is edited. Concurrent requests and subsequent answers,
+query expansion and graph generation keep their normal launch settings.
+
+If an older CLI rejects one of these extra options before execution and
+produces no output, the backend retries the original command once without
+the extra options. A missing executable, timeout, capacity refusal, partial
+answer or other provider failure follows the existing failure and failover
+policy. This change introduces no cache of terms or evidence.
+
 The pack returns `english_query`: the funnel derives onto a local copy, so
 callers that echo the query (`QueryOrchestrator`) must read it from the response
 or they report a query the system never ran.
@@ -2692,14 +2836,25 @@ Rules:
   of other LLM wiki repos). It is generated wholesale and content-addressed by the
   report-corpus hash, so it is skipped when nothing changed and regenerated
   entirely when any report changes (`compile_global_l3` → `generate_synthesis`).
-  The skip is gated on the layer being COMPLETE as well as current: the rebuild
-  clears the layer and then writes each node in its own commit, so an
-  interrupted run leaves survivors that all carry the current corpus hash and
-  would otherwise be read as finished forever. The stored hash therefore records
+  The skip requires a complete, current layer. Earlier versions cleared the
+  layer and wrote each node in its own commit, so an interrupted run could
+  leave survivors that all carried the current corpus hash and would otherwise
+  be read as finished forever. The stored hash therefore records
   the layer's intended cardinality (SCHEMA §20.4b), and a node count that does
   not match forces regeneration. Rows written before that rule carry no
   cardinality, which reads as unknown rather than current, so a vault frozen by
   the earlier behavior regenerates exactly once.
+  Since v0.85.2 the writer replaces the layer in one transaction (§27.5).
+  Each ready report in the synthesis input lists its own supporting span IDs
+  alongside its title, summary and prose. The full list of allowed IDs still
+  bounds the response. With ready reports, the writer accepts between one
+  and the requested maximum number of insights. Each needs a nonblank title
+  and statement and at least one explicit citation. Every cited ID must be
+  nonblank and belong to the ready reports. A single violation rejects the
+  replacement before any layer or page is removed. Rebuilding from existing
+  atoms keeps the previous SYN pages on a skipped or failed refresh. Current
+  evidence checks still exclude a stale layer. With no ready reports the
+  writer clears the obsolete synthesis without calling the model.
   The per-workspace **Curation lens** sits ABOVE this layer: it selects and
   recombines L3/L4 nodes at query time and is never persisted (see SCHEMA §11.11).
 - L1 (source_spans / CTX) is deterministic structure preservation, not
@@ -3051,6 +3206,7 @@ rendered page instead.
     (v0.28.0: the Cmd+Shift+X **chat snip** no longer routes here when the main
     chat model is vision-capable — see Interactive routing below.)
   - Both empty = pre-v0.22.0 behavior (pymupdf4llm ingest, main-model snip vision).
+- **PDF dependencies.** The runtime requires both PyMuPDF and PyMuPDF4LLM below 2 for `fitz.open` and `pymupdf4llm.to_markdown`.
 - **No implicit host OCR.** pymupdf4llm calls set `use_ocr=false`; missing
   Tesseract language data must not fail a text-layer PDF. OCR/vision work runs
   only through the explicitly configured slots above.
@@ -3142,8 +3298,10 @@ rendered page instead.
   This grants the model scoped `Read` over the existing add-dir set (vault + Zotero +
   image dir) **for image-bearing turns ONLY**; text-only turns keep the hardened
   no-`Read` denylist verbatim. DB-scoped MCP curator tools remain available (denylist
-  mode, not `--allowedTools`). All invocations stay inside the OS sandbox (§ v0.23.0
-  CLI Provider Tool-Scope Sandbox). Temp PNGs are removed in a `finally`
+  mode, not `--allowedTools`). Codex uses its native sandbox directly; other
+  CLIs retain the OS wrapper (§13.6 in PLUGIN_SCHEMA). Nested Codex/OS sandbox
+  initialization can fail before a vault read starts, so the plugin must not
+  add that second layer. Codex write roots exclude external Zotero references. Temp PNGs are removed in a `finally`
   (guaranteed on success, error, and abort); stale `chat_images/*` dirs are swept on
   startup. No temp image survives a completed send.
 - **Always-on when configured (per source).** When `vision_model` is set, each
@@ -3164,7 +3322,12 @@ rendered page instead.
   falls back to that page's parser text (logged + provenance-visible, never silent).
   The formula token cross-check (§26.1) still applies to VLM-authored L1; a VLM-only
   formula is never auto-promoted to `verified` outside the §26.2 evidence gate.
-- **Cloud vision uses CLI subscription auth — NO provider API keys.** Transport:
+- **Cloud vision uses CLI subscription auth — NO provider API keys.** DeepSeek
+  Flash accepts images in plugin chat only. The backend has no DeepSeek image
+  extractor, so the Dashboard excludes it from new PDF ingest and region
+  selections. A previously configured, unavailable ID stays visible until the
+  user changes it. The backend still rejects unsupported extraction models.
+  Transport:
   Ollama sends in-memory base64 (no disk); the agentic CLIs (claude, agy, codex —
   all live-verified) transcribe a temp PNG written under
   `.cache/vision_render/<run-id>/` and referenced by path to the CLI's vision-capable
@@ -3534,7 +3697,7 @@ changes. `source_spans` breaks the assumption: it has **no `updated_at`**, its
 
 ### 26.6 Current-Schema State DB Boundary
 
-The v0.83.0 lifetime contract requires explicit schema15 adoption. Ordinary
+The unreleased lifetime contract requires explicit schema15 adoption. Ordinary
 initialization accepts only a genuinely empty/new DB or an adopted schema15 DB;
 it refuses older or nonempty unstamped databases before setup. A dedicated
 adoption path validates schema14, records a coherent backup and preserves
@@ -3618,10 +3781,13 @@ OS sandbox in both cases. Each CLI is granted only its own state directory —
 contained CLI cannot overwrite another's auth state.
 
 **What that does and does not buy.** It is a *write* sandbox on both paths —
-writes outside the vault and the CLI's own state dirs are denied, and the
-refusal survives the nested shells `agy` spawns. Reads are not restricted on
-either path, because denying them breaks the CLI's ability to read its own
-binaries. So this **does not** close the standing `read_file(*)` grant that
+host writes outside the vault and the CLI's own state dirs are denied, and the
+refusal survives the nested shells `agy` spawns. Linux mounts a private
+`tmpfs` on `/tmp`. A private write can succeed while the corresponding host
+file remains untouched. Granted vault writes must still reach the host.
+macOS denies the direct host temp write. Reads generally remain available
+for the CLI's binaries and libraries. The plugin excludes the development
+instruction files specified in PLUGIN_SCHEMA §13.6. So this **does not** close the standing `read_file(*)` grant that
 PLUGIN_SCHEMA §13.6 records, on the path that handles ingested, untrusted
 material. Eliminating that remains a configuration choice: a vision model
 reached over an API needs no filesystem grant at all.
@@ -3917,6 +4083,19 @@ heuristics never compensate for unchecked or broadly grounded claims.
 
 ### 27.5 Claim-Grounded Community Reports
 
+The prose writer checks the exact live report and its grounding after
+inference. A changed dependency invalidates the old prose at rebuild.
+Publish L4 only against the same ready reports, with all nodes and
+dependency edges in one transaction. A failed rebuild preserves the prior
+committed layer. A layer carrying a corpus hash and cardinality may serve
+only while both still match the ready reports. Global fallback skips empty
+skeletons and preserves the original references and workspace scope,
+including in diagnostics. Report L4 outcomes independently of L3 failures.
+Retire conflicting live copies of a rebuilt community even when another
+copy is current. Use the same layer freshness check for serving, source
+status and projection. A finalized answer advances its trace revision for
+peer sync. A feedback action alone preserves the original creation time.
+
 - **Content/config-derived identity (Arena decision 11).** `community_key` is a
   function of `(level, member_hash, support_hash, config_hash)`. When the active
   membership or eligible support set changes, the identity changes — a correct
@@ -4134,6 +4313,21 @@ retrieval trace's `candidate_count` conserves the full candidate set (§30.2).
 When `source_include` is empty and `source_exclude` is empty (the default open
 policy), every record is in scope and behavior is unchanged.
 
+For restricted source policies, global and explore check L3 and L4 membership
+before taking their respective limits. Each record needs at least one cited
+span and every declared span must resolve to its current, permitted source.
+For L4, the list of all report inputs describes the generation dependency.
+The node's own declared spans determine citation scope. This rule leaves the
+existing local handling of entities without spans unchanged. Explore checks
+the supporting spans of seed entities before traversal and of memory paths
+before recording them. The pack has no path IDs if none qualify.
+
+When no eligible L3 or L4 text remains, global searches the underlying
+records with the original references and the same source policy. Previously
+rejected reports and syntheses cannot re-enter through their indexed copies.
+Each rejected record contributes once to `policy_excluded`. Only eligible
+reports beyond the cap count towards `global_reports`.
+
 **Oracle**: `test_f3_oracle_build_evidence_filters_out_of_scope_sources` (F3, Plan A
 P3) — seeds an in-scope source, an out-of-scope source, and a **mixed** report
 backed by both, then asserts the out-of-scope source *and the mixed report* are
@@ -4181,6 +4375,22 @@ P3).
 
 ### 28.4 Route Candidate And Evidence Limits
 
+**Local mathematical evidence (v0.84.0).** Preserve original explicit
+references through English query derivation. An actual negative classification
+still skips retrieval. Apply whole-item policy and give direct matches and
+a distinct in-section symbol explanation first consideration before normal
+budgeting. The explanation needs explicit defining text with a matching
+symbol, source and section. Never infer adjacency from SQLite row order.
+Keep ranked search and graph evidence available even under small budgets.
+Use distinct evidence ids for spans or units sharing a projection. Preserve
+verification and expansion of old packs. Carry the indexed formula status
+when available, without inferring one from source linkage. Both the query
+synthesis input and plugin must distinguish unchecked and verified claims.
+Keep the focused passage when a longer, healthy graph copy would bury it.
+Preserve loss and stale status. Code examples and textual annotations are
+not symbol definitions. Carry safe single-source vault locations into
+synthesis without exposing external absolute paths.
+
 Every route enforces explicit per-route limits:
 
 | Route          | Candidate limit                          | Selected limit |
@@ -4216,7 +4426,7 @@ class StructuredLocator:
     relpath: str | None            # vault-relative path (None for external_uri)
     heading: str | None            # nearest heading above the span (Markdown only)
     block_id: str | None           # Obsidian block anchor `^block-id` (Markdown)
-    page_number: int | None        # verified printed page number (PDF only)
+    page_number: int | None        # verified 1-based physical page (PDF only)
     toc_id: str | None             # PDF table-of-contents section id (PDF only)
     external_uri: str | None       # reference-mode external URI
     locator_status: str            # see §29.3
@@ -4240,8 +4450,8 @@ class StructuredLocator:
 
 | Status              | Meaning |
 |---------------------|---------|
-| `exact`             | heading and/or block_id confirmed present in the file |
-| `fallback_file`     | heading/block not found; locator resolves to the file root |
+| `exact`             | confirmed heading, block ID or physical PDF page |
+| `fallback_file`     | no confirmed sub-document target, locator resolves to the file root |
 | `fallback_source`   | file not found; locator resolves to the source record only |
 | `duplicate_anchor`  | block_id appears more than once in the file; not a unique target |
 | `stale`             | file exists but content hash has changed since the span was stored |
@@ -4467,6 +4677,18 @@ Allowed detail levels are `manifest`, `index`, `excerpt`, and `source`.
 
 ### 31.3 Root Trace And Snapshot Contract
 
+Each context mutation reads the latest root inside its SQLite write
+transaction. Concurrent expansions spend the remaining cumulative budget
+once. Feedback and any provisional candidate commit together. Verification,
+expansion and synthesis append their actions without replacing concurrent
+history. Expansion and verification check the stored source epoch against
+the current source and span hashes. If it changed, refetch before using
+any further handles. Feedback can still describe a historical answer.
+Root trace diagnostics retain a digest of the immutable request scope.
+Combine this digest and the source epoch identically at fetch and rebase.
+For older traces without this digest a changed epoch requires a new fetch
+without an expected id. The conflict has no computable current id in that case.
+
 Exactly one `QTR-*` root owns the logical context request. All retrieval,
 packing, expansion, verification, synthesis, degradation, and feedback actions
 are ordered child actions of that root. Plan A `RTR-*` retrieval executions are
@@ -4548,6 +4770,38 @@ state. If an item still carries `source_span_ids` but no backing span/locator ca
 be resolved, it is returned as `truth_state=orphaned_support` with stale
 freshness and an `unavailable` locator; it must not be labeled
 `source_supported`. A working-looking link must never be fabricated.
+
+Every cited span must have a registered source and a usable locator. A
+representative locator may still point to a surviving span if another
+is missing. The whole item then carries `orphaned_support` and `stale`.
+For complete evidence, preserve a knowledge unit's indexed truth label
+independently from textual support and formula preservation. A derived
+insight or recorded contradiction remains one even with verified support.
+Community reports and syntheses are derived evidence.
+
+`context_verify` uses the typed artifact identity behind the displayed
+record path. Inside the snapshot transaction, resolve direct dependency
+IDs and explicit contradiction IDs. Include the cited source spans of
+derived items, recorded artifact links, entity and relation inputs, report
+members and the reports behind a synthesis. Recheck the owning claim or
+graph record before joining those links. A retired claim, redirected entity
+or expired synthesis can require a refetch even with unchanged source hashes.
+The same rule applies to a rewritten claim, graph description, report or
+synthesis whose ID and citations were preserved. Match the direct evidence
+projection or the original complete search body and title against current
+authoritative content. Keep only a digest of the complete search body in
+trace diagnostics so a clipped excerpt cannot authenticate a replacement
+that retains those words. A mismatch adds no verification action.
+Check linked atom contradictions, unit flags and live graph conflicts.
+For active contradictions with canonical endpoints, include authored
+links directly for the entity. Batch-check extracted links against the
+same live evidence as search. A unit must itself have a surviving assertion
+on the link, even if another unit still supports the proposition.
+Restrict link IDs to the admitted pack under a source filter. Return
+deterministically sorted IDs and describe the checked scope in `warnings`.
+An empty list means no recorded links in that scope. A legacy response
+without the scope warning cannot establish even that. Verification makes
+no semantic or mathematical consistency claim.
 
 `context_expand` consumes successfully expanded handles from the root pack state.
 Repeating the same handle in the same snapshot returns no duplicate item and
@@ -4689,3 +4943,72 @@ This rejects stale previews; it is not an atomic lifecycle lease against a
 background process writing after the final observation. No production vault,
 retention setting, tombstone policy or prompt/session lifetime contract changes
 as part of this cache-preservation correction.
+
+### Knowledge answer and retrieval timing
+
+For direct sidebar questions with automatic Knowledge, lead with the
+answer and keep necessary reasoning and evidence links. The user's
+requested depth and the needs of the question take precedence. The
+application imposes no new output limit and keeps the selected effort.
+
+On eligible Apple Silicon plugin fetches, the initial parallel vector
+read may use the bounded read-ahead described in the search engine spec.
+The optional system utility receives a local state file path and byte
+count. Its streams point at the null device. No user prompt is passed.
+SQLite remains the sole authority for membership, order and freshness.
+
+### Cross-page method evidence (v0.87.3)
+
+Keep the original method ranking, independent same-page repairs and
+relevant graph context. A single verified qualifier can follow the
+primary prefix in Research and Discovery. Use the existing working
+query to check relevance, without another model call or requiring the
+question to name an unanticipated exception. Give the qualifier its own
+span, page and budget. In the initial pack, label its summary with the
+anchor ID only if both exact, same-document citations were selected.
+The relationship is a retrieval cue. Never attribute a comparison,
+exception or contradiction to an author based on the link alone.
+Prefer already sufficient excerpts over repeated reads and combine
+independent source checks when possible. Off retains its existing rules.
+
+Respect explicit scope in both the original and working query before
+expanding a condition. Skip bibliography-bearing paragraphs and limit
+a consequence to the adjacent sentence, retaining numbered table references
+and their inline examples. When a verified passage already states an
+explicit matching exception, suppress lower-confidence additions
+without suppressing independently corroborated threshold exceptions.
+
+### Explore graph traversal and path recording
+
+Seed terms share a read snapshot, with the existing per-term limit and
+canonical alias resolution. Each bounded graph walk reads its active
+relations, support and optional domain labels in a separate SQLite
+snapshot. Release that snapshot before applying the workspace policy
+to the resulting paths. Record the admitted paths
+in one separate transaction, preserving their order, scores, individual
+`MPATH-` IDs and source spans. An empty list requires no write. If any
+insert fails, propagate the failure and roll back this entire batch.
+The subsequent query trace still has its own transaction.
+
+For Discovery on an identified paper with unrestricted page scope, the
+first original can also identify a bounded shortlist of projected
+method and concept descriptions. The projection supplies candidate
+IDs only. Use the current canonical row and require its entire citation
+set to resolve to that one permitted PDF. Ignore unknown or stale IDs
+and preserve the user's explicit reference scope. Do not promote paper
+titles merely because they repeat words from the question.
+Decline malformed citation lists, reference-only descriptions, publication
+claims and descriptions that repeat only the entity name. A match against
+the paper title alone is insufficient. Explicit page ranges keep their
+scope in both the question and the translated search terms.
+The named paper's words still need independent subject support even if
+the body repeats its title. An inline reference can accompany a genuine
+method explanation.
+
+For an unambiguously named paper with insufficient short prose, verify
+long page text under the same source, scope, revision and loss checks.
+Return only contiguous original windows within the existing preview cap.
+Limit supporting method and limitation retrieval to locally supported
+statements. Require corroboration beyond title repetition, retain units
+on counted requirements, and reject ambiguous matches. Independent
+passages imply no new verified connection. Keep the normal fallback.

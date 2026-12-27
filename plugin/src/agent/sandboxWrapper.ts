@@ -101,7 +101,7 @@ export function buildMacosSeatbeltProfile(
  * CLI's own config/cache dirs (else "Read-only file system" crashes). `--bind-try`
  * skips a source that doesn't exist instead of failing.
  */
-export function buildBwrapArgs(allowedRoots: string[], home: string = "", tmpdir: string = "", provider?: string): string[] {
+export function buildBwrapArgs(allowedRoots: string[], home: string = "", tmpdir: string = "", provider?: string, developerFiles: string[] = []): string[] {
   const roots = dedupe(allowedRoots.filter(nonEmpty));
   const args = [
     "--ro-bind", "/", "/",
@@ -123,6 +123,8 @@ export function buildBwrapArgs(allowedRoots: string[], home: string = "", tmpdir
     if (d === "/tmp") continue;
     args.push("--bind-try", d, d); // CLI dirs may or may not exist → bind-try
   }
+  // Mask only exact files from the parent repo after the normal mounts.
+  for (const file of developerFiles) args.push("--ro-bind", "/dev/null", file);
   args.push("--"); // end of bwrap args; the CLI command follows
   return args;
 }
@@ -140,8 +142,10 @@ export function buildSandboxPlan(args: {
   sandboxExecPath?: string; // resolved `sandbox-exec` path (macOS), or ""
   bwrapPath?: string;       // resolved `bwrap` path (linux), or ""
   provider?: string;        // active LLM provider — scopes writable dirs to only that CLI's dirs
+  developerFiles?: string[]; // existing repository instructions discovered by agy
 }): SandboxPlan {
   const roots = dedupe((args.allowedRoots || []).filter(nonEmpty));
+  const developerFiles = args.provider === "antigravity" ? args.developerFiles ?? [] : [];
   if (roots.length === 0) {
     // No roots to scope to → refuse rather than sandbox to nothing (R4: never widen).
     return { prefix: [], unavailable: true, reason: "No allowed roots resolved; refusing to run an unsandboxed agentic CLI." };
@@ -151,7 +155,8 @@ export function buildSandboxPlan(args: {
     if (!args.sandboxExecPath) {
       return { prefix: [], unavailable: true, reason: "sandbox-exec unavailable on macOS." };
     }
-    const profile = buildMacosSeatbeltProfile(roots, args.home, args.tmpdir, args.provider);
+    const profile = buildMacosSeatbeltProfile(roots, args.home, args.tmpdir, args.provider)
+      + developerFiles.map(file => `(deny file-read* (literal ${sbQuote(file)}))\n`).join("");
     return { prefix: [args.sandboxExecPath, "-p", profile], unavailable: false };
   }
 
@@ -164,7 +169,7 @@ export function buildSandboxPlan(args: {
       };
     }
     return {
-      prefix: [args.bwrapPath, ...buildBwrapArgs(roots, args.home, args.tmpdir, args.provider)],
+      prefix: [args.bwrapPath, ...buildBwrapArgs(roots, args.home, args.tmpdir, args.provider, developerFiles)],
       unavailable: false,
     };
   }

@@ -1,29 +1,37 @@
 import {
   escapeAttribute,
+  type prepareCuratorContextPack,
   formatOutline,
   formatPdfWindow,
   truncateForProviderContext,
 } from "./providerContextFormat";
 import { contextPriorityInstruction } from "./chatContextPriority";
-import { resolveSelectionReferencesBlock } from "./pdfReferenceContext";
+import { KNOWLEDGE_UNAVAILABLE } from "./providerContextPolicy";
+import { resolveSelectionReferences } from "./pdfReferenceContext";
+import { buildResolvedReferencesBlock, quotedPagePrefixes } from "./crossReferenceResolver";
 import { selectNoteWindow } from "./noteWindow";
+import { buildRetrievalQuery, isReferentialFollowup, markdownFollowupQuestion } from "./questionContext";
 import { fitTurnBudget } from "./turnBudget";
 import {
-  boundaryConstraints,
   buildRecencyAnchor,
   POPOVER_PROFILE,
   surfaceToolReality,
 } from "./promptRegistry";
-import type { ActiveContext, ContextRef, LLMMessage } from "../types";
+import { knowledgeGuidance } from "./systemPrompt";
+import type { ActiveContext, ContextRef, KnowledgeMode, LLMMessage, PdfWindowPage } from "../types";
 
 export interface QuickQueryTurn {
   question: string;
   answer: string;
+  filePath?: string;
 }
+
+export type VaultEvidenceBlock = string | ReturnType<typeof prepareCuratorContextPack>;
 
 export interface QuickQueryMessageArgs {
   selectedText: string;
   question: string;
+  knowledgeMode?: KnowledgeMode;
   /**
    * The provider this turn will actually run on.
    *
@@ -39,6 +47,8 @@ export interface QuickQueryMessageArgs {
   /** Pre-resolved cross-references block (from async resolution with page fetch).
    *  When provided, skips the synchronous inline resolution so the async result is used. */
   resolvedReferencesBlock?: string;
+  /** Source pages behind the asynchronous resolver's exact quotations. */
+  quotedPages?: ReturnType<typeof quotedPagePrefixes>;
   /**
    * Notes the reader's own text links to, already followed and read.
    *
@@ -48,11 +58,12 @@ export interface QuickQueryMessageArgs {
    * the CLI path injects no tools and cannot go and get it mid-answer.
    */
   resolvedWikilinksBlock?: string;
+  quotedSections?: string[];
   /** Pinned context refs from the sidechat (purple pins). Injected as read-only
    *  background so the popover can search/use them without changing tool policy. */
   pinnedContextRefs?: ContextRef[];
   /** Vault-wide evidence for the question, resolved BEFORE the turn (§4.2) and
-   *  formatted by the same `formatCuratorContextPack` the sidechat uses.
+   *  formatted by the same `prepareCuratorContextPack` the sidechat uses.
    *
    *  Duty 2 — "remind me what I wrote" — needs the reader's OTHER notes, and the
    *  popover had no vault retrieval on its path at all: it assembled from the
@@ -62,7 +73,7 @@ export interface QuickQueryMessageArgs {
    *  only sections of the SAME note, while the vault held 21 published sources
    *  matching the topic. Pre-resolved here rather than fetched by the model:
    *  §2 forbids giving the popover tools, and §4.2 forbids making it chase. */
-  vaultEvidenceBlock?: string;
+  vaultEvidenceBlock?: VaultEvidenceBlock;
 }
 
 const DEFAULT_BACKGROUND_LIMIT = 12000;
@@ -81,20 +92,22 @@ export function buildPrimarySelectionBlock(selectedText: string): string {
   return `<primary_focus_selection>\n${selectedText.trim()}\n</primary_focus_selection>`;
 }
 
-export function buildMarkdownOutline(markdown: string): string {
-  return markdown
-    .split(/\r?\n/)
-    .map((line) => {
-      const match = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
-      if (!match) return "";
-      const level = match[1].length - 1;
-      const title = match[2].replace(/\s+#*$/, "").trim();
-      if (!title) return "";
-      return `${"  ".repeat(level)}- ${title}`;
-    })
-    .filter(Boolean)
-    .slice(0, 80)
-    .join("\n");
+export function buildMarkdownOutline(markdown: string, budget = 4000): string {
+  // An ATX heading can itself be longer than the whole provider allowance.
+  // Bound both title size and total outline before appending the excerpt.
+  const lines: string[] = [];
+  for (const [, marks, raw] of markdown.matchAll(/^(#{1,6})[ \t]+([^\r\n]+)/gm)) {
+    const title = raw.length > 160
+      ? raw.slice(0, 159).replace(/[\uD800-\uDBFF]$/, "") + "…"
+      : raw.replace(/\s+#*\s*$/, "").trim();
+    if (!title) continue;
+    const line = `${"  ".repeat(marks.length - 1)}- ${title}`;
+    if (line.length > budget) break;
+    lines.push(line);
+    budget -= line.length + 1;
+    if (lines.length === 80) break;
+  }
+  return lines.join("\n");
 }
 
 export function buildActiveBackgroundContext(
@@ -103,6 +116,8 @@ export function buildActiveBackgroundContext(
     selectedText?: string;
     question?: string;
     maxBackgroundLength?: number;
+    quotedPages?: ReturnType<typeof quotedPagePrefixes>;
+    quotedSections?: string[];
   } = {}
 ): string {
   if (!activeCtx) return "";
@@ -111,7 +126,7 @@ export function buildActiveBackgroundContext(
   const label = activeCtx.displayName || activeCtx.filePath || "active view";
 
   if (activeCtx.viewType === "markdown" && activeCtx.fileContent?.trim()) {
-    const outline = buildMarkdownOutline(activeCtx.fileContent);
+    const outline = buildMarkdownOutline(activeCtx.fileContent, Math.min(4000, Math.floor(maxLength / 4)));
     if (outline) {
       sections.push(
         `<markdown_outline document="${escapeAttribute(label)}">\n${outline}\n</markdown_outline>`
@@ -119,17 +134,24 @@ export function buildActiveBackgroundContext(
     }
 
     const path = activeCtx.filePath ? ` path="${escapeAttribute(activeCtx.filePath)}"` : "";
+    // Find the reader's window before replacing any spans, so a reference
+    // cannot shift the highlight or expand the original context budget.
+    let excerpt = selectNoteWindow(activeCtx.fileContent, {
+      budget: Math.floor(maxLength / 2),
+      question: options.question,
+      selection: options.selectedText,
+    });
+    const marker = "[Section quoted in resolved wikilinks]";
+    for (const section of options.quotedSections ?? []) {
+      const at = activeCtx.fileContent.indexOf(section);
+      if (section.length > marker.length && at !== -1 && at === activeCtx.fileContent.lastIndexOf(section)) {
+        excerpt = excerpt.replace(section, marker);
+      }
+    }
     sections.push(
       `<active_markdown document="${escapeAttribute(label)}"${path}>\n` +
         `<background_reference_only>\n` +
-        // Windowed on the reader, not cut at the head. A note they have been
-        // adding to for a year loses everything after its opening otherwise, and
-        // a question about the middle is answered from the top or not at all.
-        `${selectNoteWindow(activeCtx.fileContent, {
-          budget: Math.floor(maxLength / 2),
-          question: options.question,
-          selection: options.selectedText,
-        })}\n` +
+        `${excerpt}\n` +
         `</background_reference_only>\n` +
         `</active_markdown>`
     );
@@ -138,17 +160,25 @@ export function buildActiveBackgroundContext(
   const pdf = activeCtx.pdfPage;
   if (activeCtx.viewType === "pdf" && pdf) {
     const doc = pdf.documentName || activeCtx.displayName || activeCtx.filePath || "active PDF";
+    // A prepared backend page can disagree with the captured viewer. Match
+    // the entire source first, then remove just the quoted range from the
+    // already clipped window. Preserve the page heading and remaining tail.
+    const project = (page: PdfWindowPage, excerpt: string) => {
+      const quote = options.quotedPages?.get(page.pageNum);
+      if (!quote || quote.text !== page.text || !excerpt.trimStart().startsWith(quote.prefix)) return excerpt;
+      return "[Opening quoted in resolved references]\n" + excerpt.trimStart().slice(quote.prefix.length);
+    };
     if (pdf.windowPages?.length) {
       sections.push(
         `<pdf_window document="${escapeAttribute(doc)}" current_page="${pdf.pageNum}">\n` +
-          `${formatPdfWindow(pdf.windowPages)}\n` +
+          `${formatPdfWindow(pdf.windowPages, project)}\n` +
           `</pdf_window>`
       );
     } else if (pdf.text?.trim()) {
       sections.push(
         `<pdf_page document="${escapeAttribute(doc)}" page="${pdf.pageNum}">\n` +
           `<background_reference_only>\n` +
-          `${truncateForProviderContext(pdf.text, Math.floor(maxLength / 2))}\n` +
+          `${project(pdf, truncateForProviderContext(pdf.text, Math.floor(maxLength / 2)))}\n` +
           `</background_reference_only>\n` +
           `</pdf_page>`
       );
@@ -163,17 +193,35 @@ export function buildActiveBackgroundContext(
   return truncateForProviderContext(sections.join("\n\n"), maxLength);
 }
 
-export function buildEphemeralFollowupContext(turns: QuickQueryTurn[] | undefined): string {
+export function buildEphemeralFollowupContext(
+  turns: QuickQueryTurn[] | undefined,
+  budget = FOLLOWUP_TEXT_LIMIT
+): string {
   const relevant = (turns ?? []).slice(-FOLLOWUP_TURN_LIMIT);
   if (relevant.length === 0) return "";
-  const body = relevant
-    .map((turn, index) => {
-      const question = truncateForProviderContext(turn.question.trim(), 800);
-      const answer = truncateForProviderContext(turn.answer.trim(), 1200);
-      return `### Turn ${index + 1}\nUser: ${question}\nAssistant: ${answer}`;
-    })
-    .join("\n\n");
-  return `<quick_query_followups>\n${truncateForProviderContext(body, FOLLOWUP_TEXT_LIMIT)}\n</quick_query_followups>`;
+  const open = "<quick_query_followups>\n";
+  const close = "\n</quick_query_followups>";
+  let room = Math.min(budget, FOLLOWUP_TEXT_LIMIT) - open.length - close.length;
+  const kept: string[] = [];
+  const clip = (s: string, limit: number) => s.length <= limit ? s : s.slice(0, limit - 1) + "…";
+  // Reserve the most recent pair first. If a pair straddles the limit,
+  // divide the remaining space in the same 800:1200 ratio and let a short
+  // question or answer donate its spare space to the other half.
+  for (let i = relevant.length - 1; i >= 0; --i) {
+    const question = relevant[i].question.trim();
+    const answer = relevant[i].answer.trim();
+    const heading = `### Turn ${i + 1}\nUser: `;
+    const separator = "\nAssistant: ";
+    const available = room - heading.length - separator.length;
+    if (available < 80) break;
+    const qLimit = Math.min(800, Math.max(Math.floor(available * 0.4), available - answer.length));
+    const q = clip(question, qLimit);
+    const a = clip(answer, Math.min(1200, available - q.length));
+    const pair = heading + q + separator + a;
+    kept.unshift(pair);
+    room -= pair.length + 2;
+  }
+  return kept.length ? open + kept.join("\n\n") + close : "";
 }
 
 const PINNED_SOURCE_LIMIT = 6000;
@@ -182,12 +230,17 @@ const PINNED_SOURCE_LIMIT = 6000;
  * Format sidechat pinned context refs as a background block for the popover.
  * Each pinned source is wrapped with its label so the LLM can cite it.
  */
-export function buildPinnedSourcesBlock(refs: ContextRef[] | undefined): string {
-  const pinned = (refs ?? []).filter((r) => r.isPinned && r.content?.trim());
+export function buildPinnedSourcesBlock(refs: ContextRef[] | undefined, question?: string): string {
+  const pinned = (refs ?? []).filter((r) => r.isPinned && r.includeInPrompt !== false && r.content?.trim());
   if (pinned.length === 0) return "";
   const entries = pinned.map((ref) => {
     const label = escapeAttribute(ref.label || ref.filePath || "pinned source");
-    const content = truncateForProviderContext(ref.content.trim(), Math.floor(PINNED_SOURCE_LIMIT / pinned.length));
+    // The same distant passage must be reachable when a note is pinned.
+    const budget = Math.floor(PINNED_SOURCE_LIMIT / pinned.length);
+    const markdown = ref.type === "file" && (ref.sourceViewType === "markdown" || /\.md$/i.test(ref.filePath || ref.label));
+    const content = markdown && question
+      ? selectNoteWindow(ref.content, { budget, question })
+      : truncateForProviderContext(ref.content.trim(), budget);
     return `<pinned_source label="${label}">\n${content}\n</pinned_source>`;
   });
   return `<pinned_sources>\n${entries.join("\n")}\n</pinned_sources>`;
@@ -204,74 +257,61 @@ export function buildPinnedSourcesBlock(refs: ContextRef[] | undefined): string 
  *
  * The selection is capped because a drag can span a page: retrieval needs the
  * subject, not the whole passage. */
-export const QUICK_QUERY_RETRIEVAL_SELECTION_CHARS = 600;
-
-export function buildQuickQueryRetrievalQuery(
-  selectedText: string,
-  question: string
-): string {
-  const selection = (selectedText || "").trim().slice(0, QUICK_QUERY_RETRIEVAL_SELECTION_CHARS);
-  return [selection, (question || "").trim()].filter(Boolean).join("\n\n");
-}
+export {
+  RETRIEVAL_SELECTION_CHARS as QUICK_QUERY_RETRIEVAL_SELECTION_CHARS,
+  buildRetrievalQuery as buildQuickQueryRetrievalQuery,
+} from "./questionContext";
 
 export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage[] {
   // Fail closed: no provider named means the restrictive wording. Promising a
   // page reader that is not injected is what sent the model looking for a URL
   // tool it was not allowed to use.
   const reality = surfaceToolReality(args.provider ?? "");
-  const background = buildActiveBackgroundContext(args.activeContext, {
-    selectedText: args.selectedText,
-    question: args.question,
-    maxBackgroundLength: args.maxBackgroundLength,
-  });
   const followups = buildEphemeralFollowupContext(args.previousTurns);
 
-  const resolvedReferencesBlock =
-    args.resolvedReferencesBlock ??
-    resolveSelectionReferencesBlock(args.selectedText, args.activeContext?.pdfPage);
+  const inline = args.resolvedReferencesBlock === undefined
+    ? resolveSelectionReferences([args.selectedText, args.question].join("\n"), args.activeContext?.pdfPage)
+    : undefined;
+  const resolvedReferencesBlock = args.resolvedReferencesBlock ?? buildResolvedReferencesBlock(inline ?? []);
 
-  const pinnedBlock = buildPinnedSourcesBlock(args.pinnedContextRefs);
+  // A pin can be another file. Only the current highlight can supply a
+  // missing subject there. Keep the prior user topic on its original note.
+  const pinQuestion = isReferentialFollowup(args.question)
+    ? buildRetrievalQuery(args.selectedText, args.question) : args.question;
+  const pinnedBlock = buildPinnedSourcesBlock(args.pinnedContextRefs, pinQuestion);
 
-  const systemText =
-    "You are a reading assistant embedded in Obsidian. The user selected a " +
-    "passage while reading and asks a quick question about it. Answer " +
-    "concisely and directly, in the same language as the question. The " +
-    "primary selected passage is the main focus. Use current page, document " +
-    "outline/ToC, pinned sources from the sidebar, and prior quick-query " +
-    "turns from the same popover as background to resolve references, " +
-    "equations, and citations. If pinned sources (wrapped in " +
-    "<pinned_sources>) are provided, actively use them to enrich your " +
-    "answer. When <vault_evidence> is provided it holds passages from the " +
-    "reader's OWN vault — their earlier notes and the sources they have " +
-    "ingested. Surface what bears on the question and name the note it came " +
-    "from, so they can return to what they already wrote. When the " +
-    "selection is itself a POINTER (e.g. \"see Section A4.2\", \"Figure 19.1\", " +
-    "\"Eq. (3)\"), answer about the referenced TARGET shown in " +
-    "<resolved_cross_references>, using the selection only to identify which " +
-    "reference to follow — do not explain the visible page. " +
-    "Positional or locational phrases in the question (e.g. \"위쪽\", \"아래쪽\", " +
-    "\"앞부분\", \"뒷부분\", \"상단\", \"하단\", \"top\", \"above\", \"beginning\", " +
-    "\"start\", \"end\", \"below\", \"later in the document\") refer to positions " +
-    "WITHIN the current document's content and outline, NOT to the file system " +
-    "or surrounding folders. " +
-    boundaryConstraints(POPOVER_PROFILE, reality) +
-    " Source page labels describe only the text actually supplied in that block. " +
-    "A truncation marker applies only to its own page or source block, never to an unsent page. " +
-    "Previous assistant answers are not evidence that a page was retrieved. " +
-    "Use the retrieved bibliography text to answer reference questions. " +
-    " When asked about a region of the document, summarize or quote that " +
-    "region's actual content. Do not add " +
-    "preamble, sign-off, or restate the question.\n\n<context_priority>\n" +
-    contextPriorityInstruction(
-      true,
-      args.activeContext?.pdfPage
-        ? "pdf"
-        : args.activeContext?.viewType === "markdown"
-          ? "markdown"
-          : "none"
-    ) +
-    "\n</context_priority>";
-
+  // A pre-resolved reference can outlive its viewer. Select the instruction
+  // from the captured material, and leave the tool boundary to the pinned end.
+  const pointers = args.activeContext?.pdfPage || resolvedReferencesBlock
+    ? "pdf"
+    : args.activeContext?.viewType === "markdown" || args.resolvedWikilinksBlock
+      ? "markdown"
+      : "none";
+  const selection = buildPrimarySelectionBlock(args.selectedText);
+  const question = `Question: ${args.question}`;
+  const anchor = buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: true, pointers, reality });
+  const evidence = args.vaultEvidenceBlock;
+  // Keep a failure notice even if independent results cannot fit. A plain
+  // string has no trusted item boundaries, so it can only be kept whole.
+  const prepared = typeof evidence === "object" ? evidence : undefined;
+  const lookupStatus = evidence === KNOWLEDGE_UNAVAILABLE ? evidence : prepared?.status ?? "";
+  const vaultEvidenceBlock = typeof evidence === "string" && !lookupStatus ? evidence : prepared?.text ?? "";
+  // References are the first optional block. Never point to them if the
+  // pinned material could make the fitter drop or clip their text.
+  const afterReferences = DEFAULT_TURN_BUDGET - selection.length - question.length - anchor.length
+    - resolvedReferencesBlock.length - lookupStatus.length;
+  const background = buildActiveBackgroundContext(args.activeContext, {
+    selectedText: args.selectedText,
+    question: markdownFollowupQuestion(
+      args.question, args.activeContext?.filePath, args.previousTurns?.[args.previousTurns.length - 1]
+    ),
+    maxBackgroundLength: args.maxBackgroundLength,
+    quotedPages: afterReferences >= 0
+      ? inline ? quotedPagePrefixes(inline, args.activeContext?.pdfPage?.windowPages) : args.quotedPages
+      : undefined,
+    quotedSections: args.resolvedWikilinksBlock && args.resolvedWikilinksBlock.length <= afterReferences
+      ? args.quotedSections : undefined,
+  });
   // Fitted against ONE budget, in priority order. Every block used to carry its
   // own independent cap and know about no other, so stacking them near their
   // limits put a measured 102-character selection inside a 53,000-character turn
@@ -282,10 +322,10 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
   // Priority is by how directly the reader asked for the thing: what they
   // highlighted, then what they pointed at, then the document around it, then
   // what the vault volunteered without being asked.
-  const content = fitTurnBudget(
+  const blocks = fitTurnBudget(
     [
       {
-        text: buildPrimarySelectionBlock(args.selectedText),
+        text: selection,
         priority: 0,
         pinned: true,
         label: "selection",
@@ -300,32 +340,48 @@ export function buildQuickQueryMessages(args: QuickQueryMessageArgs): LLMMessage
         label: "the open document",
       },
       { text: pinnedBlock, priority: 3, label: "pinned sources" },
-      { text: args.vaultEvidenceBlock ?? "", priority: 4, label: "vault evidence" },
-      { text: followups, priority: 5, label: "earlier turns" },
+      { text: lookupStatus, priority: 0, pinned: Boolean(lookupStatus), label: "lookup status" },
       {
-        text: `Question: ${args.question}`,
+        text: vaultEvidenceBlock, priority: 4, label: "vault evidence",
+        fit: prepared?.fit ?? (() => ""),
+      },
+      {
+        text: followups,
+        priority: 1,
+        label: "earlier turns",
+        fit: room => buildEphemeralFollowupContext(args.previousTurns, room),
+      },
+      {
+        text: question,
         priority: 0,
         pinned: true,
         label: "question",
       },
       {
-        // Emitted LAST so the read-only / selection-focus invariants sit at the
-        // position of strongest attention, and pinned so a tight budget can never
-        // be the thing that removes them.
-        text: buildRecencyAnchor(POPOVER_PROFILE, {
-          hasPrimarySelection: true,
-          reality,
-        }),
+        text: anchor,
         priority: 0,
         pinned: true,
         label: "invariants",
       },
     ],
     DEFAULT_TURN_BUDGET
-  ).join("\n\n");
+  );
+
+  // Inspect only plugin-generated block prefixes, including clipped blocks.
+  // A note containing a tag in its body cannot insert a policy instruction.
+  const systemText = [
+    "Read-only Obsidian assistant. Answer briefly in the question's language, focusing on the primary selected passage.",
+    knowledgeGuidance(args.knowledgeMode),
+    "Positions (위쪽, below) refer to content WITHIN the current document.",
+    blocks.some(block => block.startsWith("<pinned_sources>")) && "Use relevant <pinned_sources>.",
+    blocks.some(block => block.startsWith("<quick_query_followups>")) && "Follow-ups belong to the same popover.",
+    blocks.some(block => block.startsWith("<incurator_evidence_pack")) && "Use relevant <incurator_evidence_pack> from the reader's own vault and name the note.",
+    // Quick Query can carry a vault pack, never the sidebar workspace-note block.
+    `<context_priority>\n${contextPriorityInstruction(true, pointers, reality, false)}\n</context_priority>`,
+  ].filter(Boolean).join("\n");
 
   return [
     { role: "system", content: systemText },
-    { role: "user", content },
+    { role: "user", content: blocks.join("\n\n") },
   ];
 }

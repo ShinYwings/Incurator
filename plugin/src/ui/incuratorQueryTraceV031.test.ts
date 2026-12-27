@@ -55,7 +55,7 @@ describe("incuratorQueryTrace v0.3.1 rendering", () => {
     expect(source).toContain("pack.budget");
     expect(source).toContain("pack.coverage");
     expect(source).toContain("pack.items");
-    expect(source).toContain("item.expansion_handle");
+    expect(source).toContain("entry?.handle");
     expect(source).toContain("item.verification_handle");
     expect(source).toContain("item.locator");
     expect(source).toContain("pack.next");
@@ -155,7 +155,7 @@ describe("incuratorQueryTrace v0.3.1 rendering", () => {
     expect(source).toContain(
       'if (interactive && (reason === "snapshot_conflict" || pack.resolution === "refetch_or_rebase"))'
     );
-    expect(source).toContain("if (interactive && (item.expansion_handle || item.verification_handle))");
+    expect(source).toContain("if (interactive && item.verification_handle)");
     expect(source).toContain("if (interactive) {");
     expect(source).toContain("renderItemFeedback(row, item, pack);");
   });

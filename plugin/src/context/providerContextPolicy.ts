@@ -3,6 +3,8 @@ import { includedContextRefs, isPrimaryUserContext } from "./chatContextPriority
 
 const SHORT_FOLLOW_UP_RE = /^(again|retry|redo|regenerate|once more|다시|다시 해줘|한번 더|재시도)$/i;
 
+export { KNOWLEDGE_UNAVAILABLE } from "./providerContextFormat";
+
 /** Is this an instruction to ACT ON the selected text, rather than a question
  *  about it?
  *
@@ -92,11 +94,16 @@ function sameDefinedIdentity(left: string | undefined, right: string | undefined
   return Boolean(left && right && left === right);
 }
 
-function primaryPdfRefMatchesTarget(
+export function pdfRefMatchesTarget(
   ref: ContextRef,
   target: PdfReferenceFocusTarget
 ): boolean {
-  if (ref.type !== "pdf-page" || !isPrimaryUserContext(ref)) return false;
+  if (ref.type !== "pdf-page") return false;
+  // Portable paths and tab keys can survive a replacement of the file.
+  // A known revision mismatch must override those weaker matches.
+  if (ref.fileHash && target.fileHash && ref.fileHash !== target.fileHash) return false;
+  if (ref.zoteroAttachmentKey && target.zoteroAttachmentKey &&
+      ref.zoteroAttachmentKey !== target.zoteroAttachmentKey) return false;
 
   const refDocumentKey = openTabDocumentKey(ref.openTabKey);
   const targetDocumentKey = openTabDocumentKey(target.openTabKey);
@@ -112,10 +119,12 @@ export function shouldResolveLatestUserPdfReferences(args: {
   target: PdfReferenceFocusTarget;
   userContextRefs?: ContextRef[];
 }): boolean {
-  if (args.target.isActive) return true;
-  return includedContextRefs(args.userContextRefs).some((ref) =>
-    primaryPdfRefMatchesTarget(ref, args.target)
-  );
+  // A crop from A still names A when the reader moves to B before Send.
+  const primary = includedContextRefs(args.userContextRefs).filter(
+    ref => ref.type === "pdf-page" && isPrimaryUserContext(ref));
+  return primary.length
+    ? primary.some(ref => pdfRefMatchesTarget(ref, args.target))
+    : args.target.isActive;
 }
 
 export function shouldRunCuratorDomainQuery(args: {

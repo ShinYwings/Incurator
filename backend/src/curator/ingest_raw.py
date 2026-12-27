@@ -922,26 +922,37 @@ def _plain_local_heading_wikilinks(text: str, source_stems: frozenset[str] = fro
 
 def _extract_markdown_sections(text: str, *, default_title: str) -> list[dict]:
     """Split text into structural sections without using an LLM."""
-    matches = list(re.finditer(r"(?m)^(#{1,6})\s+(.+?)\s*$", text or ""))
-    if not matches:
-        return [
+    from .pipeline.source_spans import markdown_regions
+
+    # An example heading would otherwise split its fence before the span
+    # parser can distinguish the sample equations from the author's math.
+    heading_pattern = re.compile(r"(?m)^(#{1,6})\s+(.+?)\s*$")
+    regions = list(markdown_regions(text or ""))
+    matches = [
+        match for start, end, fenced in regions if not fenced
+        for match in heading_pattern.finditer(text, start, end)
+    ]
+    sections: list[dict] = []
+    # Preserve a leading code example even when its sample heading was
+    # the only heading before the first real section.
+    if not matches or any(fenced and start < matches[0].start() for start, _, fenced in regions):
+        sections.append(
             {
                 "id": _section_id(1),
                 "level": 2,
                 "title": _clean_section_title(default_title, "Document"),
                 "page": 1,
-                "text": (text or "").strip(),
+                "text": (text[:matches[0].start()] if matches else text or "").strip(),
             }
-        ]
+        )
 
-    sections: list[dict] = []
     for idx, match in enumerate(matches, 1):
         next_start = matches[idx].start() if idx < len(matches) else len(text)
         heading = _clean_section_title(match.group(2), f"Section {idx}")
         body = text[match.end() : next_start].strip()
         sections.append(
             {
-                "id": _section_id(idx),
+                "id": _section_id(len(sections) + 1),
                 "level": min(len(match.group(1)), 6),
                 "title": heading,
                 "page": 1,
@@ -968,12 +979,16 @@ _KNOWN_SECTION_NAMES = frozenset({
 })
 
 
-def _looks_like_heading(line: str) -> tuple[bool, int]:
+def _looks_like_heading(line: str, *, legacy: bool = False) -> tuple[bool, int]:
     """Return (is_heading, level). Level 1 for top-level, 2 for sub."""
     stripped = line.strip()
     if not stripped or len(stripped) > 80:
         return False, 0
     if _NUMBERED_HEADING.match(stripped):
+        # A bibliography year followed by an author or title is not a
+        # chapter number. The legacy flag only reproduces old span hashes.
+        if not legacy and re.match(r"^\d{4}\.\s", stripped):
+            return False, 0
         depth = stripped.split()[0].count(".")
         return True, max(1, depth)
     if _ALLCAPS_HEADING.match(stripped) and not stripped[0].isdigit():
@@ -984,11 +999,13 @@ def _looks_like_heading(line: str) -> tuple[bool, int]:
     return False, 0
 
 
-def _infer_sections_from_layout(pages: list[dict]) -> list[dict]:
+def _infer_sections_from_layout(pages: list[dict], *, legacy: bool = False) -> list[dict]:
     """Detect heading-like lines across page text and group content into sections.
 
     Returns [] if fewer than 2 headings are found (caller falls back to page-by-page).
     """
+    from .pipeline.source_spans import markdown_blocks
+
     # Collect (page_no, line_idx, heading_text, level) for each detected heading
     heading_anchors: list[tuple[int, int, str, int]] = []
     for page in pages:
@@ -996,16 +1013,57 @@ def _infer_sections_from_layout(pages: list[dict]) -> list[dict]:
         if not page_no:
             continue
         text = str(page.get("text") or "")
-        lines = text.splitlines()
-        for li, line in enumerate(lines):
-            is_h, level = _looks_like_heading(line)
+        # Use the span parser's exact ranges before nominating headings.
+        # Advance once per block and count original line endings in offsets.
+        blocks = iter([] if legacy else markdown_blocks(text))
+        block = next(blocks, None)
+        offset = 0
+        for li, line in enumerate(text.splitlines(keepends=True)):
+            start = offset
+            offset += len(line)
+            while block and block[1] <= start:
+                block = next(blocks, None)
+            if block and block[0] < offset:
+                continue
+            is_h, level = _looks_like_heading(line, legacy=legacy)
             if is_h:
                 heading_anchors.append((page_no, li, line.strip(), level))
 
     if len(heading_anchors) < 2:
         return []
 
-    # Build sections: each heading spans from its page to the next heading's page
+    if not legacy:
+        # Partition each physical page at its heading lines. The first
+        # interval covers preamble or continuation text. A heading must
+        # never take another page's prose or discard a preceding interval.
+        anchors: dict[int, list[tuple[int, str, int]]] = {}
+        for number, line_no, title, depth in heading_anchors:
+            anchors.setdefault(number, []).append((line_no, title, depth))
+        result: list[dict] = []
+        active = ""
+        depth = 2
+        for page in pages:
+            number = int(page.get("page") or page.get("page_number") or 0)
+            if number <= 0:
+                continue
+            lines = str(page.get("text") or "").splitlines(keepends=True)
+            start = 0
+            for stop, title, level in [*anchors.get(number, []), (len(lines), active, depth)]:
+                body = "".join(lines[start:stop]).strip()
+                if body:
+                    result.append({
+                        "id": _section_id(len(result) + 1),
+                        "level": depth,
+                        "title": _clean_section_title(active, f"Page {number}"),
+                        "page": number,
+                        "text": body,
+                    })
+                if stop < len(lines):
+                    start, active, depth = stop, title, level
+        return result
+
+    # Hydration only. Older hashes used coarse page ranges and ignored
+    # line offsets. Reproduce them without changing any registered spans.
     page_text_by_no = {
         int(p.get("page") or p.get("page_number") or 0): str(p.get("text") or "").strip()
         for p in pages
@@ -1546,7 +1604,7 @@ def generate_l1_structural_context(
         from .pipeline import source_spans as _source_spans
 
         sections = _extract_structural_sections(parsed)
-        spans = _source_spans.spans_from_sections(sections)
+        spans = _source_spans.spans_from_parsed(parsed, sections)
         _source_spans.store_source_spans(paths.state_db, source_id, relpath, spans)
 
         # §26.2b: say so at ingest, while the user is still looking. Silence

@@ -1,4 +1,12 @@
-# Incurator - Schema & Operating Conventions (v0.82.0)
+# Incurator - Schema & Operating Conventions (v0.87.0)
+
+**v0.85.0 publication clarification.** The global integrity audit continues
+to report every dangling support. A missing span owned solely by a
+discarded generation's inactive claim is a historical defect. Publication
+may exclude that finding only with proven generation and source identity.
+Unresolved owners, retired rows, active and staged defects still block.
+Stable relation supporters must be the reconciled identities of the
+asserting batch. A carried claim cannot be added by mere span overlap.
 
 Audience: Incurator backend, Obsidian plugin, MCP clients, and coding agents.
 
@@ -91,8 +99,9 @@ query traces belong to the search-engine spec.
 
 ```yaml
 llm:
-  antigravity_flash_model: gemini-3.8-flash
-  antigravity_think_model: gemini-3.1-pro
+  primary: antigravity-cli::gemini-4-hydrogen
+  primary_effort: medium
+  vision_model: antigravity-cli::gemini-4-neon
 ```
 
 
@@ -1124,7 +1133,7 @@ Rules:
 
 ### 11.7 `prompt_runs`
 
-#### v0.83.0 prompt lifetime contract
+#### Prompt lifetime contract (unreleased)
 
 Full diagnostics mean every recorded row field, not unrecorded raw prompts or
 model outputs. Schema15 adds `provenance_json`: version1 capture observations
@@ -1345,6 +1354,11 @@ Rules:
   `curator.synthesis_write` contract enforces the span-id and confidence
   validators) and records the originating community reports in
   `community_report_ids`.
+- Since v0.85.5 the publisher additionally requires a nonempty list of
+  explicit span IDs for each insight. It rejects the proposed layer if any
+  ID is blank or outside the ready report corpus, and records dependencies
+  for exactly the declared spans. An explicit citation of the entire set is
+  valid. Missing citations never inherit the upstream set (Failure Atlas F6).
 - `dependency_hash` is the content-addressed hash of the **entire community-report
   corpus**, suffixed with the layer's intended node count — see §20.4b, which
   defines the exact format and why the cardinality is carried here. The synthesis
@@ -1491,9 +1505,23 @@ Rules:
 
 - Source-span extraction is deterministic and parser-first; it must not require an
   LLM (it runs inside the instant-L1 path).
-- The CTX `## Source Sections` markers and the `source_spans` rows describe the
-  same regions. `SPAN-` ids are the durable citation handles; CTX section markers
-  remain the human-readable boundaries.
+- `SPAN-` ids are the durable citation handles. CTX `## Source Sections` markers
+  remain the human-readable navigation boundaries. For PDFs the outline can
+  skip front matter, contain several entries on one page or cover many pages.
+  L1 and L2 split the parser text of each physical page independently, including
+  pages before the first entry. A section title and TOC id provide context.
+  The page number is the 1-based physical page carrying that passage.
+- Repeated text shares a source-local id. Hydration verifies the exact hash
+  against the current source and reports the first verified physical occurrence.
+  An older heading-based passage can still hydrate by exact hash. If it cannot
+  be placed on a physical page, the page override is null. Stored ids, graph
+  citations and span metadata survive this check.
+- A matched code fence can continue across consecutive physical pages.
+  Keep each page's fragment as code, including apparent formulas, then
+  resume ordinary prose after the closing fence. An unmatched opener
+  affects only its own page. Keep partial display equations as literal
+  text on each page without inventing delimiters or claiming either
+  fragment is a complete equation.
 - L1 still preserves source recall and math blocks (§3). Spans do not replace the
   inline/on-demand source text policy; they index it.
 
@@ -2262,7 +2290,7 @@ reserved key `formula_recovery`:
       "page_hash": "<sha256 of the rendered page image>",
       "crop_hash": "<sha256 of the cropped region image>",
       "provider": "antigravity",
-      "model": "gemini-3.8-flash",
+      "model": "gemini-4-hydrogen",
       "confidence": 0.91,
       "latex": "\\\\nabla_W L = \\\\delta x^T",
       "validator_trace_id": "PTR-...",  // null until reviewed
@@ -2366,16 +2394,16 @@ Invariants:
   parser placeholder still present in `source_spans.text_preview`, and the
   stored record is the authoritative signal only for spans written since this
   field existed. Both signals describe the same span and must be counted once.
-- `page_number` on a span is a section index, not a physical page. It must not
-  be used to locate the lost region in the source document.
+- A historical PDF span may carry only the section start in `page_number`.
+  Even a verified physical page gives no coordinates for a lost image region.
 - A `metadata` write must survive cross-device import; `source_spans` has no
   `updated_at`, so its LWW revision is derived rather than read from a column.
   See SYSTEM_BEHAVIOR §26.2c.
 
 ### 20.4b `synthesis_nodes.dependency_hash` Records Layer Cardinality (v0.50.3)
 
-L4 is regenerated wholesale — the layer is cleared, then each node is written and
-committed separately. The corpus hash alone therefore cannot tell a complete
+Before v0.85.2 L4 was regenerated wholesale, clearing the layer and then
+committing each node separately. The corpus hash alone cannot tell a complete
 layer from an interrupted one: a crash between the clear and the last write
 leaves surviving nodes all carrying the *current* hash, and the idempotency
 guard reads that as complete. The layer stays truncated until the corpus changes
@@ -2391,11 +2419,17 @@ count equals the number of nodes actually present.
   itself. This is deliberate: there is no `ALTER TABLE` path in this codebase, so
   a new column could not reach an existing vault, and a silent migration of the
   column would erase the only evidence that the layer was ever suspect.
-- `artifact_dependencies.dependency_hash` keeps the bare corpus hash. It is a
-  per-edge record, not a per-layer one, and carries no cardinality claim.
+- An edge **to** a synthesis node compares the bare corpus hash without
+  cardinality. Each new edge **from** a synthesis node to a source span
+  records that span's `content_hash`, which the dependency audit compares
+  against the same span. Historical edges stay intact until replacement.
 
-This detects an interrupted write; it does not prevent one. Making the layer
-rebuild atomic is separate and deferred.
+Since v0.85.2 synthesis runs outside the writer transaction. Before replacing
+the layer, the writer rechecks the ready reports and the previously observed
+layer. It commits replacement nodes, span dependencies and deletion records
+for the superseded nodes and their own edges together. Any failure rolls back
+the replacement. The count guard also detects incomplete imported layers and
+layers interrupted under older versions.
 
 ### 20.5 Compiler Audit Contract (Schema-Level)
 
@@ -2655,6 +2689,36 @@ Rules:
   `retired_at IS NULL`, §20.1 eligibility) and its cited spans are fresh.
 - Only supports derived from the **authoritative** B claim generation (§20.3)
   may be `verified`. Mixed-generation supports are a stop condition.
+- The deterministic rebuild checks each assertion against the available
+  owning unit, generation, source lineage and claim evidence. A retired or
+  failed owner, discarded generation, conflicting source or lineage,
+  or citation outside the unit's fresh claim evidence invalidates that
+  assertion. Mark the exact composite key `stale` at a revision newer than
+  its previous value. A later verified reassertion must also advance that
+  revision. A missing peer owner alone is insufficient evidence for writing
+  a permanent invalidation. Audit checks evidence without modifying it.
+- Incomplete replication is a local eligibility decision. Missing owners,
+  source records, generations, claim evidence or spans and pending compiler
+  generations cannot corroborate a relation. Keep those assertion rows and
+  their original revisions intact until the missing records arrive. The next
+  build reevaluates them automatically. An explicit retirement, failure,
+  conflicting lineage or evidence hash, or a span outside the owning unit
+  still disproves an assertion even if another record is pending. A verified
+  sibling can independently substantiate the same proposition. Audit,
+  compilation, report generation, search and traversal use the same evidence
+  check. An imported `active` extracted relation without any support rows
+  cannot serve. Even before a rebuild, a compiled report must retain proof
+  for each cited active relation, its canonical endpoints and all its cited
+  spans. A surviving sibling
+  cannot authorize the missing sibling's citations. Inspection of stored
+  rows remains available.
+- An active proposition can retain eligible evidence after its latest
+  description loses support. Preserve the original relation row for
+  inspection. Report inputs, their dependency hashes, indexed documents
+  and natural question lookup use the endpoints and predicate with the
+  surviving verified citations. Omit the unsupported description and its
+  prompt attribution from that view. Authored edges retain their separate
+  structural proof.
 
 ### 21.6 `graph_relations` Additive Columns (Lifecycle, Edge Class, Topology)
 
@@ -2755,6 +2819,17 @@ Rules:
   identity changes — a correct restructuring is preferred over artificial id
   stability, and the superseded community/report is set `retired_at` before
   synthesis consumes it (Arena decision 11).
+- A changed `dependency_hash` under the same key preserves the report id
+  and invalidates the previous prose, findings, rank and prompt link.
+  The prose writer checks the exact live report revision, grounding and
+  rendered inputs again after inference. It can update only that report id.
+  A late response cannot recreate a missing report, revive a retired one or
+  overwrite a concurrent result under the same community key.
+- When peer replicas share a key, the deterministic rebuild and upsert select
+  the same row. Prefer live rows, then a matching dependency, then the lowest
+  id. Reopening a retired report advances its revision past both the observed
+  update and retirement times. Only the selected row's own grounding can
+  justify retaining its prose.
 - For this identity contract, `support_hash` covers the complete active topology
   dependency closure: eligible verified extracted supports plus the stable ids
   of active authored relations that shaped membership. Authored relation ids
@@ -3011,3 +3086,15 @@ docs/specs/system_behavior/context_service_fixtures/
 They define the minimum wire shape for `context_manifest`, `context_fetch`,
 successful `context_expand`, `context_expand` snapshot conflict responses,
 `context_verify`, and `context_feedback`.
+
+
+### PDF heading resolution during page-local extraction
+
+On inferred layouts, multiple headings can start on the same page. Resolve
+a physical paragraph to the unique section that supplied its hash on that
+page. If the paragraph crosses a boundary or occurs under more than one
+heading, omit the section link. Multiple explicit bookmarks at the same
+start page do not identify which paragraph belongs to which bookmark.
+Withhold the heading through their shared range. On hydration validate
+the stored heading and TOC ID against the physical occurrence without
+editing the historical record.

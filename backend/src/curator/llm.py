@@ -23,6 +23,8 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generator
@@ -79,7 +81,9 @@ _common_bins = [
     os.path.expanduser("~/.local/bin"),
     os.path.expanduser("~/bin"),
     "/opt/homebrew/bin",
-    "/usr/local/bin"
+    "/usr/local/bin",
+    # The ChatGPT bundle can support models missing from a standalone Node CLI.
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
 ]
 _current_path = os.environ.get("PATH", "")
 for _p in _common_bins:
@@ -1236,7 +1240,7 @@ class AntigravityCliClient:
         ]
 
     def _run(self, prompt: str, json_schema: dict | None = None) -> str:
-        from .models import get_default_effort
+        from .models import get_default_effort, get_model_efforts
 
         log_path = ""
         try:
@@ -1260,12 +1264,14 @@ class AntigravityCliClient:
             cmd.extend(["--log-file", log_path])
         if self.model:
             cmd.extend(["--model", self.model])
-        effective_effort = self.effort or get_default_effort(
-            "antigravity", self.model
-        )
-        # Fixed thinking variants encode that choice in their model slug; agy
-        # accepts only these three native values through --effort.
-        if effective_effort in {"low", "medium", "high"}:
+        # Only pass efforts declared by this family. Fixed variants already
+        # encode the choice in their slug, and xhigh is model-specific.
+        efforts = get_model_efforts("antigravity", self.model)
+        if efforts:
+            effective_effort = (
+                self.effort if self.effort in efforts
+                else get_default_effort("antigravity", self.model)
+            )
             cmd.extend(["--effort", effective_effort])
         if json_schema is not None:
             cmd.extend(self._structured_args(json_schema))
@@ -1440,6 +1446,41 @@ class DeepSeekApiError(LLMError):
     pass
 
 
+_codex_query_only = ContextVar("codex_query_only", default=False)
+_QUERY_DISABLED_FEATURES = ("apps", "plugins", "shell_tool", "shell_snapshot")
+
+
+@contextmanager
+def codex_query_launch(*, enabled: bool) -> Generator[None, None, None]:
+    # A repair or failover can reach a different client. Scope the launch to
+    # this prompt run so shared clients keep their normal settings elsewhere.
+    token = _codex_query_only.set(enabled)
+    try:
+        yield
+    finally:
+        _codex_query_only.reset(token)
+
+
+def _query_flags_rejected(result: subprocess.CompletedProcess[str], output: str) -> bool:
+    # Only replay a parser rejection of an option we just added. Never repeat
+    # an inference that could have run or produced even a partial answer.
+    if result.stdout or result.returncode not in (1, 2):
+        return False
+    error = result.stderr.strip()
+    if result.returncode == 2:
+        first, _, details = error.partition("\n")
+        rejected = first in (
+            "error: unexpected argument '--ephemeral' found",
+            "error: unexpected argument '--disable' found",
+        ) and (not details or "\nUsage: codex " in error)
+    else:
+        rejected = any(error == f"Error: Unknown feature flag: {f}" for f in _QUERY_DISABLED_FEATURES)
+    try:
+        return rejected and os.path.getsize(output) == 0
+    except OSError:
+        return False
+
+
 class CodexCliClient:
     """LLM client backed by the OpenAI Codex CLI (`codex exec`)."""
 
@@ -1485,7 +1526,8 @@ class CodexCliClient:
         )
         out_file = out.name
         out.close()
-        cmd = [self.CLI, "--profile", "incurator"]
+        # Generated requests must not inherit developer instructions from the repo.
+        cmd = [self.CLI, "--profile", "incurator", "-c", "project_doc_max_bytes=0"]
         # codex exposes reasoning depth through the config override
         # `model_reasoning_effort` (model-specific, through max/ultra).
         if self.effort:
@@ -1496,17 +1538,27 @@ class CodexCliClient:
             "--sandbox", "read-only",
             "--skip-git-repo-check",
             "--output-last-message", out_file,
-            "-",
         ]
+        # Term extraction depends solely on the supplied message. Avoid
+        # starting interactive features or persisting a disposable session.
+        extra = []
+        if _codex_query_only.get():
+            extra.append("--ephemeral")
+            for feature in _QUERY_DISABLED_FEATURES:
+                extra.extend(["--disable", feature])
         try:
-            result = subprocess.run(
-                cmd,
-                input=prompt,
-                capture_output=True,
-                text=True,
-                timeout=900,
-                env=_repo_temp_env(),
-            )
+            while True:
+                result = subprocess.run(
+                    [*cmd, *extra, "-"],
+                    input=prompt,
+                    capture_output=True,
+                    text=True,
+                    timeout=900,
+                    env=_repo_temp_env(),
+                )
+                if not extra or not _query_flags_rejected(result, out_file):
+                    break
+                extra = []
         except FileNotFoundError:
             if _os.path.exists(out_file):
                 _os.unlink(out_file)
@@ -2109,7 +2161,9 @@ def _make_claude_code(cfg: dict) -> ClaudeCodeClient:
 
 
 def _make_antigravity_cli(cfg: dict) -> AntigravityCliClient:
-    model = cfg.get("model") or consts.DEFAULT_ANTIGRAVITY_MODEL
+    from .models import resolve_model_id
+
+    model = resolve_model_id("antigravity", cfg.get("model") or consts.DEFAULT_ANTIGRAVITY_MODEL)
     return AntigravityCliClient(model=model, effort=cfg.get("effort", ""))
 
 
@@ -2119,7 +2173,15 @@ def _make_codex_cli(cfg: dict) -> CodexCliClient:
 
 
 def _make_deepseek_api(cfg: dict) -> DeepSeekApiClient:
-    model = cfg.get("model") or consts.DEFAULT_DEEPSEEK_MODEL
+    from .models import get_default_effort, get_model_efforts, resolve_model_id
+
+    # Old Flash presets and their saved medium effort predate the current API.
+    # Resolve them for this request without altering custom endpoint settings.
+    model = resolve_model_id("deepseek", cfg.get("model") or consts.DEFAULT_DEEPSEEK_MODEL)
+    effort = cfg.get("effort", "")
+    efforts = get_model_efforts("deepseek", model)
+    if effort and efforts and effort not in efforts:
+        effort = get_default_effort("deepseek", model)
     api_key = (cfg.get("api_key", "") or "").strip()
     api_key_secret = (cfg.get("api_key_secret", "") or "").strip()
     api_key_env = (cfg.get("api_key_env", "DEEPSEEK_API_KEY") or "DEEPSEEK_API_KEY").strip()
@@ -2138,7 +2200,7 @@ def _make_deepseek_api(cfg: dict) -> DeepSeekApiClient:
         api_key=api_key,
         api_key_env=api_key_env,
         timeout=float(cfg.get("timeout", consts.DEFAULT_TIMEOUT)),
-        effort=cfg.get("effort", ""),
+        effort=effort,
     )
 
 

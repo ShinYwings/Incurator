@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from curator import constants as consts
 from curator import llm, secret_store
 
@@ -21,8 +23,24 @@ def test_build_client_supports_deepseek_api(monkeypatch):
     )
 
     assert isinstance(client, llm.DeepSeekApiClient)
-    assert client.model == "deepseek-v4-flash"
+    assert client.model == "deepseek-flash"
     assert client.api_key == "test-key"
+
+
+@pytest.mark.parametrize(("saved", "expected", "effort"), [
+    ("deepseek-v4-flash", "deepseek-flash", "high"),
+    ("deepseek-v4-flash-vision-exp", "deepseek-flash", "high"),
+    ("deepseek-v4-pro", "deepseek-v4-pro", "high"),
+    ("custom-flash", "custom-flash", "medium"),
+])
+def test_saved_presets_resolve_on_the_wire_only(saved, expected, effort):
+    primary = f"{consts.BACKEND_DEEPSEEK_API}::{saved}"
+    config = {"llm": {"primary": primary, "fallback": "", "primary_effort": "medium"}}
+    with llm.build_client(config) as client:
+        body = client._body([], json_mode=False, temperature=0.2, stream=True)
+    assert (body["model"], body["reasoning_effort"]) == (expected, effort)
+    assert config["llm"]["primary"] == primary
+    assert config["llm"]["primary_effort"] == "medium"
 
 
 def test_deepseek_body_uses_openai_compatible_messages(monkeypatch):

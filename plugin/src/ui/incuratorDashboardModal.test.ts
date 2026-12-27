@@ -138,7 +138,13 @@ describe("Incurator dashboard backend boundary", () => {
     expect(source).toContain("llm.latex_extract_model as string");
     // Vision-only dropdown + effective-fallback hint for the light row.
     expect(source).toContain("m.supportsVision");
+    expect(source).toContain("resolveBundledModel(provider, model)");
     expect(source).toContain("↳ using");
+    // Flash supports image blocks in chat but has no backend extraction client.
+    const vision = source.slice(source.indexOf("const populateVisionSelect"), source.indexOf("const populate = (cat:"));
+    expect(vision).toContain('if (provKey === "deepseek") continue;');
+    expect(vision).toContain("resolveModelSelectValue");
+    expect(vision).toContain('decision.action === "inject"');
   });
 
   it("refreshes local runtime snapshots before reading status or sources", () => {

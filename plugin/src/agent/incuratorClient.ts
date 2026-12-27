@@ -18,14 +18,16 @@ import type {
   PdfOutlineItem,
   PdfRagHit,
   PdfWindowPage,
+  KnowledgeMode,
   PluginSettings,
   PromoteAnswerResult,
 } from "../types";
+import { INITIAL_EVIDENCE_ITEMS } from "../context/providerContextFormat";
 import localBuildManifest from "../generated/buildManifest.json";
 import { joinVaultPath, resolveProfileAssetSpec } from "../zotero/assetLocalization";
 import { sanitizePathSegment } from "../zotero/templateRenderer";
 
-type BackendJsonRunner = (cmdArgs: string[], stdinData?: string) => Promise<unknown>;
+type BackendJsonRunner = (cmdArgs: string[], stdinData?: string, signal?: AbortSignal) => Promise<unknown>;
 
 export interface DbAutosyncResult {
   ok: boolean;
@@ -48,6 +50,49 @@ function readString(record: unknown, key: string): string {
   if (!record || typeof record !== "object") return "";
   const value = (record as Record<string, unknown>)[key];
   return typeof value === "string" ? value : "";
+}
+
+function stringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
+function normalizePolicy(raw: unknown): CuratorContextPack["policy"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const policy = raw as Record<string, unknown>;
+  const filters = policy.applied_filters;
+  // Only an explicit empty list establishes that retrieval was unrestricted.
+  // Dropping a broken entry could silently make that assertion false.
+  if (!Array.isArray(filters) || !filters.every((entry) => {
+    if (!entry) return false;
+    const {filter, value} = entry;
+    if (filter === "exploration_enabled") return typeof value === "boolean";
+    if (filter === "max_explore_followups") return Number.isInteger(value);
+    return ["source_include", "source_exclude", "allowed_routes"].includes(filter) && stringList(value);
+  })) return undefined;
+  const declared: Record<string, unknown> | undefined =
+    policy.declared && typeof policy.declared === "object" && !Array.isArray(policy.declared)
+      ? {...policy.declared} : undefined;
+  if (declared && !stringList(declared.avoid_merges)) delete declared.avoid_merges;
+  return {
+    workspace_id: readString(policy, "workspace_id") || undefined,
+    project: readString(policy, "project") || undefined,
+    applied_filters: filters,
+    excluded: stringList(policy.excluded) ? policy.excluded : undefined,
+    declared,
+  };
+}
+
+function normalizePersona(raw: unknown): CuratorContextPack["persona"] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const persona = raw as Record<string, unknown>;
+  return {
+    area: readString(persona, "area") || undefined,
+    text: readString(persona, "text") || undefined,
+    verification_philosophy: readString(persona, "verification_philosophy") || undefined,
+    output_intent: readString(persona, "output_intent") || undefined,
+    knowledge_artifacts: stringList(persona.knowledge_artifacts) ? persona.knowledge_artifacts : undefined,
+    disambiguation_keywords: stringList(persona.disambiguation_keywords) ? persona.disambiguation_keywords : undefined,
+  };
 }
 
 export interface IncuratorHit {
@@ -152,16 +197,43 @@ export class IncuratorClient {
   constructor(
     private readonly settings: PluginSettings,
     public readonly pluginVersion: string = "0.3.1",
-    private readonly backendJson?: BackendJsonRunner
+    private readonly backendJson?: BackendJsonRunner,
+    private readonly metadata?: {getCache(path: string): {headings?: {heading: string}[]} | null}
   ) {}
 
   get available(): boolean {
     return this.settings.incuratorEnabled !== false && !!this.backendJson;
   }
 
+  // The sidebar client can outlive a change of launcher. A build check
+  // cannot attest a new command, even if its predecessor replies later.
+  private checkedLauncher?: string;
+  private pendingVersion?: { launcher: string; promise: Promise<void> };
+
+  get launcherIdentity(): string {
+    const {incuratorBackendCommand, incuratorBackendArgs, incuratorRepoPath} = this.settings;
+    return JSON.stringify([incuratorBackendCommand, incuratorBackendArgs, incuratorRepoPath]);
+  }
+
   async checkBackendVersion(): Promise<void> {
     if (!this.available) return;
+    // A cold sidebar starts this check for the update banner. A first Send
+    // can safely share it only if it targets the very same launcher.
+    const launcher = this.launcherIdentity;
+    if (this.pendingVersion?.launcher === launcher) return this.pendingVersion.promise;
+    const check = {launcher, promise: this.readBackendVersion(launcher)};
+    this.pendingVersion = check;
+    try {
+      await check.promise;
+    } finally {
+      if (this.pendingVersion === check) this.pendingVersion = undefined;
+    }
+  }
+
+  private async readBackendVersion(launcherKey: string): Promise<void> {
+    this.checkedLauncher = undefined;
     const result = await this.callBackendJson(["plugin", "version"]);
+    if (launcherKey !== this.launcherIdentity) return;
     if (result && typeof result === "object") {
       const record = result as Record<string, unknown>;
       // Build identity comes from the packaged build manifest on BOTH sides and
@@ -194,6 +266,7 @@ export class IncuratorClient {
       }
 
       this.backendVersion = buildVersion;
+      this.checkedLauncher = launcherKey;
       const expectedBackendVersion = readString(localBuildManifest, "backend_version");
       if (!expectedBackendVersion) {
         // Our own bundle failed to state what it expects, so there is nothing
@@ -218,7 +291,8 @@ export class IncuratorClient {
       sourcePath?: string;
       fileHash?: string;
       zoteroAttachmentKey?: string;
-    }
+    },
+    signal?: AbortSignal,
   ): Promise<IncuratorSourceStatus> {
     const sourcePath = typeof input === "string" ? input : input?.sourcePath;
     const fileHash = typeof input === "string" ? undefined : input?.fileHash;
@@ -241,7 +315,7 @@ export class IncuratorClient {
     // `get_source_row` already matches on it; the plugin simply never sent it,
     // so an added Zotero PDF kept rendering "Add source" and stayed clickable.
     if (zoteroKey) args.push("--path", `zotero:${zoteroKey}`);
-    const result = await this.callBackendJson(args);
+    const result = await this.callBackendJson(args, undefined, signal);
     if (!result || typeof result !== "object") return { state: "unknown", sourcePath };
     const record = result as Record<string, unknown>;
     if (record.registered === false) {
@@ -487,6 +561,7 @@ export class IncuratorClient {
   }
 
   async getPdfContext(args: {
+    signal?: AbortSignal;
     filePath?: string;
     sourceId?: number;
     relpath?: string;
@@ -525,7 +600,7 @@ export class IncuratorClient {
     if (args.fileHash) cmd.push("--file-hash", args.fileHash);
     if (args.zoteroAttachmentKey) cmd.push("--zotero-attachment-key", args.zoteroAttachmentKey);
     if (args.zoteroCustomPaths) cmd.push("--zotero-custom-paths", args.zoteroCustomPaths);
-    const result = await this.callBackendJson(cmd);
+    const result = await this.callBackendJson(cmd, undefined, args.signal);
     if (!result || typeof result !== "object") return null;
     const r = result as Record<string, unknown>;
     if (r["ok"] === false) return null;
@@ -553,6 +628,7 @@ export class IncuratorClient {
   }
 
   async getPdfRagHits(args: {
+    signal?: AbortSignal;
     query: string;
     sourcePath?: string;
     documentId?: string;
@@ -564,7 +640,7 @@ export class IncuratorClient {
       "--query", args.query,
       ...(args.sourcePath ? ["--source-path", args.sourcePath] : []),
       "--limit", String(args.topK),
-    ]);
+    ], undefined, args.signal);
     return this.normalizeRagHits(result);
   }
 
@@ -616,6 +692,8 @@ export class IncuratorClient {
   async fetchContext(
     query: string,
     opts: {
+      signal?: AbortSignal;
+      knowledgeMode?: KnowledgeMode;
       workspacePath?: string;
       limitTokens?: number;
     } = {}
@@ -627,12 +705,34 @@ export class IncuratorClient {
     };
     if (!query.trim() || this.settings.incuratorEnabled === false) return empty;
 
+    // A legacy fetch may silently run the full pipeline. A named mode must
+    // never fall back to that path, even if the launcher changes mid-check.
+    if (opts.knowledgeMode) {
+      opts.signal?.throwIfAborted();
+      const launcher = this.launcherIdentity;
+      // An in-place update preserves the command. Only reuse a positive
+      // match and never replay the question that encountered a mismatch.
+      if (this.checkedLauncher !== launcher || this.backendVersion !== this.pluginVersion) {
+        await this.checkBackendVersion();
+      }
+      opts.signal?.throwIfAborted();
+      if (!this.available || launcher !== this.launcherIdentity ||
+          this.checkedLauncher !== launcher || this.backendVersion !== this.pluginVersion) {
+        return {...empty, error: "Knowledge modes require a matching Incurator backend."};
+      }
+    }
+
     const result = await this.callBackendJson([
       "plugin", "context", "fetch",
       "--query", query,
       ...(opts.workspacePath ? ["--workspace-path", opts.workspacePath] : []),
       ...(opts.limitTokens ? ["--limit-tokens", String(opts.limitTokens)] : []),
-    ]);
+      ...(opts.knowledgeMode ? ["--knowledge-mode", opts.knowledgeMode] : []),
+      // Older launchers reject unknown options. Retain their original
+      // fetch and project locally until a matching version is confirmed.
+      ...(this.backendVersion === this.pluginVersion && this.checkedLauncher === this.launcherIdentity
+        ? ["--max-items", String(INITIAL_EVIDENCE_ITEMS)] : []),
+    ], undefined, opts.signal);
     return this.normalizeContextPack(result, empty);
   }
 
@@ -981,11 +1081,15 @@ export class IncuratorClient {
     return { platform, roots: parsed };
   }
 
-  private async callBackendJson(cmdArgs: string[], stdinData?: string): Promise<unknown | null> {
+  private async callBackendJson(cmdArgs: string[], stdinData?: string, signal?: AbortSignal): Promise<unknown | null> {
     if (!this.backendJson) return null;
     try {
-      return await this.backendJson(cmdArgs, stdinData);
+      signal?.throwIfAborted();
+      const result = await this.backendJson(cmdArgs, stdinData, signal);
+      signal?.throwIfAborted();
+      return result;
     } catch (err) {
+      if (signal?.aborted) throw err;
       logger.warn("Backend JSON command failed:", err);
       return null;
     }
@@ -1037,6 +1141,25 @@ export class IncuratorClient {
     };
   }
 
+  private withVerifiedHeading<T extends {locator?: Record<string, unknown> | null}>(item: T): T {
+    const loc = item?.locator;
+    if (!this.metadata || !loc || loc.locator_status !== "exact" || loc.block_id || loc.external_uri ||
+        (loc.source_kind !== "vault_markdown" && loc.source_kind !== "promoted_wiki") ||
+        typeof loc.relpath !== "string" || !/\.md$/i.test(loc.relpath) ||
+        typeof loc.heading !== "string" || !loc.heading) return item;
+    // Import assigns a section title even to headingless notes. Validate
+    // against the exact vault file, since its title can also be a real H1.
+    const heading = loc.heading.normalize("NFC");
+    // macOS can supply a decomposed file path while Obsidian indexes NFC.
+    const normalized = loc.relpath.normalize("NFC");
+    const original = this.metadata.getCache(loc.relpath);
+    const cache = original ?? (normalized !== loc.relpath ? this.metadata.getCache(normalized) : null);
+    const relpath = !original && cache ? normalized : loc.relpath;
+    const match = cache?.headings?.find(h => h.heading.normalize("NFC") === heading);
+    if (match) return {...item, locator: {...loc, relpath, heading: match.heading}};
+    return {...item, locator: {...loc, relpath, heading: null, page_number: null, locator_status: "fallback_file"}};
+  }
+
   private normalizeContextPack(
     result: unknown,
     empty: CuratorContextPack
@@ -1048,12 +1171,16 @@ export class IncuratorClient {
       operation: typeof r.operation === "string" ? r.operation : undefined,
       contract_version: typeof r.contract_version === "string" ? r.contract_version : undefined,
       pack_id: typeof r.pack_id === "string" ? r.pack_id : undefined,
+      root_pack_id: typeof r.root_pack_id === "string" ? r.root_pack_id : undefined,
+      expansion_refused: Array.isArray(r.expansion_refused) ? r.expansion_refused : undefined,
       trace_id: typeof r.trace_id === "string" ? r.trace_id : undefined,
       retrieval_execution_id:
         typeof r.retrieval_execution_id === "string" ? r.retrieval_execution_id : undefined,
       route: typeof r.route === "string" ? r.route : undefined,
       route_reason: typeof r.route_reason === "string" ? r.route_reason : undefined,
       workspace_id: typeof r.workspace_id === "string" ? r.workspace_id : undefined,
+      policy: normalizePolicy(r.policy),
+      persona: normalizePersona(r.persona),
       snapshot:
         r.snapshot && typeof r.snapshot === "object" && !Array.isArray(r.snapshot)
           ? (r.snapshot as Record<string, unknown>)
@@ -1067,8 +1194,22 @@ export class IncuratorClient {
           ? (r.coverage as Record<string, unknown>)
           : undefined,
       actions: Array.isArray(r.actions) ? (r.actions as Array<Record<string, unknown>>) : undefined,
-      items: Array.isArray(r.items) ? (r.items as CuratorContextPack["items"]) : undefined,
-      evidence: Array.isArray(r.evidence) ? (r.evidence as CuratorContextPack["evidence"]) : undefined,
+      // Missing or malformed arrays are unknown. Never normalize them to
+      // empty lists that a consumer might read as a clean check.
+      dependencies: Array.isArray(r.dependencies) && r.dependencies.every(id => typeof id === "string")
+        ? r.dependencies : undefined,
+      contradictions: Array.isArray(r.contradictions) && r.contradictions.every(id => typeof id === "string")
+        ? r.contradictions : undefined,
+      // Verify returns one record. Apply the same Obsidian locator check as
+      // fetch so a refresh cannot restore an unverified heading.
+      item: r.item && typeof r.item === "object" && !Array.isArray(r.item)
+        ? this.withVerifiedHeading(r.item as NonNullable<CuratorContextPack["item"]>) : undefined,
+      items: Array.isArray(r.items)
+        ? (r.items as NonNullable<CuratorContextPack["items"]>).map(item => this.withVerifiedHeading(item))
+        : undefined,
+      evidence: Array.isArray(r.evidence)
+        ? (r.evidence as NonNullable<CuratorContextPack["evidence"]>).map(item => this.withVerifiedHeading(item))
+        : undefined,
       source_span_ids: Array.isArray(r.source_span_ids) ? (r.source_span_ids as string[]) : undefined,
       community_report_ids: Array.isArray(r.community_report_ids)
         ? (r.community_report_ids as string[])

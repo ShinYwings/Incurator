@@ -20,7 +20,7 @@
  * knowledge (outline, page search, current page) as an explicit context object
  * so it works for both the in-memory plugin index and (later) a backend index.
  */
-import type { PdfOutlineItem, PdfRagHit } from "../types";
+import type { PdfOutlineItem, PdfRagHit, PdfWindowPage } from "../types";
 
 export type ReferenceKind =
   | "page"
@@ -467,9 +467,26 @@ export function resolveObjectOwningSection(
 
 function snippetFor(ctx: ResolveContext, pageNum: number, fallback?: string): string | undefined {
   const text = ctx.getPageText?.(pageNum) ?? fallback;
-  if (!text) return undefined;
+  return text ? pageSnippet(text) : undefined;
+}
+
+function pageSnippet(text: string): string {
   const trimmed = text.trim();
   return trimmed.length > SNIPPET_LIMIT ? `${trimmed.slice(0, SNIPPET_LIMIT)}…` : trimmed;
+}
+
+/** Only a verbatim page prefix counts. A search hit, user-authored ellipsis
+ * or matching caption cannot establish a range in a different PDF extraction. */
+export function quotedPagePrefixes(resolved: ResolvedReference[], pages: PdfWindowPage[] = []) {
+  const quoted = new Map<number, { text: string; prefix: string }>();
+  for (const page of pages) {
+    const snippet = pageSnippet(page.text);
+    if (snippet && resolved.some(r => !r.consumedBySibling && r.method !== "unresolved"
+      && r.targetPage === page.pageNum && r.snippet === snippet)) {
+      quoted.set(page.pageNum, { text: page.text, prefix: page.text.trim().slice(0, SNIPPET_LIMIT) });
+    }
+  }
+  return quoted;
 }
 
 /** Confidence from a BM25 hit's score relative to the best hit in the set. */
@@ -705,7 +722,7 @@ function escapeAttr(value: string): string {
  * "go read it yourself" is answered by the runtime with an auto-denial and the
  * user sees no answer at all.
  *
- * It says "could not be retrieved", never "confirmed absent". How hard the
+ * It scopes the gap to the supplied text. How hard the
  * plugin actually looked varies by call site: the quick-query popover passes no
  * `locatePages` at all, so nothing beyond the adjacent-page probe is ever
  * searched, and even where it IS wired the locator returns no pages when the
@@ -714,15 +731,8 @@ function escapeAttr(value: string): string {
  * failure this block exists to avoid, relocated from the snippet to the note.
  */
 const UNRESOLVED_NOTE =
-  "The verbatim text behind these references is not in this context (commonly " +
-  "a rasterized equation or figure, or a page outside the loaded range). " +
-  "A rasterized target is not missing from the paper, only from its text " +
-  "layer: if `read_pdf_page_image` is among the tools you were given, that " +
-  "is what it is for, so call it on the page the reference points to before " +
-  "settling for less. If you were not given that tool, describe these targets " +
-  "from what the supplied material establishes about them. This note is " +
-  "addressed to you, not to the reader: the answer describes the document, " +
-  "never the context or what it does or does not contain.";
+  "Target text is not in this context. For rasterized targets call `read_pdf_page_image` on the referenced page if available, otherwise use supporting evidence. " +
+  "This is addressed to you, not the reader. The answer describes the document.";
 
 /**
  * Render cross-references as first-class context blocks.
@@ -747,18 +757,25 @@ export function buildResolvedReferencesBlock(resolved: ResolvedReference[]): str
     reportable.filter((r) => r.method !== "unresolved" && (r.snippet || r.sectionTitle))
   );
 
+  // Each call resolves one document. Keep every citation label and its own
+  // confidence, but let identical quotations on one physical page share text.
+  const excerpts = new Map<string, number>();
   const resolvedBody = reportable
     .filter((r) => usable.has(r))
-    .map((r) => {
+    .map((r, index) => {
+      const key = r.snippet && r.targetPage ? `${r.targetPage}:${r.snippet}` : "";
+      const owner = key && excerpts.get(key);
+      if (key && !owner) excerpts.set(key, index + 1);
       const attrs = [
         `label="${escapeAttr(r.label)}"`,
         typeof r.targetPage === "number" ? `target_page="${r.targetPage}"` : "",
         r.sectionTitle ? `section="${escapeAttr(r.sectionTitle)}"` : "",
         `confidence="${r.confidence.toFixed(2)}"`,
+        key ? (owner ? `same_text_as="${owner}"` : `id="${index + 1}"`) : "",
       ]
         .filter(Boolean)
         .join(" ");
-      const inner = r.snippet ? `\n${r.snippet}\n` : "\n";
+      const inner = r.snippet && !owner ? `\n${r.snippet}\n` : "\n";
       return `  <reference ${attrs}>${inner}  </reference>`;
     })
     .join("\n");

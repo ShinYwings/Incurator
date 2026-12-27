@@ -88,12 +88,11 @@ describe("G17-4: model default migration must be catalogue-based", () => {
     expect(src).toContain("normalizePluginModelEffort(");
   });
 
-  it("never resets a non-empty custom model for providers with open-ended ids (Ollama)", () => {
+  it("applies the same preset-only mapping on startup and refresh for every provider", () => {
     const src = mainSource();
-
-    expect(src).toContain(
-      'if (this.settings.model && this.settings.provider === "ollama") return false;'
-    );
+    expect(src).toContain("resolveBundledModel(provider, model) || getDefaultModel(");
+    expect(src).toContain("if (target === model) return false;");
+    expect(src).toContain("if (this.migrateUnavailableModelDefaults()) await this.saveSettings()");
   });
 });
 
@@ -135,6 +134,20 @@ describe("G17-8: device registry writes use one async helper", () => {
 });
 
 describe("Quick Query PDF reference fetch", () => {
+  it("captures the originating PDF selection and crop before chat can change focus", () => {
+    const src = mainSource();
+    const command = src.slice(src.indexOf('id: "line-reference"'), src.indexOf('id: "snip-pdf-to-chat"'));
+    expect(command).not.toContain("window.getSelection()");
+    expect(command).toContain("getPdfSelection(leaf)");
+    expect(command).not.toContain('type: "text"');
+    const crop = src.slice(src.indexOf("pdfView.startSnippingMode("), src.indexOf('id: "open-ai-agent-chat"'));
+    for (const block of [command, crop]) {
+      const capture = block.slice(0, block.indexOf("this.ensureChatOpen()"));
+      expect(capture).toContain('type: "pdf-page"');
+      expect(capture).toContain("filePath:");
+      expect(capture).toContain("zoteroAttachmentKey:");
+    }
+  });
   it("uses backend PDF context before falling back to PDF.js viewer fetch", () => {
     const src = mainSource();
     const methodStart = src.indexOf("async fetchActivePdfPage(");
@@ -204,12 +217,22 @@ describe("Quick Query PDF reference fetch", () => {
       body.indexOf("this.transcribePdfCrop(")
     );
   });
+
+  it("requires both PDF metadata and the live viewer to describe the captured document", () => {
+    const src = mainSource();
+    expect(src).toContain("context.pdfPage?.documentId === candidate.getDocumentId()");
+    expect(src).toContain("pdf?.documentId !== expectedDocumentId");
+    expect(src).toContain("pdf?.documentId === documentId");
+    const result = src.slice(src.indexOf("const page = await pinnedView.fetchPage(pageNum);"));
+    expect(result.split("return page")[0]).toContain("pinnedView.getDocumentId() !== pinnedDocumentId");
+    expect(result.split("return page")[0]).toContain("page?.pageNum !== pageNum");
+  });
 });
 
 describe("Session sync path hygiene", () => {
   it("uses the typed fail-closed atomic session store", () => {
     const src = mainSource();
-    const methodStart = src.indexOf("async saveSessionData(): Promise<void>");
+    const methodStart = src.indexOf("async saveSessionData(): Promise<SessionReceipt>");
     const methodEnd = src.indexOf("  private async syncDeviceRegistryFromSyncthing", methodStart);
     const body = src.slice(methodStart, methodEnd);
 

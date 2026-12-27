@@ -8,7 +8,156 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-The inbox is triaged. The remaining roadmap work is queued here in stability order.
+- **[F6. Discovery across papers](#f6-discovery-across-papers) — QUEUED.**
+  Match mathematical structures, identify incompatible assumptions, and
+  generate, challenge and rank hypotheses distinct from recorded experiments.
+
+- **v0.87.5 — DONE, PR #232 merged 6d8f8a93.** Plans 29–29b archived
+  at 3bcba969, 29c at a0b7806c. Verified both fixed primary rankings,
+  fresh desktop paper lookups and paired answer comparisons. Graph
+  traversal improved. End-to-end latency grew versus the prior release.
+  All six remote checks passed. No schema change or index rebuild.
+
+- **v0.87.4 — DONE, PR #231 merged 6c77525c.** Plans 28–28c archived
+  at eff90595 and 28d at dd803105. Protected native Codex reads, merged
+  queued edits, verified compact condition admission and repeated the
+  primary-source evaluation. Six checks passed. No index rebuild.
+
+- **v0.87.3 — DONE, PR #230 merged f49098a3.** Plan 27 archived at
+  e92e1f49. Verified cross-page qualification and working-note excerpts.
+  Completed the source census, paired desktop trials and isolated repeats.
+  Six remote checks passed. No schema change or reindex.
+
+- **v0.87.2 — DONE, PR #229 merged 8902025b.** Plan 26 archived at
+  0fa127f6. Six remote checks passed. Verified both scoped and open
+  retrieval in the app, paired desktop comparisons and one focused repeat.
+  Review findings fixed. Restored the original desktop environment.
+
+- **v0.87.1 — DONE, PR #228 merged 4b00b5c9.** Plan 25 at 1c5aeead.
+  Six remote checks passed. Page coverage, physical navigation, full-text
+  integrity and lexical replay verified. Installed and restored original
+  settings after paired desktop validation.
+
+- **v0.87.0 — DONE, PR #227 merged 19d38ad7.** Six remote checks
+  passed. Plan 24 archived on PR #227 at 95f00767. Installed and
+  verified 15 comparisons plus six focused repeats. No index refresh.
+
+- **v0.86.0 — DONE, PR #226 merged 44d82435. All six checks passed.**
+  Plan 23 archived at 6db482a2. Verified P4a–g, all 96 fixed-input
+  records, the 12 original questions and six extended cases. Restored
+  the active and saved model with Knowledge on. All 27 note links verified.
+
+- **v0.85.7 — DONE, PR #225 merged a1648de5.** Plan 22 at 870c8a0e.
+  All four review cases verified fixed. Six remote checks passed. All
+  twelve Korean answers passed. The identical-input comparison matched
+  all 96 ranked records. Original model restored with Knowledge on.
+
+- **v0.85.6 — DONE, PR #224 merged 35f13e38.** Plan 21 archived at d0134bef.
+  Fixed issues recorded in 8226c40a and d8218ca6. All six checks passed.
+  Twelve fresh Korean answers and primary notes verified. All 96 ranked
+  records matched at fixed inputs, including scores. Active and saved
+  gpt-6.3-astra restored, Knowledge on. No open latency release tasks.
+
+- **v0.85.5 — DONE, PR #223 merged bab09919.**
+  User authorized gpt-6-astra for pending graph, index and 12 Korean questions.
+  Preserve the full candidate set, source proof and settings. Restore
+  gpt-6.3-astra in Obsidian. Continue from the eligible partial graph.
+  PR #223 review ab08c93a extends the same support check to linked legacy inputs in L4 and global reads.
+  Follow-up review d4e7b0d5 covers translated evidence, section capacity and malformed Unicode.
+  Review e1cf08a9 and c28fc1d8 cover display priority and internal trace attribution.
+  Plan 20 archived at fc007ac4. All six checks passed. Global synthesis,
+  complete vector coverage, twelve fixed-query and twelve freshly derived
+  prompts and source links verified. Full candidate budget retained.
+  Requested model restored and Knowledge on. No remaining graph quota task.
+
+- **v0.85.4 — DONE, PR #222 merged 33c2c0af.**
+  Plan 19 and review in 3d5cb564. Named-note topics preserved and
+  discarded page previews skipped. All six remote checks passed.
+
+- **v0.85.2 — DONE, Knowledge reliability and search.**
+  2026-12-26. “deep research for improving system and audit bug and fix”.
+  PR #220 merged at abf36353. Research, plan 17 and review evidence at ff350df1.
+  Fix scoped retrieval, stale vectors and graph evidence, overlapping
+  context actions, cross-device finalization and sidebar verification.
+  Keep schema 14. Retain the full hybrid candidate budget and ranking policy.
+
+- **v0.85.3 — DONE, PR #221 merged 5117b4d7.**
+  User authorized resumption on 2026-12-26. Install in Obsidian, resume
+  full vector reindex and L3/L4, replay 12 Korean questions with Knowledge,
+  investigate accuracy and latency defects. Research note and agent retrieval
+  after inspecting the actual vault structure. Keep private inputs local to
+  the evaluation and the user's configured inference providers.
+  v0.85.2 deployed, followed by v0.85.3. Current vectors verified, all
+  twelve target equations in Knowledge prompts. Plan 18 and review in
+  d1f2511c. The provider-dependent work resumed in Plan 20.
+  그럼 전체 벡터 재색인이랑 L3·L4 해설 재생성도 진행해줘. 그리고 검색에만 24초 걸리는 건 너무 느린데 정확도 유지하면서 검색 속도도 개선해줘
+
+- **v0.85.1 — DONE, scoped graph retry and Knowledge grounding.**
+  PR #219 merged at 587197b5. Review and citation follow-ups archived in
+  a534ceac, a4604546 and ac734b1f.
+  그럼 지식그래프 생성 실패했던 26개 다시 돌려보고 Knowledge 켜서 gpt-6-astra로 아까 질문 12개 다시 테스트해줘. 여전히 수식 못 찾거나 답변 틀리는 경우는 원인 찾아서 개선해줘
+
+- **v0.85.0 — DONE, natural questions and long-document graph construction.**
+  PR #218 merged at e2e2c2de. Plan and checks in fa74395c.
+  2026-12-21. 그럼 노트 이름이나 수식을 직접 명시하지 않고 자연어로만 질문했을 때도 관련 노트랑 수식을 잘 찾아서 답변하는지 실제 내 노트로 테스트해보고 개선해줘
+  그리고 지식그래프 만드는거 자체도 개선이 필요해보임. pdf 페이지가 많을때도, md파일이 길때도, 지식그래프가 만들기가 너무 어려워. 최신 연구동향 이런거 살펴보고 우리 시스템 개편, 개선해줘.
+  쓸모없는거 있으면 제거해도 돼
+
+- **v0.84.0 — DONE, LLM Wiki notes and equations.** 2026-12-21. Cursor IDE랑 비교해서 우리 RAG 시스템 개선할만한거 있는지 체크한다음에 개편해줘. 멀티에이전트 써도 좋아
+  PR #217 merged at 2d4f4029. Plan and checks in d8bf8253. Scope, tags, citations and
+  focus reviewed. Local acceptance passed without reindexing.
+
+- **v0.83.0 — DONE, whole Markdown analysis and over-window history.**
+  2026-12-21. 그럼 긴 md파일 전체를 분석해야 하는 경우랑 대화 기록 자체가 context 범위를 초과하는 경우도 보통 어떻게 해결하는지 찾아서 적용해줘
+  PR #216 merged at a7fdafb2. Plan and checks in b1b4d239.
+  H2 applies. No rolling deletion. The separate unshipped lifetime branch
+  retains its existing working name and will need the next free minor at
+  integration. No schema change in this feature.
+
+- **v0.82.13 — DONE, adjacent Markdown evidence.** During no-send
+  verification, a saved line chip still quoted the selection, but the unique
+  matching heading was one line below the original position. Recover nearby
+  read-only evidence without retargeting edits. PR #214, evidence in fbbbc98b.
+
+- **v0.82.14 — DONE, multi-agent system review and improvements.** 2026-12-21
+  “맞아 문맥을 이해하는 방법 및 질문 답변하는 것도 개선 필요하겠어. 이 작업 끝나고 시스템 전체적으로 개선될만한 부분 이 있는지 멀티에이전트 사용해서 체크한다음 개선해줘”
+  PR #215 merged at 93281bfa and activated. Fixed selection, same-note
+  follow-ups, search evidence, popup and PDF source binding and session
+  isolation. Plan and checks in c78e078a.
+
+- **v0.82.12 — DONE, long Markdown hotfix.** PR #213 merged at cc2effc9
+  and activated on 2026-12-21. Bounded
+  reading context across Markdown documents, preserving selection, question,
+  dialogue and edit ranges. Plan and verification at a99c02a1.
+
+- **v0.82.11 — DONE, Obsidian input audit follow-up.**
+  PR #212 merged at bafee7a7 on 2026-12-16 and deployed. Verified local tab
+  lists, PDF and pin reuse, popup evidence and follow-ups, exact reply reuse
+  and corrected CLI counters. Arena and review in history at e27f7d99.
+  MCP metadata estimates only. Enabled/disabled billing delta unverified.
+
+- **v0.82.10 — DONE, provider compatibility and compact Obsidian prompts.**
+  PR #211 merged at 9d6ae733 on 2026-12-16. Runtime and plugin deployed.
+  Clean install PDF dependency fix and review plan archived at 1a7372d8.
+  Real Linux private-temp and macOS host isolation regression at f78a72fe.
+  Validated Knowledge-off open documents, sidebar and Quick Query. The Arena,
+  review findings and measurements are archived at ed687541. The lifetime
+  worktree and the separate direct vault-read follow-up retain their own scope.
+
+0. **Provider direct vault-read parity — queued follow-up** — Claude native
+   Read and AGY source-read prompt need their own capability plan. Current
+   Codex incident is fixed and deployed: v0.82.9, PR #210 merged82aeceec on
+   2026-09-22; all checks passed, actual reads/write boundaries verified.
+   Plan/Arena/review evidence preserved in commit5a20a43d.
+
+   v0.82.8 PDF bibliography shipped in PR #209 (f184c99d).
+
+`USER_REPORT.md` was checked on 2026-09-21. The pre-existing timeout/topic-shift
+report is preserved below without adopting its proposed mitigation prematurely.
+The immediate user-reported vault-read failure takes the hotfix slot above.
+Provider read parity (Claude native Read and AGY source-read prompt) follows the
+Codex fix as a separate capability plan; do not claim all providers fixed.
+The remaining roadmap work is queued here in stability order:
 
 1. **B1/B2 state retention follow-up** — finish the fleet-safe retention policy
    for diagnostic tables, chat sessions, tombstones, and repository-cache
@@ -89,7 +238,7 @@ passed and plugin 1286 passed. Older installed writers still require
 upgrade/quiescence before a real migration. Saved-chat/handoff Arena closure
 continues.
 
-### v0.83.0 prompt lifetime — ACTIVE
+### Prompt lifetime — ACTIVE (unreleased branch `release/v0.83.0`)
 
 Master: `.agents/plans/09_prompt_lifetime.md`. Independent final Arena review
 accepted core implementation after explicit migration refusal, receipt lifetime
@@ -1094,6 +1243,48 @@ regress against.
 dashboard surfaces, validated against real plugin behaviour rather than unit
 tests alone.
 
+### F6. Discovery across papers
+
+**Queued 2026-12-27.** The v0.87.5 comparison recovered more evidence,
+but Discovery did not consistently yield more new, testable ideas than
+Knowledge Off. Measure success by what the researcher can test next.
+
+1. **Match mathematical structure.** Cite the relevant pages and equations
+   in both papers. Map variables, operators, objectives, constraints and
+   invariances. State the transformation and conditions required for a
+   match. Separate proven equivalence, conditional similarity and analogy.
+2. **Check assumptions.** Read the applicable definitions, appendix exceptions
+   and limiting cases together. Reconcile units and coordinate conventions.
+   Identify the shared regime where two assumptions cannot both hold and
+   explain the observable consequence. Mark disjoint regimes or insufficient
+   evidence explicitly.
+3. **Generate distinct hypotheses and check prior work.** Derive multiple
+   competing mechanisms from the matches or conflicts. Compare interventions,
+   controls, regimes, metrics and outcomes with prior, failed and ongoing
+   experiments and recorded proposals, including paraphrases. Cite the
+   closest precedent and the new discriminating test for each survivor.
+   Flag gaps in coverage. If all candidates duplicate prior work, abstain.
+4. **Critique and rank.** Give each candidate its strongest objection, a
+   competing explanation, a controlled test, a measurable prediction and a
+   rejection criterion. Explain the ordering by evidence, novelty relative
+   to the records, information gained if falsified, feasibility and cost.
+   State uncertainties and why the first experiment should go first.
+
+**Acceptance checks**
+
+- On held-out cases with enough evidence, return at least two genuinely
+  different, ranked hypotheses. Reject shared-notation decoys, apparent
+  conflicts resolved by appendix conditions, and paraphrased repeats of
+  failed experiments. Include a duplicate-only case that yields no new claim.
+- Blindly compare Discovery with its prior version, Research and Knowledge
+  Off in actual Obsidian using the same model, questions and isolated chats.
+  On local CAGL cases, require more independently verified, nonduplicate,
+  testable hypotheses per question than the prior Discovery baseline.
+  Report top-choice validity, false novelty and unsupported conflicts for
+  every mode. Preserve the 12 Korean answers and source accuracy, check
+  Search for regressions and report median and p95 end-to-end latency.
+  Keep private notes and transcripts local.
+
 ## Blocked / Icebox
 
 ### I4. Antigravity live validation after provider refusal — **COMPLETE 2026-09-11**
@@ -1189,3 +1380,20 @@ call through. A draft whose review is done is not a briefing.
 The ordering matters and is the thing that went wrong before: the folders were
 once deleted as "finished" and had to be restored, because nobody had walked them
 first. Walk, fold, then delete.
+
+### Queued user report — timeout/topic-shift (verbatim, 2026-09-21 triage)
+
+- [사용자 보고 / Hotfix, 2026-09-15] **Bug Report: LLM Hallucination caused by Semantic Inertia & Session Desync after Timeout**
+  - **Component:** Multi-turn Context Manager / Agentic Chat Pipeline
+  - **Reproduction Conditions:**
+    1. Execute multi-turn chat involving heavy LaTeX mathematical derivations (Plücker line geometry).
+    2. Trigger a 5m execution timeout (`print timeout after 5m0s with turn in progress; returning partial output`).
+    3. User shifts the topic drastically within the same thread (from 3D Plücker lines to 2D Dual Conic $C^*$ projection), while the active document (`2026-09-14_Summarize Plucker Coords Usage.md`) remains unchanged.
+  - **Expected Behavior:** The model should detect the semantic topic shift (Dual Conic $C^*$, Ellipse constraint, $d=C^*_{ww}$), prioritize the user's latest prompt snippet over historical mathematical context, and propose the requested note edits.
+  - **Actual Behavior:** The model suffered from severe Semantic Inertia:
+    - Ignored the user's explicit request regarding Conic/Ellipse boundaries.
+    - Pattern-matched generic trigger words ("유도", "관련성") against the pre-timeout conversation history.
+    - Regurgitated the vector triple product derivation ($\mathbf{m} = \mathbf{x} \times \mathbf{d} = a_0\mathbf{n}_b - b_0\mathbf{n}_a$) repeatedly, causing complete context disconnect.
+  - **Proposed Mitigation:**
+    1. **Turn Buffer Flush on Timeout**: When a turn hits a 5-minute timeout or returns truncated partial output, the generation cache must be cleared, and subsequent turns must re-evaluate user intent from scratch without carrying over intermediate token momentum.
+    2. **Dynamic Topic-Shift Detection**: Add an intent classification layer before generation that compares the embedding of the user's latest query against the immediate previous conversation turns. If cosine similarity drops below threshold (e.g., Plücker vs Conic), downweight historical conversational tokens and suppress stale active-document priors.

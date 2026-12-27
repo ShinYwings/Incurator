@@ -13,6 +13,9 @@ describe("buildGuiCliSearchPaths", () => {
   it("includes common macOS GUI and Node manager binary locations", () => {
     const paths = buildGuiCliSearchPaths("/Users/example");
     expect(paths).toContain("/opt/homebrew/bin");
+    const desktop = paths.indexOf("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin");
+    expect(desktop).toBeGreaterThanOrEqual(0);
+    expect(desktop).toBeLessThan(paths.indexOf("/Users/example/.volta/bin"));
     expect(paths).toContain("/Users/example/.volta/bin");
     expect(paths).toContain("/Users/example/.bun/bin");
     expect(paths).toContain("/Users/example/.npm-global/bin");

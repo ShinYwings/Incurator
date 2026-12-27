@@ -1708,7 +1708,7 @@ def reindex(
             ):
                 embedding_summary = f", 0 new embeddings, {ready} reused"
             else:
-                embedder = providers.build_embedder(search_config, ollama_host=ollama_host)
+                embedder = providers.build_embedder(search_config, ollama_host=ollama_host, for_corpus=True)
                 emb = embedding.embed_corpus(paths.state_db, embedder)
                 embedding_summary = (
                     f", {emb.embedded} new embeddings, {emb.skipped} reused"

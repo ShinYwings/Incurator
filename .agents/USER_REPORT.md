@@ -8,6 +8,4 @@ Agents must check this document and triage the received items into the `To-Do (Q
 
 ## 📝 User Inbox
 
-*(empty — cache preservation shipped in PR #207, and the 2026-09-14 PDF
-report was triaged to ROADMAP.md and resolved in PR #209. B1/B2 remains
-queued there.)*
+*(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*

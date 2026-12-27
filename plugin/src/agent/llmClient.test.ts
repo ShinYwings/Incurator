@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { fileURLToPath } from "url";
@@ -86,6 +86,43 @@ describe("LLM request lifecycle hardening", () => {
       "reload required"
     );
     expect(resolveCredential).not.toHaveBeenCalled();
+  });
+
+  it.each(["stream", "complete"])("pins the recipient of a %s while the bundle is checked", async mode => {
+    const resolveCredential = vi.fn(async () => ({ type: "bearer" as const, token: "token" }));
+    const client = httpClient({resolveCredential});
+    const fetchMock = vi.fn(async () => emptyStreamingResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    // The plugin mutates the settings object in place on model selection.
+    (client as any).beforeProviderLaunch = async () => { (client as any).settings.model = "other"; };
+    const request = mode === "stream" ? client.streamChat(messages, vi.fn()) : client.complete(messages);
+    await expect(request).rejects.toThrow(/provider or model changed/i);
+    expect(resolveCredential).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(obsidianMocks.requestUrl).not.toHaveBeenCalled();
+  });
+
+  it("pins the Ollama host while the bundle is checked", async () => {
+    const client = httpClient({resolveCredential: vi.fn()});
+    const settings = { ...DEFAULT_SETTINGS, provider: "ollama" as const, model: "local", ollamaHost: "host-A" };
+    client.updateSettings(settings);
+    (client as any).beforeProviderLaunch = async () => client.updateSettings({ ...settings, ollamaHost: "host-B" });
+    const fetchMock = vi.fn(async () => emptyStreamingResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(client.streamChat(messages, vi.fn())).rejects.toThrow(/Ollama host changed/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(obsidianMocks.requestUrl).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the recipient after authentication", async () => {
+    const client = httpClient({resolveCredential: async () => {
+      (client as any).settings.model = "other";
+      return {type:"bearer", token:"token"};
+    }});
+    const fetchMock = vi.fn(async () => emptyStreamingResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(client.streamChat(messages, vi.fn())).rejects.toThrow(/provider or model changed/i);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("does not launch a provider after cancellation during the async launch guard", async () => {
@@ -235,6 +272,61 @@ describe("LLM request lifecycle hardening", () => {
       name: "AbortError",
     });
     expect(obsidianMocks.requestUrl).not.toHaveBeenCalled();
+  });
+
+  it("sends the selected DeepSeek effort and a Flash image on single-response calls", async () => {
+    const client = new LLMClient({
+      ...DEFAULT_SETTINGS, provider: "deepseek", model: "deepseek-flash",
+      agentEffort: "max", deepseekApiKey: "test-key",
+    }, {} as never);
+    const image: LLMMessage[] = [{ role: "user", content: [
+      { type: "image", mimeType: "image/png", data: "aGk=" },
+    ] }];
+
+    await client.complete(image);
+    const [request] = obsidianMocks.requestUrl.mock.calls[0] as unknown as [{ body: string }];
+    expect(JSON.parse(request.body)).toMatchObject({
+      model: "deepseek-flash", stream: false, reasoning_effort: "max",
+      thinking: { type: "enabled" },
+      messages: [{ content: [{ type: "image_url", image_url: { url: "data:image/png;base64,aGk=" } }] }],
+    });
+    await expect(client.complete(image, { model: "deepseek-v4-pro" })).rejects.toThrow(/image/i);
+    expect(obsidianMocks.requestUrl).toHaveBeenCalledOnce();
+  });
+
+  it("replays DeepSeek reasoning once in its own field across streamed tool calls", async () => {
+    const client = new LLMClient({
+      ...DEFAULT_SETTINGS, provider: "deepseek", model: "deepseek-v4-pro",
+      agentEffort: "low", deepseekApiKey: "test-key",
+    }, {} as never, "", undefined, {
+      getAllTools: () => [{ serverName: "notes", name: "list", description: "List", inputSchema: {} }],
+      callTool: async () => ({ content: [{ type: "text", text: "one" }] }),
+    } as never);
+    const event = (delta: unknown) => `data: ${JSON.stringify({ choices: [{ delta }] })}`;
+    const tool = { index: 0, id: "a", type: "function", function: { name: "notes__list", arguments: "{}" } };
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response([
+        event({ reasoning_content: "part" }), event({ reasoning_content: " two" }),
+        event({ content: "Checking" }), event({ tool_calls: [tool] }),
+      ].join("\n")))
+      .mockResolvedValueOnce(new Response(event({ content: "Answer" })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onChunk = vi.fn();
+    await expect(client.streamChat(messages, onChunk)).resolves.toContain("Answer");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(body).toMatchObject({ stream: true, reasoning_effort: "low", thinking: { type: "enabled" } });
+    expect(body.messages).toMatchObject([
+      messages[0],
+      { role: "assistant", content: "Checking", reasoning_content: "part two", tool_calls: [{ id: "a" }] },
+      { role: "tool", tool_call_id: "a", content: "one" },
+    ]);
+    expect(messages).toHaveLength(1);
+    expect(onChunk.mock.calls.some(([chunk]) => chunk.reasoning_content !== undefined)).toBe(false);
+    fetchMock.mockResolvedValueOnce(new Response(event({ content: "New answer" })));
+    await client.streamChat(messages, vi.fn(), { toolPolicy: "none" });
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body)).messages).toEqual(messages);
   });
 
   it("preserves streaming Ollama cancellation instead of reporting it offline", async () => {
@@ -971,6 +1063,112 @@ describe("complete() per-call model override (v0.21.0 Convert-to-LaTeX fast mode
   });
 });
 
+describe("Codex native vault access", () => {
+  function commandFor(provider: PluginSettings["provider"], policy: ToolPolicy, image = false, knowledge = false, vault = "/vault with spaces") {
+    const client = new LLMClient({ ...DEFAULT_SETTINGS, provider, sidechatKnowledgeEnabled: knowledge }, {} as never) as any;
+    // Stub configuration I/O, not sandbox dispatch: the real wrapper must never
+    // be reached by a Codex command, even when no external wrapper is available.
+    client.syncCodexMcpConfig = () => undefined;
+    client.getCliCwd = () => "/repo/.cache/cli";
+    client.allowedRoots = () => ["/vault with spaces", "/external Zotero", "/external Zotero/storage"];
+    client.sandboxWriteRoots = () => [vault];
+    client._chatImagePaths = image ? ["/repo/.cache/cli/chat_images/run/image.png"] : [];
+    client._chatImageRunDir = image ? "/repo/.cache/cli/chat_images/run" : null;
+    client.wrapWithOsSandbox = () => { throw new Error("nested sandbox reached"); };
+    return client.buildCliCommand("read original notes", "/cache/answer", provider, true, policy);
+  }
+
+  // Parse the actual per-launch overrides. A profile that is defined but
+  // never selected would leave hidden shell reads unrestricted.
+  function permissions(args: string[]) {
+    const profile = args.find(a => a.startsWith("default_permissions="))?.split('"')[1];
+    expect(profile).toBeTruthy();
+    const entry = (key: string) => args.find(a => a.startsWith(`permissions.${profile}.${key}=`));
+    return { profile, roots: entry("workspace_roots"), fs: entry("filesystem") };
+  }
+
+  it.each(["openai", "deepseek", "ollama"] as const)("launches %s Codex directly with vault-only write grants", (provider) => {
+    const command = commandFor(provider, "auto", true);
+    expect(command.command).toBe("codex");
+    expect(command.args.slice(0, 3)).toEqual(["--profile", "obsidian", "exec"]);
+    const { roots, fs } = permissions(command.args);
+    expect(roots).toContain('"/vault with spaces"=true');
+    expect(roots).toContain('"/repo/.cache/cli/chat_images/run"=true');
+    expect(fs).toContain('":root"="read"');
+    expect(fs).toContain('":workspace_roots"={"."="write"');
+    expect(command.args.join(" ")).not.toContain("/external Zotero");
+    expect(command.args).toContain('approval_policy="never"');
+    expect(command.args).toContain("--strict-config");
+    expect(command.args).toContain("--ephemeral");
+    expect(command.args).not.toContain("--sandbox");
+    expect(command.args).not.toContain("--add-dir");
+    expect(command.args).not.toContain("danger-full-access");
+    expect(command.stdin).toBe("read original notes");
+    expect(command.args).toContain("--output-last-message");
+  });
+
+  it.each(["none", "local-only"] as const)("keeps %s read-only even with images", (policy) => {
+    const command = commandFor("openai", policy, true);
+    expect(command.command).toBe("codex");
+    const { fs } = permissions(command.args);
+    expect(fs).toContain('":workspace_roots"={"."="read"');
+    expect(fs).not.toContain('"write"');
+    expect(fs).toContain('"/vault with spaces/.curator/*sessions*"="deny"');
+    expect(command.args).not.toContain("--add-dir");
+  });
+
+  it.each([false, true])("blocks chat history independently of Knowledge = %s", knowledge => {
+    const { fs, profile, roots } = permissions(commandFor("openai", "auto", false, knowledge).args);
+    expect(profile).not.toBe(permissions(commandFor("openai", "auto").args).profile);
+    expect(roots).not.toContain("chat_images");
+    for (const path of [
+      ".curator/sessions.json", "/vault with spaces/.curator/*sessions*", ".curator/runtime",
+      ".obsidian", "/vault with spaces/.obsidian*/**", ".stversions", ".curator/.stversions",
+      "/repo/.cache/cli/codex-output-*", "/repo/.cache/cli/agy-*.log",
+    ]) expect(fs).toContain(`"${path}"="deny"`);
+    for (const dir of ["/repo/.cache", "/repo/.cache/cli/chat_images"]) {
+      expect(fs).toContain(`"${dir}"={"."="deny"}`);
+    }
+    expect(fs).not.toContain('".curator"="deny"');
+    expect(fs).not.toContain("Collections");
+  });
+
+  it("keeps literal vault names out of the glob syntax and quotes TOML keys", () => {
+    const vault = '/연구 "lab" [2026]';
+    const { roots, fs } = permissions(commandFor("openai", "auto", false, false, vault).args);
+    expect(roots).toContain(`${JSON.stringify(vault)}=true`);
+    const pattern = '/연구 "lab" \\[2026\\]/.curator/*sessions*';
+    expect(fs).toContain(`${JSON.stringify(pattern)}="deny"`);
+  });
+
+  it("preserves a trailing space in the vault and blocks linked custom config and plugin roots", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "incurator-privacy-")));
+    try {
+      const vault = join(root, "notes $HOME ");
+      const config = join(root, "config [lab]");
+      const plugin = join(root, "linked plugin");
+      for (const dir of [vault, vault.trim(), config, plugin]) mkdirSync(dir);
+      symlinkSync(config, join(vault, ".desktop"), "dir");
+      symlinkSync(plugin, join(config, "incurator"), "dir");
+      const client = new LLMClient(DEFAULT_SETTINGS, {} as never, vault, undefined, undefined, undefined,
+        { configDir: ".desktop", pluginDir: ".desktop/incurator" }) as any;
+      client.getCliCwd = () => join(root, "repo/.cache/cli");
+      const args = () => client.codexPermissions(false, null);
+      const { fs, roots } = permissions(args());
+      expect(roots).toContain(`${JSON.stringify(vault)}=true`);
+      expect(roots).not.toContain(`${JSON.stringify(vault.trim())}=true`);
+      expect(fs).toContain(`${JSON.stringify(config)}={"."="deny"}`);
+      expect(fs).toContain(`${JSON.stringify(plugin)}={"."="deny"}`);
+      // A link may change between two launches of the same plugin instance.
+      rmSync(join(vault, ".desktop"));
+      symlinkSync(root, join(vault, ".desktop"), "dir");
+      expect(args).toThrow(/overlap/i);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("CLI tool-scope sandbox source contract (v0.23.0)", () => {
   const source = readFileSync(
     join(fileURLToPath(new URL(".", import.meta.url)), "llm", "LLMClient.ts"),
@@ -997,11 +1195,7 @@ describe("CLI tool-scope sandbox source contract (v0.23.0)", () => {
     expect(source).toContain('"--disallowedTools", "Bash", "Read", "Write", "Edit", "WebFetch"');
   });
 
-  it("scopes codex by toolPolicy (read-only popover / workspace-write sidechat)", () => {
-    expect(source).toContain('ephemeral ? "read-only" : "workspace-write"');
-  });
-
-  it("threads toolPolicy and OS-sandbox-wraps every CLI command", () => {
+  it("threads toolPolicy and retains OS wrapping for non-Codex CLIs", () => {
     expect(source).toContain("toolPolicy: ToolPolicy = \"auto\"");
     expect(source).toContain("return this.wrapWithOsSandbox(base, p);");
     expect(source).toContain("buildSandboxPlan({");
@@ -1101,17 +1295,53 @@ describe("Embedded fetch MCP server script", () => {
   });
 });
 
+describe("CLI repository instruction exclusions", () => {
+  it("skips regular parent instructions only, preserving linked files and vault rules", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "incurator-rules-")));
+    try {
+      const repo = join(root, "repo [copy]");
+      const vault = join(root, "vault");
+      mkdirSync(repo);
+      mkdirSync(vault);
+      writeFileSync(join(vault, "AGENTS.md"), "vault");
+      symlinkSync(join(vault, "AGENTS.md"), join(repo, "AGENTS.md"));
+      writeFileSync(join(repo, "GEMINI.md"), "developer");
+      writeFileSync(join(repo, "CLAUDE.md"), "developer");
+      const client = new LLMClient({ ...DEFAULT_SETTINGS, incuratorRepoPath: repo }, {} as never, vault) as any;
+      client.resolveBwrap = () => "/usr/bin/bwrap";
+      const command = (provider: string) => client.wrapWithOsSandbox({ command: provider, args: [] }, provider).args;
+      const agy = command("antigravity").join(" ");
+      expect(agy).toContain(join(repo, "GEMINI.md"));
+      expect(agy).not.toContain("AGENTS.md");
+      expect(agy).not.toContain("CLAUDE.md");
+      const claude = command("claude");
+      expect(JSON.parse(claude[claude.indexOf("--settings") + 1])).toEqual({
+        claudeMdExcludes: [join(root, "repo [[]copy[]]", "CLAUDE.md")],
+      });
+      rmSync(join(repo, "GEMINI.md"));
+      expect(command("antigravity").join(" ")).not.toContain("GEMINI.md");
+      client.vaultRoot = repo;
+      expect(command("claude")).not.toContain("--settings");
+      client.getCliCwd = () => join(vault, ".cache", "cli");
+      expect(command("antigravity").join(" ")).not.toContain("AGENTS.md");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("CLI model effort arguments", () => {
-  function commandFor(settings: PluginSettings): { args: string[] } {
+  function commandFor(settings: PluginSettings, modelOverride?: string): { args: string[] } {
     const client = new LLMClient(settings, {} as never) as any;
     client.syncClaudeMcpConfig = () => "/tmp/claude-mcp.json";
     client.syncCodexMcpConfig = () => undefined;
+    client.getCliCwd = () => "/repo/.cache/cli";
     client.syncAgyMcpConfig = () => undefined;
     client.allowedRoots = () => [];
     client.wrapWithOsSandbox = (base: unknown) => base;
     client._chatImagePaths = [];
     client._chatImageRunDir = null;
-    return client.buildCliCommand("hello", undefined, settings.provider, false, "auto");
+    return client.buildCliCommand("hello", undefined, settings.provider, false, "auto", modelOverride);
   }
 
   it("omits Claude --effort for a no-effort model", () => {
@@ -1124,37 +1354,58 @@ describe("CLI model effort arguments", () => {
     expect(command.args).not.toContain("--effort");
   });
 
+  it("passes Haiku 5.5 xhigh where Haiku 4.5 has no effort option", () => {
+    const command = commandFor({
+      ...DEFAULT_SETTINGS, provider: "claude", model: "claude-haiku-5-5", claudeEffort: "xhigh",
+    });
+    expect(command.args[command.args.indexOf("--effort") + 1]).toBe("xhigh");
+  });
+
   it("passes Codex ultra through the CLI config override", () => {
     const command = commandFor({
       ...DEFAULT_SETTINGS,
       provider: "openai",
-      model: "gpt-5.6-sol",
+      model: "gpt-6.2-sol",
       codexReasoningEffort: "ultra",
     });
     expect(command.args).toContain('model_reasoning_effort="ultra"');
+    expect(command.args).toContain("project_doc_max_bytes=0");
   });
 
-  it("passes Antigravity effort for base model slugs that require it", () => {
+  it("uses the override's supported effort instead of leaking the main model's level", () => {
+    const codex = commandFor({
+      ...DEFAULT_SETTINGS, provider: "openai", model: "gpt-6.2-sol", codexReasoningEffort: "ultra",
+    }, "gpt-6-luna");
+    expect(codex.args).toContain('model_reasoning_effort="medium"');
+    const claude = commandFor({
+      ...DEFAULT_SETTINGS, provider: "claude", model: "claude-opus-5-5", claudeEffort: "max",
+    }, "claude-haiku-4-5");
+    expect(claude.args).not.toContain("--effort");
+  });
+
+  it.each([
+    ["gemini-4-hydrogen", "xhigh", "xhigh"],
+    ["gemini-4-neon", "", "medium"],
+    ["gemini-4-carbon", "xhigh", "medium"],
+  ])("normalizes effort on the selected Antigravity family %s", (model, agentEffort, expected) => {
     const command = commandFor({
       ...DEFAULT_SETTINGS,
       provider: "antigravity",
-      model: "gemini-3.6-flash",
-      agentEffort: "medium",
+      model,
+      agentEffort,
     });
     expect(command.args).toContain("--model");
-    expect(command.args[command.args.indexOf("--model") + 1]).toBe(
-      "gemini-3.6-flash"
-    );
+    expect(command.args[command.args.indexOf("--model") + 1]).toBe(model);
     expect(command.args).toContain("--effort");
-    expect(command.args).toContain("medium");
+    expect(command.args[command.args.indexOf("--effort") + 1]).toBe(expected);
   });
 
   it("omits Antigravity effort when the selected model has no effort dimension", () => {
     const command = commandFor({
       ...DEFAULT_SETTINGS,
       provider: "antigravity",
-      model: "claude-sonnet-4-6",
-      agentEffort: "",
+      model: "gemini-4-hydrogen-high",
+      agentEffort: "medium",
     });
     expect(command.args).not.toContain("--effort");
   });

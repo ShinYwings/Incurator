@@ -29,6 +29,8 @@ from curator.pipeline import memory_paths
 from curator.pipeline.claim_support import run_compiler_audit
 from curator.retrieval.router import graph_status
 
+from .graph_support import add_support
+
 
 class _EmptyUnitsClient:
     model = "fake"
@@ -804,19 +806,7 @@ def test_replica_topology_addition_retires_endpoint_report(tmp_path: Path) -> No
     )
     with db.connect(local.state_db) as conn:
         for index in (1, 2):
-            conn.execute(
-                "INSERT INTO graph_relation_supports "
-                "(relation_id, knowledge_unit_id, source_span_ids, assertion_source, "
-                "confidence, support_status, support_hash, source_lineage_hash, "
-                "created_at, updated_at) "
-                "VALUES (?, ?, '[]', 'source_states', 0.9, 'verified', ?, ?, 't', 't')",
-                (
-                    extracted,
-                    f"KNU-sync-{index}",
-                    f"sync-support-{index}",
-                    f"sync-lineage-{index}",
-                ),
-            )
+            add_support(conn, extracted, f"KNU-sync-{index}", f"sync-lineage-{index}", f"sync-support-{index}")
     db.rebuild_graph_generation(local.state_db)
     report = db.list_community_reports(local.state_db)[0]
 
@@ -882,19 +872,7 @@ def test_replica_topology_addition_is_compared_with_every_loser(
     )
     with db.connect(paths.state_db) as conn:
         for index in (1, 2):
-            conn.execute(
-                "INSERT INTO graph_relation_supports "
-                "(relation_id, knowledge_unit_id, source_span_ids, assertion_source, "
-                "confidence, support_status, support_hash, source_lineage_hash, "
-                "created_at, updated_at) "
-                "VALUES (?, ?, '[]', 'source_states', 0.9, 'verified', ?, ?, 't', 't')",
-                (
-                    extracted,
-                    f"KNU-three-way-{index}",
-                    f"three-way-support-{index}",
-                    f"three-way-lineage-{index}",
-                ),
-            )
+            add_support(conn, extracted, f"KNU-three-way-{index}", f"three-way-lineage-{index}", f"three-way-support-{index}")
     db.rebuild_graph_generation(paths.state_db)
     report = db.list_community_reports(paths.state_db)[0]
 
@@ -1144,19 +1122,7 @@ def test_authored_edges_shape_membership_but_not_report_factual_support(
     )
     with db.connect(paths.state_db) as conn:
         for index in (1, 2):
-            conn.execute(
-                "INSERT INTO graph_relation_supports "
-                "(relation_id, knowledge_unit_id, source_span_ids, assertion_source, "
-                "confidence, support_status, support_hash, source_lineage_hash, "
-                "created_at, updated_at) "
-                "VALUES (?, ?, '[]', 'source_states', 0.9, 'verified', ?, ?, 't', 't')",
-                (
-                    extracted,
-                    f"KNU-support-{index}",
-                    f"support-{index}",
-                    f"lineage-{index}",
-                ),
-            )
+            add_support(conn, extracted, f"KNU-support-{index}", f"lineage-{index}", f"support-{index}")
 
     db.rebuild_graph_generation(paths.state_db)
     reports = [
@@ -1219,19 +1185,7 @@ def test_new_authored_edge_retires_report_containing_either_endpoint(
     )
     with db.connect(paths.state_db) as conn:
         for index in (1, 2):
-            conn.execute(
-                "INSERT INTO graph_relation_supports "
-                "(relation_id, knowledge_unit_id, source_span_ids, assertion_source, "
-                "confidence, support_status, support_hash, source_lineage_hash, "
-                "created_at, updated_at) "
-                "VALUES (?, ?, '[]', 'source_states', 0.9, 'verified', ?, ?, 't', 't')",
-                (
-                    extracted,
-                    f"KNU-addition-{index}",
-                    f"addition-support-{index}",
-                    f"addition-lineage-{index}",
-                ),
-            )
+            add_support(conn, extracted, f"KNU-addition-{index}", f"addition-lineage-{index}", f"addition-support-{index}")
     db.rebuild_graph_generation(paths.state_db)
     report = db.list_community_reports(paths.state_db)[0]
     assert authored["source_entity_id"] in report["entity_ids"]

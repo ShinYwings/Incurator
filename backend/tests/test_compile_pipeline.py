@@ -404,6 +404,26 @@ def test_l3_regeneration_from_existing_atoms_reaches_terminal_done(vault) -> Non
     assert db.list_synthesis_nodes(paths.state_db), "L4 synthesis must be produced"
     assert _layer_status(paths, 1, "l3") == "done"
     assert _layer_status(paths, 1, "l4") == "done"
+    pages = {page: page.read_bytes() for page in paths.synthesis.glob("SYN-*.md")}
+    assert pages
+    ingest_llm.run_l3_from_existing_atoms(paths, client, lambda: ingest_llm.IngestCallbacks)
+    assert {page: page.read_bytes() for page in paths.synthesis.glob("SYN-*.md")} == pages
+
+    # A changed report requires fresh synthesis. A failed attempt may hide
+    # the stale layer from search, but must preserve its prior projection.
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE community_reports SET full_content='Changed report.'")
+
+    class EmptySynthesis(DynamicFakeClient):
+        def chat(self, messages, **kwargs):
+            if "Write the cross-cutting syntheses" in messages[-1].content:
+                return "{}"
+            return super().chat(messages, **kwargs)
+
+    with pytest.raises(RuntimeError, match="l4: Synthesis"):
+        ingest_llm.run_l3_from_existing_atoms(paths, EmptySynthesis(), lambda: ingest_llm.IngestCallbacks)
+    assert _layer_status(paths, 1, "l4") == "error"
+    assert {page: page.read_bytes() for page in paths.synthesis.glob("SYN-*.md")} == pages
 
 
 def test_compile_source_l2_failed_extraction_sets_error(vault) -> None:
@@ -533,9 +553,8 @@ def test_l3_failure_message_survives_the_l4_status_write(vault) -> None:
     assert error, "the L3 cause must not be erased by the L4 status write"
     assert "synthetic community report failure" in error
     assert error.startswith("l3: "), error
-    # When L3 is the failure, L4 legitimately was not attempted — and now only
-    # then does the message say so.
-    assert "l4: L3 prerequisite failed; synthesis not attempted" in error
+    # L4 ran over the ready subset. No completed reports means skipped.
+    assert "l4:" not in error
 
 
 # --- v0.62.0: a failed staged compile must not throw the extraction away ------
@@ -721,6 +740,14 @@ def test_compile_global_l3_attempts_l4_even_when_a_report_prose_failed(
 
     called: list[bool] = []
     real = synthesis.generate_synthesis
+    indexed = []
+    real_materialize = compile_mod.materializer.materialize_search_documents
+
+    def _index(*args, **kwargs):
+        indexed.append(True)
+        return real_materialize(*args, **kwargs)
+
+    monkeypatch.setattr(compile_mod.materializer, "materialize_search_documents", _index)
 
     def _spy(*args, **kwargs):
         called.append(True)
@@ -750,3 +777,14 @@ def test_compile_global_l3_attempts_l4_even_when_a_report_prose_failed(
         raise AssertionError("expected L3 to report the refused report")
 
     assert called, "L4 was never attempted because a report prose failed"
+    assert indexed, "the committed graph must be materialized even on a partial failure"
+
+
+def test_repeated_compile_supports_the_reconciled_claim_not_a_retired_candidate(vault):
+    first = compile_mod.compile_source_l2(vault, DynamicFakeClient(), 1)
+    assert first.ok
+    second = compile_mod.compile_source_l2(vault, DynamicFakeClient(), 1)
+    assert second.ok and second.knowledge_unit_ids == first.knowledge_unit_ids
+    with db.connect(vault.state_db) as conn:
+        ids = {row[0] for row in conn.execute("SELECT knowledge_unit_id FROM graph_relation_supports")}
+    assert ids == set(first.knowledge_unit_ids)

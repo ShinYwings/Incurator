@@ -1,4 +1,26 @@
-# Incurator Search Engine Schema (v0.82.0)
+# Incurator Search Engine Schema (v0.87.0)
+
+**Local mathematical grounding.** Consider meaningful words from the original question together with the working query. A short group of directly supported or strongly corroborated Markdown displays can accompany the answering passage within the existing evidence budget. Treat section-level matches as candidates. Preserve explicit anchors, first-choice verified equations, source permissions and complete citations. Do not infer equation order from row IDs. A stale location alone cannot establish identity. Require matching current source and structural evidence before recovering a moved passage. A graph subject may nominate a display only via its own current, single-section citations. Require an exact match of cited IDs as well as row count. For translated Korean questions, complement the ranked results with at most two small Markdown sections matching three or more original terms in the paragraph. Require current, permitted source spans. An empty translated result can still admit a native match. Reject a whole native group if another copy of its paragraph or display is stale or contradictory. Skip this extra lookup for more than 64 distinct Korean terms, explicit anchors, quoted phrases and exclusions.
+
+On Apple Silicon the bundled Qwen3 0.6B reranker may use Metal when llama.cpp reports GPU support. Retry CPU initialization if offload is unavailable. Keep candidate count, score interpretation and embedding identity unchanged.
+
+Lexical queries skip model setup and Ollama eviction. Only hybrid reranking
+loads the ranker. For the bundled Qwen3 embedding model, bound native context
+allocation to the existing 512-token evaluation batch. Preserve the instruction,
+input truncation, pooling and vector space. Evaluate each rank pair independently
+and reject an absent logit. A global search fallback uses the same original
+question, workspace scope and exclusion accounting as local search.
+Recheck indexed report and synthesis content, dependency identity and cited
+spans against the current graph before returning hits or recording them in
+diagnostics, including while a rebuild has yet to refresh the search index.
+
+**Natural language mathematical evidence (v0.85.0).** For local
+questions with no explicit source anchor, use existing support edges to
+reach indexed equations. Verify claim identity and source scope before
+following a citation. Bounded same-section math can also be supplied as
+context with its own citation. It cannot certify a generated claim. Keep
+the original hit, other ranked alternatives and existing budget checks.
+There is no additional model call or persistent index for this step.
 
 Audience: Incurator backend, Obsidian plugin, MCP clients, and coding agents.
 
@@ -64,6 +86,28 @@ Query expansion is a separate provider concern from embeddings and reranking:
   lexical hit count, vector confidence, thresholds, and whether HyDE was used.
 
 ## 2. Indexed Corpus Boundary
+
+**Direct L1 references (v0.84.0).** Lexical and hybrid search can use
+explicit Markdown wikilinks and mathematical expressions in the original
+question alongside the normal English working query. Match registered
+source paths, unambiguous basenames and optional headings. Limit new
+candidates to indexed source spans. Verify ordered, case-sensitive notation
+inside math delimiters after gathering candidates with the existing FTS.
+A text match does not prove mathematical equivalence. Use exact indexed
+passages for previews and preserve the full body on hydrated reads. An
+index match describes the indexed revision, without attesting to later edits.
+
+Direct hits have priority over native alternatives within the result limit.
+Respect family and workspace scope. Vector-only mode keeps its original
+semantics. Record the final search result once. Context fetches keep their
+single parent trace. Do not persist raw expressions in ranking diagnostics.
+No changes to the D2 lexical ranker, embeddings or index format.
+Apply heading restrictions before ranking a formula. Use the last two
+distinct expressions or numbered tags together, including letter suffixes.
+Compare source globs and paths in NFC. For restricted searches, exclude
+hits lacking backing spans or using any disallowed source, including on
+non-persisting reads. Preserve counts without out-of-scope identifiers.
+Persist a single MCP trace in the selected workspace after language fallback.
 
 Search reads authoritative DB records materialized into `search_documents`;
 `.curator/Collections/` markdown projection pages are not the canonical search
@@ -155,6 +199,14 @@ Rules:
 The lexical index is internal FTS5. The primary table uses `unicode61`; the
 trigram table is a fallback for Korean/CJK and substring/code-identifier search.
 
+During full materialization clear the rows, then issue the FTS5 rebuild command
+on the empty content of each table before refilling it in the same transaction.
+Deleting rows alone can leave stale inverted terms if a previous posting list
+already disagrees with the stored text. Row counts and SQLite quick checks alone
+cannot establish full-text integrity. A maintenance audit can issue the FTS5
+integrity-check command separately for each table. Neither operation runs on
+ordinary lookups.
+
 ```sql
 CREATE VIRTUAL TABLE IF NOT EXISTS search_documents_fts USING fts5(
     title,
@@ -215,11 +267,47 @@ CREATE TABLE IF NOT EXISTS search_index_meta (
 Rules:
 
 - `vector` must encode `dim` little-endian float32 values.
-- Stored vectors should be L2-normalized so cosine search can use dot product.
+- Require a finite nonzero float32 norm before storing a normalized vector or
+  scoring a query. The normalized length must be within 0.001 of one, including
+  near float32 underflow. Reject a bad corpus batch before any of it is written. An
+  invalid query takes the existing `vector_failed` path. If stored numeric
+  data is unusable, warn and exclude those rows before the per-document
+  maximum. Count invalid numeric rows only in requested families. Report
+  `vector_partial` in engine results and traces when eligible rows survive.
+  If eligible rows exist but none are valid, fail the vector stage. An empty
+  family remains a normal empty result. Malformed widths and mixed dimensions
+  remain compatibility errors. For Metal corpus indexing apply the same
+  normalized-length check before returning from the single CPU retry boundary.
 - `provider` and `model` are part of the primary key because different vector
   spaces cannot be compared.
-- `status='ready'` means the row is usable for vector search. Other statuses must
-  be treated as unavailable and traced as degraded state.
+- A vector can serve only when its status is `ready`, its `input_hash` matches
+  the current chunk and its `dependency_hash` matches the current document.
+  A dependency recorded in chunk provenance must agree with the document.
+  The chunk provenance must be a JSON object. If the dependency field is
+  absent, use the document's dependency. If present, it must be a string.
+  Malformed provenance is ineligible until the chunk is rebuilt. A local
+  predicate checks this on each search connection, so lexical indexing and
+  vector search both work on SQLite builds without JSON1.
+- Search, readiness, coverage, preserved-vector counts and reuse during
+  reindex apply the same checks. With no eligible vectors, hybrid search
+  degrades to lexical retrieval and records the unavailable vector stage.
+- Run inference outside the write transaction. Publish each validated batch
+  in one transaction and recheck its chunk identities, input and document
+  dependencies when writing. Discard superseded results, count them as
+  failures and warn that a refresh is needed. Other current rows in the
+  batch remain usable.
+- The default llama.cpp Qwen3 0.6B Q8_0 corpus encoder can offload to
+  Metal on arm64 macOS when the runtime reports GPU support. Keep query
+  embeddings on CPU. Retain the 512-token cap, last-token pooling, model
+  identity and float32 normalization. Require one finite 1,024-dimensional
+  vector with a finite, nonzero float32 norm per input. Use the same
+  one-dimensional norm as `pack_vector` for each row so rounding near
+  overflow cannot let a bad batch bypass the CPU retry. If device probing
+  or loading fails, load the CPU encoder. On Metal inference or validation
+  failure, release the native model and retry the entire uncommitted batch
+  once on CPU. Log a device cleanup error and still attempt the CPU retry.
+  Keep later batches on CPU. A failed CPU batch follows the
+  existing warning and retry-on-next-reindex rules.
 - `search_index_meta` stores lightweight engine metadata such as chunking profile
   fingerprints, model fingerprints, and rebuild timestamps when needed.
 
@@ -230,6 +318,12 @@ An orchestrated query owns exactly one authoritative `QTR-` row. Its
 internal engine search performed while assembling orchestrated evidence must
 not persist a disconnected second `QTR-`. Public hydrated search hits preserve
 their `source_span_ids` through evidence assembly.
+For long ranked hits, locate a matching query passage when producing
+the search snippet (280 characters) and the search-hit evidence (1,200
+characters). Keep the existing opening when there is no literal match.
+Preserve the full body, rank, identifiers, support flags and provenance.
+This projection runs at read time and requires no index rebuild.
+
 
 `QTR-` traces are durable first-class records so the plugin dashboard and MCP
 clients can list and inspect query evidence after the immediate response.
@@ -360,6 +454,58 @@ Plan B (Evidence Compiler Integrity) binds search-derived state into the
 staged compiler generation contract (SCHEMA.md §20.3, SYSTEM_BEHAVIOR §26.3)
 and removes the preview-as-evidence defect (Failure Atlas F10).
 
+Single and batch hydration share the same local Markdown move checks as
+evidence recovery. A stale path cannot redirect a reader to another file.
+When the current parser splits an unchanged local document differently,
+an unresolved section or code span may match one whole blank-line-delimited
+block by its stored text hash and preview. Exclude ambiguous blocks,
+changed source revisions, reference stubs, redirected paths and loss records.
+Keep the recorded span immutable. Pass verified moved paths through index
+provenance, source-section packs and indirect citations. A recovered block
+without structural proof gets a file locator only. In the search projection,
+classify a former section inside a current fence as code. Never use that
+text as literal or inferred math. Never recover an old code span as prose.
+Location recovery grants no scope permissions. Apply the code guard before
+the SQL result limit even on SQLite builds without JSON functions. A file-only
+block cannot satisfy a named heading. A literal moved-note reference needs
+the same fresh path check as other local evidence. Display the file name in
+a promoted formula label when the heading is unverified. Never infer a
+shared section from a file-only definition or equation.
+
+**Korean derivation fallback.** Preserve literal, quoted and negative
+constraints. On a plain local question, use the original primary evidence
+first. Without a primary equation, the top two entities can nominate a
+single unambiguous directly cited display under the same current-section
+and scope checks. For a leading verified Markdown paragraph, inspect up to
+eight more candidates already scored by the same hybrid search. Accept
+only a current verified equation from its own source, never an inline
+claim or a secondary page of ordinary hits. Preserve path collision handling,
+candidate budget and the provider warning. Punctuation alone must not decide
+whether Korean section recovery runs on fallback. Partition the two pages
+using rank after reranking and before hydration. A missing projection must
+leave its position vacant. Evaluate displays from the original text before
+clipping, including multiline displays. Retain previously promoted source
+copies once, followed by the unseen prefix through the last primary display.
+Reject malformed reserve references before scope checks. Restrict both, count primary-page
+omissions only, and skip unreadable claim citations. Do not promote a
+fallback display ahead of a standalone formula anywhere on the primary page.
+
+**Read boundaries.** Batch the candidate reads for each ranking phase on
+one SQLite connection. Close the reader before native scoring and hydrate
+from a fresh read afterwards. Preserve retrieval budgets, tie order and
+per-pair scores. Revalidate the active support for compiled reports and
+their linked projections before serving indexed text. For global evidence,
+use a single snapshot of all supported reports for both L4 freshness and
+L3 selection. Apply result limits and source filters after checking the
+corpus hash.
+
+**Rank pooling.** One formatted pair occupies one sequence, with the
+existing token limit and all input tokens marked for embedding output.
+The native rank buffer has classifier width. Copy its first scalar before
+resetting the context. Never slice it by hidden embedding width. Fail
+the entire rerank on missing or incompatible output. Preserve the engine's
+explicit fallback and the original fusion order.
+
 ### 10.1 Generation-Aware Materialization
 
 - Search materialization derived from Plan-B-owned compiled records (knowledge
@@ -445,6 +591,10 @@ path stays unchanged because only authoritative records are ever materialized.
   (SCHEMA §21.4) is materialized against its canonical survivor
   (`redirect_to_entity_id`) instead. No served search row references a redirected
   entity directly; the graph audit (SYSTEM_BEHAVIOR §27.6) asserts this.
+- Graph name lookup follows accepted redirect chains within one snapshot.
+  Return the survivor's own description and span IDs, deduplicating survivors
+  before the limit. Missing targets and cycles provide no evidence. Explicit
+  inspection by entity ID still supports lineage and reversal.
 - **Only `active` relations materialize into authoritative graph search.**
   `provisional`, `quarantined`, and `retired` relations (SCHEMA §21.6) are
   excluded, exactly as non-`verified` / retired claims are excluded in §10.1.
@@ -507,6 +657,25 @@ Every `EvidenceItem` backed by at least one `source_span_id` MUST carry a
 Items without a backing span (standalone community reports, synthesis nodes with
 `source_span_ids=[]`) carry `locator=None`.
 
+For PDF citations use a 1-based physical page verified by matching the
+passage to the parsed page. During materialization check even short PDF
+passages. Keep the page and its source and span revision in disposable
+search provenance so indirect citations can resolve without opening a PDF.
+The historical section start in a registered span is insufficient proof.
+Omit the heading and TOC anchor if the page differs or the passage cannot
+be assigned uniquely to the registered section on that page. Preserve
+the verified physical page in both direct and indirect citations. For a
+PDF, `file_only` suppresses heading-based lookup and section expansion
+independently of the page. Bind that decision and the section metadata
+to the page proof. Without a verified page, link to the file only.
+Directly hydrated evidence uses its fresh verification. Rebuilding a
+locator alone leaves the stored span, ranking title, search text, chunk
+identity and embedding dependencies unchanged.
+When serving a shorter indexed excerpt contained in a verified PDF span,
+keep the span's fresh locator, including a file-only fallback. If a PDF
+has moved, a fallback can use only its current canonical vault path.
+Omit navigation when the current path is unsafe or absent.
+
 Plan F navigation (vault link, PDF jump, external URI) reads `item.locator` and
 MUST NOT fabricate its own locator from item metadata.  Rendering a non-`exact`
 or non-`fallback_file` locator as a clickable link is a Plan F release-blocking
@@ -521,3 +690,279 @@ provided `EvidencePack`.  The orchestrator then serializes
 
 Pre-Plan-A `query_traces` rows retain their pre-existing `retrieval_trace_json`
 shape.  A reader MUST check `"contract_version"` before accessing Plan-A fields.
+
+### Linked report eligibility across reads
+
+Apply the same evidence check during materialization, global selection,
+synthesis generation and post-ranking reads. A support hash or any relation
+link requires eligible assertions. Malformed ID arrays never count as
+standalone reports. Raw audit reads bypass this serving filter.
+
+### Derived terms and section proof
+
+If a Korean local query has a derived English query and neither the primary
+ranked evidence nor the native supplement supplied a display, inspect at most
+18 additional lexical source candidates. Require the leading source, two
+distinct body terms, one independent heading term, a unique best section
+and the normal group, policy and location checks. No additional model call
+or ranking change. A verified complete native group may occupy position
+eleven when it contains an exact display cited and quoted by the first
+result. Keep that result's own support label. Reject malformed Unicode or
+excessive nesting before batching remote report IDs.
+
+Protect unpromoted ranked displays before borrowing that extra position.
+Inspect the full original hit even when the user-visible excerpt was clipped.
+Count only original-language additions in `original_language_items`. A
+translated section uses `translated_section_items` in the retrieval trace.
+
+### Request-local model preparation and parallel vector reads
+
+The single-use plugin fetch command may prepare the bundled Apple Silicon
+CPU query encoder and Metal reranker while the external CLI classifies
+the question. Serialize native constructors, check both weight files and
+effective settings again before use, and join before emitting command JSON.
+No pre-admission source read, inference, Ollama unload, or shared handle.
+Vetoes and setup failures cannot reuse a partial pair. The normal factories
+remain authoritative on failure or configuration drift. If a worker cannot
+start, classify normally and use synchronous setup only after admission.
+
+After admission, a large local index can read eligible vectors during
+CPU query encoding. Complete the snapshot before waiting. If the same
+connection observes a different SQLite data version, read again before
+scoring. Retain model identity, dependency checks, vector arithmetic,
+candidate order and the post-scoring hydration boundary.
+
+While SQLite visits each eligible row, append its little-endian bytes to
+one request-local buffer and retain only metadata for that row. Validate
+the accepted snapshot before using that buffer as a NumPy matrix. Keep the
+original matrix shape, one float32 matrix-vector multiplication and the
+first matching chunk and document on ties. Never reuse a projection across
+queries or change the ranking depth for memory savings.
+
+Eligibility checks include the configured GGUF repository as well as the
+filename and model identity. A custom encoder repository disables parallel
+vector reads. Either custom repository disables pre-classification setup.
+If a speculative SQLite read fails with an operational error or the
+snapshot changes, the original synchronous lookup runs once after successful
+encoding. Its errors propagate. An empty successful read remains final.
+
+### Bounded read-ahead on admitted Knowledge queries
+
+The one-shot plugin command can request one OS cache warm-up after a
+positive classification, successful validation of the prepared model pair
+and admission to the parallel CPU vector read. Only the first such scan
+can consume the request, including when it fails. The worker skips the
+hint if encoding has finished. No extra reads on expansion or retry.
+
+For regular state databases from 64 through 512 MiB on the root volume
+with an absolute canonical path, the worker may ask a separate system
+process to read at most the observed file size to the null device. A
+one-second timeout bounds the wait for the child. Keeping its descriptor
+out of the SQLite process protects process-owned locks. No data from this
+read is parsed or returned. Only SQLite supplies rows. Keep the same
+SQL predicates, snapshot checks, retry semantics and exact ranking on
+success, launch error, timeout and nonzero exit.
+
+An unavailable classifier leaves the Knowledge verdict unknown. Its
+scraped terms can still trigger normal retrieval with the prepared pair.
+Neither a true nor a false guess authorizes additional file read-ahead.
+
+A serial initial probe consumes the same permission even if a later
+probe would qualify. If encoding finishes before the optional read-ahead
+worker can start SQL, leave the lookup to the caller. A valid vector
+requires one authoritative read. A failed encoding requires none.
+
+### Obsidian retrieval modes
+
+`wiki plugin context fetch --knowledge-mode` accepts exactly `search`,
+`research` or `discovery`. Omission preserves automatic retrieval. Off is
+handled by the caller. Unknown values are errors before model startup.
+The requested profile is distinct from the route. Record it in the
+ContextService trace and snapshot scope when supplied. The same DB, policy,
+budget, expansion handles and verification path serve all profiles.
+
+* Search dispatches before provider creation, classifier or model warm-up.
+  Require permission for local retrieval. Search indexed L1 source spans
+  with lexical matching, literal references and native section recovery.
+  Skip entity seeding, vectors, neural reranking and query generation even
+  on a miss.
+  Native section nominations use an inner join on ranked document IDs.
+  Keep the outer join for section verification so missing evidence
+  still prevents false uniqueness. Derivation remains unset.
+* Research keeps intent-based hybrid and graph routing. Discovery requests
+  exploration only with enabled, permitted graph traversal and available
+  relations. Report an unavailable exploration route, and only fall back
+  to local retrieval when allowed.
+* Both deep modes prioritize query-ranked L1 text before budgeting. Reuse
+  original ranked passages on local retrieval and supplement lexically if
+  necessary. Graph routes retrieve scoped primary passages explicitly.
+  Carry genuine span IDs through locator resolution. A summary citing a
+  span cannot serve as its text. Missing primary evidence stays visible.
+* Search can add a bare Latin identifier alongside a term with an attached
+  Korean particle in the same FTS query. Keep the literal question, skip
+  constrained queries, and preserve both unicode61 and trigram lookup.
+* On method questions, defer unambiguous standalone bibliography entries
+  when reserving deep primary slots. Use the passage text, since a heading
+  may label both bibliography and method text. Keep the original scores,
+  reference lookups, literal requests and bibliography-only order.
+* When a deep graph route needs original text for a method question, resolve
+  an explicit paper name in the user's words against registered PDF names.
+  A unique permitted match can supply passages directly from its bounded
+  set of indexed paragraphs. Require distinct topic words in the prose
+  after removing title terms and generic instructions. A heading may affect
+  rank but cannot supply the second prose term. A conflicting edition,
+  exclusion, or comparison against another named method keeps ordinary
+  retrieval even when the other paper is absent. Give a matching inline
+  heading priority when its paragraph explains the topic. Prefer a same-page
+  explanation or symbol definition over a broken column fragment, while
+  keeping the independent topic. Keep each span's own current text and
+  locator, and exclude code, picture labels, captions and reference entries
+  from this shortcut. Retain the graph results and usual budget. Use the
+  ordinary search when the paper or the evidence is uncertain, the question
+  compares papers or specifies search constraints, or the scan exceeds
+  its bounds.
+  Exclude generic requests for an exception from subject-term counts.
+  A body paragraph that explains an acronym from the original question
+  with a matching technical phrase and multiple topic terms can outrank
+  an inline heading suggested only by translation. Keep an explicitly
+  named heading's priority. Never use this ranking to resolve a title tie.
+  A complete title of at least four consecutive words in the original question can
+  resolve an overlap consisting solely of fragments inside that title.
+  Keep ordinary retrieval for competing names, aliases, editions or
+  independent matches elsewhere. For such a title or an explicit main-text
+  and appendix request, when two verified pages repeat one cited
+  limitation, put its earlier passage first so source diversity
+  cannot hide the main claim. Apply ordinary qualification checks before
+  labeling the second passage.
+  A long title alone never displaces a requested experiment. Require
+  a request for limitations, conditions or the appendix before promoting
+  a repeated claim. Conflicting thresholds block that promotion.
+  When an appendix definition and its threshold exception lead the results,
+  retain both. A third same-page paragraph that adds no subject terms,
+  heading or condition can give way to a different page's rule. Require
+  one unambiguous multiword heading from the query, independent topic
+  support around the same unitless decimal and matching technical terms
+  in the exception. Exclude section references, conflicting numbers and
+  unrelated evaluations. Use only the already verified named candidates.
+  In both statements the threshold predicate must govern the actual
+  decimal in its own sentence. Require a common technical subject near
+  those predicates. A model version or a performance measure such as
+  validation accuracy cannot establish this relationship.
+* In deep method lookup, look for a qualifying statement on a different
+  physical page of the same paper as an original. A condition must share
+  technical wording with the visible passage, corroborated by a matching
+  threshold or distinctive phrase. Do not infer a contradiction or combine
+  the passages into one quote. Keep all primary positions and add at most
+  one separate verbatim passage with its own ID and locator under the same
+  budget. Defer ambiguous matches. Validate both excerpts against their
+  current source, page revision, workspace and code guards. For long pages,
+  score a condition in its local sentences, never the whole page. A short
+  paragraph can preserve an adjacent premise. Use the question's topic
+  words to distinguish limitations of different operations. A matching
+  threshold remains eligible when the question omits the exception's
+  vocabulary. Exclude numbered literature and section references as
+  thresholds. Suppress citation-labeled bibliography entries (including
+  author-year labels), noisy column fragments and repeat extractions. Bound the
+  probe to one paper, at most 10,000 paragraphs of up to 8,192 characters
+  each, and skip the probe when the scan exceeds the row bound.
+  A limitation may repeat a cited negative claim using different technical
+  wording. Require the same negative predicate and in-text citation in
+  both statements, a shared topic from the question and additional query
+  support in each. Require exactly one standalone bracketed source per
+  sentence for this shortcut. A group or range alongside another source
+  leaves the attribution ambiguous. A citation alone cannot establish the link. Preserve
+  an already ranked longer excerpt containing the condition when the
+  entire excerpt matches the verified paragraph. A preview that misses
+  the condition or contains unverified additions cannot replace it.
+  If the longer excerpt exceeds the remaining token budget, admit the
+  verified condition with its premise when the rule is already selected,
+  both originals are current and an item slot remains. Charge only the
+  admitted text. If neither fits, keep the longer quotation available for
+  expansion. The compact alternative stays internal to this retrieval.
+  If other ranked text already describes a limitation, still check for a
+  rule split across adjacent pages. Require the visible rule to end its
+  source paragraph inside a parenthesis and the next paragraph to start
+  by completing it before stating a matching exception. Retain both page
+  citations and all topic and phrase checks.
+* A ranked failure or evaluation can omit the earlier method it tests.
+  In the same bounded scan, a deep method lookup may reserve one earlier
+  assertion from the leading verified PDF after the originals and any
+  qualifying statement. Require a local method or requirement predicate,
+  query terms in the surrounding prose and independent technical overlap
+  with the visible source. For a minimum, match the requested count and
+  unit together. A shared number alone gives no support. Never use
+  a caption, bibliography, stale preview, disallowed source or ambiguous
+  tie. Retain a contiguous excerpt around the claim even when the page
+  preview stops before it. Verify the text and physical page under the
+  same source revision. Apply the usual budget and give the claim its
+  own locator without asserting an additional condition or causal link.
+  Compare the complete counted phrase, including any modifiers. Decline
+  fragments of fractions, grouped digits or compound number words and
+  exclude captions embedded after introductory prose. Page ranges such
+  as `pp. 5–6` constrain the entire lookup. Distinct equal-scoring
+  windows cannot win on position. If a verified earlier paragraph is
+  already a clipped original, admit its expanded text of at most 1,200
+  characters only with tokens left after normal selection. Retain the
+  exact preview and all selected items otherwise. A condition in that
+  same method paragraph can share its single locator and keep its
+  compact condition as the fallback. Alternative text is transient.
+* For Discovery exploration only, keep the strongest preferred original first.
+  Reserve a second slot for a relevant report or synthesis and admit up to
+  one of each ahead of repetitive paths. Eligibility requires a shared
+  primary span ID or subject term. Keep the original order within each
+  layer, preserve support labels and retain the remaining expansion handles.
+* An image-only placeholder and its rendered loss description carry no
+  primary text. Retain a readable explanation and the remedies from
+  SYSTEM_BEHAVIOR §26.2b. Exclude both forms when deciding whether to
+  supplement a deep lookup, reserving originals and checking the final
+  budgeted window for a missing primary passage.
+  Keep readable surrounding text when the placeholder is inline.
+
+For Research and Discovery, a lower-case word fragment interrupted by a
+new capitalized line in a ranked PDF passage can indicate interleaved
+columns. Check only the same registered source, page and section. Require
+a substantial contiguous phrase, an extended word and a sentence ending
+in a unique current paragraph. Reject missing or stale proof, restricted
+content, code and ambiguity. Forward at most one separate verbatim span
+under normal admission limits. Never join text or infer reading order.
+
+### Page coverage for inferred PDF layouts
+
+Use layout inference only for a PDF without a usable explicit outline.
+Split at the detected line and physical page boundaries. Retain each
+nonempty prefix and continuation, preserve the heading and body spelling,
+skip empty slices and disregard four-digit years as numbered headings.
+The existing fallback handles fewer than two credible headings.
+Read hydration can reproduce earlier inferred sections from the same
+parsed document, by exact content hash only. Never write legacy sections
+as new evidence. Use a new segmentation revision for local PDF span maps.
+No automatic source rewrite, index rebuild or schema migration occurs.
+
+Before inferring headings on each PDF page, reuse the span tokenizer's
+ordered fence and display ranges. A heading candidate inside either
+range cannot split the protected block. Preserve legacy boundaries for
+historical hash lookup only.
+
+When comparing counted units, keep modifiers and their nouns together
+across PDF line breaks. Recognize embedded Roman numeral table and
+figure labels before splitting the candidate into sentences. Apply
+normalization only during comparison. Preserve the original citation.
+
+For an unambiguously named paper with insufficient short prose, verify
+long page text under the same source, scope, revision and loss checks.
+Return only contiguous original windows within the existing preview cap.
+Limit supporting method and limitation retrieval to locally supported
+statements. Require corroboration beyond title repetition, retain units
+on counted requirements, and reject ambiguous matches. Independent
+passages imply no new verified connection. Keep the normal fallback.
+
+A diversified local ranking can introduce several other sources ahead
+of the named PDF. Keep newly verified named passages that have no other
+entry after the primary and qualifying passages. The same total limits
+and same-ID status checks still apply.
+Exclude captions with subfigure and dash labels before splitting OCR
+pages into windows. Ordinary sentence references remain eligible.
+Do not add extra diversified hits when the primary already has a
+verified condition link. In matching an earlier method, preserve an
+explicit lower bound on a counted Korean noun if English derivation
+changed the noun. Do not make the translated nouns interchangeable.

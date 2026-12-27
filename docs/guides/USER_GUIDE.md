@@ -136,6 +136,12 @@ To refine the knowledge graph (L2 Atoms → L3 Concepts → shared L4 Synthesis)
 ```bash
 wiki build
 ```
+
+Each L3 report carries its own source IDs into synthesis. Every new L4 insight
+must explicitly cite at least one eligible span. An empty or invalid reply
+leaves the previous layer and its pages intact. Search hides a stamped layer
+when its inputs have changed. A build with no ready reports clears that layer.
+
 - **L4 Synthesis**: corpus-wide, cross-cutting insights distilled from the community reports — shared and workspace-independent.
 
 > [!TIP]
@@ -172,6 +178,8 @@ wiki add
 ```
 
 With this command, the Curator parses the raw data and immediately records structural L1 state in `state.sqlite`. L1 adds an English `Source Guide` with section/page previews for quick recall, inlines raw `Source Sections` for small/medium documents, and uses on-demand raw-source reads for large documents. It also emits a derived CTX Markdown projection under `.curator/Collections/01_Contexts/` for inspection; parser-generated same-document heading links are rendered as plain text there so generated CTX pages do not create broken wikilinks. That projection is disposable; the DB remains authoritative. Run `wiki build` separately to queue or compile L2 Atomic Facts and L3 Concepts.
+
+The backend installs PyMuPDF and PyMuPDF4LLM below 2.0 to open PDF pages and convert them to Markdown. [PyMuPDF4LLM 2.0](https://pypi.org/project/pymupdf4llm/2.0/) is an empty transition package.
 
 PDF text parsing does not invoke pymupdf4llm's implicit host Tesseract OCR;
 image/scanned-page extraction uses the explicitly configured vision model.
@@ -289,8 +297,9 @@ Syncthing, browser download folders, or other external locations.
   Before a schema-changing migration, stop existing writers and upgrade the
   backend/plugin installations that use that database. Older installed binaries
   do not gain this protection until upgraded.
-- v0.83.0 requires explicit adoption of an existing database into schema15;
-  ordinary startup stops with migration guidance instead of converting data.
+- The unreleased prompt retention design requires explicit adoption of an
+  existing database into schema15.
+  Ordinary startup stops with migration guidance instead of converting data.
   Rehearse against coherent copies of the database and saved sessions first.
   Prompt retention protects live producers and retained knowledge/query/chat
   references. A valid offline owner can restore its full recorded diagnostics
@@ -596,6 +605,108 @@ one attached `RTR-*` retrieval execution, a reproducible snapshot id, explicit
 budget accounting, source locators, omission reasons, and expansion/verification
 handles. Future `wiki query` synthesis uses the exact same pack rather than
 running a separate retrieval path.
+For long search hits, the snippet and evidence include text around a
+matching query term when possible. This can bring a conclusion near the
+end of a note into the answer. No index rebuild is needed.
+
+**Finding a derivation in the LLM Wiki.** Ask a local question such as
+“Why does $x^T F y = 0$ hold in [[03_Notes/Geometry#Constraints]]?”
+Use your registered note's path and heading. A unique note name also works.
+Include the original expression in dollar signs. The search can use it
+even if the English search terms omit the notation. It checks the order,
+case and operators in indexed expressions. It cannot prove equivalence
+under a change of variables. Specify the path if names or notation repeat.
+
+The local answer can include the equation and a separately cited definition
+from the same section. Graph explanations and semantic matches remain
+available. Check the source and the claim's verification status separately.
+A formula preserved in a generated claim is not proof of the derivation.
+Only material already indexed in the Wiki is available to this lookup.
+You can also ask about Equation (29a) if the indexed LaTeX uses
+`\tag{29a}`. The last two distinct expressions or labels take priority.
+A code example alone does not establish a symbol's meaning.
+
+You can ask in plain language without a filename or a formula. For
+example, ask how to update the weight of a point close to an estimated
+center. Local answers can cite an indexed equation via a verified claim
+or show candidate equations from the matching section. Check the separate
+source link. A candidate alone cannot verify a derivation.
+
+A natural question can match several short equations in the same section. The lookup checks the original wording as well as the search terms. Each candidate keeps its own citation. Check which expression applies to the assumptions in your question. If an English query misses the original Korean wording, the lookup can also find Korean passages sharing several terms with the question and include equations from those sections. It checks equations cited by the graph against their source passages. If a graph refresh briefly blocks the final trace write, the service can retry that write twice using the same evidence.
+
+When a worker refreshes search after each source, it can reuse up to eight unchanged PDF span indexes in memory. It checks the linked file and its contents before reuse. For separate sidebar requests, the machine-local PDF cache keeps a replaceable copy of parsed spans per source. It is outside the synced vault. The first read after a file or parser change can still take time.
+
+PDF registration indexes the extracted text page by page, including the abstract and other text before the first bookmark. The outline remains available for navigation. A passage spanning a section's later pages can therefore point to the page where it appears. Identical passages share one citation to the first verified occurrence. A legacy passage can still be read by its exact text hash even when its page cannot be verified. In that case the page is left blank. Pages without extracted text still need transcription.
+
+On Apple Silicon, supported llama.cpp builds accelerate the default Qwen3 reranker with Metal. The same model can load on the CPU if Metal initialization fails. No index rebuild is needed.
+
+On supported Apple Silicon Macs, `wiki build` and `wiki reindex --embed`
+can also use Metal to embed document chunks with the default Qwen3 0.6B
+Q8_0 model. Query embeddings stay on the CPU. If Metal fails or returns
+invalid vectors, indexing retries the affected batch once on the CPU and
+continues there. Completed batches are reusable. If a batch still fails,
+check the warning and run `wiki reindex --embed` again after resolving the
+problem. Small numerical differences can change the order of near ties.
+
+Lexical search leaves your local models loaded. Vector-only searches skip
+the reranker. Default Qwen3 embeddings use less working memory while keeping
+the same input limit. Search skips a stored vector when its chunk or upstream
+dependencies have changed. Run `wiki reindex --embed` to refresh stale rows.
+
+For a moved Markdown note, search can recover full text when the registered
+file, its contents and the original passage still match uniquely. If the
+parser now splits an unchanged note differently, a complete code or section
+block with the original hash can still be read. Ambiguous or changed text
+keeps the preview warning. Verified moves point to the current file. A
+recovered block without a verified heading links to the file, and text
+inside a code fence stays out of exact equation results. Reindexing leaves
+your Markdown files intact.
+
+In a restricted workspace, Search can recover equations from a moved
+Markdown section only when both paths are allowed, the old file is gone
+and the current note and its passages can be verified. Recovered citations
+open the current file.
+
+The local reranker reads one relevance score for each passage. If the
+runtime cannot supply a valid ranking, the search uses its combined
+keyword and vector results and reports the reranker failure.
+
+If Korean query translation fails, local search can surface one equation
+directly cited by a leading graph result. When the first result is a
+Markdown paragraph, it can also retrieve a verified equation from that
+note among the next already ranked candidates. These are source candidates.
+Check their assumptions before applying them. The translation warning remains.
+A directly ranked display keeps priority even if the preview is shortened.
+A note removed during search leaves its original position unavailable.
+
+Hybrid search shares database reads within each ranking phase and checks
+the evidence again after scoring. This keeps the full candidate budget.
+A compiled report that lost its supporting claims cannot serve as evidence
+just because its text is still indexed. Global search checks L4 against
+the same complete set of supported reports used to select L3 results.
+
+When no usable graph summary is available, global search honors the original
+note or equation reference and the workspace source filters. If sources
+change while you inspect a result, refetch the evidence before expanding
+or verifying it. Concurrent feedback stays attached to the original answer.
+During a graph refresh, obsolete reports and synthesis results are excluded
+even if the search index still contains their text. A finalized answer can
+sync to a peer that received the initial search trace earlier.
+If a retired community returns after a sync, the rebuild reuses its text
+only when the underlying evidence still matches.
+
+When compiling long PDFs and Markdown, span registration and claim checks
+share database connections in batches. A final unreadable graph response
+can trigger two smaller requests once. Each half must pass its evidence
+checks before the source can publish. A normal retry can reuse validated
+work. Earlier discarded claims with missing source spans still appear in
+`wiki lint` but no longer block unrelated work when their inactive ownership
+is proven. Existing failed jobs require a retry. Updating the software
+does not reprocess your documents.
+Code examples stay separate from displayed equations. Recompiling a
+section that mixed them may extract that section again. Graph relations
+require cited evidence from their own batch even after a retry.
+
 
 
 **The pack says which curation lens built it, and carries the vault persona**
@@ -1328,10 +1439,12 @@ Configure the LLM backends that power Incurator's intelligence. The system maint
 | Provider | Type | Key Features |
 | :--- | :--- | :--- |
 | `ollama` | Local | Use local models like DeepSeek or Llama 3 (Free, offline capable) |
-| `antigravity-cli` | CLI | Inference via Google Antigravity CLI (`agy`) (Fast, reliable free option). Also exposes Claude / GPT-OSS models alongside Gemini 3.8 / 3.7 / 3.6 Flash / 3.1 Pro |
-| `claude-code` | CLI | Inference via official Anthropic `claude` command (Opus 5 / Sonnet 5 / Fable 5.1 / Sonnet 4.6 / Fable 5 / Opus 4.8 / Haiku 4.5) |
-| `codex-cli` | CLI | Inference via official OpenAI `codex` command (GPT-6 Astra / GPT-5.6 Sol / Terra / Luna, plus visible GPT-5.5 compatibility) |
-| `deepseek-api` | API key | Inference via DeepSeek's OpenAI-compatible API (`DEEPSEEK_API_KEY` or an encrypted local backend secret; current models `deepseek-v4-flash` / `deepseek-v4-pro` / `deepseek-v4-flash-vision-exp`, all with a 1M-token context window) |
+| `antigravity-cli` | CLI | Gemini 4 Hydrogen / Neon / Carbon, Claude Sonnet / Opus 5.5 |
+| `claude-code` | CLI | Opus / Sonnet / Haiku 5.5, Fable 5.2 |
+| `codex-cli` | CLI | GPT-6.2 Sol, GPT-6.3 / 6.2 Astra, GPT-6.1 Sol / Terra, GPT-6 Astra / Sol / Luna, GPT-5.6 Luna, legacy GPT-5.6 Sol / Terra |
+| `deepseek-api` | API key | `DEEPSEEK_API_KEY`, `deepseek-flash` / `deepseek-v4-pro`, 1M |
+
+The backend resolves saved `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` presets to `deepseek-flash` when sending a request. For current Flash and Pro, legacy `medium` effort maps to `high`. Custom IDs and saved configuration stay intact.
 
 ```bash
 # Set up both Primary and Fallback at once via the wizard
@@ -1344,15 +1457,15 @@ After choosing a model you can also pick a **reasoning effort**, which maps 1:1 
 
 - `claude-code` → `claude --effort <low|medium|high|xhigh|max>`
 - `codex-cli` → `codex -c model_reasoning_effort=<low|medium|high|xhigh|max|ultra>` (model-specific; `ultra` may automatically delegate work)
-- `antigravity-cli` → `agy --model <base-slug> --effort <low|medium|high>`
+- `antigravity-cli` → `agy --model <base-slug> --effort <low|medium|high|xhigh>`
   (Antigravity CLI 1.1.5+; the available levels remain model-specific).
 
-The wizard only shows the efforts a model actually supports (e.g. Gemini 3.1 Pro offers `low`/`high`); models with a single effort are auto-selected. You can also set it directly:
+The wizard only shows the efforts a model actually supports (e.g. Gemini 4 Neon offers `low` through `xhigh`); models with a single effort are auto-selected. You can also set it directly:
 
 ```bash
-# Set Primary to GPT-5.6 Sol with high effort
-wiki config provider --primary codex-cli --model gpt-5.6-sol --effort high
-wiki config provider --primary deepseek-api --model deepseek-v4-flash
+# Set Primary to GPT-6.2 Sol with high effort
+wiki config provider --primary codex-cli --model gpt-6.2-sol --effort high
+wiki config provider --primary deepseek-api --model deepseek-flash
 wiki config provider --primary deepseek-api --model deepseek-v4-pro --api-key-env DEEPSEEK_API_KEY
 ```
 
@@ -1383,6 +1496,8 @@ rather than run it uncontained, and fails over to your configured Fallback
 backend. Set one (`wiki config provider --fallback ollama`) if you are on such a
 machine. `claude-code` and `codex-cli` are unaffected; they run under their own
 built-in limits.
+
+On Linux, Antigravity has a private temporary filesystem. Files created there stay separate from the same paths on the host. On macOS the profile denies writes to the host temporary directory.
 
 CLI-backed providers (`antigravity-cli`, `claude-code`, `codex-cli`) use the
 account currently logged into that CLI on the machine running the backend.
@@ -1591,3 +1706,183 @@ moves through L2 rather than sitting at 10% until the phase ends.
 If the last line reports events that could not be recorded, the command says so
 — a busy database can cost a line of history, and an incomplete history should
 not be mistaken for a quiet job.
+
+### Older reports and synchronization
+
+Search, indexing and synthesis check linked reports against their supporting
+claims even when an older device supplied no support hash. A broken ID list
+or missing proof hides that report until corrected. Standalone legacy reports
+with no relation links remain available. Raw inspection remains possible.
+
+### Finding a source equation across languages
+
+When a Korean question has English search terms and the first pass found
+no equation, a paragraph in the leading result's note can supply a small
+equation group. It needs two distinct matching words in the paragraph and
+another in the heading. Tied sections and unverified locations are skipped.
+A complete Korean derivation that independently confirms a formula quoted
+and cited by the first result can use one additional evidence slot. This
+does not change the verification status of the claim. Invalid Unicode and
+excessively nested report IDs cannot block unrelated results.
+
+### Timing of hybrid queries
+
+For the bundled search models on Apple Silicon, a remote classifier and
+local model loading can run at the same time in the single-use Obsidian
+command. Local model configurations that need Ollama memory release keep
+their normal order. For larger indexes, the CPU query encoder can overlap
+the vector read after retrieval starts. A concurrent commit causes a fresh
+read. Neither optimization saves an answer or translation, skips validation
+or reduces the number of passages scored.
+
+After Knowledge accepts a question and reuses both prepared models, the
+first parallel vector lookup may also warm the operating system's file
+cache. This applies to regular local state databases from 64 to 512 MiB on
+the startup volume. A separate system process reads sequentially, discards
+the output and has a one-second timeout. This can increase disk traffic
+but reduce time spent waiting for scattered pages. SQLite still reads and
+validates the current data even if the warm-up fails.
+
+### Knowledge search integrity
+
+The plugin can request a smaller initial pack using the optional positive
+`wiki plugin context fetch --max-items` value. Other callers retain normal
+token-only admission. Expand retrieves additional ranked evidence. Verification
+reports recorded links and conflicts within scope. Inspect the primary evidence
+before treating a derived interpretation as fact. Alias lookup follows valid
+merges to the surviving entity. Invalid query or stored vectors are reported
+instead of silently producing an arbitrary similarity ranking.
+
+For a filtered search, only invalid numeric rows in the requested families
+count against coverage. `vector_partial` means valid matches still
+participated in ranking. `vector_failed` means every eligible stored row
+was unusable or the vector stage failed. A family with no candidates is
+an ordinary empty result. Metal corpus indexing checks the normalized
+length before accepting the batch so a failed check can still trigger
+the single CPU retry.
+
+### Choosing evidence for Obsidian chat
+
+`wiki plugin context fetch` accepts an optional `--knowledge-mode` for a
+single question. Leave it out to keep the previous automatic behavior.
+Off skips this command entirely. The three enabled choices use the same
+existing database and workspace source restrictions.
+
+| Mode | When to use it | What the backend retrieves |
+| --- | --- | --- |
+| `search` | Find a known term, citation or equation. | The original wording, literal references and matching source passages. Retrieval runs locally without a translation model, vector search, graph traversal or neural reranking. |
+| `research` | Compare results or ask for an overview across papers. | English query derivation and the automatic hybrid, synthesis or exploration route, with ranked originals alongside derived evidence when available. |
+| `discovery` | Investigate a potential connection or design a test. | Source passages and scoped graph exploration. If exploration is disabled or no relations exist, check the warning for a fallback to permitted local retrieval. |
+
+For example, try `wiki plugin context fetch --query "residual learning" --knowledge-mode search --max-items 3`.
+A Korean term may miss an English-only paper in Search. Use Research to
+cross that language boundary. A miss never starts semantic search on its
+own. The chat answer can still use your selected provider. Retrieval mode
+does not alter existing indexes or install additional models.
+
+A cited graph edge or report can guide inspection, but only the referenced
+passage tells you what the paper actually says. Check the path and page
+when supplied. If the original is missing, leave the interpretation open.
+
+For a plain Korean Search, a Latin identifier followed by a common
+particle, such as `RANSAC에서`, also matches the identifier `RANSAC`.
+Quoted phrases, exclusions, wikilinks and mathematical references retain
+their original constraints.
+
+Search also recognizes compound particles such as `만으로` in Korean
+questions about equations. When no display is found, it can use a small
+local glossary to find English or mixed-language Markdown passages. For
+example, a question about a vector, matrix and rotation can match two of
+those concepts in the paragraph and the third in the section heading.
+Each concept counts once across both languages. The glossary recognizes
+`vector` and `vector를` as the same word and skips identifiers such as
+`vector_count` and `vector2`. Tied sections are skipped.
+This lookup uses no translation model.
+
+In Discovery, a source passage comes first when available. A related
+community report or synthesis can appear next even in a two-item window.
+Relevant representatives of both layers take precedence over repeated
+graph paths. Open additional results using Expand.
+
+Discovery can also prioritize up to three distinct, relevant entity
+descriptions over bare relationship labels. They remain derived leads.
+Check the supporting passages before relying on a proposed connection.
+A previously proposed mechanism with a new name is still prior work.
+
+In a method lookup, a high-ranking qualification can bring a matching
+earlier claim from that PDF into the same evidence window. Each passage
+has its own source location. Only an independently verified condition
+link is labeled as such.
+
+A named paper may contain a whole page of text in one paragraph.
+For a method question, deep retrieval can take a short continuous
+excerpt from that page when shorter paragraphs provide too little
+evidence. A change in the wording of a condition can also bring in
+separate passages describing a method, a failure or a relaxed minimum.
+Check the exact wording and the scope of each passage.
+
+If a PDF region was stored only as an image, the result explains how to
+read it. Research and Discovery still look for a readable original and
+warn when the selected evidence contains none.
+Readable text around an image stays in the passage.
+
+In Research and Discovery, a PDF column break can interrupt a sentence.
+If a second verified paragraph on that same page and in that section
+matches the interrupted phrase unambiguously, the answer model can
+receive it as a separate citation. The original text stays unchanged.
+
+Research and Discovery also check for a condition on another page of
+the same PDF. A strong connection to the retrieved passage can supply
+one additional citation. The original passage keeps its own position
+and text. The link appears only when both passages fit and their pages
+are verified. Coverage depends on the indexed text and shared terminology.
+Check the full paper if a boundary case remains unclear.
+
+Method questions use distinctive terms in the paragraph itself to avoid
+heading-only matches. A citation shared across pages is insufficient on
+its own to link a limitation. A labeled PDF excerpt can be cited by the
+supplied reference label and page for the text shown. In the sidebar, turning Knowledge off leaves
+requested source checks available. The Codex CLI blocks direct reads of
+the vault's private session store even during those checks.
+
+If an appendix supplies two useful passages, including a condition, a
+redundant third one can give way to a uniquely supported definition on
+another page. The question must also target the definition's heading.
+A shared number alone is insufficient.
+
+When a longer quotation would exceed the remaining budget, the system
+can retain the verified condition from the same passage if there is room
+for both the main passage and that condition.
+
+When asking for a method and its exception, include the complete title
+and ask for page numbers. If the main text and appendix repeat a specific
+limitation, their shared citation and technical context can help surface
+both. A specific page request still keeps its own scope.
+
+### PDF coverage when the outline is missing
+
+New imports of PDFs without a table of contents keep the text before
+the first detected heading, including opening pages, and separate
+sections at physical page boundaries. If two headings share a page,
+each keeps its text. A bibliography line beginning with a four-digit
+year does not count as a numbered heading. Explicit PDF outlines keep
+their existing behavior.
+
+This change leaves registered sources and their citations intact. A
+paper indexed earlier can still lack sections. Rebuilding vectors uses
+existing passages and cannot fill those gaps. Restoring missing passages
+requires a separate source refresh. Existing citations can still retrieve
+matching text under the earlier section boundaries.
+
+When detecting PDF headings, the importer skips lines inside fenced code
+examples and display equations on the same page. A heading-like line in
+an example stays in that example, and a display keeps its delimiters.
+
+### Checking PDF citations
+
+A search citation points to the physical page in the PDF viewer, counted
+from the first page of the file. Printed page labels can differ. When a
+passage belongs on a different page from its old section marker, the
+citation drops the old heading. If the page cannot be confirmed, the
+link opens the file. Run `wiki reindex` to refresh page locations for
+existing passages, including short paragraphs, without changing their IDs.

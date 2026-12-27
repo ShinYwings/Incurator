@@ -1,4 +1,13 @@
-# Incurator Plugin Schema & API Contract (v0.82.0)
+# Incurator Plugin Schema & API Contract (v0.87.0)
+
+For Knowledge Markdown citations, check an exact heading against Obsidian metadata for the same file. Fall back to the file when the heading cannot be verified. Keep block and PDF targets. Never mutate the backend trace. Use the exact path and heading spelling verified by Obsidian, including the NFC path when the raw spelling failed.
+
+**Knowledge projection.** Preserve valid persona, applied filters and declared distinctions from context fetch. Missing or malformed filters do not imply an unrestricted lens. Preserve a complete bounded original equation appended to its cited L1 passage, including supplementary Unicode characters. An ellipsis line inside that equation belongs to the source text. Retain the ordinary detail cap elsewhere, the twelve-item limit and the serialized request budget.
+
+**Natural questions (v0.85.0).** Automatic local Wiki evidence may
+include cited source equations for a natural-language question. Keep
+source identifiers and candidate qualifications when assembling context.
+The Knowledge selector continues to govern automatic retrieval.
 
 Audience: Obsidian plugin developers, frontend contributors, and coding agents.
 
@@ -433,15 +442,124 @@ is absent, and is captured at Send before asynchronous preparation. Off disables
 automatic vault evidence, workspace-note consultation and PDF semantic
 suggestions; selected/open/pinned context and explicit document references,
 wikilinks and deliberate tool requests remain available. The base prompt must
-not advertise automatic curator tools when off. The composer exposes an
-accessible pressed-state Knowledge toggle. Chat/Plan and its prompt addendum
+not advertise automatic curator tools when off. The composer exposes a
+native Knowledge select with Off, Search, Research and Discovery.
+Allow the toolbar groups to wrap when the sidebar narrows on desktop.
+The optional sidechatKnowledgeMode defaults to search on enabled installs.
+Freeze it alongside the legacy boolean before asynchronous work. Bind
+automatic lookups, Refetch and pending popup evidence to their owning
+mode. The selection also controls response guidance. Search favors short
+source lookup. Research separates observations, paper claims, conditions
+and disagreements. Discovery checks existing work, labels hypotheses and
+requests a discriminating test with a matched control, prediction and
+rejection condition. Allow abstention. Keep Quick Query read-only and
+selection-focused. Preserve fixed missing-primary and Discovery local
+fallback notices in the provider pack even when evidence is clipped.
+Keep arbitrary diagnostics on the trace. No implicit candidate promotion. Chat/Plan and its prompt addendum
 are removed; a legacy stored `chatMode` key has no behavioral effect.
 
 Evidence lookup runs concurrently with document preparation, with immediate
 rejection handling. Workspace notes are consulted once per turn outside the PDF
-loop, also for Markdown. The popover starts its existing four-second evidence
+loop, also for Markdown. With Knowledge on, the popover starts its existing four-second evidence
 wait alongside reference preparation and retains the result for follow-ups;
 this does not reduce the enabled retrieval quality or cap provider generation.
+With Knowledge off, check the setting before reusing cached or pending popup
+evidence. Keep document references, selected material, pins and follow-ups.
+If an eligible automatic lookup fails or the popup still lacks a response
+after its wait and document preparation, send a fixed `<incurator_lookup_status>`
+notice in place of that evidence. Keep backend errors and failed items out
+of the prompt. A successful empty result, a policy skip and disabled
+Knowledge must not produce a failure notice.
+This also applies to search failures reported in an otherwise successful
+pack. Surface a fixed search or vector failure notice separately from any
+usable evidence. Never forward exception details. Quick Query fits rendered
+items at their actual boundaries, retains the closing tag and reports the
+omission count when a partial pack fits. Omit the entire pack with a gap
+notice if the remaining space cannot hold its framing.
+Sidebar conversation messages are sent once, without a second recent-message
+summary. Exclude empty assistant placeholders and generated thinking blocks
+from replay and continuation requests without editing persisted messages.
+Omit interrupted reasoning too. Preserve literal tags in Markdown code examples.
+Included tabs retain their live text and path list. Skip duplicate
+Markdown bodies and do not follow links automatically from an excluded tab.
+For edits, including explicit bulk deletion, budget the source window before
+adding the file path and selection. Keep the source lines unmodified for SEARCH.
+Compare select-all against the original editor snapshot before clipping. Bound
+long selection hints when the text is present or exceeds the source budget.
+
+**Long Markdown questions (v0.82.12).** For sidebar reading turns reserve
+room for system instructions, conversation replay, other provider input
+and the reply. Share a conservative UTF-8 allowance across included editor
+buffers, file attachments, pinned snapshots and Markdown selections. Return
+unused space from short notes. Fit the body before adding focus boundaries.
+Use the latest question to search the captured text locally, including long
+lines and notes without headings. Preserve short highlights and label gaps.
+When a selection itself is too long, search within it and keep its primary
+status. Never use an excerpt to replace a stored editable range. Keep
+historical chat records intact and refresh enabled pins on the next Send.
+Choose an excerpt before saving a newly attached oversized Markdown file.
+An incomplete live body cannot stand in for a different pinned revision.
+Limit the length of Markdown outlines on both reading surfaces and
+share outline space across included tabs. If a current Markdown line
+reference outlives the editor highlight, use its path, original line and
+literal text to locate the surrounding passage without changing its range.
+Since v0.82.13, a failed original-line lookup can center reading evidence
+on a unique exact match starting on the previous or next line of that
+buffer. Count overlapping matches. Require a nonblank reference fitting
+both the window and 2,048 UTF-16 units. No edit can use this fallback. Explicit
+same-note links still resolve against the complete captured editor text.
+Reserve the current nonblank focus ahead of historical file evidence.
+Prefer a matching ATX heading to a table-of-contents mention. Share
+identical complete same-source file bodies before dividing space. A Korean
+question about a change stays on the reading path unless it asks for an edit.
+
+**Whole Markdown and over-window replay (v0.83.0).** Use a complete
+included editor or attachment snapshot for an explicit whole-document read.
+Do not reconstruct it from a stored excerpt. Bind Quick Query to the
+selection owner. Whole-note analysis does not turn on Knowledge or change
+the edit protocol. Preserve ordinary replay when it fits. Before the final
+stream, account for instructions, current question, images, earlier turns
+and requested documents. Use a conservative UTF-8 allowance with output
+reserve and a separate limit for Claude's command-line argument.
+Process oversized textual input in ordered, labelled ranges with no gaps.
+Keep recent turns when possible. Intermediate reads use the configured
+provider with the ephemeral no-plugin-tools policy, an explicit owner
+signal and no PDF reader. Check the selected provider and model across
+asynchronous launch verification before sending any text. Combine oversized findings in bounded passes.
+Reject empty, failed, reported partial or cancelled stages and nonprogress.
+Never publish intermediate results as chat messages or apply edits from
+them. Stop and switching sessions invalidate pending reads. Check growing
+continuations too. The persistent session schema is unchanged.
+Capture included sources before bundle verification can yield. A truncated
+whole-note reply can retain its input in memory for manual continuation.
+Never substitute a different active note if that input has expired.
+Quoted commands, negative scope and how-to questions do not authorize
+a whole read. Reject mixed file exclusions before dispatch. Bind each
+multi-pass request and its live manual continuation to one provider,
+model and, for Ollama, host, including between successive calls.
+Keep original turn identities during compaction so duplicate pointers
+cannot acquire a new target when an earlier exchange moves to a read pass.
+
+**Question grounding (v0.82.14).** Keep the user's literal question for
+routing and presentation. On a brief referential continuation, same-source
+Markdown lookup can use a prior user topic. Never infer a topic from an
+assistant answer. A new topic or explicit selection wins. With Knowledge on,
+an included selection can contribute up to 600 UTF-16 units to project and
+vault searches. Refetch uses the captured query and workspace. Render the
+matching passage in the workspace note. Disabled Knowledge skips automatic
+retrieval. Preserve original source labels and edit coordinates.
+Only show latency and L3 completeness when the result includes those metrics.
+Keep live traces and refetch requests local to their originating turn.
+Keep the complete history and last truncation state while preparing a
+manual continuation. Capture the selection source before the popup trigger
+can outlive its original tab. Retain normalized workspace matches on the
+matched line, including repeated terms and literal trailing dots.
+
+Resolve fresh PDF references only against the captured matching document.
+Historical attachments retain their text without a new page lookup. Keep
+a popup tied to the source and workspace of its selection across tab
+switches. Recheck viewer identity before relying on a local page reader.
+
 
 ```typescript
 interface PluginSettings {
@@ -452,6 +570,7 @@ interface PluginSettings {
                                    // region-extraction model is sourced from the
                                    // backend `llm.latex_extract_model`/`vision_model`
                                    // via the Dashboard runtime snapshot — see §2.6.
+  sidechatKnowledgeMode?: "search" | "research" | "discovery";
   sidechatKnowledgeEnabled: boolean; // default true; automatic prior-knowledge lookup
   codexReasoningEffort: CodexReasoningEffort;  // ""|"low"|"medium"|"high"|"xhigh"|"max"|"ultra"
   claudeEffort: ClaudeEffort;      // ""|"low"|"medium"|"high"|"xhigh"|"max"
@@ -513,8 +632,12 @@ interface PluginSettings {
 
 Rules:
 
-- `provider` and `model` must be consistent. If the backend catalogue changes a model ID,
-  the plugin should fall back to the provider default rather than breaking settings.
+- `provider` and `model` must be consistent. On load and refresh,
+  apply only declared provider-specific replacements, retaining valid effort.
+  Keep nonempty custom IDs. Empty selections use the provider default.
+  Display the same resolved preset in dashboard provider and extraction rows.
+  Codex chat and single completions both use stdin, preserving the native
+  sandbox and omitting repository developer instructions.
 - `codexReasoningEffort`, `claudeEffort`, and `agentEffort` are persisted
   provider-specific effort slots. Empty `agentEffort` means the active
   Ollama/Antigravity backend should use its provider default.
@@ -566,9 +689,9 @@ Rules:
   Selecting a model from another provider must update both `provider` and `model`.
 - AI Provider settings must show model context-window information on the
   **Model** row, not as a separate setting row. Catalogue context windows are
-  provider/CLI token capacities. The current per-document context clipping
-  helper is a conservative character guard, not an exact tokenizer or a claim
-  that the full model window is available to one attached document.
+  provider/CLI token capacities. The sidebar estimates space for Markdown
+  questions from the assembled input. Other document guards use character
+  limits. Neither method computes exact provider tokenization.
 - `incuratorDefaultDestination` defaults to `"04_Resources"` for new installs.
 - `incuratorDefaultImportMode` defaults to `"reference"` (no file copy).
 - `incuratorPdfAssetFolder` defaults to `""` (v0.5.6). When empty the plugin
@@ -758,7 +881,8 @@ Rules:
   can populate the data-directory or linked-attachment-root field. The plugin
   should not require the user to manually copy long filesystem paths from an
   error message.
-- Chat system prompts must instruct the model to use English as the internal
+- The latest chat request carries one language bridge. It must instruct the
+  model to use English as the internal
   working language for every question: translate the latest user request to
   English for reasoning, search terms, MCP/tool arguments, and synthesis, then
   postprocess the final answer back into the original input language unless the
@@ -808,11 +932,25 @@ Rules:
   (`vault_pdf` with `.pdf`; Markdown kinds with `.md`). External, stale,
   unavailable, duplicate-anchor, source-fallback, mismatched, or otherwise
   ambiguous locators MUST NOT become vault-link targets.
+- The provider can receive a plain `pdf_excerpt` line for a fresh,
+  source-supported L1 passage with one matching span ID. Require an exact
+  `vault_pdf` locator, a registered source, a positive PDF page, a canonical
+  Zotero attachment target and a safe Markdown stub under `04_Resources/`.
+  Emit only the escaped leaf name without `.md` as `reference_label` and
+  the verified physical page as `indexed_page_number`. A section marker
+  alone cannot verify a page. Keep this metadata in the item budget.
+  The label identifies the reference and makes no claim about the formal
+  publication title. Never forward the URI, key, folders or a fabricated
+  link. Preserve the original locator for Sources & Trace.
 - Ordinary visible-vault wikilinks in assistant Markdown remain owned by
   Obsidian's native renderer and navigation. The plugin MUST NOT scan the full
   vault for prompt candidates or regex-rewrite arbitrary answer prose after
   generation. Hidden Curator links, PDF page/section links, and explicit block
   locators retain their existing scoped handlers.
+  Sidebar and Quick Query display Markdown MUST protect unescaped alias
+  separators in table wikilinks without modifying stored answers or code.
+  Resolved Markdown note titles and aliases MUST NOT trigger PDF page or
+  section inference. Explicit block locators keep their own navigation.
   From v0.61.0 it also returns `state=attachment_file_denied` when the file is
   present and the backend is not permitted to open it. This is distinct from
   `attachment_file_missing` and must not be presented as a missing file; the
@@ -906,6 +1044,10 @@ Primary/Fallback rows and persisting through `wiki config set llm.<key>`:
   status MUST show the EFFECTIVE resolved model (e.g. "↳ using <vision_model>") so
   the fallback is visible, never implicit.
 
+DeepSeek Flash supports plugin chat images only. Neither extraction row offers
+DeepSeek for new selections. Show a saved ID missing from the extraction
+options as unavailable and preserve it when applying unrelated changes.
+
 These are backend config values, set in the Dashboard and consumed by the backend
 `add source` ingest path. Both rows filter to vision-capable models so a text-only
 model cannot be selected via the UI; the backend additionally validates vision at
@@ -924,12 +1066,12 @@ claude, codex; Ollama/DeepSeek use the HTTP image-block path), `LLMClient` MUST:
   fallback. This is the only allowed temp/cache root for plugin-created chat
   images. Reference the image in
   the CLI prompt by absolute path (e.g. "Read the image file at <path> …"),
-  mirroring the backend `vision.describe_image_via_cli` pattern. The OS sandbox
-  (§ v0.23.0) still wraps every invocation.
+  mirroring the backend `vision.describe_image_via_cli` pattern. Containment remains active: Codex uses its native sandbox directly; other
+  CLIs retain the OS wrapper (§13.6).
 - **Enable scoped `Read` for image-bearing turns ONLY**: drop `Read` from the
   claude `--disallowedTools` denylist and add `--add-dir <chat_images dir>`;
-  antigravity reads natively under `--add-dir`; codex reads under
-  `--sandbox workspace-write` + `--add-dir`. DB-scoped MCP curator tools stay
+  antigravity reads natively under `--add-dir`. Codex gives the current
+  image directory its own native workspace root (§13.6). DB-scoped MCP curator tools stay
   available (denylist mode — NOT `--allowedTools`, which would drop MCP). The gate
   is "any message in the assembled `LLMMessage[]` payload carries an image part": a
   **text-only turn MUST keep the hardened denylist that lists `Read`** and MUST NOT
@@ -940,8 +1082,8 @@ claude, codex; Ollama/DeepSeek use the HTTP image-block path), `LLMClient` MUST:
   dir>` — NOT the broad allowed roots (vault + Zotero) — so the re-enabled `Read`
   cannot reach arbitrary vault/Zotero files (claude has no blanket permission
   bypass, so an out-of-add-dir `Read` would prompt/deny). This preserves the
-  v0.23.0 no-vault-read hardening for image turns. antigravity/codex keep their
-  existing broad add-dir set (they always have native file reads; OS-sandboxed).
+  v0.23.0 no-vault-read hardening for image turns. Antigravity retains its broad add-dir set. Codex grants WRITE access
+  only to sidechat vault/cache roots, including the active image directory.
 - **Cleanup robustness.** Cleanup (below) MUST also run if pre-spawn setup
   (`getCliCwd`/`buildCliCommand`) throws synchronously before any child spawns, since
   no `close`/`error` event fires in that case.
@@ -960,7 +1102,7 @@ Send is never blocked by transcription/image work.
 
 ### 2.2 `SessionData`
 
-The v0.83.0 lifetime contract adds versioned full diagnostic capsules per saved
+The unreleased lifetime contract adds versioned full diagnostic capsules per saved
 session and exact assistant/turn identities. Every trace-producing chat launch
 is bound to a durably saved turn. Backend producers publish complete diagnostic
 receipts before releasing live ownership; the receipt appears as an inspectable
@@ -1008,6 +1150,27 @@ temp write or rename MUST leave any previous target intact and remove the
 temporary file. The adapter has no portable simultaneous create-if-absent/CAS
 guarantee, so that first-create limitation is explicit.
 
+After a valid load or successful creation, ordinary saves go directly to
+`process()` without a separate directory check, file lookup or history read.
+The callback validates the current file on every save. Its sanitized candidate
+can be reused only if the adapter confirms exactly the serialized candidate.
+If the adapter returns different text, validate and install that text. If the
+adapter fails before the callback runs, diagnose invalid state with a typed
+read. A vanished file must never be recreated from stale in-memory history.
+Initial creation and migration retain directory setup and the typed preflight.
+
+Each dispatched save owns one immutable JSON snapshot. Reconcile a pending
+batch with the completed commit before notifying the view. Apply tombstones
+from both sides, keep newer sessions and prefer a surviving local active id.
+Keep winning local objects intact so a failed queued Send can roll back its
+own message. The next batch still merges against current disk state.
+
+Send checks a detached receipt of its own batch before consuming the draft.
+The receipt captures only the active id and the ordered message ids, roles
+and contents of that conversation. Joined callers share the same immutable
+receipt. Later edits to live state cannot change it. The receipt stays in
+memory and adds no fields to the synced file.
+
 ```typescript
 interface SessionData {
   chatSessions: ChatSession[];
@@ -1043,6 +1206,13 @@ Rules:
 - When synchronized, separate sessions from different devices must be preserved.
   Concurrent edits to the same session are last-writer-wins by `updatedAt`.
 - `activeChatSessionId` is the session currently visible in the sidebar.
+- A Send owns the input revision, raw value, session and captured attachment
+  identities. Commit the question before consuming those inputs. Preserve
+  newer edits, including retyped identical text, and new or pinned chips.
+  A failed start remains retryable without a duplicate question or model
+  request. Skip standalone saves of an empty assistant placeholder. Finish
+  with a visible error or stopped state on interruption and report write
+  failures without discarding the draft or a completed answer.
 - Sidebar chat titles are display summaries derived from the first assistant
   answer after the first user question. Until that answer exists, the first user
   question is the temporary title. Session rows display relative last activity
@@ -1132,7 +1302,10 @@ still-valid stored effort and otherwise normalizes it. There is no parallel
 DeepSeek appears in the catalogue under plugin provider key `deepseek` and maps
 to backend key `deepseek-api`. The plugin must call the API directly with a
 Bearer key from `deepseekApiKey` or `DEEPSEEK_API_KEY`; it must not attempt a
-CLI/OAuth login flow for DeepSeek.
+CLI/OAuth login flow for DeepSeek. Both streamed and single-response calls send
+the model's selected `reasoning_effort` with thinking enabled. On a tool round,
+replay DeepSeek's `reasoning_content` separately from assistant `content` within
+the same request loop. Never embed the displayed thinking markup in tool replay.
 
 ## 4. Source Status Schema
 
@@ -1604,14 +1777,16 @@ Rules:
   decryption key must travel alongside it. One entry per device is the accepted
   cost; the guide states this so the behavior does not read as the update bug it
   resembles.
-- **The popover's vault evidence is bounded and cached** (v0.62.4). It waits at
-  most 4 s — measured, the fetch takes 59–99 s — and fetches once per popover
-  rather than once per follow-up. An edit request skips it entirely, matching the
+- **With Knowledge on, the popover's vault evidence is bounded and cached** (v0.62.4). It waits at
+  most 4 s — measured, the fetch takes 59–99 s — and shares a pending or
+  successful fetch for the same mode and backend launcher. A timeout keeps
+  the fetch pending. Only a failed fetch that still owns the cache clears
+  it, allowing the next eligible question to retry. An edit request skips it entirely, matching the
   sidechat. Evidence is a bonus, never the gate on an answer.
-- **The quick-query popover resolves vault evidence BEFORE the turn** (v0.62.3,
+- **With Knowledge on, the popover resolves vault evidence BEFORE the turn** (v0.62.3,
   §4.2). It issues one backend context fetch for the question, formatted by the
   same `formatCuratorContextPack` the sidechat uses, and injects it as
-  `<vault_evidence>`. This adds **no tool rounds** and grants the popover no
+  `<incurator_evidence_pack>`. This adds **no tool rounds** and grants the popover no
   tools — the zero-MCP guarantee is unchanged. The popover previously assembled
   only from the selection, the current file's outline, pinned refs and citation
   resolution, so it could never surface the reader's other notes.
@@ -1722,7 +1897,9 @@ non-conforming answer now renders the diff pills plus a soft, non-blocking hint.
   `ai-agent-edit` stripping passes. The first `REVIEWED` precedes `UPDATED`; the
   second follows it.
 - **Prompt contract (`getEditLoopContract()`).** A single composable system-prompt
-  block instructs the agent to emit the markers. It is anchored as the LAST system
+  block gives the fenced SEARCH/REPLACE example and instructs the agent to
+  emit the markers. The base keeps only a compact syntax fallback and bars
+  direct file edits. The detailed block is anchored as the LAST system
   block (strongest attention) and is appended whenever a turn is likely to produce
   a mutation: the latest message is a Markdown edit request, OR an editable
   line-range selection exists, OR an open Markdown edit target exists, OR the
@@ -1833,6 +2010,13 @@ Rules:
   terminates the subprocess, escalates to a forced kill after a bounded grace
   period, and settles the caller exactly once. Long commands must not inherit
   the normal-command bounds.
+- Decode stdout and stderr as independent continuous UTF-8 streams under
+  the shared raw byte limit. Bind automatic sidebar evidence fetches to
+  the initiating turn's cancellation signal. On Stop or session replacement,
+  terminate the owned command and detach the UI from any late response.
+  No canceled search may populate trace actions or launch generation.
+- Keep independent UTF-8 decoding state per stream and child for MCP
+  initialization checks and tool calls, including process restarts.
 
 ## 8. Current Rules
 
@@ -2256,6 +2440,15 @@ nodes directly.
 
 ## 13. In-line Copilot Quick Query (v0.4.0)
 
+**Evidence reuse and follow-ups (v0.82.11).** Resolve links in the question
+and selection first. Restrict incidental discovery to a bounded local section
+or paragraph of a uniquely anchored selection. Keep the full note available
+for explicit heading lookup. Center long unheaded context on the selection.
+A single source span can serve multiple identical references on the same PDF
+page. Preserve labels, provenance, suffixes and clipping state. Allocate
+the last three exchanges newest first within 4,000 characters and the overall
+prompt budget. Emit the retained exchanges in chronological order.
+
 The plugin provides a drag-to-select quick query surface ("In-line Copilot") for
 one-off questions about a selected passage. It is gated by
 `PluginSettings.quickQueryEnabled` (default `true`).
@@ -2396,9 +2589,9 @@ create files, or traverse the filesystem.
     wording, resolved by one function that mirrors `shouldUseCli` and lives beside
     the text it governs. It is a REQUIRED parameter on both `boundaryConstraints`
     and `RecencyAnchorOptions`, so a missed call site is a compile error rather
-    than a prompt that quietly lies. Both emission sites MUST carry it — the
-    anchor re-emits the boundary at the end of the payload, so fixing only the
-    direct call leaves the stale claim as the last thing the model reads.
+    than a prompt that quietly lies. The popover emits the full boundary once,
+    in the final pinned anchor. Its brief system role identifies a read-only
+    reading task even before untrusted document content is attached.
 
     The popover's zero-MCP guarantee therefore holds for API providers and does
     NOT hold for CLI providers. Documenting that is the contract; there is no
@@ -2407,13 +2600,12 @@ create files, or traverse the filesystem.
     every invocation reads at startup).
 
   - **v0.77.0 — pointer instruction is chosen by document kind.**
-    `contextPriorityInstruction(hasPrimaryContext, pointers)` takes a required
-    `PointerKind` = `"pdf" | "markdown" | "none"`. The POINTER SELECTIONS
-    paragraph names `<resolved_cross_references>`, `<resolved_citations>` and
-    `read_pdf_page_image`; on a markdown turn none of those can exist, so ~1,700
-    characters described blocks the model would never see. That is the shape
-    v0.54.1 removed a universal rule for, and it is not merely wasteful — naming
-    a tool primes the model to reach for it, which is the failure above.
+    Both `contextPriorityInstruction` and `buildRecencyAnchor` take the
+    pointer kind, provider tool reality and automatic knowledge state. Reserve
+    PDF rules for PDF material. On Markdown turns use `resolved_wikilinks`.
+    Omit workspace-note guidance when automatic knowledge is off. The
+    popover names pins, follow-ups and vault evidence only when present.
+    The final anchor always preserves focus, surface scope and edit policy.
 
   - **v0.77.0 — a note's `[[link]]` is a pointer, and is resolved before the
     turn.** `wikilinkResolver.ts` follows plain, aliased, sectioned, same-note
@@ -2430,7 +2622,8 @@ create files, or traverse the filesystem.
     them against one ceiling in priority order — what the reader highlighted, what
     they pointed at, the document around it, what the vault volunteered — with the
     selection, the question and the invariants pinned. Dropped blocks MUST be
-    named in the prompt; a silent gap is filled by assumption.
+    named at the first omission so the final anchor still comes last.
+    Omit instructions for optional blocks the budget fully removed.
 
   - **v0.77.0 — truncation cuts from the middle, not the end.** The assembled
     system prompt is built with its attention-critical material last, so a
@@ -2438,14 +2631,13 @@ create files, or traverse the filesystem.
     decay. `truncateSystemPrompt` keeps both ends. Individual file contexts still
     cut from the head, where losing one document's tail is the lesser harm.
 
-  - `boundaryConstraints(profile, reality)` — the canonical filesystem/tool boundary text.
+  - `boundaryConstraints(profile, reality, pointers)` — the canonical filesystem/tool boundary text.
     For `toolPolicy: "none"` it declares zero tools and zero filesystem access;
-    for `"local-only"` it declares zero MCP tools, no model-reachable
-    filesystem or shell surface, and the read-only PDF page reader of §13.7
-    (three tools as of v0.55.0); for `"auto"` it limits access
-    to the allowed roots (vault, configured Zotero folder, Zotero library). The
-    popover's system prompt sources its boundary line
-    from this function — it MUST NOT re-declare a hardcoded duplicate.
+    for `"local-only"` it forbids filesystem, shell and MCP use and permits
+    only available local PDF readers on supported turns (§13.7). For `"auto"`
+    it limits access to the allowed roots (vault, configured Zotero folder,
+    Zotero library). The popover MUST source the boundary from this function
+    without a second copy in its system prompt.
     This text is **documentation of** the boundary, not the enforcement of it:
     per §13.7 the enforcement is behavioral and independently tested.
 
@@ -2505,17 +2697,25 @@ create files, or traverse the filesystem.
   permission and left the gap. The removal in §13.6 MUST NOT be read as
   permission to reintroduce `*_TRUST_WORKSPACE` at either site. The backend's
   own trust model is in `SYSTEM_BEHAVIOR.md` §26.8.
-  - `buildRecencyAnchor(profile, { hasPrimarySelection })` — a `<critical_invariants>`
+  - `buildRecencyAnchor(profile, options)` — a `<critical_invariants>`
     block appended LAST in the payload (recency-effect position) that re-asserts:
     answer only about `<primary_focus_selection>` (deferring to the existing
     pointer / `<resolved_cross_references>` rule), the read-only edit ban for
     surfaces with `allowEdits: false`, and the surface boundary. The chat sidebar
-    appends this to the latest user turn (which always survives the
-    `CONTINUITY_MESSAGE_LIMIT` history slice); the popover appends it after the
+    appends this to the latest user turn and the popover appends it after the
     question. This fixes long-session attention decay where a localized
     `Cmd+Shift+L` selection was overridden by earlier whole-document tasks.
 
 ### 13.6 CLI Tool-Scope Sandbox (v0.23.0)
+
+**Developer instructions.** The plugin runs under `<repo>/.cache/cli`.
+Exclude regular instruction files from that repository root only, after
+verifying the resolved cache location and keeping the vault separate.
+Antigravity auto-discovers AGENTS.md and GEMINI.md even without tool calls.
+Hide those exact files via Seatbelt literal read denies or read-only Linux
+binds of `/dev/null`. Claude Code uses per-launch `claudeMdExcludes` for
+CLAUDE.md and AGENTS.md. Omit absent files and symlinks. Keep global
+preferences, user vault rules, and existing write grants unchanged.
 
 **Native CLI answer streams.** Codex assistant items have independent IDs;
 completed messages must not be sliced by the length of an earlier item. Repeated
@@ -2524,8 +2724,13 @@ reconciled with the last item so an edit proposal is emitted intact exactly once
 Non-answer JSON events are never used as fallback answer prose. Diff auto-open
 compares the resolved vault-relative target with the active note.
 
-Antigravity uses native `stream-json` response deltas and tool status events in
-both streaming and completion calls. A timeout or failed result retains any
+Antigravity chat and completion use `--input-format stream-json` and
+`--output-format stream-json` (verified on agy 1.2.11). Send one UTF-8
+newline-terminated `{"event":"user","message":{"content":"…"}}` on stdin,
+then EOF. Encode the full request as a single JSON string including embedded
+newlines. Omit `-p` so long document context stays out of argv. Disable slash
+command expansion and retain the CLI sandbox, OS containment and timeout.
+Use native response deltas and tool status events. A timeout or failed result retains any
 already-visible answer and reports the incomplete turn; it is never treated as a
 completed answer or automatically retried. Completion callers reject incomplete
 results. Each agy invocation monitors its own temporary CLI diagnostic log for
@@ -2543,9 +2748,11 @@ caller cancellation disposes the log watcher and precedes unsettled diagnostics.
 Timeout detection matches complete native agy diagnostic lines only on agy
 invocations; ordinary quoted timeout prose is not a failed turn.
 Watchers and temporary logs are removed on every
-terminal path. The invocation explicitly directs document explanations to supplied
-context and requested research to available MCP tools, with no shell computation
-or transcript recovery. This instruction does not claim to remove native tools:
+terminal path. The invocation prioritizes supplied context. Sidechat permits
+native reads of requested documents and attached images and permits MCP
+research under the supplied knowledge policy. Ephemeral prompts restrict
+answers to supplied context and attached images. Both forbid shell use, file
+writes and transcript recovery. This instruction does not claim to remove native tools:
 the existing narrow permission grants and OS containment remain enforced.
 The invocation policy preserves each caller's response format: Sidechat follows
 its edit-proposal contract, while inline replacements and JSON completions keep
@@ -2683,11 +2890,10 @@ the `find_mvg_text.py`-style exploit). This section governs the CLI path.
     matches the installed bundle. Once active, the invocation-time atomic merge
     remains the compatibility boundary for Antigravity releases that require the
     explicit headless read approval.
-    Antigravity CLI 1.1.5+ also requires `--effort <level>` when a base model
-    slug with declared effort levels is passed through `--model`; every plugin
-    chat invocation passes the selected non-empty model through `--model`,
-    forwards the normalized `agentEffort`, and omits `--effort` only for
-    catalogue models without an effort dimension.
+    Pass the selected non-empty model through `--model`. Normalize
+    `--effort` for the model used on that invocation. A per-call model
+    override uses that model's default. Omit the flag for custom IDs,
+    fixed variants, and families with no declared effort dimension.
   - **claude** — controlled by its tool surface (no deny-without-prompt dir sandbox):
     popover `--tools ""` (no tools); sidechat `--disallowedTools Bash Read Write Edit
     WebFetch` (only the DB-scoped MCP curator tools remain; the plugin's
@@ -2695,11 +2901,25 @@ the `find_mvg_text.py`-style exploit). This section governs the CLI path.
     Image-bearing turns are the one exception (§2.1.3): `Read` is re-enabled but
     `--add-dir` is confined to the per-run `chat_images` dir, so the read grant
     cannot reach the broad allowed roots.
-  - **codex** — `--sandbox read-only` (popover) / `workspace-write` + `--add-dir
-    <root>` per allowed root (sidechat).
-- **OS-level sandbox (`src/agent/sandboxWrapper.ts`)** wraps EVERY CLI subprocess,
-  generated from the allowed roots — REQUIRED for agy (its flags don't contain it),
-  defense-in-depth for the rest:
+  - **codex (v0.87.4)** — execute directly with a fresh native
+    [permission profile](https://developers.openai.com/codex/permissions)
+    per request. Never wrap this executable in Seatbelt/bwrap. Nested macOS
+    sandbox application can fail before reads run.
+    This includes DeepSeek/Ollama CLI fallbacks using the same executable.
+    Keep the `obsidian` settings profile and pin `approval_policy="never"`.
+    Define `default_permissions` and its matching `permissions` entry on
+    the command line. Each profile has a unique name because Codex merges
+    identically named profiles across configuration layers. Use the real vault,
+    CLI cwd and current image directory as workspace roots. Sidechat can
+    write there, including the cache-local TMPDIR. Ephemeral calls grant
+    only reads. External Zotero PDFs are readable without a write grant.
+    Omit the legacy `--sandbox` preset and `--add-dir` grants. No global config
+    changes, full-access mode, or unsandboxed retry. A Zotero directory nested
+    inside the vault overlaps its existing write grant; it is not an external
+    read-only root. User-configured MCP services retain their trust boundary.
+- **OS-level sandbox (`src/agent/sandboxWrapper.ts`)** wraps Antigravity and
+  Claude subprocesses, generated from the allowed roots — REQUIRED for agy
+  (its flags don't contain it), defense-in-depth for Claude:
   - macOS: `sandbox-exec -p <profile>` (Seatbelt) — the profile is passed INLINE on
     the command line (no temp file → no multi-vault / concurrent-call collision). It
     denies `file-write*` everywhere, then re-allows write ONLY to: the **vault**, the
@@ -2718,16 +2938,16 @@ the `find_mvg_text.py`-style exploit). This section governs the CLI path.
     writable root (vault + CLI dirs; NOT Zotero). `/tmp` is NEVER re-bound over the
     tmpfs (that would expose the host `/tmp` read-write). If `bwrap` is absent, **agy
     is REFUSED** with a one-line install hint (`apt/dnf install bubblewrap`); Claude
-    and Codex are NOT refused — see the degradation rule below. Windows: out of scope.
+    is NOT refused — see the degradation rule below. Codex uses its native sandbox. Windows: out of scope.
   - **Unavailable-sandbox degradation** — when no OS sandbox is available (Linux
     without `bwrap`, macOS without `sandbox-exec`, Windows/other): **agy is refused**
     (its own `--sandbox` is ineffective, so it would have ZERO containment), but
-    **Claude/Codex proceed under their own flag-based containment** (Claude's tool
-    denylist / `--tools ""`; Codex's `--sandbox read-only|workspace-write`). This is a
+    **Claude proceeds under its own flag-based containment** (tool
+    denylist / `--tools ""`). Codex does not enter this wrapper or degradation path. This is a
     WEAKER posture than the OS write-deny floor (notably Claude's denylist can be
     bypassed by a tool not on the list), so the plugin emits a `console.warn` when it
     drops the OS layer. This degradation is the explicit trade-off for keeping
-    Claude/Codex usable on platforms without an OS sandbox.
+    Claude usable on platforms without an OS wrapper.
   - **Plugin CLI dir** — device-local CLI byproducts (codex output, generated
     `claude_mcp.json`, temp images) live in `<incuratorRepoPath>/.cache/cli/`.
     If the repo path is unavailable, the operation fails visibly. They never
@@ -2741,7 +2961,7 @@ the `find_mvg_text.py`-style exploit). This section governs the CLI path.
   the plugin may remove it only when its bytes begin with the exact
   Incurator-generated marker. A same-named user-authored file is preserved.
   - **Automatic** — the plugin generates the profile/binds with no manual user setup.
-    The READ/visibility set (`--add-dir`) is `allowedRoots()` = realpath-resolved
+    For Antigravity/Claude the READ/visibility set (`--add-dir`) is `allowedRoots()` = realpath-resolved
     vault + Zotero + `storage/` (empty/undefined dropped — never `--add-dir ""`); the
     WRITE set (`sandboxWriteRoots()`) is the vault only, plus the plugin CLI dir.
 - **Roots** — READ/visibility = vault + configured Zotero folder + its `storage/`
@@ -2750,6 +2970,32 @@ the `find_mvg_text.py`-style exploit). This section governs the CLI path.
   set, and cannot modify the Zotero library at all.
 - External user-configured `mcpServers` are the user's own trust boundary and are
   NOT sandboxed by this mechanism (documented limitation).
+
+#### 13.6.1 Codex transcript isolation (v0.87.4)
+
+Direct shell reads are independent of Knowledge retrieval. Apply the same
+denials to Off, Search, Research and Discovery, including calls from transient
+surfaces. Deny the vault's `.curator/sessions.json`, temporary and conflict
+copies, sync version directories, `.curator/runtime` and `.obsidian` storage
+including device variants. Also deny the actual `Vault.configDir` and the
+installed plugin directory, resolving linked targets at launch. Treat
+Obsidian paths literally, preserving spaces and avoiding environment
+substitution. Refuse a configuration that contains a granted workspace
+root, since a narrower grant could reopen private files.
+Exclude provider transcript storage, previous
+repository cache artifacts, CLI answers, diagnostics and sibling image runs.
+The active conversation travels through the assembled prompt and active
+image directory. Ordinary notes, `.curator/Collections`, `index.md` and
+linked papers remain available to direct searches.
+
+Check the generated profile with `codex sandbox` against a disposable vault.
+Test direct reads, hidden recursive search, a symlink to the session file,
+ordinary note edits, an external read-only paper and current versus stale
+images. The policy protects these locations. Independently exported copies
+elsewhere and user-configured MCP servers remain separate boundaries.
+Codex on Linux and Windows expands deny globs at process start. An exact
+rule also covers the primary session path. A new conflict copy created
+during a running process may only be matched on its next launch.
 
 ### 13.7 Local PDF Reader Tools (v0.41.0)
 
@@ -2834,31 +3080,17 @@ boundary closed by §13.5/§13.6.
      its own headline case. Each site must name the image read and must not
      instruct the model to settle for the supplied blocks.
 
-     The two *per-turn* sites — `UNRESOLVED_NOTE` and the pointer paragraph —
-     hedge on availability ("if a tool for reading a page as an image is
-     available to you"), because they are emitted alongside context whose tool
-     set varies: a CLI-routed provider gets no local tools at all (§13.6).
-     `boundaryConstraints` does not hedge, matching how it already describes
-     `fetch_pdf_page`: it is static policy prose describing the surface, and a
-     model cannot invoke a function it was never handed regardless of what that
-     prose says.
+     On API PDF turns, name `read_pdf_page_image` literally at these
+     three sites and in the final `buildRecencyAnchor`. Make use conditional
+     on actual availability. A generic instruction to read a page as an image
+     can send a headless provider to an unrelated file tool, as seen in the
+     v0.48.4 empty-answer failure.
 
-     **All four sites MUST name `read_pdf_page_image` literally, never "a tool
-     for reading a page as an image".** The generic phrasing is what caused the
-     v0.48.4 `no output produced` failure: a CLI-routed model, told to go fetch
-     a rasterized equation, reached for its *own* file-reading capability, and
-     headless mode auto-denied a permission it could not prompt for. That risk
-     is live — `shouldInjectLocalTools` withholds every local tool from
-     CLI-routed providers (§13.6), while the agy path holds a persistent
-     `read_file(*)` grant — so those runs see this prompt text with no tool
-     behind it. A named tool has nothing to substitute for; a described
-     capability does. The fourth site is `buildRecencyAnchor`, which is emitted
-     LAST at the recency position and is the easiest to forget precisely
-     because it duplicates the pointer rule.
-
-     Prompt assembly is still not CLI-aware — the text is built before the
-     provider is known. Naming the tool bounds the failure; scoping the
-     instruction to runs that actually receive tools is the open follow-up.
+     CLI launches do not receive the local reader. Omit its invocation from
+     the CLI boundary, pointer instruction and anchor, grounding unresolved
+     targets in supplied evidence. The provider-independent
+     `UNRESOLVED_NOTE` inside source data remains conditional on having
+     the named tool. A prompt cannot grant a missing capability.
 
 - **Identity pinning covers the image read too (v0.55.0).** The rule below is
   not limited to text fetches. `readPageImage` crosses **two** awaits — the
@@ -2936,7 +3168,7 @@ boundary closed by §13.5/§13.6.
 - **Every `ToolPolicy` gate is exhaustive.** Three decisions key off
   `ToolPolicy`: MCP injection, local-tool injection, and the CLI-sandbox
   `ephemeral` flag of §13.6 (which governs `--add-dir` roots, Claude's
-  `--tools`/disallowed-tools, and Codex's `--sandbox` mode). All three MUST be
+  `--tools`/disallowed-tools, and Codex's native filesystem permissions). All three MUST be
   exhaustive over the union with a `never`-typed default, so a newly added
   policy value is a compile error rather than a silent grant. `"local-only"`
   is ephemeral for §13.6 purposes: the local reader is plugin-executed and
@@ -3082,6 +3314,9 @@ bibliography entry in its first prompt and spends no tool round chasing it.
   section headings stop raw bibliography excerpts. Same-document popover
   followups retain bibliography retrieval intent and source evidence; previous
   assistant claims never establish that another page was read.
+  For a single unambiguous number, a complete heading-anchored entry and its
+  physical page can replace the raw bibliography block. Keep excerpts for
+  ambiguous or incomplete evidence and for broader requests.
 
 ### 13.7c Workspace Notes Are Consulted, Never Ingested (v0.57.0)
 
@@ -3117,6 +3352,61 @@ mechanisms MUST NOT be conflated.
   path+mtime signature that costs only the listing. A rebuild-per-call shape
   measured 331x the bulk path elsewhere (26,881 ms against 81 ms), which is
   precisely why §4.7 rejected the design that had it.
+
+- **Explicit Markdown references take priority.** In the original question,
+  resolve whole `.md` filenames, project-relative paths and vault-relative
+  paths within the active workspace. Use NFC for comparison and retain the
+  original spelling for display. Determine ambiguity from the full eligible
+  listing, including unreadable or empty notes. Promote only readable,
+  nonempty pages, once each in mention order. A selection can inform content
+  ranking but cannot name a priority note. Skip URLs, Markdown links,
+  wikilinks and embeds when assigning this priority. Never shorten a foreign
+  path to its filename. A separately quoted name is independent of an
+  earlier slash in prose. Prefer a complete filename over overlapping
+  references to its parts. Preserve BM25 passage anchors for named notes
+  with a body match. For named pages only, omit resolved reference spans
+  and attached particles when selecting content anchors and excerpt windows.
+  Preserve the original topic for path-only requests. Score pages from the
+  full query as before, then select named positives and the highest remaining
+  scores before building any line previews. PDF queries retain their normal
+  score, exclusions, tie order and cutoff.
+  The per-page anchor uses the first matching term group from the question,
+  selected hint and original full query. Use that same group for clipped
+  line recovery. Punctuation alone cannot displace a filename-only match.
+  In Search and legacy calls fill remaining slots in body BM25 order, keeping the
+  four-note default and 1,200-character excerpt limit. No filename enters
+  the indexed body.
+
+- **Research and Discovery compare project evidence (v0.87.0).** Keep the
+  same scope and excerpt budget. After named notes, prefer positive body
+  matches with an ISO filename date requested in the original question
+  (ISO or Korean month/day). Otherwise keep the strongest content match
+  and make room for a recent dated match and a complementary undated
+  match within the top 16 candidates scoring at least half the strongest
+  remaining BM25 score. When the reader explicitly asks for recent or
+  latest evidence (including 최근에, 최근의 and 최신의), consider dated hits beyond the first 16 for that one
+  slot, retaining the same score floor. Fill open slots by relevance. Reorder before line
+  previews. File modification time serves only cache invalidation.
+  Korean questions in these two modes retain exact and particle-stripped
+  terms for preview line matching. Return the original lines. This leaves
+  indexed text, Search rankings and PDF previews unchanged.
+  For long workspace notes in any Knowledge mode, prefer a compact passage
+  containing several distinct question terms across nearby lines. Skip the
+  index's stop words and fold accents for comparisons only. Take offsets
+  from the original text even when a combining mark changes the length of
+  a normalized word. Keep the existing window when evidence is sparse. Preserve original text,
+  named-note focus, per-note allowance and BM25 scores.
+  In a multi-sentence request, prefer a cluster in the opening question
+  before instructions about output or citations. Keep surrounding text
+  together for a strong cluster containing standalone numbers so that a remote incidental
+  word cannot replace half a measurement table. Digits within method names
+  and other identifiers are not measurements. In prose keep the existing
+  second window available for a distinct term from that opening question.
+  Include one-based Markdown line ranges
+  on each consulted note, computed from source offsets before adding any
+  omission markers. Report disjoint excerpts separately. These are
+  locations in the consulted snapshot and are not edit targets.
+  Retrieved project notes stay out of backend search queries.
 
 - **The block says whose words these are.** `<workspace_notes>` carries a note
   stating the content is the reader's own working notes and must be attributed
@@ -3164,6 +3454,17 @@ reported precisely that behaviour.
   none. A prompt that *requires* an insight per turn produces filler, which is
   the failure mode opposite to the one being fixed.
 
+- **Direct Knowledge answers (v0.85.7).** When automatic Knowledge is on,
+  the sidebar asks for the result first. For a direct question, show the key
+  equation once when relevant, explain why the result holds, state essential
+  assumptions and cite the exact supplied links that support the answer.
+  Two to four sentences usually suffice. The reader's requested depth and
+  format take precedence. Give full detail for proofs, complex cases and
+  conflicting evidence as needed. This guidance appears once in the sidebar
+  role and imposes no output cap. Preserve the selected model, reasoning
+  effort, tools, evidence and edit workflow. Keep Knowledge-off and Quick
+  Query instructions unchanged.
+
 - **A duty sentence MUST NOT cancel itself.** "Surface the reader's notes, but
   avoid…" instructs nothing. Where a genuine limit applies, it belongs in its
   own sentence, so the duty and the limit can each be read on their own.
@@ -3182,6 +3483,14 @@ reported precisely that behaviour.
   targets: a prompt that grows without bound dilutes every instruction in it,
   including the ones that matter. Wording may change freely underneath them;
   only drift back toward a wall of prohibitions fails.
+
+- **Measure rendered overhead as well as source text.** Synthetic Markdown,
+  PDF and document-free requests exercise both surfaces. Keep role, explicit
+  document references and read-only boundaries without repeating static prose
+  or shortening a reader's selection, question or history to hit the limit.
+  Use a short `note` attribute to identify linked content, citation entries,
+  unverified reader drafts and unresolved references. Keep the text of
+  source excerpts intact.
 
 - **The assistant does not narrate its own retrieval state.** What was or was
   not loaded, which blocks arrived, and whether something came from the
@@ -3292,6 +3601,13 @@ instead of the empty MathJax SVG.
   nothing; Live Preview's native cut already removes the source.
 
 ## 15. Context Pack Client Contract (Plan F target, v0.13.0)
+
+**Note and formula evidence (v0.84.0).** Preserve support_state and optional
+formula_state labels when preparing sidebar and Quick Query evidence.
+A source locator describes where to look. It does not certify the claim.
+Disclose items hidden by the twelve-item display limit separately from the
+backend expansion count. Older packs may lack the optional fields.
+Knowledge off does not authorize automatic Wiki retrieval.
 
 The Obsidian plugin consumes the same normalized backend context pack that
 external MCP agents receive for equivalent request and snapshot inputs. The local
@@ -3429,6 +3745,18 @@ stale/refetch-required, and offer a refetch action. Refetch re-runs
 `wiki plugin context fetch` for the original question and replaces the displayed
 pack; it must not merge old and new snapshot evidence.
 
+**Action identity.** Only the live panel can submit actions. Verify preserves
+the singular `item` with the same locator checks as fetch. Match the root
+pack, trace, snapshot, handle, record and kind before replacing the row.
+Expand targets omitted `next[]` handles. A successful child pack has its own
+id and refers to the original `root_pack_id`. Match the trace, snapshot,
+requested handle and record before adding evidence. Keep the root identity
+and the original answer's citations. Report an empty or refused expansion
+without consuming the handle. A budget refusal allows a later retry.
+Keep conflict metadata separate from the root evidence. A stale panel
+offers Refetch and disables evidence actions. Ignore superseded responses
+after a chat switch or pack replacement, including overlapping refreshes.
+
 Each evidence item also exposes a feedback affordance: 👍 (`relevant`) / 👎
 (`irrelevant`) buttons plus a "Report…" menu for `incorrect`, `stale`,
 `insufficient`, and `duplicate`. Selecting one dispatches a single
@@ -3526,3 +3854,88 @@ Rows stack; they must not reuse the Overview path grid. Grid columns are sized
 from content, and these paths are long unbreakable strings — in real Obsidian
 that collapsed the label column to one character per line and pushed the grant
 button outside the modal. Paths and details wrap with `overflow-wrap: anywhere`.
+
+### Knowledge admission and provenance
+
+The optional positive integer `--max-items` on `wiki plugin context fetch`
+bounds initial admission after ranking alongside the token ceiling. An absent
+option preserves token-only admission. Surplus items retain expansion handles
+and the original snapshot. The sidebar opts into twelve on matching backend
+builds. A locally shortened prompt reports partial coverage and remaining
+count separately from backend omissions. Never infer semantic consistency
+from a transport success, an empty legacy list or a live locator. Verify
+reports the scope of recorded checks and preserves source and formula states.
+For a short referential follow-up, search may use the immediately previous
+user question under unchanged, unambiguous Markdown or document-free scope.
+Never borrow an attachment, assistant text or another conversation. Session
+loading can reuse parsed JSON while retaining the commit-time revalidation.
+
+An asynchronous backend version result is valid only for the checked
+command, argument list and repository. A changed launcher must confirm a matching build before a mode-specific
+fetch. Legacy calls without a mode can use token-only admission. A failed lookup never
+triggers a second paid request to discover compatibility.
+Cache a matching build for the same launcher. Recheck a mismatch on the
+next requested lookup so an in-place backend update can take effect.
+With the backend disabled, the sidebar and Quick Query send only the
+fixed lookup-unavailable notice for a requested automatic lookup.
+Do not consult the backend or reuse cached evidence. Off and turns that
+intentionally skip retrieval stay quiet. Keep supplied context available.
+
+A Send owns the activated session ID and its in-memory transcript. After
+the initial write, confirm the merged session still contains the submitted
+turn before clearing the input or calling the provider. If a sync tombstone
+or a newer transcript won, show the selected surviving chat without writing
+the prior transcript there. An explicit chat switch takes precedence over
+a pending save. Follow-up search requires a complete prior answer. Mark
+interrupted partial output in the displayed text without adding stored fields.
+
+Historical citation hints for an eligible follow-up intersect the preceding
+answer's visible typed references with its original sidebar pack, in the
+same workspace and live message identity. Never reuse claim text, infer
+current validity, or treat an absent fresh result as a retraction.
+
+### Deep evidence selection (v0.87.2)
+
+For a method question naming a single paper, Research and Discovery can
+reserve verified topical paragraphs alongside a populated graph without a
+second vault-wide ranking. An existing ranking stays available. Missing or
+ambiguous evidence takes the normal lookup path. The retrieval trace marks
+a successful named PDF lookup with `named_pdf_items`, the number of
+candidates before slot and token limits. Keep navigation and policy checks
+on the original span. Standalone preprint references and figure labels
+yield to method prose without discarding the only available evidence.
+Explicit reference and figure questions retain their ranking.
+
+### Comparing a project method with a paper (v0.87.5)
+
+Research and Discovery start workspace lookup and evidence retrieval in
+parallel. After selecting the usual notes and their excerpts, the sidebar
+may refocus one secondary undated note on the point where the project
+and paper overlap. The leading match, explicitly named files, dated
+experiments and numeric requests retain their original passages. Neither
+the selected files nor their order, scores and excerpt limits change.
+Numeric requests include measurements with attached units and counts
+with Korean counters. Retain a digit-leading term already present in
+the working excerpt even for an unfamiliar unit. A requested response
+length absent from the excerpt does not constrain this check.
+A dimensional label or a model identifier containing
+digits can still participate in the comparison.
+
+Use only fresh, source-supported original text with an exact PDF page
+and matching span identity from a single paper in this turn's initial
+evidence. Count both exact `source_span` and `search_hit` originals when
+checking for a single source. Ignore graph descriptions, titles and
+source labels. A candidate
+needs multiple distinct terms from the opening question and additional
+terms from the paper in the same window. Keep all terms shared by the
+question, previous excerpt and original paper. Preserve requested phrases
+that appear only in the project, including names of operations absent
+from the paper. Match Korean project phrases across attached particles.
+Require an increase in
+distinct matched terms over the existing excerpt. Preserve the existing
+excerpt when that support is absent or the best gain is tied across
+separate passages in one note or in different notes. Report verbatim workspace
+text and its own one-based line range. Shared terms are a reading aid
+and do not establish agreement, a contradiction or a new result.
+No second lookup runs and project text stays out of backend queries.
+Off and Search do not use this comparison.

@@ -89,13 +89,18 @@ export class MCPClient {
         });
         this.process = child;
 
+        // JSON-RPC frames and UTF-8 characters can both span buffers.
+        // A restarted server must not inherit partial characters.
+        const stdoutDecoder = new TextDecoder();
+        const stderrDecoder = new TextDecoder();
         child.stdout?.on("data", (data: Buffer) => {
           if (this.process !== child) return;
-          this.onData(data.toString("utf-8"));
+          this.onData(stdoutDecoder.decode(data, { stream: true }));
         });
 
         child.stderr?.on("data", (data: Buffer) => {
-          logger.warn(`[MCP:${this.config.name}] stderr:`, data.toString());
+          const message = stderrDecoder.decode(data, { stream: true });
+          if (message) logger.warn(`[MCP:${this.config.name}] stderr:`, message);
         });
 
         child.on("error", (err) => {

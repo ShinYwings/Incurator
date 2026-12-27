@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any, cast
 
@@ -27,6 +28,7 @@ from .. import config as cfg
 from .. import constants as consts
 from .. import db, prompting
 from . import projection
+from .community_reports import grounding_hashes
 
 __all__ = ["corpus_dependency_hash", "generate_synthesis", "reemit_synthesis"]
 
@@ -40,11 +42,10 @@ def layer_dependency_hash(dep_hash: str, node_count: int) -> str:
     """The value stored in ``synthesis_nodes.dependency_hash``.
 
     The corpus hash alone cannot distinguish a complete layer from a truncated
-    one. `generate_synthesis` regenerates wholesale — clear, then write N nodes each
-    stamped with the current hash — so a crash between the clear and the last
-    write leaves a partial layer whose every surviving node carries the *current*
-    hash. The idempotency guard then reads it as complete and no later build ever
-    regenerates the missing nodes.
+    one. Before atomic replacement a crash between the clear and the last
+    write could leave a partial layer whose every surviving node carried the
+    current hash. Imported rows can also arrive as a partial set. A guard
+    checking only that hash would never regenerate the missing nodes.
 
     Recording the intended cardinality alongside the hash makes that state
     detectable with no schema change (this codebase has no `ALTER TABLE` path, so
@@ -91,9 +92,49 @@ def corpus_dependency_hash(reports: list[dict]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def current_synthesis_nodes(
+    path: Path, *, conn: sqlite3.Connection | None = None,
+) -> list[dict]:
+    """Serve a stamped layer only when its ready L3 inputs still match."""
+    # A failed provider leaves the previous complete layer in storage. Check
+    # all nodes together before applying a result limit. Unstamped historical
+    # records have no layer cardinality and retain their original read path.
+    with db._maybe_conn(path, conn) as reader:
+        if conn is None:
+            reader.execute("BEGIN")
+        nodes = db.list_synthesis_nodes(path, conn=reader)
+        if any(_LAYER_CARDINALITY_SEP in n["dependency_hash"] for n in nodes):
+            return _validated_layer(nodes, db.list_community_reports(path, conn=reader))
+        return nodes
+
+
+def _validated_layer(nodes: list[dict], reports: list[dict]) -> list[dict]:
+    # A corpus stamp covers all ready inputs, including reports outside the
+    # requested workspace. Validate it before narrowing either evidence list.
+    ready = [r for r in reports if str(r.get("full_content") or "").strip()]
+    if not ready or not layer_is_current(nodes, corpus_dependency_hash(ready)):
+        return []
+    return nodes
+
+
+def global_evidence_rows(path: Path) -> tuple[list[dict], list[dict]]:
+    """Read L4 and its supporting reports from the same graph generation."""
+    with db.connect(path) as reader:
+        reader.execute("BEGIN")
+        nodes = db.list_synthesis_nodes(path, conn=reader)
+        reports = db.list_community_reports(path, conn=reader)
+    if any(_LAYER_CARDINALITY_SEP in n["dependency_hash"] for n in nodes):
+        nodes = _validated_layer(nodes, reports)
+    return nodes, reports
+
+
 def _reports_block(reports: list[dict]) -> str:
+    # Keep each report's evidence beside its prose. The corpus-wide allowlist
+    # alone gives the model no way to associate an opaque ID with a report.
     return "\n\n".join(
-        f'[{r["id"]}] {r.get("title","")}\n{r.get("summary","")}\n{r.get("full_content","")}'.strip()
+        (f'[{r["id"]}] {r.get("title","")}\n'
+         f'Source span IDs: {" ".join(r.get("source_span_ids") or [])}\n'
+         f'{r.get("summary","")}\n{r.get("full_content","")}').strip()
         for r in reports
     )
 
@@ -120,6 +161,20 @@ def _concept_ids_for_reports(
             if report_id in missing and concept_id.startswith(f"{consts.PREFIX_L3}-"):
                 mapping[report_id] = concept_id
     return sorted({mapping[rid] for rid in report_ids if mapping.get(rid)})
+
+
+def _synthesis_snapshot(
+    path: Path, conn: sqlite3.Connection,
+) -> tuple[list[dict], list[dict], dict[str, str]]:
+    # The exact reports, cited span content and current destination layer
+    # must all belong to the same snapshot. A concurrent publisher may have
+    # replaced L4 even if L3 did not move during inference.
+    reports = [
+        r for r in db.list_community_reports(path, conn=conn)
+        if str(r.get("full_content") or "").strip()
+    ]
+    spans = sorted({sid for r in reports for sid in r["source_span_ids"]})
+    return reports, db.list_synthesis_nodes(path, conn=conn), grounding_hashes(conn, spans)
 
 
 def generate_synthesis(
@@ -150,14 +205,21 @@ def generate_synthesis(
     # lifecycle is what `compile.py`'s `if not l3_errors:` gate prevented -- one
     # failed report out of 417 blocked L4 entirely, and across the vault's whole
     # history that list was never empty, so `synthesis_nodes` never had a row.
-    reports = [
-        r
-        for r in db.list_community_reports(paths.state_db)
-        if str(r.get("full_content") or "").strip()
-    ]
+    with db.connect(paths.state_db) as conn:
+        conn.execute("BEGIN")
+        snapshot = _synthesis_snapshot(paths.state_db, conn)
+    reports, existing, span_hashes = snapshot
+
+    def check_publication(conn: sqlite3.Connection) -> None:
+        conn.execute("BEGIN IMMEDIATE")
+        if _synthesis_snapshot(paths.state_db, conn) != snapshot:
+            raise RuntimeError("Synthesis inputs or previous layer changed during generation")
+
     if not reports:
-        if db.list_synthesis_nodes(paths.state_db):
-            db.clear_synthesis_nodes(paths.state_db)
+        if existing:
+            with db.connect(paths.state_db) as conn:
+                check_publication(conn)
+                db.clear_synthesis_nodes(paths.state_db, conn=conn)
         reemit_synthesis(paths)
         return []
 
@@ -165,18 +227,20 @@ def generate_synthesis(
     report_ids = [r["id"] for r in reports]
     concept_ids = _concept_ids_for_reports(paths, report_ids, concept_ids_by_report)
 
-    existing = db.list_synthesis_nodes(paths.state_db)
     if layer_is_current(existing, dep_hash):
         if any(list(n.get("concept_ids") or []) != concept_ids for n in existing):
             with db.connect(paths.state_db) as conn:
+                check_publication(conn)
                 conn.execute(
                     "UPDATE synthesis_nodes SET concept_ids = ?, updated_at = ?",
-                    (json.dumps(concept_ids), db._now_iso()),
+                    (json.dumps(concept_ids), db.strict_successor_timestamp(
+                        *(n["updated_at"] for n in existing)
+                    )),
                 )
             reemit_synthesis(paths)
         return [n["id"] for n in existing]
 
-    span_ids = sorted({sid for r in reports for sid in (r.get("source_span_ids") or [])})
+    span_ids = sorted(span_hashes)
 
     contract = prompting.REGISTRY.get("curator.synthesis_write")
     input_obj = contract.input_model(
@@ -197,37 +261,53 @@ def generate_synthesis(
         errs = "; ".join(result.validation.errors) if getattr(result, "validation", None) else "Unknown LLM error"
         raise RuntimeError(f"Synthesis generation failed: {errs}")
 
-    # Regenerated wholesale: drop the stale layer, then write the fresh one.
-    db.clear_synthesis_nodes(paths.state_db)
+    # Validate the entire replacement before retiring any nodes. The shared
+    # span validator allows missing citations, but an L4 insight cannot
+    # inherit unrelated evidence from the corpus-wide allowlist (F6).
+    items = cast(Any, result.parsed).syntheses
+    if not 1 <= len(items) <= max_syntheses:
+        raise RuntimeError(f"Synthesis requires between 1 and {max_syntheses} insights")
+    for item in items:
+        if not item.title.strip() or not item.statement.strip():
+            raise RuntimeError("Synthesis requires a nonblank title and statement")
+        if not item.source_span_ids or any(
+            not sid.strip() or sid not in span_hashes for sid in item.source_span_ids
+        ):
+            raise RuntimeError("Synthesis requires explicit allowed source span IDs for each insight")
+
+    # Replacement, provenance and peer tombstones become visible together.
+    # Retain the cardinality stamp for incomplete legacy and imported layers.
     node_ids: list[str] = []
-    parsed = cast(Any, result.parsed)
-    # Every node records how many the layer is meant to hold, so an interrupted
-    # write is detectable afterwards even though each row commits separately.
-    layer_hash = layer_dependency_hash(dep_hash, len(parsed.syntheses))
-    for item in parsed.syntheses:
-        item_spans = list(item.source_span_ids) or span_ids
-        syn_id = db.upsert_synthesis_node(
-            paths.state_db,
-            title=item.title,
-            statement=item.statement,
-            full_content=item.full_content,
-            community_report_ids=report_ids,
-            concept_ids=concept_ids,
-            source_span_ids=item_spans,
-            confidence=float(item.confidence),
-            dependency_hash=layer_hash,
-            prompt_run_id=result.trace_id,
-        )
-        for span_id in item_spans:
-            db.record_artifact_dependency(
+    layer_hash = layer_dependency_hash(dep_hash, len(items))
+    with db.connect(paths.state_db) as conn:
+        check_publication(conn)
+        db.clear_synthesis_nodes(paths.state_db, conn=conn)
+        for item in items:
+            item_spans = item.source_span_ids
+            syn_id = db.upsert_synthesis_node(
                 paths.state_db,
-                artifact_id=syn_id,
-                artifact_type="synthesis_node",
-                depends_on_id=span_id,
-                depends_on_type="source_span",
-                dependency_hash=dep_hash,
+                title=item.title,
+                statement=item.statement,
+                full_content=item.full_content,
+                community_report_ids=report_ids,
+                concept_ids=concept_ids,
+                source_span_ids=item_spans,
+                confidence=float(item.confidence),
+                dependency_hash=layer_hash,
+                prompt_run_id=result.trace_id,
+                conn=conn,
             )
-        node_ids.append(syn_id)
+            for span_id in item_spans:
+                db.record_artifact_dependency(
+                    paths.state_db,
+                    artifact_id=syn_id,
+                    artifact_type="synthesis_node",
+                    depends_on_id=span_id,
+                    depends_on_type="source_span",
+                    dependency_hash=span_hashes[span_id],
+                    conn=conn,
+                )
+            node_ids.append(syn_id)
 
     reemit_synthesis(paths)
     return node_ids
@@ -245,7 +325,7 @@ def reemit_synthesis(paths: cfg.WikiPaths) -> int:
         stale.unlink()
 
     count = 0
-    for node in db.list_synthesis_nodes(paths.state_db):
+    for node in current_synthesis_nodes(paths.state_db):
         page = projection.emit_synthesis_markdown(node)
         (out_dir / f"{node['id']}.md").write_text(page, encoding="utf-8")
         count += 1

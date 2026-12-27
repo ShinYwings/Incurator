@@ -29,6 +29,9 @@ export interface TurnBlock {
   priority: number;
   /** A block that must never be trimmed, however tight the budget. */
   pinned?: boolean;
+  /** Structured blocks may need to select their contents again at the final
+   * budget. A prefix cut would discard the newest part of a conversation. */
+  fit?: (room: number) => string;
   /** Shown in the elision marker so the model knows what is missing. */
   label: string;
 }
@@ -68,7 +71,7 @@ export function fitTurnBudget(blocks: TurnBlock[], budget: number): string[] {
       keep.add(b);
       trimmed.set(
         b,
-        `${b.text.slice(0, room)}\n[${b.label} truncated to fit this turn]`
+        `${b.fit ? b.fit(room) : b.text.slice(0, room)}\n[${b.label} truncated to fit this turn]`
       );
       room = 0;
       continue;
@@ -76,16 +79,17 @@ export function fitTurnBudget(blocks: TurnBlock[], budget: number): string[] {
     dropped.push(b.label);
   }
 
-  const out = present
-    .filter((b) => keep.has(b))
-    .map((b) => trimmed.get(b) ?? b.text);
-
-  if (dropped.length > 0) {
-    out.push(
-      `[Omitted to fit this turn, in order of least relevance to the ` +
-        `selection: ${dropped.join(", ")}. Answer from what is present; do not ` +
-        `assume the omitted material contradicts it.]`
-    );
+  // Emit a single gap marker where content was omitted. Appending it after
+  // all blocks would push the pinned question and boundary out of last place.
+  const out: string[] = [];
+  let marked = false;
+  for (const block of present) {
+    if (keep.has(block)) {
+      out.push(trimmed.get(block) ?? block.text);
+    } else if (!marked) {
+      out.push(`[Omitted to fit this turn: ${dropped.join(", ")}. Draw no conclusions from omissions.]`);
+      marked = true;
+    }
   }
   return out;
 }

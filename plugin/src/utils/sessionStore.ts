@@ -4,11 +4,7 @@ import {
   readJsonObjectState,
   type VaultTextAdapter,
 } from "./durableJsonStore";
-import {
-  mergeSessionData,
-  normalizeSessionData,
-  sanitizeSessionDataForSync,
-} from "./sessionData";
+import { mergeSessionData, normalizeSessionData } from "./sessionData";
 
 export class SessionStoreBlockedError extends Error {
   constructor(kind: "corrupt" | "unreadable") {
@@ -25,8 +21,8 @@ export type SessionStoreState =
 
 const adapterQueues = new WeakMap<object, Map<string, Promise<void>>>();
 
-function parseSessionStoreText(raw: string): SessionData {
-  const parsed = JSON.parse(raw) as unknown;
+// Validate the parsed object once. Normalization also sanitizes sync fields.
+function validatedSessionData(parsed: unknown): SessionData {
   if (
     typeof parsed !== "object" ||
     parsed === null ||
@@ -56,52 +52,75 @@ export async function readSessionStore(
   try {
     return {
       kind: "valid",
-      value: parseSessionStoreText(state.raw),
+      value: validatedSessionData(state.value),
     };
   } catch (error) {
     return { kind: "corrupt", raw: state.raw, error };
   }
 }
 
+// Creation needs a typed preflight. For a proven existing file only use this
+// extra read to classify a failure before the atomic callback was entered.
+async function checkCanonicalStore(adapter: VaultTextAdapter, path: string) {
+  const state = await readSessionStore(adapter, path);
+  if (state.kind === "corrupt" || state.kind === "unreadable") {
+    throw new SessionStoreBlockedError(state.kind);
+  }
+  return state.kind;
+}
+
 export function writeMergedSessionStore(
   adapter: VaultTextAdapter,
   path: string,
-  local: SessionData
+  local: SessionData | string,
+  knownExisting = false
 ): Promise<SessionData> {
   const queues = queueFor(adapter);
   const previous = queues.get(path) ?? Promise.resolve();
-  const localSnapshot = parseSessionStoreText(
-    JSON.stringify(sanitizeSessionDataForSync(local))
-  );
+  // The coalescer already owns immutable JSON. Direct callers with a mutable
+  // object get the same isolation before they join the per-path queue.
+  const localSnapshot = validatedSessionData(JSON.parse(
+    typeof local === "string" ? local : JSON.stringify(local)
+  ));
   let result: SessionData;
   const operation = previous
     .catch(() => undefined)
     .then(async () => {
-      const canonical = await readSessionStore(adapter, path);
-      if (canonical.kind === "corrupt" || canonical.kind === "unreadable") {
-        throw new SessionStoreBlockedError(canonical.kind);
-      }
-      if (canonical.kind === "missing") {
-        result = sanitizeSessionDataForSync(localSnapshot);
+      if (!knownExisting && await checkCanonicalStore(adapter, path) === "missing") {
+        result = localSnapshot;
         await atomicWriteVaultText(adapter, path, JSON.stringify(result, null, 2));
         return;
       }
 
+      // Always merge inside process, even when a previous load succeeded.
+      // A peer can edit the file or add deletion tombstones between saves.
+      let entered = false;
+      let merged: SessionData | undefined;
+      let candidate: string | undefined;
       const committedRaw = await adapter.process(path, (currentRaw) => {
+        entered = true;
         let current: SessionData;
         try {
-          current = parseSessionStoreText(currentRaw);
+          current = validatedSessionData(JSON.parse(currentRaw));
         } catch {
           throw new SessionStoreBlockedError("corrupt");
         }
-        return JSON.stringify(
-          sanitizeSessionDataForSync(mergeSessionData(localSnapshot, current)),
-          null,
-          2
-        );
+        merged = mergeSessionData(localSnapshot, current);
+        candidate = JSON.stringify(merged, null, 2);
+        return candidate;
+      }).catch(async (error: unknown) => {
+        // Never reconstruct a disappeared known store from stale local data.
+        if (!entered) await checkCanonicalStore(adapter, path);
+        throw error;
       });
+      // Byte equality proves the adapter committed our sanitized candidate.
+      // If the adapter returned other text, only that text can drive the UI.
+      if (merged && committedRaw === candidate) {
+        result = merged;
+        return;
+      }
       try {
-        result = parseSessionStoreText(committedRaw);
+        result = validatedSessionData(JSON.parse(committedRaw));
       } catch {
         throw new SessionStoreBlockedError("corrupt");
       }

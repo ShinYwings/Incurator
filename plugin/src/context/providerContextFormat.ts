@@ -6,6 +6,7 @@
  * (and the few needed settings) explicitly and return strings.
  */
 import type {
+  CuratorContextItem,
   CuratorContextPack,
   CuratorQueryResult,
   PdfOutlineItem,
@@ -23,11 +24,16 @@ export function escapeAttribute(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
-export function formatPdfWindow(pages: PdfWindowPage[]): string {
+export function formatPdfWindow(
+  pages: PdfWindowPage[],
+  project?: (page: PdfWindowPage, excerpt: string) => string
+): string {
   return pages
     .map((page) => {
+      // Reuse a span only after the original cut. Removing a prefix before
+      // clipping would expose an extra page tail and lose its clipping marker.
       const text = truncateForProviderContext(page.text, 3000);
-      return `### Page ${page.pageNum}\n${text}`;
+      return `### Page ${page.pageNum}\n${project ? project(page, text) : text}`;
     })
     .join("\n\n");
 }
@@ -169,6 +175,31 @@ export function formatVaultLocatorWikilink(
   return `[[${relpath}${safeHeading ? `#${safeHeading}` : ""}]]`;
 }
 
+// A derived item can carry a representative locator. Attribute only an
+// original whose own ID, source state and exact PDF page agree.
+function zoteroPdfExcerpt(item: CuratorContextItem): string | null {
+  const loc = item.locator;
+  if ((item.kind !== "source_span" && item.kind !== "search_hit") ||
+      !/^SPAN-[0-9a-f]{8}$/.test(item.record_id) || item.source_span_ids?.length !== 1 ||
+      item.source_span_ids[0] !== item.record_id || item.truth_state !== "source_supported" ||
+      item.freshness_state !== "ok" || !item.detail?.trim() ||
+      loc?.source_kind !== "vault_pdf" || loc.locator_status !== "exact") return null;
+  const {source_id, page_number, external_uri, relpath} = loc;
+  if (typeof source_id !== "number" || !Number.isSafeInteger(source_id) || source_id <= 0 ||
+      typeof page_number !== "number" || !Number.isSafeInteger(page_number) || page_number <= 0 ||
+      typeof external_uri !== "string" || typeof relpath !== "string") return null;
+
+  // The URI authenticates the reference type only. The stub can be
+  // renamed, so its leaf identifies the reference, never a formal title.
+  const key = /^zotero:\/\/open-pdf\/library\/items\/([A-Z0-9]{8})$/.exec(external_uri)?.[1];
+  if (!key || !relpath.startsWith("04_Resources/") || !/\.md$/i.test(relpath) ||
+      /[\p{C}\p{Zl}\p{Zp}<>`?:]/u.test(relpath) ||
+      relpath.split("/").some(part => !part.trim() || part.startsWith("."))) return null;
+  const label = safeVaultRelpath(relpath)?.split("/").pop()?.trim();
+  if (!label || label.includes(key)) return null;
+  return `pdf_excerpt: reference_label="${escapeAttribute(label)}" indexed_page_number=${page_number}`;
+}
+
 export function formatCuratorQueryResult(result: CuratorQueryResult, query: string): string {
   const trace = result.trace;
   const attrs = [
@@ -190,7 +221,57 @@ export function formatCuratorQueryResult(result: CuratorQueryResult, query: stri
   return text;
 }
 
+function formatEvidenceDetail(item: CuratorContextItem, detail: string): string {
+  if (detail.length <= 1600) return detail;
+  // retrieval/evidence.py appends a distant equation to its own L1 passage.
+  // Check the complete excerpt before the ordinary cut. Python bounds count
+  // code points, each of which can occupy two UTF-16 units in this string.
+  if ((item.kind === "source_span" || item.kind === "search_hit") &&
+      /^SPAN-\S+$/.test(item.record_id) &&
+      item.source_span_ids?.length === 1 && item.source_span_ids[0] === item.record_id &&
+      detail.length <= 2 * (1200 + 900) + 3) {
+    // The equation itself may contain another line with just an ellipsis.
+    const tail = /\n…\n((\${1,2})(?:\\.|(?!\n[ \t]*\r?\n)[^\\$])+\2)$/u.exec(detail);
+    if (tail && tail.index > 0 && [...detail.slice(0, tail.index)].length <= 1200 &&
+        [...tail[1]].length <= 900) return detail;
+  }
+  return truncateForProviderContext(detail, 1600);
+}
+
+// A failed fetch can contain private diagnostics. Share only its outcome.
+export const KNOWLEDGE_UNAVAILABLE =
+  "<incurator_lookup_status>Automatic Knowledge lookup unavailable for this answer. " +
+  "Matching notes may still exist. Cite only supplied or independently verified sources.</incurator_lookup_status>";
+
+// Only fixed grounding guidance belongs in the prompt. Runtime diagnostics
+// (for example a private exception path) stay on the original trace.
+const GROUNDING_WARNINGS = new Set([
+  "Note reference unavailable or ambiguous. Specify its registered path and heading.",
+  "No exact indexed expression found. Other results are related evidence only.",
+  "No complete indexed passage matches the requested reference.",
+  "Matching notation occurs in multiple sources. Keep their definitions separate.",
+  "no synthesis or community reports; falling back to search",
+  "no retrieval: not a knowledge question",
+  "no primary source passage in selected evidence",
+  "Discovery: exploration unavailable, using local retrieval",
+]);
+
+// Share the initial ceiling with the CLI request. Older builds can return
+// more items and a smaller provider window can still fit fewer.
+export const INITIAL_EVIDENCE_ITEMS = 12;
+
 export function formatCuratorContextPack(pack: CuratorContextPack, query: string): string {
+  const {status, text} = prepareCuratorContextPack(pack, query);
+  return [status, text].filter(Boolean).join("\n");
+}
+
+export function prepareCuratorContextPack(pack: CuratorContextPack, query: string) {
+  const warnings = pack.warnings ?? [];
+  const status = warnings.some(w => w.startsWith("search unavailable:")) ? KNOWLEDGE_UNAVAILABLE
+    : warnings.some(w => w.startsWith("vector_failed:"))
+      ? "<incurator_lookup_status>Vector search failed. Other supplied evidence may still be used.</incurator_lookup_status>"
+      : "";
+
   const snapshotId = typeof pack.snapshot?.snapshot_id === "string" ? pack.snapshot.snapshot_id : "";
   const budgetUsed = typeof pack.budget?.used_tokens === "number" ? pack.budget.used_tokens : undefined;
   const budgetLimit = typeof pack.budget?.limit_tokens === "number" ? pack.budget.limit_tokens : undefined;
@@ -255,37 +336,61 @@ export function formatCuratorContextPack(pack: CuratorContextPack, query: string
   }
 
   const items = pack.items ?? [];
-  for (const item of items.slice(0, 12)) {
+  const total = items.length;
+  // Capture item boundaries here. Markdown inside an excerpt can itself
+  // contain headings or tags and cannot safely be parsed back into items.
+  const boundaries = [lines.length];
+  for (const item of items.slice(0, INITIAL_EVIDENCE_ITEMS)) {
     const label = [item.kind, item.record_id].filter(Boolean).join(" ");
     const summary = item.summary || item.title || item.claim || label;
     const detail = item.detail || "";
     lines.push(`### ${summary}`);
     if (label) lines.push(`id: ${label}`);
-    if (item.truth_state || item.freshness_state) {
-      lines.push(
-        `state: truth=${item.truth_state || "unknown"} freshness=${item.freshness_state || "unknown"}`
-      );
-    }
+    // A resolved source link does not validate a compiled claim or its formula.
+    const states = [
+      item.truth_state && `truth=${item.truth_state}`,
+      item.freshness_state && `freshness=${item.freshness_state}`,
+      item.support_state && `support=${item.support_state}`,
+      item.formula_state && `formula=${item.formula_state}`,
+    ].filter(Boolean);
+    if (states.length) lines.push(`state: ${states.join(" ")}`);
     if (item.source_span_ids?.length) {
-      lines.push(`source_spans: ${item.source_span_ids.slice(0, 8).join(", ")}`);
+      const spans = item.source_span_ids;
+      const more = spans.length > 8 ? ` (+${spans.length - 8} more)` : "";
+      lines.push(`source_spans: ${spans.slice(0, 8).join(", ")}${more}`);
     }
     const vaultLinkTarget = formatVaultLocatorWikilink(item.locator);
     if (vaultLinkTarget) {
       lines.push(`vault_link_target: ${vaultLinkTarget}`);
+    } else {
+      const excerpt = zoteroPdfExcerpt(item);
+      if (excerpt) lines.push(excerpt);
     }
     if (item.expansion_handle || item.verification_handle) {
       lines.push(
         `handles: expansion=${item.expansion_handle || "none"} verification=${item.verification_handle || "none"}`
       );
     }
-    if (detail) lines.push(truncateForProviderContext(detail, 1600));
+    if (detail) lines.push(formatEvidenceDetail(item, detail));
+    boundaries.push(lines.length);
   }
-  if (pack.next?.length) {
-    lines.push(`omitted_expansion_handles: ${pack.next.length}`);
-  }
-  if (pack.warnings?.length) {
-    lines.push(`warnings: ${pack.warnings.join("; ")}`);
-  }
-  lines.push("</incurator_evidence_pack>");
-  return lines.join("\n");
+  const footer: string[] = [];
+  if (pack.next?.length) footer.push(`omitted_expansion_handles: ${pack.next.length}`);
+  const guidance = warnings.filter(w => GROUNDING_WARNINGS.has(w));
+  if (guidance.length) footer.push(`warnings: ${guidance.join("; ")}`);
+  footer.push("</incurator_evidence_pack>");
+
+  const fit = (room: number): string => {
+    if (status && !total && !guidance.length) return "";
+    for (let count = boundaries.length - 1; count >= 0; count--) {
+      const excerpt = lines.slice(0, boundaries[count]);
+      if (total > count) {
+        excerpt.push(`prompt_coverage: partial (${count}/${total})`, `omitted_pack_items: ${total - count}`);
+      }
+      const text = excerpt.concat(footer).join("\n");
+      if (text.length <= room) return text;
+    }
+    return "";
+  };
+  return {status, text: fit(Infinity), fit};
 }

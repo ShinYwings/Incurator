@@ -4,6 +4,13 @@ import { join } from "path";
 import { describe, expect, it } from "vitest";
 
 describe("chat sidebar context chip source contract", () => {
+  it("wraps the Knowledge and model groups in narrow desktop sidebars", () => {
+    const dir = fileURLToPath(new URL(".", import.meta.url));
+    const styles = readFileSync(join(dir, "../../styles.css"), "utf8");
+    const toolbar = styles.split("@media (max-width: 560px)")[0].split(".ai-agent-bottom-toolbar {")[1];
+    expect(toolbar.split("}")[0]).toContain("flex-wrap: wrap;");
+  });
+
   it("resets model effort through the shared catalogue normalizer", () => {
     const dir = fileURLToPath(new URL(".", import.meta.url));
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
@@ -90,11 +97,9 @@ describe("chat sidebar context chip source contract", () => {
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
 
     expect(source).toContain("isMarkdownEditRequest");
-    expect(source).toContain("buildOpenMarkdownEditTargetContext");
+    expect(source).toContain("this.buildActiveContextParts(activeCtx, openMarkdownEditTargets, visibleBodies, markdown, latestRefs, whole)");
     expect(source).toContain("<open_markdown_edit_targets>");
-    expect(source).toContain("Full Markdown file content:");
-    expect(source).toContain("Use this full file content to find every similar occurrence");
-    expect(source).toContain("tab.selectedText?.trim()");
+    expect(source).toContain("editMarkdown && ref.type === \"file\"");
   });
 
   it("injects Markdown outlines as background structure for selected-context answers", () => {
@@ -253,8 +258,8 @@ describe("chat sidebar context chip source contract", () => {
     expect(providerContext).toContain("shouldResolveLatestUserPdfReferences({");
     expect(providerContext).toContain("resolveSelectionReferencesBlockAsync(");
     expect(providerContext).toContain("        query,");
-    expect(providerContext).toContain("radius: 0");
-    expect(providerContext).toContain("maxPages: 1");
+    expect(providerContext).toContain("this.pdfReferenceReader(pdf, sourcePath, sourceStatus?.sourceId)");
+    expect(providerContext).toContain("reader.fetchPage");
     expect(providerContext.indexOf("if (resolvedReferencesBlock)"))
       .toBeLessThan(providerContext.indexOf("<pdf_window document="));
     expect(providerContext.indexOf("shouldResolveLatestUserPdfReferences({"))
@@ -269,7 +274,7 @@ describe("chat sidebar context chip source contract", () => {
       source.indexOf("private async timedContextCall")
     );
 
-    expect(providerContext).toContain("client.fetchContext(query");
+    expect(providerContext).toContain("client.fetchContext(searchQuery");
     expect(providerContext).toContain("formatCuratorContextPack");
     expect(providerContext).not.toContain("client.curatorQuery(query");
     expect(providerContext).not.toContain("formatCuratorQueryResult(queryResult, query)");
@@ -347,8 +352,9 @@ describe("chat sidebar context chip source contract", () => {
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
 
     expect(source).toContain("const promptTabs = this.getPromptIncludedTabs(activeCtx);");
-    expect(source).toContain("const tabs = this.getPromptIncludedTabs(activeCtx);");
-    expect(source).toContain("const pdfTabs = this.getPromptIncludedTabs(activeCtx).filter(");
+    expect(source).toContain("const hasMarkdown = promptTabs.some(");
+    expect(source).toContain("const includedTabs = this.getPromptIncludedTabs(activeCtx);");
+    expect(source).toContain("const pdfTabs = includedTabs.filter(");
   });
 
   it("turns a complete plugin update into an actual Obsidian reload", () => {
@@ -443,6 +449,14 @@ describe("chat sidebar context chip source contract", () => {
     expect(snipBlock).not.toContain('getActivePdfContext("text")');
   });
 
+  it("keeps the originating PDF identity for a dragged viewer page", () => {
+    const dir = fileURLToPath(new URL(".", import.meta.url));
+    const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
+    const drag = source.slice(source.indexOf("const dragLeaf ="), source.indexOf("// Fallback 2: Obsidian internal file drag"));
+    expect(drag).toContain("filePath: pdfCtx.filePath");
+    expect(drag).toContain("zoteroAttachmentKey: pdfCtx.zoteroAttachmentKey");
+  });
+
   it("materializeContextRefs routes crops by main-model vision (v0.28.0): direct image vs transcribe", () => {
     const dir = fileURLToPath(new URL(".", import.meta.url));
     const source = readFileSync(join(dir, "chat", "ChatSidebarView.ts"), "utf8");
@@ -486,7 +500,8 @@ describe("chat sidebar context chip source contract", () => {
     // The v0.27.9 pattern (materialize inside the pre-render contextRefs literal)
     // must be gone; the refs to send are snapshotted, then materialized later.
     expect(source).not.toContain("...(await this.materializeContextRefs(this.pendingContextRefs)),");
-    expect(source).toContain("const pendingForSend = this.pendingContextRefs;");
+    expect(source).toContain("const pending = includedContextRefs(this.pendingContextRefs);");
+    expect(source).toContain("const pendingForSend = fullRefs.map(");
 
     const hs = source.indexOf("private async handleSend(");
     expect(hs).toBeGreaterThanOrEqual(0);
@@ -563,17 +578,17 @@ describe("chat sidebar context chip source contract", () => {
     const tryIdx = source.indexOf("try {\n      // Deferred crop materialization");
     expect(tryIdx).toBeGreaterThan(-1);
     const materializeIdx = source.indexOf(
-      "const materialized = await this.materializeContextRefs(pendingForSend);",
+      "const materialized = await this.materializeContextRefs(pendingForSend, capturedActiveCtx.openTabs, pinBodies, pending);",
       tryIdx
     );
     const buildIdx = source.indexOf(
-      "const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge);",
+      "const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole, knowledgeMode);",
       tryIdx
     );
     expect(materializeIdx).toBeGreaterThan(tryIdx);
     expect(buildIdx).toBeGreaterThan(materializeIdx);
     // The old pre-try call site must not exist.
-    expect(source).not.toContain("const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge);\n    this.prepareStatusText");
+    expect(source).not.toContain("const llmMessages = await this.buildLLMMessages(capturedActiveCtx, automaticKnowledge, session, whole, knowledgeMode);\n    this.prepareStatusText");
   });
 
   it("G14-2: renderAssistantMessage targets message by data-msg-id, not always the last bubble", () => {

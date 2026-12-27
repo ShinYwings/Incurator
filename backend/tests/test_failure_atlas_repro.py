@@ -352,18 +352,21 @@ def test_f5_oracle_evidence_block_reports_explicit_omissions() -> None:
 # ---------------------------------------------------------------------------
 
 class _SynthesisFakeClient:
-    """Returns one cross-cutting synthesis that declares NO supporting spans."""
+    """Declare only the evidence supplied by the test."""
 
     model = "fake"
+
+    def __init__(self, spans: list[str]):
+        self.spans = spans
 
     def chat(self, messages, *, json_mode=False, temperature=0.3) -> str:
         return json.dumps({
             "syntheses": [
                 {
                     "title": "Cross-cutting insight",
-                    "statement": "A claim the model did not ground in any span.",
+                    "statement": "An insight across communities.",
                     "full_content": "",
-                    "source_span_ids": [],
+                    "source_span_ids": self.spans,
                     "confidence": 0.4,
                 }
             ]
@@ -392,34 +395,29 @@ def _seed_reports_with_spans(paths: cfg.WikiPaths) -> list[str]:
     return spans
 
 
-def test_f6_baseline_synthesis_empty_spans_fall_back_to_all_upstream(vault) -> None:
-    paths = vault
-    spans = _seed_reports_with_spans(paths)
-    node_ids = syn_mod.generate_synthesis(paths, _SynthesisFakeClient())
-    assert len(node_ids) == 1
-    node = db.list_synthesis_nodes(paths.state_db)[0]
-    # Defect: zero declared spans stored as if grounded in EVERY upstream span.
-    assert sorted(node["source_span_ids"]) == sorted(spans)
-    with db.connect(paths.state_db) as conn:
-        dep_count = conn.execute(
-            "SELECT COUNT(*) FROM artifact_dependencies WHERE artifact_id = ?",
-            (node["id"],),
-        ).fetchone()[0]
-    assert dep_count == len(spans)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="F6 synthesis.py:110 broad fallback is community-report/graph-derived "
-    "(SCHEMA §20.5 #2). Plan B P6's compiler audit RECORDS it as a Plan-C-assigned "
-    "broad_fallback finding; removing the synthesis fallback is Plan C's scope.",
-)
-def test_f6_oracle_synthesis_spans_match_declared_support(vault) -> None:
+def test_f6_rejects_synthesis_without_declared_support(vault) -> None:
     paths = vault
     _seed_reports_with_spans(paths)
-    syn_mod.generate_synthesis(paths, _SynthesisFakeClient())
-    node = db.list_synthesis_nodes(paths.state_db)[0]
-    assert node["source_span_ids"] == []  # exactly the declared (empty) support
+    with pytest.raises(RuntimeError, match="span"):
+        syn_mod.generate_synthesis(paths, _SynthesisFakeClient([]))
+    assert not db.list_synthesis_nodes(paths.state_db)
+    with db.connect(paths.state_db) as conn:
+        assert not conn.execute("SELECT 1 FROM artifact_dependencies").fetchone()
+
+
+@pytest.mark.parametrize("count", [2, 4])
+def test_f6_oracle_synthesis_spans_match_declared_support(vault, count) -> None:
+    paths = vault
+    spans = _seed_reports_with_spans(paths)
+    declared = spans[:count]
+    syn_mod.generate_synthesis(paths, _SynthesisFakeClient(declared))
+    node, = db.list_synthesis_nodes(paths.state_db)
+    assert node["source_span_ids"] == declared
+    with db.connect(paths.state_db) as conn:
+        edges = conn.execute(
+            "SELECT depends_on_id FROM artifact_dependencies WHERE artifact_id=?", (node["id"],),
+        )
+        assert sorted(row[0] for row in edges) == sorted(declared)
 
 
 # ---------------------------------------------------------------------------

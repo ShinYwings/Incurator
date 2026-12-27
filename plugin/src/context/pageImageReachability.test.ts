@@ -57,7 +57,7 @@ describe("the page-image capability is reachable from the prompt", () => {
   });
 
   it("the pointer instruction does not send the model back to the blocks", () => {
-    const instruction = contextPriorityInstruction(true, "pdf");
+    const instruction = contextPriorityInstruction(true, "pdf", "plugin-injected");
     expect(instruction).toMatch(MENTIONS_IMAGE_READ);
     expect(instruction).not.toMatch(
       /keep working from the supplied blocks rather than reading the source file/,
@@ -65,7 +65,7 @@ describe("the page-image capability is reachable from the prompt", () => {
   });
 
   it("the popover's boundary text declares the image read, not just page-by-number", () => {
-    const rules = boundaryConstraints(POPOVER_PROFILE, "plugin-injected");
+    const rules = boundaryConstraints(POPOVER_PROFILE, "plugin-injected", "pdf");
     expect(rules).toMatch(MENTIONS_IMAGE_READ);
     // It also must not still claim a single tool now that there are three.
     expect(rules).not.toMatch(/ONLY tool is/);
@@ -74,7 +74,7 @@ describe("the page-image capability is reachable from the prompt", () => {
   it("still says why the text layer can be complete and wrong", () => {
     // Without the reason, "you may read a page as an image" reads as a fallback
     // for scanned documents — and the papers this is for are not scanned.
-    const rules = boundaryConstraints(POPOVER_PROFILE, "plugin-injected");
+    const rules = boundaryConstraints(POPOVER_PROFILE, "plugin-injected", "pdf");
     expect(rules).toMatch(/equations and figures as pictures|no text|not in that page's text/i);
   });
 
@@ -84,7 +84,7 @@ describe("the page-image capability is reachable from the prompt", () => {
     // mid-prompt instruction and left this one stale; the same thing happened
     // again here. If the final instruction the model reads says to settle for
     // the supplied blocks, that is the instruction that wins.
-    const anchor = buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: true , reality: "plugin-injected"});
+    const anchor = buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: true, pointers: "pdf", reality: "plugin-injected" });
     expect(anchor).toMatch(MENTIONS_IMAGE_READ);
     expect(anchor).not.toMatch(/working from the blocks given/);
   });
@@ -101,9 +101,9 @@ describe("the page-image capability is reachable from the prompt", () => {
     // means a model without it has nothing to match.
     const sites = [
       buildResolvedReferencesBlock(unresolvedPointer()),
-      contextPriorityInstruction(true, "pdf"),
-      boundaryConstraints(POPOVER_PROFILE, "plugin-injected"),
-      buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: true , reality: "plugin-injected"}),
+      contextPriorityInstruction(true, "pdf", "plugin-injected"),
+      boundaryConstraints(POPOVER_PROFILE, "plugin-injected", "pdf"),
+      buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: true, pointers: "pdf", reality: "plugin-injected" }),
     ];
     for (const site of sites) {
       expect(site).toContain("read_pdf_page_image");
@@ -113,7 +113,7 @@ describe("the page-image capability is reachable from the prompt", () => {
   });
 
   it("keeps the boundary itself intact", () => {
-    const rules = boundaryConstraints(POPOVER_PROFILE, "plugin-injected");
+    const rules = boundaryConstraints(POPOVER_PROFILE, "plugin-injected", "pdf");
     expect(rules).toMatch(/NO filesystem access/);
     expect(rules).toMatch(/NO filesystem access/);
   });

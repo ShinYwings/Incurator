@@ -40,6 +40,8 @@ import pytest
 from curator import config as cfg
 from curator import db
 
+from .graph_support import add_support as _add_support
+
 
 @pytest.fixture()
 def vault() -> Path:
@@ -66,24 +68,6 @@ def _relate(state_db: Path, src: str, tgt: str, rtype: str = "rel") -> str:
 
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
     return {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})")}
-
-
-def _add_support(
-    conn: sqlite3.Connection,
-    relation_id: str,
-    knu: str,
-    lineage: str,
-    support_hash: str,
-    status: str = "verified",
-) -> None:
-    conn.execute(
-        "INSERT INTO graph_relation_supports "
-        "(relation_id, knowledge_unit_id, source_span_ids, assertion_source, "
-        " confidence, support_status, support_hash, source_lineage_hash, "
-        " created_at, updated_at) "
-        "VALUES (?, ?, '[]', 'source_states', 0.9, ?, ?, ?, 't', 't')",
-        (relation_id, knu, status, support_hash, lineage),
-    )
 
 
 def _reason(conn: sqlite3.Connection, relation_id: str) -> str:

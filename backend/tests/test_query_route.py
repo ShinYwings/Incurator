@@ -13,6 +13,8 @@ from curator import config as cfg
 from curator import db, query
 from curator.llm import ChatMessage
 
+from .graph_support import support_existing
+
 
 class DynamicFakeClient:
     model = "fake"
@@ -52,10 +54,11 @@ def vault():
                                    entity_type="concept", source_span_ids=[sp])
         b = db.upsert_graph_entity(paths.state_db, canonical_name="Euler discretization",
                                    entity_type="concept", source_span_ids=[sp])
-        db.upsert_graph_relation(paths.state_db, source_entity_id=a, target_entity_id=b,
+        rel = db.upsert_graph_relation(paths.state_db, source_entity_id=a, target_entity_id=b,
                                  relation_type="reinterpreted_as", confidence=0.8,
                                  source_span_ids=[sp], assertion_source="system_infers",
                                  lifecycle_status="active")
+        support_existing(paths.state_db, rel, [sp])
         yield paths, sp
 
 

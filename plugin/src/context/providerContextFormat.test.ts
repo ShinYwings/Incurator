@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  prepareCuratorContextPack,
   escapeAttribute,
   truncateForProviderContext,
   formatPdfWindow,
@@ -27,6 +28,15 @@ describe("providerContextFormat", () => {
       { pageNum: 4, text: "beta" },
     ]);
     expect(out).toBe("### Page 3\nalpha\n\n### Page 4\nbeta");
+  });
+
+  it("projects a page only after clipping its original visible excerpt", () => {
+    const page = { pageNum: 8, text: "x".repeat(3000) + "HIDDEN" };
+    const out = formatPdfWindow([page], (source, excerpt) => {
+      expect(source).toBe(page);
+      return "[prefix quoted]" + excerpt.slice(2999);
+    });
+    expect(out).toBe("### Page 8\n[prefix quoted]x\n[...truncated]");
   });
 
   it("formatOutline indents by level and includes page", () => {
@@ -236,5 +246,142 @@ describe("providerContextFormat", () => {
     expect(out).toContain("VER-1");
     expect(out).toContain("vault_link_target: [[02_Wiki/Residual Learning#Optimization]]");
     expect(out).not.toContain("<incurator_answer");
+    expect(out).not.toContain("support=");
+    expect(out).not.toContain("formula=");
+    expect(out).not.toContain("omitted_pack_items");
   });
+
+  describe("Zotero PDF attribution", () => {
+    const locator = {
+      source_kind: "vault_pdf", source_id: 17, locator_status: "exact", page_number: 8,
+      relpath: '04_Resources/Private/기하 & "Motion"-2.md',
+      external_uri: "zotero://open-pdf/library/items/ABCD2345",
+    };
+    const item = {
+      kind: "search_hit", record_id: "SPAN-ab12cd34", source_span_ids: ["SPAN-ab12cd34"],
+      truth_state: "source_supported", freshness_state: "ok", summary: "Method", detail: "Original passage.", locator,
+    };
+
+    it.each(["search_hit", "source_span"])("keeps the escaped label and page with the %s body", kind => {
+      const original = {...item, kind, locator: Object.freeze({...locator})};
+      const pack = prepareCuratorContextPack({ok: true, items: [original]}, "Compare");
+      expect(pack.text).toContain('pdf_excerpt: reference_label="기하 &amp; &quot;Motion&quot;-2" indexed_page_number=8');
+      expect(pack.text).toContain("Original passage.");
+      expect(pack.text).not.toMatch(/vault_link_target|\[\[|04_Resources|Private|\.md|zotero:|ABCD2345/);
+      expect(original.locator).toEqual(locator);
+      const short = pack.fit(pack.text.length - 1);
+      expect(short).toContain("partial (0/1)");
+      expect(short).not.toMatch(/pdf_excerpt|Original passage/);
+    });
+
+    it("never attributes a derived, stale, empty or ambiguous passage to the PDF", () => {
+      for (const change of [
+        {kind: "community_report"}, {truth_state: "derived"}, {truth_state: undefined},
+        {freshness_state: "stale"}, {detail: " "}, {source_span_ids: ["SPAN-12345678"]},
+        {source_span_ids: [...item.source_span_ids, "SPAN-12345678"]},
+        {record_id: "KNU-ab12cd34", source_span_ids: ["KNU-ab12cd34"]},
+      ]) {
+        const out = formatCuratorContextPack({ok: true, items: [{...item, ...change}]}, "q");
+        expect(out).not.toMatch(/pdf_excerpt|reference_label|ABCD2345|Motion/);
+      }
+    });
+
+    it("rejects unknown targets, unsafe labels and unverified pages", () => {
+      for (const change of [
+        {source_kind: "external_uri"}, {locator_status: "fallback_file"}, {locator_status: "stale"},
+        {source_id: 0}, {page_number: 0}, {page_number: 2.5}, {page_number: "3"},
+        {external_uri: "/private/paper.pdf"}, {external_uri: locator.external_uri + "?page=7"},
+        {external_uri: "zotero://open-pdf/library/items/other"},
+        ...["../Private.md", "04_Resources/../Private.md", "04_Resources/Paper.pdf",
+          "Notes/Paper.md", "04_Resources/[[Link]].md", "04_Resources/Paper\nHeading.md",
+          "04_Resources/Paper\u2028Heading.md", "04_Resources/<tag>.md", "04_Resources/file:Private.md",
+          "04_Resources/ABCD2345.md"].map(relpath => ({relpath})),
+      ]) {
+        const out = formatCuratorContextPack({ok: true, items: [{...item, locator: {...locator, ...change}}]}, "q");
+        expect(out).not.toMatch(/pdf_excerpt|vault_link_target|ABCD2345|Private|Motion/);
+      }
+    });
+  });
+
+  it("keeps fixed deep retrieval warnings after clipping and excludes private diagnostics", () => {
+    const primary = "no primary source passage in selected evidence";
+    const local = "Discovery: exploration unavailable, using local retrieval";
+    const pack = prepareCuratorContextPack({
+      ok: true,
+      warnings: [primary, local, local + " /private/log", "vector_failed: /private/path"],
+      items: [{kind: "search_hit", record_id: "SPAN-A", detail: "a".repeat(1200)}],
+    }, "compare");
+    const excerpt = pack.fit(500);
+    expect(pack.status).toContain("Vector search failed");
+    expect(excerpt).toContain("partial (0/1)");
+    expect(excerpt).toContain(primary);
+    expect(excerpt).toContain(local);
+    expect(pack.status + pack.text + excerpt).not.toContain("/private/");
+  });
+
+  it("distinguishes claim and formula checks even when both claims link to a note", () => {
+    const out = formatCuratorContextPack({
+      ok: true,
+      items: ["verified", "unchecked"].map((support, i) => ({
+        kind: "search_hit", record_id: "KNU-" + i,
+        truth_state: "source_supported", freshness_state: "ok",
+        support_state: support, formula_state: i ? "uncertain" : "preserved_in_text",
+        source_span_ids: Array.from({ length: 10 }, (_, j) => "SPAN-" + j),
+        detail: "$L(x)=I(x)/\\pi$",
+      })),
+    }, "방사휘도 수식?");
+    expect(out).toContain("support=verified formula=preserved_in_text");
+    expect(out).toContain("support=unchecked formula=uncertain");
+    expect(out).toContain("SPAN-7 (+2 more)");
+    expect(out).toContain("$L(x)=I(x)/\\pi$");
+  });
+
+  it("preserves an ellipsis line inside a cited equation crossing the detail limit", () => {
+    const equation = "$x_1+\n…\n+x_n=" + "a+b+".repeat(110) + "1$";
+    const detail = "k".repeat(1200) + "\n…\n" + equation;
+    const item = {kind: "search_hit", record_id: "SPAN-1", source_span_ids: ["SPAN-1"], detail};
+    expect(formatCuratorContextPack({ok: true, items: [item]}, "q")).toContain(detail);
+  });
+
+  it("keeps the ordinary cap outside bounded, complete supplements from a single L1 record", () => {
+    const equation = "$$y=" + "x".repeat(500) + "$$";
+    const detail = "k".repeat(1200) + "\n…\n" + equation;
+    const span = {kind: "search_hit", record_id: "SPAN-1", source_span_ids: ["SPAN-1"], detail};
+    for (const change of [
+      {kind: "entity"}, {source_span_ids: ["SPAN-2"]}, {source_span_ids: ["SPAN-1", "SPAN-2"]},
+      {record_id: "", source_span_ids: [""]}, {record_id: "KNU-1", source_span_ids: ["KNU-1"]},
+      {detail: "k" + detail}, {detail: detail.slice(0, -1)}, {detail: detail + "more"},
+      {detail: detail.replace("…", "...")}, {detail: detail.replace("$$y", "y")},
+      {detail: detail.replace("y", "y".repeat(400))}, {detail: detail.replace("y", () => "y$$ and $$y")},
+    ]) {
+      const item = {...span, ...change};
+      const out = formatCuratorContextPack({ok: true, items: [item]}, "q");
+      expect(out).toContain(item.detail.slice(0, 1600) + "\n[...truncated]");
+    }
+  });
+
+  it("reports the display limit separately from backend expansion", () => {
+    const out = formatCuratorContextPack({
+      ok: true,
+      items: Array.from({ length: 14 }, (_, i) => ({
+        kind: "source_span", record_id: "SPAN-" + i,
+      })),
+      next: [{ expansion_handle: "EXP-1" }],
+    }, "q");
+    expect(out).toContain("SPAN-11");
+    expect(out).not.toContain("SPAN-12");
+    expect(out).toContain("omitted_pack_items: 2");
+    expect(out).toContain("omitted_expansion_handles: 1");
+  });
+});
+
+it("marks the model's own shortened evidence as partial even after a sufficient fetch", () => {
+  const pack = {ok: true, coverage: {sufficiency: "sufficient"},
+    items: Array.from({length: 13}, (_, i) => ({kind: "span", record_id: String(i), detail: "m".repeat(120)}))};
+  const prepared = prepareCuratorContextPack(pack, "why?");
+  expect(prepared.text).toContain("prompt_coverage: partial (12/13)");
+  const small = prepared.fit(540);
+  const visible = small.match(/^id: span/gm)?.length;
+  expect(visible).toBeGreaterThan(0);
+  expect(small).toContain(`prompt_coverage: partial (${visible}/13)`);
 });

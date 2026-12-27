@@ -15,19 +15,23 @@ from __future__ import annotations
 
 import hashlib
 import math
+import platform
+import sqlite3
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .. import db
+from .. import constants, db
 from . import embedding as embedding_mod
 from . import expansion as expansion_mod
 from . import fusion, lexical, vector
-from .providers import Embedder, Reranker
+from .providers import Embedder, LlamaCppEmbedder, Reranker
 
 __all__ = ["EngineHit", "EngineResult", "HybridEngine"]
 
 _CANDIDATE_CAP = 100
+_OVERLAP_MIN_BYTES = 64 * 1024 * 1024
 _RERANK_ALPHA = 0.7  # cross-encoder-led blend; RRF retained as a stabilizer
 
 
@@ -60,6 +64,13 @@ class EngineHit:
     source_span_ids: list[str] = field(default_factory=list)
     contributions: list[dict] = field(default_factory=list)
     support_status: str = ""
+    # Internal post-rerank position, including holes left by a concurrent
+    # refresh. Neither this field nor a reserve page goes into a trace.
+    ranked_position: int = 0
+    # The meaning and formula status must describe the same revision as
+    # the body. An index refresh after hydration can reuse the record ID.
+    truth_status: str = ""
+    formula_status: str = ""
 
 
 @dataclass
@@ -85,6 +96,27 @@ def _minmax(values: list[float]) -> list[float]:
     lo, hi = min(values), max(values)
     span = (hi - lo) or 1.0
     return [(v - lo) / span for v in values]
+
+
+def _can_overlap(path: Path, encoder: Embedder, config: dict) -> bool:
+    # The measured cold-read cost is specific to large local indexes.
+    # Never speculate on remote providers, custom models or a corpus pass.
+    if type(encoder) is not LlamaCppEmbedder:
+        return False
+    from ..model_setup import models_cache_dir
+
+    # A different repository can install weights under the bundled name.
+    # Resolve an absent or empty override exactly as model_setup does.
+    repo = config.get("embedding_gguf_repo") or constants.DEFAULT_EMBED_GGUF_REPO
+    return (
+        encoder.model == constants.DEFAULT_EMBED_MODEL
+        and repo == constants.DEFAULT_EMBED_GGUF_REPO
+        and encoder.dim == constants.DEFAULT_EMBED_DIM
+        and Path(encoder.model_path) == models_cache_dir() / constants.DEFAULT_EMBED_GGUF_FILE
+        and not encoder._metal and not encoder._default_corpus
+        and platform.system() == "Darwin" and platform.machine() == "arm64"
+        and path.stat().st_size >= _OVERLAP_MIN_BYTES
+    )
 
 
 class HybridEngine:
@@ -127,24 +159,39 @@ class HybridEngine:
     # ------------------------------------------------------------------
 
     def _vector_list(
-        self, text: str, families: set[str] | None
+        self, text: str, families: set[str] | None, diagnostics: list[str] | None = None,
     ) -> _VectorOutcome:
         """Return vector candidates or an explicit provider-failure warning."""
+        from . import model_startup
+
+        # Consume the permission even on a serial first probe. A growing
+        # database must not trigger a first warm-up during query expansion.
+        read_ahead = model_startup.claim_read_ahead()
         if not self.embedder:
             return _VectorOutcome(warning="vector_failed: no embedder configured")
+        scan = (
+            vector._overlap_read(self.db_path, self.embedder.provider, self.embedder.model, read_ahead)
+            if _can_overlap(self.db_path, self.embedder, self.config) else nullcontext()
+        )
+        with scan as pending:
+            try:
+                embed_query = getattr(self.embedder, "embed_query", None)
+                raw = embed_query([text]) if callable(embed_query) else self.embedder.embed([text])
+                vecs, _ = embedding_mod._validate_embedding_output(raw, expected=1)  # [1, D]
+            except Exception as exc:
+                return _VectorOutcome(
+                    warning=f"vector_failed: {type(exc).__name__}: {exc}"
+                )
         try:
-            embed_query = getattr(self.embedder, "embed_query", None)
-            raw = embed_query([text]) if callable(embed_query) else self.embedder.embed([text])
-            vecs, _ = embedding_mod._validate_embedding_output(raw, expected=1)
-        except Exception as exc:
-            return _VectorOutcome(
-                warning=f"vector_failed: {type(exc).__name__}: {exc}"
-            )
-        try:
-            hits = vector.vector_search(
-                self.db_path, vecs[0], provider=self.embedder.provider,
-                model=self.embedder.model, families=families, limit=_CANDIDATE_CAP,
-            )
+            # Only a successful encode can require a fresh SQL read. An
+            # empty projection is valid and must not trigger a second scan.
+            rows = pending.result() if pending is not None else None
+            if rows is None:
+                with db.connect(self.db_path) as conn:
+                    rows = vector._read_rows(conn, self.embedder.provider, self.embedder.model)
+            # Both scans contribute nonfatal diagnostics to the same trace.
+            # _VectorOutcome.warning is reserved for failures that drop hits.
+            hits = vector._rank_rows(rows, vecs[0], families, _CANDIDATE_CAP, diagnostics=diagnostics)
         except vector.VectorCompatibilityError as exc:
             return _VectorOutcome(warning=f"vector_failed: {exc}")
         top_score = hits[0].score if hits else None
@@ -158,15 +205,15 @@ class HybridEngine:
     # rerank
     # ------------------------------------------------------------------
 
-    def _best_chunk_text(self, doc_id: str, vec_chunk: str | None) -> str:
+    def _best_chunk_text(self, doc_id: str, vec_chunk: str | None, conn: sqlite3.Connection) -> str:
         if vec_chunk:
-            chunk = db.get_search_chunk(self.db_path, vec_chunk)
+            chunk = db.get_search_chunk(self.db_path, vec_chunk, conn=conn)
             if chunk:
                 return chunk["text"]
-        chunks = db.list_search_chunks_for_doc(self.db_path, doc_id)
+        chunks = db.list_search_chunks_for_doc(self.db_path, doc_id, conn=conn)
         if chunks:
             return chunks[0]["text"]
-        doc = db.get_search_document(self.db_path, doc_id)
+        doc = db.get_search_document(self.db_path, doc_id, conn=conn)
         return (doc or {}).get("body", "") if doc else ""
 
     def _rerank(
@@ -180,7 +227,11 @@ class HybridEngine:
         if not self.reranker:
             ordered = [(h, h.score) for h in fused][:limit]
             return ordered, "no_rerank"
-        passages = [self._best_chunk_text(h.doc_id, chunk_by_doc.get(h.doc_id)) for h in fused]
+        # Finish every passage read before handing control to the reranker.
+        passages = []
+        if fused:
+            with db.connect(self.db_path) as conn:
+                passages = [self._best_chunk_text(h.doc_id, chunk_by_doc.get(h.doc_id), conn) for h in fused]
         try:
             raw = self.reranker.score(question, passages)
             if len(raw) != len(passages):
@@ -225,24 +276,39 @@ class HybridEngine:
         """
         if not fused:
             return fused
+        # Connection setup checks the schema. Pay that cost once per phase,
+        # without retaining any document for later presentation.
         rescored = []
-        for hit in fused:
-            doc = db.get_search_document(self.db_path, hit.doc_id)
-            status = str(((doc or {}).get("provenance") or {}).get("support_status") or "")
-            factor = _SUPPORT_RANK_FACTORS.get(status, 1.0)
-            if factor != 1.0:
-                hit = replace(hit, score=hit.score * factor)
-            rescored.append(hit)
+        with db.connect(self.db_path) as conn:
+            for hit in fused:
+                doc = db.get_search_document(self.db_path, hit.doc_id, conn=conn)
+                status = str(((doc or {}).get("provenance") or {}).get("support_status") or "")
+                factor = _SUPPORT_RANK_FACTORS.get(status, 1.0)
+                if factor != 1.0:
+                    hit = replace(hit, score=hit.score * factor)
+                rescored.append(hit)
         rescored.sort(key=lambda h: h.score, reverse=True)
         return rescored
 
-    def _hydrate(self, doc_id: str) -> dict | None:
-        doc = db.get_search_document(self.db_path, doc_id)
+    def _hydrate(self, doc_id: str, conn: sqlite3.Connection) -> dict | None:
+        doc = db.get_search_document(self.db_path, doc_id, conn=conn)
         if not doc:
             return None
         body = doc.get("body", "") or ""
         prov = doc.get("provenance") or {}
         locator = doc.get("projection_path") or f"{doc['record_type']}/{doc['record_id']}"
+        # A cited document does not automatically make the resulting
+        # interpretation a source assertion. Preserve explicit labels.
+        truth = ""
+        formula = ""
+        if doc["record_type"] == "knowledge_unit":
+            truth = str(prov.get("truth_status") or "derived")
+            formula = str(prov.get("formula_status") or "")
+        elif doc["record_type"] == "graph_relation":
+            if prov.get("relation_type") == "contradicts":
+                truth = "contradiction"
+            elif prov.get("assertion_source") != "source_states":
+                truth = "derived"
         return {
             "record_type": doc["record_type"],
             "record_id": doc["record_id"],
@@ -252,6 +318,8 @@ class HybridEngine:
             "full_path": locator,
             "source_span_ids": prov.get("source_span_ids", []),
             "support_status": str(prov.get("support_status") or ""),
+            "truth_status": truth,
+            "formula_status": formula,
         }
 
     # ------------------------------------------------------------------
@@ -290,7 +358,7 @@ class HybridEngine:
 
         vectors_available = self._vectors_available()
         if mode in ("hybrid", "vec") and vectors_available:
-            outcome = self._vector_list(expanded.vec_texts[0], families)
+            outcome = self._vector_list(expanded.vec_texts[0], families, warnings)
             if outcome.warning:
                 vector_failed = True
                 warnings.append(outcome.warning)
@@ -333,7 +401,7 @@ class HybridEngine:
 
         if mode in ("hybrid", "vec") and vectors_available and not vector_failed:
             for i, text in enumerate(expanded.vec_texts[1:], 1):
-                outcome = self._vector_list(text, families)
+                outcome = self._vector_list(text, families, warnings)
                 if outcome.warning:
                     vector_failed = True
                     warnings.append(outcome.warning)
@@ -343,7 +411,7 @@ class HybridEngine:
                 )
                 chunk_by_doc.update(outcome.chunk_by_doc)
             if expanded.hyde_text and not vector_failed:
-                outcome = self._vector_list(expanded.hyde_text, families)
+                outcome = self._vector_list(expanded.hyde_text, families, warnings)
                 if outcome.warning:
                     vector_failed = True
                     warnings.append(outcome.warning)
@@ -381,15 +449,20 @@ class HybridEngine:
         else:
             ranked = [(h, h.score) for h in fused][:limit]
 
+        # Re-read after inference, including missing rows so that a concurrent
+        # deletion cannot shift the reserve-page boundary.
+        hydrated = []
+        if ranked:
+            with db.connect(self.db_path) as conn:
+                hydrated = [(hit, score, self._hydrate(hit.doc_id, conn)) for hit, score in ranked]
         hits: list[EngineHit] = []
-        for fused_hit, final in ranked:
+        for position, (fused_hit, final, data) in enumerate(hydrated, 1):
             # Claim support demotes, it no longer excludes. Until v0.47.0 an
             # unvalidated unit was absent from the index entirely, so a missing
             # validator silently hid 61% of a real vault's knowledge. Serving it
             # ranked below verified knowledge — and labelled, see
             # `context_service._item_payload` — keeps the quality signal while
             # letting the reader actually reach the claim.
-            data = self._hydrate(fused_hit.doc_id)
             if not data:
                 continue
             hits.append(
@@ -409,6 +482,9 @@ class HybridEngine:
                     source_span_ids=data["source_span_ids"],
                     contributions=fused_hit.contributions,
                     support_status=data["support_status"],
+                    truth_status=data["truth_status"],
+                    formula_status=data["formula_status"],
+                    ranked_position=position,
                 )
             )
 

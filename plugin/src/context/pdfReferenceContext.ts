@@ -18,6 +18,7 @@ import {
   inferPrintedPageOffset,
   outlineNumberCandidates,
   printedHeaderCandidates,
+  quotedPagePrefixes,
   resolveReferences,
   type ReferenceQuery,
   type ResolveContext,
@@ -542,7 +543,7 @@ export async function resolveSelectionContextAsync(
    * nothing and the paper's own bibliography never reached the model.
    */
   question?: string
-): Promise<{ block: string; provenance: ProvenanceRecord }> {
+): Promise<{ block: string; provenance: ProvenanceRecord; quotedPages: ReturnType<typeof quotedPagePrefixes> }> {
   // Citations resolve alongside the cross-references, in the same pre-turn
   // pass and on the same fetcher, so the model gets both in one prompt and
   // spends no tool rounds chasing either (plan §4.2).
@@ -586,7 +587,9 @@ export async function resolveSelectionContextAsync(
     .join("\n");
   const provenance = buildProvenance(resolved, bibliography.citations);
   // Page observations come from retrieval, never from interpreting model text.
-  if (bibliography.block.includes("<bibliography_lookup")) {
+  if (bibliography.citationPage) {
+    provenance.items.push({ label: "References", origin: "bibliography", detail: `p.${bibliography.citationPage}` });
+  } else if (bibliography.block.includes("<bibliography_lookup")) {
     for (const page of bibliography.pages) {
       provenance.items.push({ label: "References", origin: "bibliography", detail: `p.${page.pageNum}` });
     }
@@ -595,5 +598,5 @@ export async function resolveSelectionContextAsync(
     }
     provenance.hasUnresolved ||= bibliography.failedPages.length > 0;
   }
-  return { block, provenance };
+  return { block, provenance, quotedPages: quotedPagePrefixes(resolved, source?.windowPages) };
 }

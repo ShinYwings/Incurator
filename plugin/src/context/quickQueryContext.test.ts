@@ -1,15 +1,90 @@
+import { formatCuratorContextPack } from "./providerContextFormat";
 import { describe, expect, it } from "vitest";
 import {
   buildActiveBackgroundContext,
+  buildEphemeralFollowupContext,
   buildPrimarySelectionBlock,
   buildQuickQueryMessages,
   buildQuickQueryRetrievalQuery,
   QUICK_QUERY_RETRIEVAL_SELECTION_CHARS,
 } from "./quickQueryContext";
 import { boundaryConstraints, POPOVER_PROFILE } from "./promptRegistry";
+import { KNOWLEDGE_UNAVAILABLE } from "./providerContextPolicy";
+import { resolveSelectionContextAsync } from "./pdfReferenceContext";
 import type { ActiveContext } from "../types";
 
 describe("quick query context builder", () => {
+  it("allocates long follow-ups newest first but renders them chronologically", () => {
+    const turns = [1, 2, 3].map(n => ({
+      question: "Q" + n + "x".repeat(798),
+      answer: "A" + n + "y".repeat(1198),
+    }));
+    const history = buildEphemeralFollowupContext(turns);
+    expect(history.length).toBeLessThanOrEqual(4000);
+    expect(history).toContain(turns[2].answer);
+    expect(history).toContain("Q2");
+    expect(history.indexOf("Q2")).toBeLessThan(history.indexOf("Q3"));
+    expect(history).not.toContain("Q1");
+    const user = String(buildQuickQueryMessages({
+      selectedText: "X", question: "why?", previousTurns: turns,
+      resolvedReferencesBlock: "R".repeat(34_000), vaultEvidenceBlock: "V".repeat(30_000),
+    })[1].content);
+    expect(user).toContain("Q3");
+    expect(user).toContain("A3");
+    expect(user).toContain("</quick_query_followups>");
+    expect(user.endsWith("</critical_invariants>")).toBe(true);
+  });
+
+  it("keeps one copy of a repeated figure prefix and preserves the rest of the page", () => {
+    const page = "Figure 4. UNIQUE\n" + "x".repeat(1900) + "TAIL" + "y".repeat(2000);
+    const user = String(buildQuickQueryMessages({
+      selectedText: "Figure 4", question: "Explain Figure 4",
+      activeContext: { viewType: "pdf", pdfPage: {
+        pageNum: 7, text: page, windowPages: [{ pageNum: 7, text: page }],
+      } },
+    })[1].content);
+    expect(user.match(/UNIQUE/g)).toHaveLength(1);
+    expect(user).toContain('target_page="7"');
+    expect(user).toContain("### Page 7");
+    expect(user).toContain("TAIL");
+    expect(user).toContain("[...truncated]");
+  });
+
+  it("never replaces a different extraction or a different physical page with a pointer", async () => {
+    const text = "Figure 4. EXACT\n" + "x".repeat(1900) + "SOURCE";
+    const { block, quotedPages } = await resolveSelectionContextAsync("Figure 4", {
+      pageNum: 7, windowPages: [{ pageNum: 7, text }],
+    }, async () => "", undefined, "Figure 4");
+    const revised = text.replace("SOURCE", "REVISED");
+    const user = String(buildQuickQueryMessages({
+      selectedText: "Figure 4", question: "Figure 4", resolvedReferencesBlock: block, quotedPages,
+      activeContext: { viewType: "pdf", pdfPage: {
+        pageNum: 7, text: revised, windowPages: [{ pageNum: 7, text: revised }, { pageNum: 8, text }],
+      } },
+    })[1].content);
+    expect(user.match(/EXACT/g)).toHaveLength(3);
+    expect(user).toContain("REVISED");
+    expect(user).toContain("SOURCE");
+  });
+
+  it("keeps the short background intact when a large reference block cannot fit", () => {
+    const text = "Figure 4. ORIGINAL";
+    const base = { selectedText: "", question: "Why?", activeContext: {
+      viewType: "pdf" as const, pdfPage: { pageNum: 4, text },
+    } };
+    // Leave enough room for this page but not a partial reference block.
+    const empty = String(buildQuickQueryMessages(base)[1].content);
+    const pinned = empty.length - empty.match(/<quick_query_background>[\s\S]*?<\/quick_query_background>/)![0].length;
+    const user = String(buildQuickQueryMessages({
+      ...base, selectedText: "x".repeat(36_000 - pinned - 500),
+      resolvedReferencesBlock: "R".repeat(2000) + text,
+      quotedPages: new Map([[4, { text, prefix: text }]]),
+    })[1].content);
+    expect(user).toContain("Omitted to fit this turn: resolved references");
+    expect(user).toContain("ORIGINAL");
+    expect(user).not.toContain("Opening quoted");
+  });
+
   it("wraps selected text as the primary focus", () => {
     expect(buildPrimarySelectionBlock("Eq. (3)")).toBe(
       "<primary_focus_selection>\nEq. (3)\n</primary_focus_selection>"
@@ -34,6 +109,59 @@ describe("quick query context builder", () => {
     expect(background).toContain("  - Section 4.2");
     expect(background).toContain("<background_reference_only>");
     expect(background).toContain("03_Notes/Vision/foo.md");
+  });
+
+  it("keeps the Markdown excerpt and the selection behind very long headings", () => {
+    const fileContent = "# " + "x".repeat(200_000) + "\nselection\n"
+      + ("## " + "z".repeat(180) + "\n").repeat(100) + "방사휘도 결과 98";
+    const background = buildActiveBackgroundContext(
+      { viewType: "markdown", filePath: "Lab.md", fileContent },
+      { selectedText: "selection", question: "방사휘도에 대한 결론은?", maxBackgroundLength: 2000 }
+    );
+    expect(background.length).toBeLessThanOrEqual(2000);
+    expect(background).toContain("selection");
+    expect(background).toContain("방사휘도 결과 98");
+    expect(background).toContain("</active_markdown>");
+  });
+
+  it("looks up a follow-up in the original note while preserving the question and selection", () => {
+    const question = "그럼 그 근거는?";
+    const activeContext = {
+      viewType: "markdown" as const, filePath: "A/Note.md",
+      fileContent: "selection\n" + "x".repeat(300_000) + "\n## 방사휘도\nunique proof",
+    };
+    const send = (filePath: string, query = question) => String(buildQuickQueryMessages({
+      selectedText: "selection", question: query, activeContext,
+      previousTurns: [{ question: "방사휘도에 대한 결론은?", answer: "other answer", filePath }],
+    })[1].content);
+    expect(send(activeContext.filePath)).toContain("unique proof");
+    expect(send(activeContext.filePath)).toContain("Question: " + question);
+    expect(send(activeContext.filePath)).toContain("<primary_focus_selection>\nselection\n");
+    expect(send("B/Note.md")).not.toContain("unique proof");
+    expect(send(activeContext.filePath, "그럼 손실함수는?")).not.toContain("unique proof");
+  });
+
+  it("uses a selection to search current Markdown pins without losing a new explicit subject", () => {
+    const send = (question: string) => String(buildQuickQueryMessages({
+      selectedText: "방사휘도 " + Array.from({ length: 20 }, (_, i) => "token" + i).join(" "), question,
+      pinnedContextRefs: [{
+        type: "file", label: "Lab.md", isPinned: true,
+        content: "x".repeat(9000) + "\n방사휘도 first proof\n" + "x".repeat(9000) + "\n손실함수 second proof",
+      }],
+    })[1].content);
+    expect(send("이건 어떤 개념이야?")).toContain("first proof");
+    expect(send("그럼 손실함수는?")).toContain("second proof");
+  });
+
+  it("uses the question to locate a distant passage in a Markdown pin", () => {
+    const messages = buildQuickQueryMessages({
+      selectedText: "local quote", question: "What does IrisBackprop do?",
+      pinnedContextRefs: [{
+        type: "file", label: "Lab.md", isPinned: true,
+        content: "filler ".repeat(3000) + "IrisBackprop result 42",
+      }],
+    });
+    expect(String(messages[1].content)).toContain("IrisBackprop result 42");
   });
 
   it("includes PDF window and outline as background", () => {
@@ -142,33 +270,50 @@ describe("quick query context builder", () => {
     // Positional intent stays inside the document, not the folder tree.
     expect(system).toContain("위쪽");
     expect(system).toContain("WITHIN the current document");
-    // No filesystem access → must not list/invent folder or file names.
-    // (v0.19.0: boundary text now sourced from the shared prompt registry.)
-    expect(system).toContain("NO filesystem access");
-    expect(system).toContain("Never list, browse, create, or execute files");
-    expect(system).toContain("never invent folder, file, or directory names");
+    const user = String(messages[1].content);
+    expect(user).toContain("NO filesystem access");
+    expect(user).toContain("Never list, browse, create, or execute files");
+    expect(user).toContain("never invent folder, file, or directory names");
   });
 
-  it("sources the popover boundary from the shared registry, not a hardcoded duplicate (v0.19.0)", () => {
-    const messages = buildQuickQueryMessages({
-      selectedText: "anything",
-      question: "what?",
-    });
-    const system = String(messages[0].content);
-    // The exact boundary string must match promptRegistry.boundaryConstraints
-    // for the popover profile, proving both surfaces share one source of truth.
-    // No provider was named, so this is the fail-closed variant. That matters: the
-      // permissive variant promises a page reader that exists only on the API path,
-      // and promising it on the CLI path is what sent the model looking for a URL
-      // tool it was not allowed to use (v0.77.0).
-      expect(system).toContain(boundaryConstraints(POPOVER_PROFILE, "cli-registry"));
-      // The boundary itself must not offer the page reader. `chatContextPriority`
-      // mentions it elsewhere, but conditionally ("where it is among the tools you
-      // were given"), which stays true on both paths.
-      expect(
-        boundaryConstraints(POPOVER_PROFILE, "cli-registry")
-      ).not.toContain("read_pdf_page_image");
+  it("keeps one canonical boundary after the question and defaults to CLI", () => {
+    const messages = buildQuickQueryMessages({ selectedText: "anything", question: "what?" });
+    const boundary = boundaryConstraints(POPOVER_PROFILE, "cli-registry", "none");
+    expect(messages[0].content).toMatch(/read-only/i);
+    expect(messages[0].content).not.toContain("NO filesystem access");
+    expect(String(messages[1].content).split(boundary)).toHaveLength(2);
+    expect(JSON.stringify(messages)).not.toContain("read_pdf_page_image");
   });
+
+  it.each(["openai", "antigravity", "ollama", "deepseek"])(
+    "keeps %s Markdown questions free of absent tools, evidence and unrelated context", (provider) => {
+      const messages = buildQuickQueryMessages({
+        selectedText: "Xi", question: "의미?", provider,
+        activeContext: { viewType: "markdown" },
+        pinnedContextRefs: [{ type: "file", label: "excluded", content: "SECRET", isPinned: true, includeInPrompt: false }],
+      });
+      const payload = messages.map(m => m.content).join("");
+      expect(payload).toContain("Xi");
+      expect(payload).toContain("의미?");
+      expect(payload).not.toMatch(/SECRET|read_pdf_page_image|resolved_cross_references|workspace_notes|incurator_evidence_pack|pinned_sources|same popover/);
+      expect(payload.length).toBeLessThan(1500); // 5637 before compression on CLI
+    }
+  );
+
+  it.each(["openai", "antigravity", "ollama", "deepseek"])(
+    "keeps %s PDF prompts scoped to the actual reader", (provider) => {
+      const messages = buildQuickQueryMessages({
+        selectedText: "Xi", question: "의미?", provider,
+        activeContext: { viewType: "pdf", pdfPage: { pageNum: 7, text: "" } },
+      });
+      const payload = messages.map(m => m.content).join("");
+      expect(payload).toContain("bibliography_lookup");
+      expect(payload).toContain("unresolved_cross_references");
+      expect(payload.includes("read_pdf_page_image")).toBe(provider === "ollama" || provider === "deepseek");
+      expect(payload).not.toMatch(/workspace_notes|incurator_evidence_pack/);
+      expect(payload.length).toBeLessThan(2400); // 7112 before compression on CLI
+    }
+  );
 
   it("appends a read-only recency anchor LAST so its invariants get strongest attention (v0.19.0)", () => {
     const messages = buildQuickQueryMessages({
@@ -180,6 +325,21 @@ describe("quick query context builder", () => {
     expect(user).toContain("read-only: do NOT output any ai-agent-edit blocks");
     // The anchor sits after the question (recency position).
     expect(user.indexOf("<critical_invariants>")).toBeGreaterThan(user.indexOf("Question:"));
+  });
+
+  it("preserves the final boundary without instructions for dropped evidence", () => {
+    const messages = buildQuickQueryMessages({
+      selectedText: "X".repeat(36_000), question: "이건?",
+      previousTurns: [{ question: "Q", answer: "A" }],
+      pinnedContextRefs: [{ type: "file", label: "pinned", content: "Draft", isPinned: true }],
+      vaultEvidenceBlock: "<incurator_evidence_pack>Notes</incurator_evidence_pack>",
+    });
+    expect(messages[0].content).not.toMatch(/incurator_evidence_pack|pinned_sources|same popover/);
+    const user = String(messages[1].content);
+    expect(user).toContain("Omitted to fit this turn");
+    expect(user).toContain("X".repeat(36_000));
+    expect(user).toContain("이건?");
+    expect(user.endsWith("</critical_invariants>")).toBe(true);
   });
 
   it("adds ephemeral popover follow-up turns without chat-sidebar history", () => {
@@ -241,14 +401,12 @@ describe("quick query context builder", () => {
     expect(user).not.toContain("<pinned_sources>");
   });
 
-  it("system prompt allows parametric fallback for popover (v0.53.2)", () => {
+  it("final boundary allows parametric fallback for popover (v0.53.2)", () => {
     const messages = buildQuickQueryMessages({
       selectedText: "camera projection",
       question: "수식 알려줘",
     });
-    const system = String(messages[0].content);
-    // The system prompt must allow the LLM to use general knowledge as a fallback.
-    expect(system).toContain("general knowledge");
+    expect(messages[1].content).toContain("general knowledge");
   });
 });
 
@@ -260,10 +418,10 @@ describe("duty 2 — the popover surfaces the reader's own notes (v0.62.3)", () 
     // Measured live, asking "내가 쓴 다른 노트 중 관련된 게 있어?" about a selected
     // passage returned only sections of the SAME note, while the vault held 21
     // published sources matching the topic.
-    const block =
-      '<vault_evidence query="Plücker" route="local">\n' +
-      "03_Notes/Vision/Silhouette Based Reconstruction.md — Plücker line coords\n" +
-      "</vault_evidence>";
+    const block = formatCuratorContextPack({
+      ok: true,
+      items: [{ kind: "source_span", record_id: "SPAN-1", summary: "03_Notes/Vision/Silhouette Based Reconstruction.md — Plücker line coords" }],
+    }, "Plücker");
     const messages = buildQuickQueryMessages({
       selectedText: "Dual Quadric Q*와 Plücker Line 사이의 대수적 손실",
       question: "내가 쓴 다른 노트 중 관련된 게 있어?",
@@ -273,10 +431,10 @@ describe("duty 2 — the popover surfaces the reader's own notes (v0.62.3)", () 
     const system = messages.find((m) => m.role === "system")!.content;
 
     expect(user).toContain("Silhouette Based Reconstruction.md");
-    expect(user).toContain("<vault_evidence");
+    expect(user).toContain("<incurator_evidence_pack");
     // The block must not be silently present-but-unexplained: the model is told
     // what it is and to name the note, which is what duty 2 asks for.
-    expect(system).toContain("<vault_evidence>");
+    expect(system).toContain("<incurator_evidence_pack>");
     expect(system).toMatch(/own vault/i);
     expect(system).toMatch(/name the note/i);
   });
@@ -286,7 +444,16 @@ describe("duty 2 — the popover surfaces the reader's own notes (v0.62.3)", () 
       selectedText: "some text",
       question: "what is this?",
     });
-    expect(messages.find((m) => m.role === "user")!.content).not.toContain("<vault_evidence");
+    expect(messages.find((m) => m.role === "user")!.content).not.toContain("<incurator_evidence_pack");
+  });
+
+  it("keeps lookup status distinct from evidence even under budget pressure", () => {
+    const messages = buildQuickQueryMessages({
+      selectedText: "passage", question: "Related notes?",
+      resolvedReferencesBlock: "text ".repeat(12000), vaultEvidenceBlock: KNOWLEDGE_UNAVAILABLE,
+    });
+    expect(messages[1].content).toContain("<incurator_lookup_status>");
+    expect(messages[0].content).not.toContain("<incurator_evidence_pack>");
   });
 });
 
@@ -317,4 +484,17 @@ describe("the popover's retrieval query (v0.62.4)", () => {
       "what is a Plücker line?"
     );
   });
+});
+
+it("keeps optional mode instructions inside the read-only popup surface", () => {
+  const request = { selectedText: "selection", question: "compare" };
+  const [base] = buildQuickQueryMessages(request);
+  for (const knowledgeMode of ["search", "research", "discovery"] as const) {
+    const [system] = buildQuickQueryMessages({ ...request, knowledgeMode });
+    expect(system.content).toContain("Read-only");
+    expect(system.content).toContain(knowledgeMode === "search" ? "Search mode"
+      : knowledgeMode === "research" ? "Research mode" : "Discovery mode");
+    expect(system.content).not.toMatch(/curator_query|curator_fetch_context|<workspace_notes/);
+  }
+  expect(base.content).not.toContain("Discovery mode");
 });

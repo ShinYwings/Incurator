@@ -14,11 +14,20 @@ tracked files for provenance lookups.
 
 from __future__ import annotations
 
+import hashlib
 import re
+import time
 from dataclasses import dataclass, field
-from typing import Iterable
+from itertools import islice
+from typing import TYPE_CHECKING, Iterable
 
 from . import config as cfg
+from . import db
+
+if TYPE_CHECKING:
+    from .curate_yml import CurationPolicy
+    from .retrieval.engine import EngineHit
+    from .retrieval.lexical import LexicalQuery
 
 
 def _uses_llama_cpp_search_model(search_config: dict, *, include_reranker: bool = True) -> bool:
@@ -62,6 +71,10 @@ class SearchHit:
     # own counters (knowledge-value audit, 2026-08-07).
     record_type: str = ""
     support_status: str = ""
+    formula_status: str = ""
+    anchor: str = ""
+    passage: str = ""
+    truth_status: str = ""
 
 
 @dataclass
@@ -169,7 +182,7 @@ def update_index(paths: cfg.WikiPaths, *, embed: bool = False) -> IndexUpdateRes
                 outcome.embedded = ready > 0
                 return outcome
         _free_ollama_vram_before_llama_cpp(config, search_config, include_reranker=False)
-        embedder = providers.build_embedder(search_config, ollama_host=ollama_host)
+        embedder = providers.build_embedder(search_config, ollama_host=ollama_host, for_corpus=True)
         emb = embedding.embed_corpus(paths.state_db, embedder)
         outcome.embedded = (emb.embedded + emb.skipped) > 0
         if emb.degraded or emb.warning:
@@ -198,6 +211,10 @@ def query(
     families: set[str] | None = None,
     workspace_id: str = "default",
     persist: bool = True,
+    persist_empty: bool = True,
+    literal_question: str | None = None,
+    policy: CurationPolicy | None = None,
+    _equation_reserve: list[SearchHit] | None = None,
 ) -> SearchResults:
     """Run a DB-native hybrid search and return ranked, hydrated hits (v0.3.2).
 
@@ -222,21 +239,34 @@ def query(
         families:     Optional record-type filter (route-scoped retrieval).
         workspace_id: KRS/workspace id recorded on the persisted query trace.
         persist:      Persist a durable `QTR-` query trace.
+        persist_empty: Disable on an intermediate query that will retry an empty result.
+        literal_question: Original notation and links before translation.
+        policy:       Restrict return values and diagnostics to this workspace.
     """
-    from .retrieval import providers
+    from .retrieval import lexical, model_startup, providers
     from .retrieval.engine import HybridEngine
 
     config = cfg.load_config(paths)
     search_config = config.get("search", {})
-    _free_ollama_vram_before_llama_cpp(config, search_config, include_reranker=rerank)
-    ollama_host = (config.get("llm", {}).get("ollama", {}) or {}).get("host")
-    embedder = providers.build_embedder(search_config, ollama_host=ollama_host)
-    reranker = providers.build_reranker(search_config)
+    # Lexical lookups must leave other local workloads alone. Only an
+    # actual hybrid rank pass needs the second GGUF and its VRAM reservation.
+    want_hyde = mode == "hybrid" and rerank
+    prepared = model_startup.take(config) if want_hyde else None
+    if prepared is not None:
+        embedder, reranker = prepared
+    else:
+        if mode in ("hybrid", "vec"):
+            _free_ollama_vram_before_llama_cpp(config, search_config, include_reranker=want_hyde)
+        ollama_host = (config.get("llm", {}).get("ollama", {}) or {}).get("host")
+        embedder = (
+            providers.build_embedder(search_config, ollama_host=ollama_host)
+            if mode in ("hybrid", "vec") else None
+        )
+        reranker = providers.build_reranker(search_config) if want_hyde else None
 
     # Tier-2 LLM query expansion (lex/vec/hyde) only on the answer path, where one
     # extra LLM call is acceptable alongside synthesis. Fail-safe → Tier-1 only.
     expander = None
-    want_hyde = mode == "hybrid" and rerank
     if want_hyde:
         from .retrieval.query_expander import build_query_expander
         expander = build_query_expander(config, want_hyde=True)
@@ -245,39 +275,269 @@ def query(
         paths.state_db, search_config, embedder=embedder, reranker=reranker,
         expander=expander,
     )
+    # Direct references are independent of translated query expansion. The
+    # semantic ranker still runs once, even when a symbol has an exact match.
+    from .retrieval.literal import source_matches
+
+    started = time.monotonic()
+    raw = literal_question if literal_question is not None else question
+    warnings: list[str] = []
+    direct = []
+    if mode in ("lex", "hybrid") and limit > 0 and (not families or "source_span" in families):
+        direct = source_matches(paths.state_db, raw, question, policy, warnings)[:limit]
+    # An indexed report can become stale while ranking. Only the final,
+    # checked result can be persisted. ContextService owns its own root.
+    scoped = bool(policy and (policy.source_include or policy.source_exclude))
+    composite = bool(direct or warnings or scoped or not persist_empty)
+    # The existing reranker scores the whole fused list. A non-persisting
+    # local evidence request can inspect a second page without scoring twice.
+    extra = min(limit, 8) if _equation_reserve is not None and not persist and not direct else 0
     result = engine.search(
         question,
         families=families,
         mode=mode,
-        limit=limit,
+        limit=limit + extra,
         min_score=min_score,
         rerank=rerank,
         want_hyde=want_hyde,
         workspace_id=workspace_id,
-        persist=persist,
+        persist=False,
     )
+    warnings.extend(result.warnings)
+    native = result.hits
+    tail = []
+    if extra:
+        # Partition *before* filtering. Denied or retired primary hits
+        # must never admit a lower-ranked ordinary candidate in their place.
+        boundary = sum((h.ranked_position or i) <= limit for i, h in enumerate(native, 1))
+        if not result.fallback_mode:
+            # A damaged provenance payload must not enter the scope lookup.
+            tail = [
+                h for h in native[boundary:] if h.record_type == "knowledge_unit"
+                and isinstance(h.source_span_ids, list) and 0 < len(h.source_span_ids) <= 16
+                and all(isinstance(sid, str) and sid for sid in h.source_span_ids)
+            ]
+        native = native[:boundary]
+        if "fused" in result.retrieval_trace:
+            result.retrieval_trace["fused"] = result.retrieval_trace["fused"][:limit]
+    # A parent can reuse this trace even on a non-persisting read. Remove
+    # excluded document identities and keep only their count for budgeting.
+    # Never discard individual backing spans from mixed-source claims.
+    if scoped and policy is not None:
+        from .retrieval.evidence import _scope_filter_spans
 
+        permitted = set(_scope_filter_spans(
+            paths.state_db, list({sid for h in native + tail for sid in h.source_span_ids}), policy,
+        ))
+        primary_count = len(native)
+        native = [h for h in native if h.source_span_ids and permitted.issuperset(h.source_span_ids)]
+        tail = [h for h in tail if h.source_span_ids and permitted.issuperset(h.source_span_ids)]
+        result.retrieval_trace.pop("fused", None)
+        if len(native) < primary_count:
+            result.retrieval_trace["policy_excluded"] = primary_count - len(native)
+
+    current = _current_graph_hits(paths, native)
+    if len(current) != len(native):
+        warnings.append("stale graph evidence omitted during index refresh")
+        native = current
+    if "fused" in result.retrieval_trace:
+        # Pre-rerank diagnostics can name documents that never made the final
+        # cut. Do not expose an unchecked graph identity through this path.
+        checked = {hit.doc_id for hit in native}
+        result.retrieval_trace["fused"] = [
+            row for row in result.retrieval_trace["fused"]
+            if row["doc_id"] in checked
+            or not row["doc_id"].startswith(("DOC-community_report-", "DOC-synthesis_node-"))
+        ]
+
+    # Two distinct spans can share a CTX page. Only an identical typed
+    # record is a duplicate. Keep all remaining native alternatives in order.
+    promoted = {m.span_id for m in direct}
+    native = [h for h in native if not (h.record_type == "source_span" and h.record_id in promoted)]
+    if direct:
+        native = native[:limit - len(direct)]
+    parsed = lexical.parse_query(question)
     hits = [
         SearchHit(
-            full_path=h.full_path,
-            title=h.title,
-            score=h.score,
-            snippet=h.snippet,
-            full_content=h.full_content if hydrate else "",
-            docid=h.record_id,
-            source_span_ids=h.source_span_ids,
-            record_type=h.record_type,
-            support_status=h.support_status,
-        )
-        for h in result.hits
+            full_path=m.path, title=m.title, score=1.0,
+            snippet=_matched_passage(m.body, parsed, 280, m.focus),
+            full_content=m.body if hydrate else "", docid=m.span_id,
+            source_span_ids=[m.span_id], record_type="source_span",
+            anchor="formula" if m.focus else "note",
+            passage=_matched_passage(m.body, parsed, 1200, m.focus) if hydrate else "",
+        ) for m in direct
     ]
+    for index, h in enumerate(native + tail):
+        target = hits if index < len(native) else _equation_reserve
+        assert target is not None
+        target.append(SearchHit(
+            full_path=h.full_path, title=h.title, score=h.score,
+            snippet=_matched_passage(h.full_content or h.snippet, parsed, 280),
+            full_content=h.full_content if hydrate else "", docid=h.record_id,
+            source_span_ids=h.source_span_ids, record_type=h.record_type,
+            support_status=h.support_status, formula_status=h.formula_status, truth_status=h.truth_status,
+        ))
+    trace = result.retrieval_trace
+    if composite:
+        trace["literal"] = {"formula": sum(bool(m.focus) for m in direct),
+                            "note": sum(not m.focus for m in direct)}
+        trace["latency_ms"] = int((time.monotonic() - started) * 1000)
+    if persist and (hits or persist_empty):
+        ids = [m.doc_id for m in direct] + [h.doc_id for h in native]
+        spans = list(dict.fromkeys(s for h in hits for s in h.source_span_ids))
+        result.trace_id = db.insert_query_trace(
+            paths.state_db, route="local",
+            route_reason="scoped_hybrid_search" if composite else "hybrid_engine",
+            workspace_id=workspace_id, question_hash=hashlib.sha256(question.encode()).hexdigest(),
+            evidence=[{"doc_id": key, "record_id": h.docid, "score": h.score}
+                      for key, h in zip(ids, hits)],
+            source_span_ids=spans if composite else sorted(spans),
+            retrieval_trace=trace, warnings=warnings, latency_ms=trace.get("latency_ms"),
+        )
     return SearchResults(
-        hits=hits,
-        fallback_mode=result.fallback_mode,
-        warnings=result.warnings,
-        trace_id=result.trace_id,
-        retrieval_trace=result.retrieval_trace,
+        hits=hits, fallback_mode=result.fallback_mode, warnings=warnings,
+        trace_id=result.trace_id, retrieval_trace=result.retrieval_trace,
     )
+
+
+def _current_graph_hits(paths: cfg.WikiPaths, hits: list[EngineHit]) -> list[EngineHit]:
+    """Reject obsolete report and synthesis rows even before FTS is rebuilt."""
+    from .db._entities import _supported_reports
+    from .db.schema import _chunked
+    from .pipeline.synthesis import current_synthesis_nodes
+    from .retrieval.materializer import report_document, synthesis_document
+
+    graph = [h for h in hits if h.record_type in ("community_report", "synthesis_node")]
+    if not graph:
+        return hits
+    # Reuse the writer's projection for identical dependency serialization.
+    # Check the actual ranked body and references too, since a new document
+    # with the same id could have replaced the indexed row during ranking.
+    path = paths.state_db
+    accepted = set()
+    with db.connect(path) as conn:
+        conn.execute("BEGIN")
+        # A peer can invalidate a claim without changing the report or its
+        # projection. Recheck the ranked reports' distinct relations together
+        # in this post-ranking snapshot, including links on older reports.
+        ids = sorted({h.record_id for h in graph if h.record_type == "community_report"})
+        rows = [
+            row for batch in _chunked(ids)
+            for row in conn.execute(
+                "SELECT * FROM community_reports WHERE id IN (" + ",".join("?" for _ in batch) + ")",
+                batch,
+            )
+        ]
+        reports = {r["id"]: r for r in _supported_reports(conn, rows)}
+        nodes = (
+            {n["id"]: n for n in current_synthesis_nodes(path, conn=conn)}
+            if any(h.record_type == "synthesis_node" for h in graph) else {}
+        )
+        for hit in graph:
+            if hit.record_type == "community_report":
+                row = reports.get(hit.record_id)
+                if not row:
+                    continue
+                doc = report_document(row, {})
+            else:
+                row = nodes.get(hit.record_id)
+                if not row:
+                    continue
+                doc = synthesis_document(row, {})
+            if (doc["doc_id"] == hit.doc_id and doc["body"] == hit.full_content
+                    and (doc["title"] or hit.record_id) == hit.title
+                    and row["source_span_ids"] == hit.source_span_ids
+                    and conn.execute(
+                        "SELECT 1 FROM search_documents WHERE doc_id=? AND dependency_hash=?",
+                        (hit.doc_id, doc["dependency_hash"]),
+                    ).fetchone()):
+                accepted.add(hit.doc_id)
+    return [h for h in hits if h.record_type not in ("community_report", "synthesis_node")
+            or h.doc_id in accepted]
+
+
+def _matched_passage(
+    body: str, parsed: LexicalQuery, width: int, focus: tuple[int, int] | None = None,
+) -> str:
+    """Project an already ranked hit without changing the authoritative text."""
+    if len(body) <= width:
+        return body
+
+    # Anchor the slice on the matched delimiters, not whichever question
+    # word happened to survive English derivation. Never imply a clipped
+    # display is a complete equation.
+    if focus is not None:
+        return _passage_window(body, width, *focus)
+
+    # Lowercase once for fast literal scans. If Unicode casing expands the
+    # source (e.g. İ), match on the original so offsets remain valid.
+    text = body.lower()
+    flags = 0
+    if len(text) != len(body):
+        text, flags = body, re.IGNORECASE
+
+    # Favor exact phrases while allowing different spacing in the source.
+    phrases = parsed.phrases[:4]
+    if not phrases and not parsed.excludes and len(parsed.terms) > 1:
+        phrases = (parsed.raw,)
+    for phrase in phrases:
+        if len(phrase) > 280:
+            continue
+        words = (phrase if flags else phrase.lower()).split()
+        pattern = r"\s+".join(map(re.escape, words))
+        match = re.search(pattern, text, flags)
+        if match and len(match[0]) <= width:
+            break
+    else:
+        # Sample both ends so a pasted selection cannot crowd out a trailing
+        # subject. Prefer a distinctive term over a repeated heading. Cap
+        # term scans and occurrence counts independently of document size.
+        terms = parsed.terms
+        if not terms and parsed.phrases:
+            # A quote may be longer than the preview. Recover its words at
+            # the edges without splitting the entire pasted quotation.
+            phrase = parsed.phrases[0]
+            terms = tuple(phrase.split(None, 8)[:8] + phrase.rsplit(None, 8)[-8:])
+        if len(terms) > 16:
+            terms = terms[:8] + terms[-8:]
+        candidates = []
+        for term in dict.fromkeys(terms):
+            if len(term) > 280:
+                continue
+            hits = re.finditer(re.escape(term if flags else term.lower()), text, flags)
+            first = next(hits, None)
+            if first:
+                repeats = sum(1 for _ in islice(hits, 7))
+                candidates.append((repeats, -len(term), first))
+        if not candidates:
+            return _passage_window(body, width, 0, 0)
+        match = min(candidates, key=lambda candidate: candidate[:2])[2]
+
+    # Leave more space for the explanation following a heading, shifting
+    # unused room at either edge back onto the source. Return a verbatim slice.
+    return _passage_window(body, width, *match.span())
+
+
+def _passage_window(body: str, width: int, left: int, right: int) -> str:
+    # Preserve an expression containing the match as a unit. If a *different*
+    # expression straddles an edge, omit that fragment instead of leaving a
+    # dangling delimiter that changes how the rest of the prompt is read.
+    from .retrieval.notation import _REGIONS
+
+    math = [m.span() for m in _REGIONS.finditer(body) if m["math"]] if "$" in body else []
+    for a, b in math:
+        if a <= left < b or a < right <= b:
+            left, right = min(a, left), max(b, right)
+    if right - left > width and math:
+        return "[Expression exceeds this excerpt. Open the cited source.]"[:width]
+    start = max(0, min(left - (width - (right - left)) // 3, len(body) - width))
+    end = start + width
+    for a, b in math:
+        if a < start < b:
+            start = b
+        if a < end < b:
+            end = a
+    return body[start:end]
 
 
 def _snippet(text: str, query: str, *, width: int = 320) -> str:

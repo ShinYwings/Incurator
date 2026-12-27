@@ -16,6 +16,7 @@ See ``docs/specs/system_behavior/SYSTEM_BEHAVIOR.md`` §18–§19.
 from __future__ import annotations
 
 import re
+import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,6 +72,7 @@ def create_insight_from_classification(
     workspace_id: str = "",
     source_event_id: str = "",
     evidence: list | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> str:
     """Create a provisional insight candidate for a derived insight / contradiction.
 
@@ -88,6 +90,7 @@ def create_insight_from_classification(
         confidence=classification.confidence,
         status=status,
         prompt_run_id=classification.trace_id,
+        conn=conn,
     )
 
 

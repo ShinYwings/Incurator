@@ -13,6 +13,8 @@ from typing import Any, Iterable
 
 from .. import constants as consts
 from .. import db
+from ..source_identity import normalize_relpath
+from ..db._entities import _CURRENT_EMBEDDING_SQL, _graph_supports, _register_chunk_check, _supported_relations, _supported_reports
 
 __all__ = ["MaterializeResult", "materialize_search_documents"]
 
@@ -43,7 +45,17 @@ def _json_hash(payload: Any) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def pdf_page_revision(span: dict, source_hash: str, page: int, *, file_only: bool) -> str:
+    # Page-only repairs must invalidate navigation independently of vectors.
+    # Bind the exact physical page to this occurrence and registered revision,
+    # so an old projection or a reassigned document cannot authorize a jump.
+    return _json_hash([span["source_id"], span["id"], span["relpath"], source_hash,
+                       span["content_hash"], page, span["section_title"], span["toc_id"], file_only])
+
+
 def _loads_list(raw: Any) -> list:
+    if isinstance(raw, list):
+        return raw
     if not raw:
         return []
     try:
@@ -117,6 +129,53 @@ def _build_doc(
     }
 
 
+def report_document(row: dict, span_source_ids: dict[str, int]) -> dict:
+    span_ids = [str(v) for v in _loads_list(row.get("source_span_ids"))]
+    body = "\n\n".join(
+        part for part in (str(row.get("summary") or ""), str(row.get("full_content") or "")) if part
+    )
+    return _build_doc(
+        record_type="community_report",
+        record_id=str(row["id"]),
+        source_id=_first_source_id(span_ids, span_source_ids),
+        title=str(row.get("title") or ""),
+        body=body,
+        source_span_ids=span_ids,
+        dependency_parts={
+            "dependency_hash": row.get("dependency_hash"),
+            "entity_ids": _loads_list(row.get("entity_ids")),
+            "relation_ids": _loads_list(row.get("relation_ids")),
+        },
+        provenance={
+            "community_key": row.get("community_key"),
+            "level": row.get("level"),
+            "rank": row.get("rank"),
+        },
+    )
+
+
+def synthesis_document(row: dict, span_source_ids: dict[str, int]) -> dict:
+    span_ids = [str(v) for v in _loads_list(row.get("source_span_ids"))]
+    body = "\n\n".join(
+        part for part in (str(row.get("statement") or ""), str(row.get("full_content") or "")) if part
+    )
+    return _build_doc(
+        record_type="synthesis_node",
+        record_id=str(row["id"]),
+        source_id=_first_source_id(span_ids, span_source_ids),
+        title=str(row.get("title") or ""),
+        body=body,
+        projection_path=_projection_path("synthesis_node", row, {}),
+        source_span_ids=span_ids,
+        dependency_parts={
+            "dependency_hash": row.get("dependency_hash"),
+            "community_report_ids": _loads_list(row.get("community_report_ids")),
+            "concept_ids": _loads_list(row.get("concept_ids")),
+        },
+        provenance={"confidence": row.get("confidence")},
+    )
+
+
 def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
     now = db._now_iso()
     with db.connect(db_path) as conn:
@@ -174,8 +233,14 @@ def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
         else:
             conn.execute("DELETE FROM search_documents")
 
-        conn.execute("DELETE FROM search_documents_fts")
-        conn.execute("DELETE FROM search_documents_fts_tri")
+        # DELETE subtracts terms derived from the old content. If a posting
+        # already diverged, subtraction can leave stale terms for a reused
+        # rowid. Reset the empty inverted index before tokenizing the new rows
+        # once, in this same transaction. Never do this on a query.
+        tables = ("search_documents_fts", "search_documents_fts_tri")
+        for tbl in tables:
+            conn.execute(f"DELETE FROM {tbl}")
+            conn.execute(f"INSERT INTO {tbl}({tbl}) VALUES('rebuild')")
         fts_rows = [
             (
                 doc["title"],
@@ -187,7 +252,7 @@ def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
             for doc in docs
         ]
         if fts_rows:
-            for tbl in ("search_documents_fts", "search_documents_fts_tri"):
+            for tbl in tables:
                 conn.executemany(
                     f"INSERT INTO {tbl} (title, body, record_type, record_id, doc_id) "
                     "VALUES (?, ?, ?, ?, ?)",
@@ -197,19 +262,22 @@ def _sync_docs(db_path: Path, docs: list[dict[str, Any]]) -> None:
 
 def _current_embedding_count(db_path: Path) -> int:
     with db.connect(db_path) as conn:
+        _register_chunk_check(conn)
         row = conn.execute(
-            """
+            f"""
             SELECT COUNT(*)
             FROM search_embeddings e
             JOIN search_chunks c ON c.chunk_id = e.chunk_id
-            WHERE e.status = 'ready'
-              AND e.input_hash = c.input_hash
+            JOIN search_documents d ON d.doc_id = c.doc_id
+            WHERE {_CURRENT_EMBEDDING_SQL}
             """
         ).fetchone()
     return int(row[0] or 0)
 
 
-def _hydrated_span_texts(db_path: Path, span_ids: list[str]) -> dict[str, str]:
+def _hydrated_span_texts(
+    db_path: Path, span_ids: list[str], locations: dict[str, dict],
+) -> dict[str, str]:
     """Full span text, recovered by re-parsing the source and matching on hash.
 
     Lazily imported: `pipeline.compile` imports this module, so a module-level
@@ -223,7 +291,7 @@ def _hydrated_span_texts(db_path: Path, span_ids: list[str]) -> dict[str, str]:
     try:
         from ..pipeline.compile import hydrate_spans
 
-        return hydrate_spans(db_path, span_ids)
+        return hydrate_spans(db_path, span_ids, locations)
     except Exception:  # noqa: BLE001 - degrade to previews, and say so
         _LOG.warning(
             "could not hydrate span text for the search index; "
@@ -243,7 +311,11 @@ def materialize_search_documents(
     the model-free materialization step always succeeds; embedding count stays
     zero here and is filled by ``wiki reindex --embed`` / compile's embed pass.
     """
+    from ..pipeline.synthesis import current_synthesis_nodes
+
     with db.connect(db_path) as conn:
+        # Read graph membership and layer freshness from one SQLite snapshot.
+        conn.execute("BEGIN")
         sources = {
             int(row["id"]): dict(row)
             for row in conn.execute("SELECT * FROM sources ORDER BY id").fetchall()
@@ -318,13 +390,14 @@ def materialize_search_documents(
                 "ORDER BY e.id"
             ).fetchall()
         ]
-        relations = [
+        supports, _ = _graph_supports(conn, serving=True)
+        relations = _supported_relations(conn, [
             dict(row)
             for row in conn.execute(
                 "SELECT * FROM graph_relations "
                 "WHERE lifecycle_status = 'active' ORDER BY id"
             ).fetchall()
-        ]
+        ], supports)
         all_relation_entity_ids = {
             str(value)
             for row in conn.execute(
@@ -332,17 +405,10 @@ def materialize_search_documents(
             ).fetchall()
             for value in (row["source_entity_id"], row["target_entity_id"])
         }
-        reports = [
-            dict(row)
-            for row in conn.execute(
-                "SELECT * FROM community_reports "
-                "WHERE retired_at IS NULL ORDER BY id"
-            ).fetchall()
-        ]
-        syntheses = [
-            dict(row)
-            for row in conn.execute("SELECT * FROM synthesis_nodes ORDER BY id").fetchall()
-        ]
+        reports = _supported_reports(
+            conn, conn.execute("SELECT * FROM community_reports WHERE retired_at IS NULL ORDER BY id"), supports,
+        )
+        syntheses = sorted(current_synthesis_nodes(db_path, conn=conn), key=lambda row: row["id"])
 
     span_source_ids = {str(row["id"]): int(row["source_id"]) for row in spans}
     live_span_ids = set(span_source_ids)
@@ -420,9 +486,9 @@ def materialize_search_documents(
     # `text_preview` is left alone: SCHEMA.md locks it immutable, and rewriting it
     # would move `content_hash` and therefore span identity, which 20,230
     # knowledge_units and 19,521 claim_supports are anchored to.
-    # ONLY the spans the preview actually truncated. A preview shorter than the
-    # cap already holds the whole span, so hydrating it buys nothing and costs
-    # twice:
+    # Replace the body ONLY for spans the preview truncated. Short spans
+    # can require location verification too, but replacing the preview
+    # solely to expand whitespace would incur two costs:
     #
     #  - `hydrate_spans` re-parses the SOURCE FILE. `materialize_search_documents`
     #    is called about 2N+2 times per `wiki add`/`wiki sync` from six sites in
@@ -442,14 +508,48 @@ def materialize_search_documents(
         if len(str(row.get("text_preview") or "")) >= source_spans._PREVIEW_CHARS
     ]
     truncated_ids = set(truncated)
-    span_full_text = _hydrated_span_texts(db_path, truncated)
+    # Short PDF and moved passages also need a verified destination. Retain
+    # their original preview bytes. Only long spans use the full re-parsed body.
+    locations: dict[str, dict] = {}
+    inspect = [
+        row["id"] for row in spans if row["id"] in truncated_ids
+        or sources[row["source_id"]]["file_type"] == "pdf"
+        or (sources[row["source_id"]]["file_type"] == "md" and (
+            row["span_type"] == "heading_section"
+            or normalize_relpath(row["relpath"]) != normalize_relpath(sources[row["source_id"]]["relpath"])
+        ))
+    ]
+    span_full_text = _hydrated_span_texts(db_path, inspect, locations)
     preview_fallbacks = 0
 
     for row in spans:
         source_id = int(row["source_id"])
+        source = sources[source_id]
+        location = locations.get(row["id"], {})
+        navigation: dict[str, Any] = {}
+        if source["file_type"] == "pdf":
+            # The old section start can differ from the paragraph's physical
+            # page. Keep the indexed title stable, suppress its stale anchor.
+            page = location.get("page_number")
+            if (type(page) is int and page > 0 and row["id"] in span_full_text
+                    and normalize_relpath(row["relpath"]) == normalize_relpath(source["relpath"])):
+                # A unique physical page can still have several bookmarks.
+                # Bind the heading decision to the page proof independently
+                # of the document title used for ranking and embedding.
+                file_only = location.get("file_only") is True or page != row["page_number"]
+                navigation["pdf_page_revision"] = pdf_page_revision(
+                    row, source["content_hash"], page, file_only=file_only,
+                )
+            else:
+                page = None
+                file_only = True
+            if file_only:
+                navigation.update(file_only=True, toc_id=None)
+            navigation["page_number"] = page
+        row = {**row, **location}
         title = str(row.get("section_title") or sources.get(source_id, {}).get("relpath") or "")
         span_id = str(row["id"])
-        hydrated = span_full_text.get(span_id)
+        hydrated = span_full_text.get(span_id) if span_id in truncated_ids else None
         if hydrated:
             body = hydrated
         elif span_id not in truncated_ids:
@@ -480,8 +580,10 @@ def materialize_search_documents(
             provenance={
                 "relpath": row.get("relpath"),
                 "span_type": row.get("span_type"),
+                **({"file_only": True} if "section_title" in locations.get(span_id, {}) else {}),
                 "page_number": row.get("page_number"),
                 "toc_id": row.get("toc_id"),
+                **navigation,
             },
         ))
 
@@ -561,50 +663,8 @@ def materialize_search_documents(
             },
         ))
 
-    for row in reports:
-        span_ids = [str(v) for v in _loads_list(row.get("source_span_ids"))]
-        body = "\n\n".join(
-            part for part in (str(row.get("summary") or ""), str(row.get("full_content") or "")) if part
-        )
-        docs.append(_build_doc(
-            record_type="community_report",
-            record_id=str(row["id"]),
-            source_id=_first_source_id(span_ids, span_source_ids),
-            title=str(row.get("title") or ""),
-            body=body,
-            source_span_ids=span_ids,
-            dependency_parts={
-                "dependency_hash": row.get("dependency_hash"),
-                "entity_ids": _loads_list(row.get("entity_ids")),
-                "relation_ids": _loads_list(row.get("relation_ids")),
-            },
-            provenance={
-                "community_key": row.get("community_key"),
-                "level": row.get("level"),
-                "rank": row.get("rank"),
-            },
-        ))
-
-    for row in syntheses:
-        span_ids = [str(v) for v in _loads_list(row.get("source_span_ids"))]
-        body = "\n\n".join(
-            part for part in (str(row.get("statement") or ""), str(row.get("full_content") or "")) if part
-        )
-        docs.append(_build_doc(
-            record_type="synthesis_node",
-            record_id=str(row["id"]),
-            source_id=_first_source_id(span_ids, span_source_ids),
-            title=str(row.get("title") or ""),
-            body=body,
-            projection_path=_projection_path("synthesis_node", row, source_contexts),
-            source_span_ids=span_ids,
-            dependency_parts={
-                "dependency_hash": row.get("dependency_hash"),
-                "community_report_ids": _loads_list(row.get("community_report_ids")),
-                "concept_ids": _loads_list(row.get("concept_ids")),
-            },
-            provenance={"confidence": row.get("confidence")},
-        ))
+    docs.extend(report_document(row, span_source_ids) for row in reports)
+    docs.extend(synthesis_document(row, span_source_ids) for row in syntheses)
 
     from . import embedding
 

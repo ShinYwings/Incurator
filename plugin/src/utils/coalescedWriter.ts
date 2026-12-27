@@ -1,8 +1,8 @@
 /**
  * Collapse a burst of "save everything" calls into one write.
  *
- * `sessions.json` is rewritten in full on every save, and sending one chat
- * message triggers SIX `persistCurrentSession()` calls (user message, assistant
+ * `sessions.json` is rewritten in full on every save. Sending one chat
+ * message used to trigger six `persistCurrentSession()` calls (user message,
  * placeholder, materialized context refs, and the finally blocks). Each one deep
  * cloned the whole structure via `JSON.parse(JSON.stringify(...))` and then did a
  * read + parse + merge + stringify + write of the file.
@@ -19,15 +19,15 @@
  * flight is not folded into it -- that write's snapshot was already taken, so
  * the newer state gets its own write.
  */
-export function createCoalescedWriter<T>(
+export function createCoalescedWriter<T, Result = void>(
   snapshot: () => T,
-  write: (value: T) => Promise<void>,
-): { save: () => Promise<void>; inFlight: () => boolean } {
+  write: (value: T) => Promise<Result>,
+): { save: () => Promise<Result>; inFlight: () => boolean; pending: () => boolean } {
   let tail: Promise<void> = Promise.resolve();
-  let queued: Promise<void> | null = null;
+  let queued: Promise<Result> | null = null;
   let running = false;
 
-  const save = (): Promise<void> => {
+  const save = (): Promise<Result> => {
     // A batch is already queued and has NOT yet taken its snapshot, so it will
     // capture this caller's state too. Join it instead of adding a write.
     if (queued) return queued;
@@ -58,9 +58,11 @@ export function createCoalescedWriter<T>(
         });
       });
 
-    tail = queued.catch(() => undefined);
+    // Return this batch's proof only to its callers. The serializer needs
+    // ordering alone and must not retain an entire committed history.
+    tail = queued.then(() => undefined, () => undefined);
     return queued;
   };
 
-  return { save, inFlight: () => running };
+  return { save, inFlight: () => running, pending: () => queued !== null };
 }

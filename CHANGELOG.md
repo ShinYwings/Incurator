@@ -2,6 +2,352 @@
 
 All notable changes to Incurator are documented here.
 
+## [0.87.5] - 2026-12-27
+
+### Fixed
+
+- Recover earlier method claims alongside separately verified qualifications
+  in deep paper lookups, including statements late in long paragraphs.
+- Use original paper text to locate a corresponding project passage and
+  distinguish a proposed experiment from the closest existing attempt.
+  Prefer supported method descriptions over repeated graph labels.
+- Reuse a single read snapshot for each graph walk and seed group.
+  Record a complete group of paths in one transaction.
+
+## [0.87.4] - 2026-12-27
+
+### Fixed
+
+- Keep private session files out of direct Codex searches with a per-run
+  native filesystem policy, including when automatic Knowledge is off.
+- Reduce redundant session reads and copying while retaining disk updates,
+  deletion markers and local edits queued during an atomic save.
+- Match technical terms in method paragraphs and connect qualifying
+  passages across pages even when the authors paraphrase a limitation.
+  Reuse verified paper and note locations during Research and Discovery.
+
+## [0.87.3] - 2026-12-27
+
+### Fixed
+
+- Research and Discovery check for a qualifying passage on a different
+  page of the same paper. Keep both page references and verify the
+  exception against the source before presenting it alongside the method.
+- Keep measurements together, supply original line ranges and consider
+  eligible recent notes beyond the first sixteen matches when requested.
+  Encourage reuse of verified excerpts and batch independent checks.
+
+## [0.87.2] - 2026-12-27
+
+### Fixed
+
+- Recover complete equation groups in Search when compound Korean
+  particles or English terminology hide the matching section. Verify
+  renamed notes against both workspace paths and the current file.
+- Prioritize method paragraphs over figure labels and preprint references.
+  Research and Discovery can use a uniquely identified paper's verified
+  passages alongside graph evidence, avoiding redundant global reranking.
+  Retain ordinary retrieval when the paper or its subject is uncertain.
+
+## [0.87.1] - 2026-12-27
+
+### Fixed
+
+- Keep PDF evidence on physical pages even when the outline skips the
+  preamble or repeats a page. Verify page links against the source, retain
+  older passage IDs and omit unverified jump targets. A full text index
+  refresh also clears obsolete postings in both lexical indexes.
+- Skip unnecessary section scans for lexical lookup.
+  Focus long workspace excerpts on nearby terms across table rows.
+  Defer standalone bibliography entries for method questions while
+  keeping explicit citation requests and fallback evidence available.
+
+## [0.87.0] - 2026-12-27
+
+### Added
+
+- Select Search, Research, Discovery or Off in the Knowledge control.
+  Search uses lightweight native source and section lookup. Research
+  compares project observations and primary evidence. Discovery asks
+  for an evidence-backed hypothesis, an alternative and a test that
+  could reject it. Earlier Off settings remain disabled.
+- The optional `wiki plugin context fetch --knowledge-mode` selects
+  a retrieval strategy. Earlier callers keep their existing behavior.
+- Deeper sidebar modes consider relevant dated project notes while
+  keeping named files and explicit dates in scope. Project excerpts
+  stay separate from the shared index.
+
+### Fixed
+
+- Match bare identifiers followed by common Korean particles in Search.
+  Keep related reports visible alongside original passages under tight
+  Discovery limits. Respect workspace restrictions on every route.
+- Identify supported Zotero PDF excerpts by reference label and indexed
+  page. Corroborate interrupted columns with a separate verified passage
+  where possible. Treat unreadable regions as missing evidence.
+- Preserve leading pages, same-page headings and protected blocks on
+  new PDF layout inference. Keep prior citations readable by hash.
+  Existing source indexes are unchanged.
+- Recover after a backend update, disclose unavailable retrieval, and
+  wrap controls in narrow sidebars.
+
+## [0.86.0] - 2026-12-27
+
+### Added
+
+- `wiki plugin context fetch --max-items` bounds the initial evidence
+  returned after ranking. Matching sidebar builds ask for twelve items
+  and retain remaining evidence for expansion against the same snapshot.
+
+### Fixed
+
+- Preserve truth and formula labels, detect incomplete citations, check
+  recorded dependencies and conflicts, reject changed evidence even with
+  unchanged source spans, and report verification limits.
+- Preserve multibyte characters across process output boundaries. Protect
+  the next draft during saves, surface failures and cancel pending searches.
+- Reduce repeated session writes and parsing. Use the preceding question
+  for short follow-ups when the document context is unchanged and clear.
+  Distinguish prior citations from current results and protect the surviving
+  conversation when sync removes the active chat during a save.
+- Reduce vector memory duplication, reject invalid vectors and resolve
+  merged entity names to their surviving records.
+- Keep aliased citations in their table cells and preserve note links
+  whose headings or labels resemble PDF page or section references.
+
+## [0.85.7] - 2026-12-26
+
+### Fixed
+
+- Reduce unnecessary repetition in direct Knowledge answers while retaining
+  the key reasoning, assumptions, exact source links and requested detail.
+  Keep the selected model and reasoning effort.
+- Reduce scattered disk reads during the first parallel vector lookup on
+  eligible Apple Silicon installations. Warm the local file cache once
+  after admission. SQLite still checks all evidence and scores every
+  candidate even if the optional warm-up fails.
+
+## [0.85.6] - 2026-12-26
+
+### Fixed
+
+- Reduce Codex CLI startup work for Knowledge search terms. If an older
+  CLI rejects the new flags before inference, use the original invocation.
+- On supported Apple Silicon configurations, load the bundled local models
+  during remote question classification and read current vectors while
+  the CPU encodes the query. Keep the classification gate, fresh evidence
+  and full reranking. Recheck model files and database changes before use.
+
+## [0.85.5] - 2026-12-26
+
+### Fixed
+
+- Pass each report's own sources to synthesis. Require valid citations for
+  every insight before publishing. A failed or skipped refresh retains
+  existing synthesis pages.
+- Read supported reports once for both global summaries and their backing
+  evidence. Exclude indexed reports after their underlying claims lose
+  support, even before a rebuild.
+- Reuse SQLite connections inside ranking phases. Release readers before
+  model scoring and reload the evidence afterwards, keeping the original
+  candidate limits and ranking formulas.
+
+## [0.85.4] - 2026-12-26
+
+### Fixed
+
+- Keep the requested topic in a long project note when filename words
+  would displace it from the excerpt. Preserve file scores and order.
+- Build line previews after picking the returned pages. Avoid scanning
+  and tokenizing every matching note or PDF page a second time.
+
+## [0.85.3] - 2026-12-26
+
+### Fixed
+
+- Recover a directly cited or verified source equation when the Korean
+  query translation provider is unavailable. Reuse the existing ranking.
+- Read only the first native rank score per passage. Avoid reading past
+  the shorter classifier output when reranking Knowledge results.
+- Rank unambiguous Markdown filenames and paths from the question ahead
+  of body-only mentions within the active workspace. Keep matched snippets.
+- Carry verified note locations through citations and exclude fenced samples
+  from mathematical matches after parser boundary changes.
+- Withhold graph assertions awaiting sync without publishing permanent
+  invalidations back to peers. Recheck report citations before use.
+- Remove contradicted assertions from active graph generation. Preserve
+  independent valid support without attributing obsolete descriptions to it.
+- Apply source restrictions before limiting global and explore results.
+  Avoid saving excluded paths and handle large citation sets in batches.
+- Recover full Markdown passages after a verified move or a change in
+  parser boundaries. Require exact content before replacing a preview.
+- Speed up corpus indexing with the bundled Qwen3 model on supported Apple
+  Silicon. Retry failed Metal batches on CPU and retain CPU query embeddings.
+
+## [0.85.2] - 2026-12-26
+
+### Fixed
+
+- Preserve source filters and literal references when global retrieval falls
+  back to search. Skip empty graph summaries and stale synthesis layers.
+- Reject stale vectors during lookup and indexing. Commit each embedding
+  batch against the inputs it actually saw. Skip unused search models and
+  reduce the default Qwen3 working memory without shortening its input.
+- Prevent late graph responses from reviving retired reports. Publish a full
+  synthesis layer and its source dependencies together. Report partial
+  compilation failures accurately and refresh search even on partial success.
+- Keep concurrent feedback and verification events, enforce cumulative
+  expansion budgets and reject stale source snapshots. In Sources & Trace,
+  expand omitted evidence, show budget refusals and verify the requested
+  item without overwriting a newer result.
+
+## [0.85.1] - 2026-12-21
+
+### Fixed
+
+- Reuse validated PDF spans across worker and sidebar requests. Check source
+  revisions and parser identity, and reject damaged cache entries. Use Metal
+  for the default reranker on supported Apple Silicon installations.
+- Keep original Korean passages, compact derivations and equations directly
+  cited by the graph available to local answers when translation loses context.
+  Verify the current file and section before recovering a moved Markdown note.
+- Preserve source restrictions, complete equation excerpts and citations in
+  Knowledge prompts. Tell the assistant when automatic evidence lookup fails.
+  Link to the note itself when Obsidian cannot confirm an imported section title.
+
+## [0.85.0] - 2026-12-21
+
+### Added
+
+- For local questions in plain language, follow verified claims to
+  original equations and show relevant same-section candidates separately.
+- Recover unreadable graph extraction batches with one scoped subdivision.
+  Reuse validated sub-batches when resuming an interrupted document.
+
+### Fixed
+
+- Keep stale supports from proven discarded work visible in lint without
+  blocking publication of unrelated documents. Keep active checks strict.
+- Resolve graph endpoints in the batch that declared them. Bind relation
+  evidence to stable claim IDs after reconciliation.
+- Batch span registration and claim validation on long Markdown and PDF
+  inputs. Read report dependencies together during compiler audits.
+
+## [0.84.0] - 2026-12-21
+
+### Added
+
+- Find indexed L1 passages with an explicit note link, section, displayed
+  or inline equation, or a numbered LaTeX tag. Literal references survive
+  English search-term extraction. No embedding or index rebuild is required.
+- Pair a matching equation with a separately cited symbol definition from
+  the same section when the definition is unambiguous. Keep ranked evidence
+  visible alongside graph context on local questions.
+- Show claim support and available formula status in synthesis and Obsidian
+  evidence. Disclose items omitted from the provider prompt.
+
+### Fixed
+
+- Keep distinct verification and expansion handles for records sharing
+  a projection. Resolve equivalent Unicode paths across macOS and SQLite.
+- Apply workspace source restrictions to direct MCP search and avoid
+  presenting a clipped mathematical expression as complete.
+
+## [0.83.0] - 2026-12-21
+
+### Added
+
+- Ask the sidebar or Quick Query to analyze a whole Markdown note. When
+  necessary, the agent reads every section in order and combines the
+  findings. It can use unsaved editor text and newly attached files.
+- Continue an oversized sidebar conversation. Earlier messages can be
+  analyzed in bounded groups for the current question. The stored
+  transcript stays intact. Short conversations still replay directly.
+- Monitor progress and stop multi-pass analysis. Multiple calls to the
+  configured provider can take more time and increase cost.
+
+## [0.82.14] - 2026-12-21
+
+### Fixed
+
+- Keep conditional Korean questions on the reading path. Find the previous
+  subject in short same-note follow-ups and use included selections to
+  ground search and pinned Markdown. Keep refetch tied to its original
+  workspace and show only reported evidence metrics.
+- Preserve the source of a Quick Query selection across tab changes. Keep
+  old PDF references and unrelated viewers from supplying the wrong page.
+- Include the matching passage in long workspace notes, ranked search
+  snippets and evidence used to answer questions. Preserve source identifiers
+  and full text without rebuilding the index.
+
+## [0.82.13] - 2026-12-21
+
+### Fixed
+
+- Keep nearby Markdown evidence when an attached short quote moves one line
+  and remains unique in that note. Preserve the original reference and edit
+  location even when another open document contains the same quote.
+
+## [0.82.12] - 2026-12-21
+
+### Fixed
+
+- Share available input space across Markdown notes, selections, attachments
+  and pinned evidence when asking sidebar questions. Retain the question,
+  conversation and original editable ranges. Keep large headings and Select
+  All from crowding out the relevant passage.
+- Locate passages near question terms and highlights in sidebar and Quick
+  Query, including Korean text and long notes without headings. Choose
+  Markdown file excerpts after the question is known.
+
+## [0.82.11] - 2026-12-16
+
+### Fixed
+
+- Answer plain open-document lists locally from included tabs. Keep writing
+  judgments and compound requests on the model path. Reuse identical long
+  plain replies within a request while preserving saved conversation history.
+- Send unchanged pins and covered PDF passages once, with source pointers.
+  Respect the eye on a whole-document pin even when its tab is visible.
+  Preserve distinct revisions, crops and edit targets.
+- Limit popup link discovery to the question, selection and nearby text.
+  Keep recent follow-ups, distant highlights and physical PDF page attribution.
+  Reuse identical figure excerpts and send only a complete, unambiguous
+  numbered reference when the question targets that entry alone.
+- Count Gemini and Codex final CLI usage once. Retain cache and reasoning
+  subcounts where available. Existing totals are unchanged.
+
+## [0.82.10] - 2026-12-16
+
+### Fixed
+
+- Refresh the five provider catalogues and model-specific reasoning settings.
+  Resolve retired Gemini Flash presets to Gemini 4 Hydrogen and 3.1 Pro to
+  Neon, retaining valid effort and custom model IDs. Prefer the ChatGPT app's
+  Codex CLI on macOS for current GPT models.
+- Send large Antigravity and Codex questions via standard input. Keep project
+  development instructions out of Obsidian turns and retain existing tool
+  and workspace restrictions.
+- Remove repeated tab text and prior answers from sidebar instructions. Keep
+  included draft paths, current text, selections, explicit references and
+  edit proposals. Shorten Markdown and PDF Quick Query instructions. With
+  Knowledge off, Quick Query also skips cached automatic retrieval results.
+- Keep DeepSeek tool reasoning separate from answer text, handle the last
+  stream event without a newline and check model support for image requests.
+- Restore PDF rendering and Markdown extraction on fresh installations by
+  requiring both PyMuPDF and PyMuPDF4LLM below 2.0.
+
+## [0.82.9] - 2026-09-21
+
+### Fixed
+
+- Codex-backed Obsidian chat now uses its native sandbox directly, avoiding
+  nested macOS sandbox initialization failures that blocked vault file reads.
+  Sidebar workspace writes and ephemeral read-only calls remain distinct.
+- Codex write grants exclude external Zotero reference directories and inherited
+  extra writable roots. Vault/reference reads need no approval dialog; broad
+  host `/tmp` is excluded while the plugin's operational cache remains available.
+
 ## [0.82.8] - 2026-09-15
 
 ### Fixed

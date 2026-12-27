@@ -1,9 +1,12 @@
 import { logger } from "../../utils/logger";
 import { watchAgyQuota } from "./agyQuotaWatch";
+import { bindRecipient } from "./bindRecipient";
 import { requestUrl, Notice } from "obsidian";
 import { execFile, spawn } from "child_process";
+import { randomUUID } from "crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -15,11 +18,13 @@ import {
   writeFileSync,
 } from "fs";
 import { homedir } from "os";
-import { dirname, join } from "path";
+import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "path";
 import { buildSandboxPlan } from "../sandboxWrapper";
 import { CliAnswerStream } from "./cliAnswerStream";
 import { promisify, TextDecoder } from "util";
 import { expandPath } from "../../utils/deviceRegistry";
+import { getBundledModelCatalogue, getLaunchEffort } from "../../utils/bundledModelCatalogue";
+import { modelSupportsVision } from "../../types";
 import type { MCPManager } from "../mcpClient";
 import {
   buildLocalPdfTools,
@@ -796,6 +801,9 @@ class OpenAIAdapter extends BaseProviderAdapter {
           content: normalizeOpenAIContent(m, (c) => this.toContent(c)),
         };
         if (m.name) mapped.name = m.name;
+        if (m.role === "assistant" && m.tool_calls && m.reasoning_content !== undefined) {
+          mapped.reasoning_content = m.reasoning_content;
+        }
         if (m.tool_calls) mapped.tool_calls = m.tool_calls;
         if (m.tool_call_id) mapped.tool_call_id = m.tool_call_id;
         return mapped;
@@ -1019,7 +1027,8 @@ export class LLMClient {
     vaultRoot: string = "",
     persistSettings?: () => Promise<void>,
     mcpManager?: MCPManager,
-    beforeProviderLaunch?: () => void | Promise<void>
+    beforeProviderLaunch?: () => void | Promise<void>,
+    private readonly obsidianDirs?: { configDir: string; pluginDir?: string },
   ) {
     this.settings = settings;
     this.auth = auth;
@@ -1232,6 +1241,9 @@ export class LLMClient {
 
       const child = spawn(serverConfig.command, serverConfig.args, { env });
 
+      // The two pipes can each split a UTF-8 character across reads.
+      const stdoutDecoder = new TextDecoder();
+      const stderrDecoder = new TextDecoder();
       let stdoutBuffer = "";
       let stderrBuffer = "";
       let resolved = false;
@@ -1246,7 +1258,7 @@ export class LLMClient {
 
       child.stdout.on("data", (data) => {
         if (resolved) return;
-        stdoutBuffer += data.toString();
+        stdoutBuffer += stdoutDecoder.decode(data, { stream: true });
         
         // Try to parse out the first complete JSON object (MCP initialize response)
         const lines = stdoutBuffer.split("\n");
@@ -1270,7 +1282,7 @@ export class LLMClient {
       });
 
       child.stderr.on("data", (data) => {
-        stderrBuffer += data.toString();
+        stderrBuffer += stderrDecoder.decode(data, { stream: true });
       });
 
       child.on("error", (err) => {
@@ -1314,8 +1326,9 @@ export class LLMClient {
   async streamChat(
     messages: LLMMessage[],
     onChunk: (chunk: StreamChunk) => void,
-    opts?: { toolPolicy?: ToolPolicy; signal?: AbortSignal }
+    opts?: { toolPolicy?: ToolPolicy; signal?: AbortSignal; expectedLocalPdfDocumentId?: string | null }
   ): Promise<string> {
+    const checkRecipient = bindRecipient(() => this.settings);
     const controller = this.beginRequest(opts?.signal);
     try {
       if (controller.signal.aborted) {
@@ -1323,6 +1336,7 @@ export class LLMClient {
         return "";
       }
       await this.beforeProviderLaunch?.();
+      checkRecipient();
       if (controller.signal.aborted) {
         onChunk({ text: "", done: true });
         return "";
@@ -1344,8 +1358,12 @@ export class LLMClient {
     // document identity even if the active PDF changes mid-flight.
     const localRunner = this.localPdfToolRunner;
     const injectLocal = shouldInjectLocalTools(toolPolicy, Boolean(localRunner), useCli);
-    const localContext: LocalPdfToolContext | undefined =
-      injectLocal && localRunner ? localRunner.describeContext() : undefined;
+    // A surface can bind its viewer before preparing evidence. Setup above
+    // may outlive that tab. Null explicitly denies PDF access for this turn,
+    // including when the sidebar still exposes unrelated MCP tools.
+    const expected = opts?.expectedLocalPdfDocumentId;
+    const live = injectLocal && localRunner && expected !== null ? localRunner.describeContext() : undefined;
+    const localContext = expected === undefined || live?.documentId === expected ? live : undefined;
     const localTools = localContext ? buildLocalPdfTools(localContext) : [];
 
     if ((!injectTools || !mcpManager) && localTools.length === 0) {
@@ -1370,13 +1388,14 @@ export class LLMClient {
     let iteration = 0;
 
     while (iteration < MAX_RECURSION) {
+      checkRecipient();
       iteration++;
       const isLastTurn = iteration === MAX_RECURSION;
       // Don't pass tools if it's the last turn to force a final answer
       const exposed = [...tools, ...localTools];
       const activeTools = isLastTurn ? undefined : (exposed.length > 0 ? exposed : undefined);
 
-      const { text, tool_calls } = await this._streamChatSingleTurn(
+      const { text, tool_calls, toolReply } = await this._streamChatSingleTurn(
         currentMessages,
         onChunk,
         activeTools,
@@ -1392,8 +1411,8 @@ export class LLMClient {
       // Append assistant's tool call message
       currentMessages.push({
         role: "assistant",
-        content: text,
-        tool_calls: tool_calls,
+        ...(toolReply ?? { content: text }),
+        tool_calls,
       });
 
       // Execute tools
@@ -1462,15 +1481,36 @@ export class LLMClient {
     }
   }
 
+  // Apply the same DeepSeek capabilities to streaming chat and one-shot requests.
+  private buildHttpBody(
+    provider: LLMProvider, model: string, messages: LLMMessage[], stream: boolean, tools?: any[],
+  ): Record<string, unknown> {
+    const body = ADAPTERS[provider].buildBody(messages, stream, tools);
+    body.model = model;
+    if (provider === "deepseek") {
+      if (messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image"))
+          && !modelSupportsVision(getBundledModelCatalogue(), provider, model)) {
+        throw new Error(`${model} does not support images. Choose DeepSeek Flash for image input.`);
+      }
+      const effort = getLaunchEffort(provider, model, this.settings);
+      if (effort) {
+        body.thinking = { type: "enabled" };
+        body.reasoning_effort = effort;
+      }
+    }
+    return body;
+  }
+
   private async _streamChatSingleTurn(
     messages: LLMMessage[],
     onChunk: (chunk: StreamChunk) => void,
     tools?: any[],
     toolPolicy: ToolPolicy = "auto",
     requestController?: AbortController,
-  ): Promise<{ text: string; tool_calls?: any[] }> {
+  ): Promise<{ text: string; tool_calls?: any[]; toolReply?: { content: string; reasoning_content: string } }> {
     const ownsController = requestController === undefined;
     const controller = requestController ?? this.beginRequest();
+    const checkRecipient = bindRecipient(() => this.settings);
     try {
       const provider = this.settings.provider;
 
@@ -1495,6 +1535,7 @@ export class LLMClient {
       : provider === "deepseek"
         ? { type: "bearer" as const, token: this.settings.deepseekApiKey || process.env.DEEPSEEK_API_KEY || "" }
       : await this.auth.resolveCredential(provider);
+    checkRecipient();
 
     // Guard: DeepSeek requires an API key — reject early before making a request
     // that will return a 400 error with a confusing "Invalid assistant message" error.
@@ -1508,14 +1549,15 @@ export class LLMClient {
 
     const url = adapter.buildUrl(this.settings.model);
     const headers = adapter.buildHeaders(credential);
-    const body = adapter.buildBody(messages, true, tools);
-
-    // Always inject the model into the body for HTTP providers
-    (body as Record<string, unknown>).model = this.settings.model;
+    const body = this.buildHttpBody(provider, this.settings.model, messages, true, tools);
 
     // Use fetch for streaming (Obsidian's requestUrl doesn't support streaming)
     let fullText = "";
-    let toolCallsMap = new Map<number, any>();
+    const toolCallsMap = new Map<number, any>();
+    // DeepSeek requires the raw reasoning field alongside tool calls. Keep the
+    // display markup out of the next round, even for streams without a final LF.
+    const toolReply = provider === "deepseek" && tools?.length
+      ? { content: "", reasoning_content: "" } : undefined;
 
     try {
       let response: Response;
@@ -1549,6 +1591,7 @@ export class LLMClient {
           }
           this.auth.invalidate(provider);
           new Notice(`${provider} HTTP auth failed. Retrying through the provider CLI login session.`);
+          checkRecipient();
           const text = await this.streamChatViaCli(
             messages,
             onChunk,
@@ -1571,34 +1614,32 @@ export class LLMClient {
       let isReasoning = false;
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        // Process complete lines
+        // At EOF the last unterminated SSE line is complete too.
+        buffer += decoder.decode(value, { stream: !done });
         const lines = buffer.split("\n");
-        buffer = lines.pop() || ""; // Keep incomplete line in buffer
+        buffer = done ? "" : lines.pop() || "";
 
         for (const line of lines) {
           if (!line.trim()) continue;
           const chunk = adapter.parseStreamChunk(line);
           if (chunk) {
-            let chunkText = chunk.text;
-            
-            // Handle reasoning_content from DeepSeek/Ollama
-            if (chunk.reasoning_content !== undefined && chunk.reasoning_content !== null) {
-              if (!isReasoning && chunk.reasoning_content) {
-                isReasoning = true;
-                chunkText = "<think>\n" + chunk.reasoning_content;
-              } else {
-                chunkText = chunk.reasoning_content + chunkText;
-              }
-            } else if (isReasoning && chunk.text) {
-              // Transition from reasoning to normal text
-              isReasoning = false;
-              chunkText = "\n</think>\n\n" + chunk.text;
+            // The UI receives its existing formatted text, never a second copy
+            // of the provider's tool-only field in the public stream chunk.
+            const { reasoning_content: reasoning, ...display } = chunk;
+            if (toolReply) {
+              toolReply.content += chunk.text;
+              toolReply.reasoning_content += reasoning ?? "";
             }
-
+            let chunkText = "";
+            if (reasoning) {
+              chunkText = (isReasoning ? "" : "<think>\n") + reasoning;
+              isReasoning = true;
+            }
+            if (isReasoning && chunk.text) {
+              isReasoning = false;
+              chunkText += "\n</think>\n\n";
+            }
+            chunkText += chunk.text;
             fullText += chunkText;
             
             if (chunk.tool_calls) {
@@ -1614,39 +1655,11 @@ export class LLMClient {
             }
             
             // Re-emit chunk with formatted text
-            onChunk({ ...chunk, text: chunkText });
+            onChunk({ ...display, text: chunkText });
             if (chunk.done) break;
           }
         }
-      }
-
-      // Process any remaining buffer
-      if (buffer.trim()) {
-        const chunk = adapter.parseStreamChunk(buffer);
-        if (chunk) {
-          let chunkText = chunk.text;
-          if (chunk.reasoning_content !== undefined && chunk.reasoning_content !== null) {
-            if (!isReasoning && chunk.reasoning_content) {
-              isReasoning = true;
-              chunkText = "<think>\n" + chunk.reasoning_content;
-            } else {
-              chunkText = chunk.reasoning_content + chunkText;
-            }
-          }
-          fullText += chunkText;
-          if (chunk.tool_calls) {
-            for (const tc of chunk.tool_calls) {
-              const tcId = tc.id || `call_${Math.random().toString(36).substring(2, 9)}`;
-              if (!toolCallsMap.has(tc.index)) {
-                toolCallsMap.set(tc.index, { id: tcId, type: tc.type || "function", function: { name: tc.function?.name || "", arguments: tc.function?.arguments || "" } });
-              } else {
-                const existing = toolCallsMap.get(tc.index);
-                if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
-              }
-            }
-          }
-          onChunk({ ...chunk, text: chunkText });
-        }
+        if (done) break;
       }
 
       if (isReasoning) {
@@ -1671,7 +1684,7 @@ export class LLMClient {
     }
 
     const tool_calls = toolCallsMap.size > 0 ? Array.from(toolCallsMap.values()) : undefined;
-    return { text: fullText, tool_calls };
+    return { text: fullText, tool_calls, toolReply };
     } finally {
       if (ownsController) this.endRequest(controller);
     }
@@ -1684,12 +1697,14 @@ export class LLMClient {
     messages: LLMMessage[],
     opts?: { model?: string; toolPolicy?: ToolPolicy; signal?: AbortSignal }
   ): Promise<string> {
+    const checkRecipient = bindRecipient(() => this.settings);
     const controller = this.beginRequest(opts?.signal);
     try {
       if (controller.signal.aborted) {
         throw new DOMException("aborted", "AbortError");
       }
       await this.beforeProviderLaunch?.();
+      checkRecipient();
       if (controller.signal.aborted) {
         throw new DOMException("aborted", "AbortError");
       }
@@ -1738,17 +1753,16 @@ export class LLMClient {
     const credential = provider === "deepseek"
       ? { type: "bearer" as const, token: this.settings.deepseekApiKey || process.env.DEEPSEEK_API_KEY || "" }
       : await this.auth.resolveCredential(provider);
+    checkRecipient();
 
     let url = adapter.buildUrl(model);
     const headers = adapter.buildHeaders(credential);
-    const body = adapter.buildBody(messages, false);
+    const body = this.buildHttpBody(provider, model, messages, false);
 
     // For Antigravity non-streaming, use generateContent instead of streamGenerateContent
     if (provider === "antigravity") {
       url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
     }
-
-    (body as Record<string, unknown>).model = model;
 
     try {
       const response = await this.withAbort(
@@ -1776,6 +1790,7 @@ export class LLMClient {
         new Notice(`${provider} HTTP auth failed. Retrying through the provider CLI login session.`);
         // Same `await` requirement as the primary CLI path above: without it the
         // enclosing `finally` tears the request down at launch.
+        checkRecipient();
         return await this.completeViaCli(messages, toolPolicy, model, controller.signal);
       }
       if (isQuotaErrorMessage(msg)) {
@@ -1885,7 +1900,6 @@ export class LLMClient {
       const processNativeLine = (line: string) => {
         if (!nativeStream) return;
         const chunk = nativeStream.consume(line);
-        observedUsage = this.mergeUsage(observedUsage, this.extractUsageFromJsonLine(line));
         const status = chunk.status || (provider === "openai" ? this.summarizeCodexJsonLine(line) : "");
         if (status) emitCodexStatus(status);
         if (chunk.text) {
@@ -1992,7 +2006,7 @@ export class LLMClient {
           }
           claudeResult = (event.result as string) || "";
           claudeIsError = (event.is_error as boolean) || false;
-          observedUsage = this.mergeUsage(observedUsage, this.extractUsage(event));
+          observedUsage = this.mergeUsage(observedUsage, this.extractUsage(event, provider));
         }
       };
 
@@ -2028,11 +2042,11 @@ export class LLMClient {
         return;
       }
 
-      if (stdin !== undefined) {
-        child.stdin?.end(stdin);
-      } else {
-        child.stdin?.end();
-      }
+      // Early model rejection can close the pipe during a large write. Let
+      // cancellation and native diagnostics take priority over a broken pipe.
+      let inputError: Error | undefined;
+      child.stdin?.once("error", error => { inputError = error; });
+      child.stdin?.end(stdin);
 
       const abortChild = () => {
         quotaWatch?.dispose();
@@ -2169,6 +2183,10 @@ export class LLMClient {
           processNativeLine(codexJsonBuffer);
         }
 
+        // Account for the complete native event stream before a Codex last-message
+        // file replaces it with answer text. Completion uses the same reducer.
+        if (nativeStream) observedUsage = this.extractUsageFromJsonLines(fullOutput, provider);
+
         if (outputFile && existsSync(outputFile)) {
           try {
             fullOutput = readFileSync(outputFile, "utf-8").trim();
@@ -2233,6 +2251,8 @@ export class LLMClient {
         } else if (code !== 0) {
           const errText = fullStderr.trim();
           reject(new Error(`${provider} CLI failed: ${errText.slice(0, 500)}`));
+        } else if (inputError) {
+          reject(inputError);
         } else if (emittedAnswer.length === 0) {
           // Exit 0 but no answer text — e.g. agy shows "Thinking…" then ends with
           // nothing. Usually quota/capacity, a timeout, or an empty model
@@ -2382,11 +2402,11 @@ export class LLMClient {
             `codex-output-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`
           )
         : undefined;
-    const { command, args, env } = this.buildCliCommand(
+    const { command, args, env, stdin } = this.buildCliCommand(
       prompt,
       outputFile,
       provider,
-      false,
+      true,
       toolPolicy,
       model,
       diagnosticLog,
@@ -2409,7 +2429,7 @@ export class LLMClient {
         quotaReason = reason;
         invocation.abort();
       }) : undefined;
-      const { stdout, stderr } = await execFileAsync(command, args, {
+      const run = execFileAsync(command, args, {
         cwd,
         env: this.getAugmentedEnv(env),
         timeout: CLI_TIMEOUT_MS,
@@ -2417,14 +2437,21 @@ export class LLMClient {
         windowsHide: true,
         signal: invocation.signal,
       });
+      let inputError: Error | undefined;
+      if (stdin !== undefined) {
+        run.child.stdin?.once("error", error => { inputError = error; });
+        run.child.stdin?.end(stdin);
+      }
+      const { stdout, stderr } = await run;
       if (signal?.aborted) throw new DOMException("aborted", "AbortError");
       quotaWatch?.poll();
       if (quotaReason) throw new Error(formatQuotaErrorMessage(provider, quotaReason));
+      if (inputError) throw inputError;
 
       if (provider === "claude") {
         const result = this.extractClaudeJsonResult(stdout);
         if (result !== null) {
-          this.recordUsage(provider, this.extractUsageFromJsonLines(stdout));
+          this.recordUsage(provider, this.extractUsageFromJsonLines(stdout, provider));
           return result;
         }
         throw new Error("claude CLI returned no result event.");
@@ -2438,7 +2465,7 @@ export class LLMClient {
         }
         if (!stream.hasFinalResult) throw new Error("Antigravity ended without a successful final result.");
         if (!stream.text.trim()) throw new Error(stderr.trim() || "Antigravity returned no answer.");
-        this.recordUsage(provider, this.extractUsageFromJsonLines(stdout));
+        this.recordUsage(provider, this.extractUsageFromJsonLines(stdout, provider));
         return stream.text;
       }
 
@@ -2447,7 +2474,7 @@ export class LLMClient {
           ? readFileSync(outputFile, "utf-8").trim()
           : this.cleanCliOutput(provider, stdout);
       if (output.length > 0) {
-        this.recordUsage(provider, this.extractUsageFromJsonLines(stdout));
+        this.recordUsage(provider, this.extractUsageFromJsonLines(stdout, provider));
         return output;
       }
 
@@ -2492,24 +2519,41 @@ export class LLMClient {
     return null;
   }
 
-  private extractUsageFromJsonLines(stdout: string): Partial<ProviderUsage> | undefined {
-    let usage: Partial<ProviderUsage> | undefined;
+  private extractUsageFromJsonLines(stdout: string, provider: LLMProvider): Partial<ProviderUsage> | undefined {
+    // One prompt per native process. The final turn totals can repeat numbers
+    // already seen in progress. Match snapshots by step identity, never value:
+    // distinct steps can consume exactly the same number of tokens.
+    const steps = new Map<number, Partial<ProviderUsage>>();
+    let terminal: Partial<ProviderUsage> | undefined;
+    let fallback: Partial<ProviderUsage> | undefined;
     for (const line of stdout.split("\n")) {
-      usage = this.mergeUsage(usage, this.extractUsageFromJsonLine(line));
+      if (!line.trim()) continue;
+      let event: Record<string, unknown>;
+      try { event = JSON.parse(line); } catch { continue; }
+      if (!event || typeof event !== "object") continue;
+      const usage = this.extractUsage(event, provider);
+      if (!usage) continue;
+      if (provider !== "antigravity" && provider !== "openai") {
+        fallback = this.mergeUsage(fallback, usage);
+        continue;
+      }
+      const final = provider === "antigravity" ? event.event === "result" : event.type === "turn.completed";
+      const index = (event.step_update as Record<string, unknown> | undefined)?.step_index;
+      if (final) {
+        terminal = { ...terminal, ...usage };
+      } else if (provider === "antigravity" && typeof index === "number" && Number.isInteger(index)) {
+        steps.set(index, { ...steps.get(index), ...usage });
+      } else {
+        // Without a step identifier, repeated progress is a single snapshot.
+        fallback = { ...fallback, ...usage };
+      }
     }
-    return usage;
+    let indexed: Partial<ProviderUsage> | undefined;
+    for (const step of steps.values()) indexed = this.mergeUsage(indexed, step);
+    return terminal || indexed ? { ...fallback, ...indexed, ...terminal } : fallback;
   }
 
-  private extractUsageFromJsonLine(line: string): Partial<ProviderUsage> | undefined {
-    if (!line.trim()) return undefined;
-    try {
-      return this.extractUsage(JSON.parse(line) as Record<string, unknown>);
-    } catch {
-      return undefined;
-    }
-  }
-
-  private extractUsage(event: Record<string, unknown>): Partial<ProviderUsage> | undefined {
+  private extractUsage(event: Record<string, unknown>, provider: LLMProvider): Partial<ProviderUsage> | undefined {
     const usageCandidate =
       event.usage ||
       (event.result as Record<string, unknown> | undefined)?.usage ||
@@ -2531,6 +2575,7 @@ export class LLMClient {
       "cachedInputTokens",
       "cache_read_input_tokens",
       "cacheReadInputTokens",
+      ...(provider === "antigravity" ? ["cache_read_tokens"] : []),
     ]);
     const outputTokens = this.readUsageNumber(usage, [
       "output_tokens",
@@ -2543,35 +2588,22 @@ export class LLMClient {
       "reasoningOutputTokens",
       "reasoning_tokens",
       "reasoningTokens",
+      ...(provider === "antigravity" ? ["thinking_tokens"] : []),
     ]);
 
-    if (
-      inputTokens === 0 &&
-      cachedInputTokens === 0 &&
-      outputTokens === 0 &&
-      reasoningOutputTokens === 0
-    ) {
-      return undefined;
-    }
-
-    return {
-      inputTokens,
-      cachedInputTokens,
-      outputTokens,
-      reasoningOutputTokens,
-    };
+    // A missing field can fall back to a step. An explicit zero supersedes it.
+    const counts = { inputTokens, cachedInputTokens, outputTokens, reasoningOutputTokens };
+    const reported = Object.entries(counts).filter(([, value]) => value !== undefined);
+    return reported.length ? Object.fromEntries(reported) : undefined;
   }
 
-  private readUsageNumber(usage: Record<string, unknown>, keys: string[]): number {
+  private readUsageNumber(usage: Record<string, unknown>, keys: string[]): number | undefined {
     for (const key of keys) {
       const value = usage[key];
-      if (typeof value === "number" && Number.isFinite(value)) return value;
-      if (typeof value === "string") {
-        const parsed = Number(value);
-        if (Number.isFinite(parsed)) return parsed;
-      }
+      const parsed = typeof value === "string" && value.trim() ? Number(value) : value;
+      if (typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
     }
-    return 0;
+    return undefined;
   }
 
   private mergeUsage(
@@ -2579,15 +2611,12 @@ export class LLMClient {
     next: Partial<ProviderUsage> | undefined
   ): Partial<ProviderUsage> | undefined {
     if (!next) return current;
-    return {
-      inputTokens: (current?.inputTokens || 0) + (next.inputTokens || 0),
-      cachedInputTokens:
-        (current?.cachedInputTokens || 0) + (next.cachedInputTokens || 0),
-      outputTokens: (current?.outputTokens || 0) + (next.outputTokens || 0),
-      reasoningOutputTokens:
-        (current?.reasoningOutputTokens || 0) +
-        (next.reasoningOutputTokens || 0),
-    };
+    // Keep unreported counts absent until all sources have been reconciled.
+    const totals = { ...current };
+    for (const key of ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens"] as const) {
+      if (next[key] !== undefined) totals[key] = (current?.[key] ?? 0) + next[key];
+    }
+    return totals;
   }
 
   private recordUsage(provider: LLMProvider, usage?: Partial<ProviderUsage>): void {
@@ -2653,33 +2682,33 @@ export class LLMClient {
         // Describe the actual chat contract without pretending this instruction
         // removes native tools; permissions and the OS sandbox still enforce scope.
         const chatPolicy =
-          "You are answering an Obsidian chat request. Do not run shell commands, terminal programs, scripts, or code to compute an explanation or recover transcripts/logs. " +
-          "Reason directly from the supplied document context. Do not write files. Preserve the response format requested by the supplied instructions: sidechat note edits use ai-agent-edit SEARCH/REPLACE proposals, while inline replacements and JSON tasks keep their specified formats. " +
+          "Obsidian chat. Follow the requested format. No shell, scripts, file writes or log/transcript recovery. " +
           (ephemeral
-            ? "Use only the supplied context and explicitly attached images. Do not search the workspace or call retrieval/network tools. "
-            : "Use available Incurator or fetch MCP tools only for missing evidence required by the request, respecting the automatic knowledge policy in the context. Read explicitly supplied image paths with the native file reader. ") +
-          "If a required tool is denied or evidence is unavailable, state the specific gap and answer the supported parts without retrying the denied operation.\n\n";
-        const antigravityModelArgs = model ? ["--model", model] : [];
-        const antigravityEffortArgs = this.settings.agentEffort
-          ? ["--effort", this.settings.agentEffort]
-          : [];
+            ? "Only supplied context and attached images. No workspace search, retrieval or network. "
+            : "Use supplied evidence first. Read requested files and attached images natively. Use Incurator/fetch MCP only for missing evidence within the knowledge policy. ") +
+          "Report gaps without retrying denied tools.\n\n";
+        const effort = getLaunchEffort(p, model, this.settings);
         // v0.23.0: NO blanket permission-skip / trust-workspace bypass. agy ignores
         // its own --sandbox (P0), so containment is the OS sandbox (wrapWithOsSandbox).
         base = {
           command: "agy",
           args: [
             "--print-timeout", `${Math.max(30, this.settings.antigravityPrintTimeoutSec || 300)}s`,
-            // Keep --sandbox: in -p mode it auto-proceeds without the permission
+            // Keep --sandbox: in headless mode it auto-proceeds without the permission
             // prompt that would otherwise HANG (P0). It does NOT actually contain agy
             // (P0) — the OS sandbox (wrapWithOsSandbox) does. NO blanket skip / trust.
             "--sandbox",
+            "--disable-slash-commands",
+            "--input-format", "stream-json",
             "--output-format", "stream-json",
             ...(diagnosticLog ? ["--log-file", diagnosticLog] : []),
             ...addDirs, // empty in ephemeral (tool-free popover) mode
-            ...antigravityModelArgs,
-            ...antigravityEffortArgs,
-            "-p", chatPolicy + prompt,
+            ...(model ? ["--model", model] : []),
+            ...(effort ? ["--effort", effort] : []),
           ],
+          // One JSON line and EOF carry the entire turn without argv size
+          // limits. In this mode agy ignores -p and expects message.content.
+          stdin: JSON.stringify({ event: "user", message: { content: chatPolicy + prompt } }) + "\n",
           env: {},
         };
         break;
@@ -2703,9 +2732,8 @@ export class LLMClient {
           !ephemeral && hasImage && imageRunDir
             ? ["--add-dir", imageRunDir]
             : addDirs;
-        const claudeEffortArgs = this.settings.claudeEffort
-          ? ["--effort", this.settings.claudeEffort]
-          : [];
+        const effort = getLaunchEffort(p, model, this.settings);
+        const claudeEffortArgs = effort ? ["--effort", effort] : [];
         base = {
           command: "claude",
           args: [
@@ -2737,9 +2765,9 @@ export class LLMClient {
           extraEnv["OPENAI_API_KEY"] = "ollama";
         }
 
-        // Popover: read-only. Sidechat: workspace-write scoped to the allowed roots.
-        const codexEffortArgs = this.settings.codexReasoningEffort
-          ? ["-c", `model_reasoning_effort=${JSON.stringify(this.settings.codexReasoningEffort)}`]
+        const effort = getLaunchEffort(p, model, this.settings);
+        const codexEffortArgs = effort
+          ? ["-c", `model_reasoning_effort=${JSON.stringify(effort)}`]
           : [];
         base = {
           command: "codex",
@@ -2747,8 +2775,13 @@ export class LLMClient {
             "--profile", "obsidian",
             "exec",
             "-m", model,
-            "--sandbox", ephemeral ? "read-only" : "workspace-write",
-            ...addDirs, // empty in ephemeral (read-only popover) mode
+            // The working directory is a cache under the development repo.
+            "-c", "project_doc_max_bytes=0",
+            // Do not mix the legacy sandbox preset with the native profile.
+            // Reject unsupported configuration instead of losing read denials.
+            "--strict-config", "--ephemeral",
+            "-c", 'approval_policy="never"',
+            ...this.codexPermissions(ephemeral, imageRunDir),
             "--skip-git-repo-check",
             "--json",
             ...codexEffortArgs,
@@ -2758,7 +2791,7 @@ export class LLMClient {
           env: extraEnv,
           stdin: preferStdin ? prompt : undefined,
         };
-        break;
+        return base; // Native Codex containment only; never nest the OS wrapper.
       }
       default:
         throw new Error(`Provider "${p}" does not support CLI mode.`);
@@ -2858,8 +2891,9 @@ export class LLMClient {
   /** Realpath-resolve + dedupe a set of path candidates, dropping empties. */
   private resolveRoots(candidates: string[]): string[] {
     const out: string[] = [];
-    for (const raw of candidates) {
-      const p = expandPath((raw || "").trim());
+    // Obsidian supplies literal filesystem names. Trimming a trailing space
+    // or expanding "$HOME" can grant writes to a completely different vault.
+    for (const p of candidates) {
       if (!p) continue; // SECURITY: drop empty/undefined BEFORE use (never --add-dir "")
       try {
         out.push(realpathSync(p));
@@ -2872,15 +2906,16 @@ export class LLMClient {
 
   /**
    * Roots the CLI tools may READ/reference (vault + Zotero library + its `storage/`),
-   * surfaced to the agent via `--add-dir`. Reads are allowed broadly by the OS sandbox
+   * surfaced to Antigravity/Claude via `--add-dir`. Codex builds separate WRITE
+   * grants because its --add-dir is writable. Reads are allowed broadly by the OS sandbox
    * regardless; this is the visibility set, NOT the writable set.
    */
   private allowedRoots(): string[] {
-    const z = (this.settings.zoteroBasePath || "").trim();
+    const z = expandPath((this.settings.zoteroBasePath || "").trim());
     return this.resolveRoots([
       this.vaultRoot,
       z,
-      z ? join(expandPath(z), "storage") : "",
+      z ? join(z, "storage") : "",
     ]);
   }
 
@@ -2893,6 +2928,72 @@ export class LLMClient {
    */
   private sandboxWriteRoots(): string[] {
     return this.resolveRoots([this.vaultRoot]);
+  }
+
+  /** The CLI can search hidden files even when the plugin supplies no Knowledge.
+   * Enforce the boundary at shell execution on every turn. A unique profile
+   * avoids merging unrelated writable roots from an identically named profile. */
+  private codexPermissions(ephemeral: boolean, imageRunDir: string | null): string[] {
+    const profile = `incurator_${randomUUID()}`;
+    const cwd = this.getCliCwd();
+    // Codex includes cwd implicitly. Reopen only the current image run under
+    // the otherwise private image cache. External PDFs require no write grant.
+    const vaults = this.sandboxWriteRoots();
+    const roots = imageRunDir ? [...vaults, imageRunDir] : vaults;
+    const workspace = roots.map(root => `${JSON.stringify(root)}=true`).join(",");
+    const deny = (paths: string[]) => paths.map(path => `${JSON.stringify(path)}="deny"`).join(",");
+    // Match both the primary file and sync/atomic variants. Denying the
+    // entire .curator tree would also hide real notes and collection indexes.
+    const privateFiles = [
+      ".curator/sessions.json", ".curator/runtime", ".stversions",
+      ".curator/.stversions", ".obsidian",
+    ];
+    // Codex expands workspace-relative globs after prepending the raw root.
+    // Escape the literal prefix ourselves or a vault named "[2026]" will
+    // silently miss every conflict copy. Keep only the suffix as a glob.
+    const literal = (path: string) => path.replace(/[*?[\]{}]/g, "\\$&");
+    const patterns = [
+      ...vaults.flatMap(vault => [
+        join(literal(vault), ".curator", "*sessions*"),
+        join(literal(vault), ".obsidian*", "**"),
+      ]),
+      join(literal(cwd), "codex-output-*"), join(literal(cwd), "agy-*.log"),
+    ];
+    // A device may choose its own config name or link the plugin elsewhere.
+    // Re-resolve both each launch. A narrower workspace grant inside a private
+    // directory would reopen it, so reject that overlap before spawning.
+    const configDirs = this.resolveRoots(vaults.flatMap(vault => [
+      resolvePath(vault, this.obsidianDirs?.configDir ?? ".obsidian"),
+      this.obsidianDirs?.pluginDir ? resolvePath(vault, this.obsidianDirs.pluginDir) : "",
+    ]));
+    for (const dir of configDirs) {
+      for (const root of [...roots, cwd]) {
+        const path = relative(dir, root);
+        if (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`)) {
+          throw new Error("Obsidian configuration overlaps a Codex workspace root.");
+        }
+      }
+    }
+    // Nested "." means an exact directory even if its name contains glob
+    // syntax. A glob covering the whole cache would block the active run too.
+    const privateDirs = new Set([...configDirs, ...this.resolveRoots([
+      dirname(cwd), join(cwd, "chat_images"),
+      join(homedir(), ".codex"), process.env.CODEX_HOME || "",
+    ])]);
+    // Keep profile configuration in argv. The CLI and concurrent vaults
+    // share the obsidian settings file, so it must never carry turn state.
+    const access = ephemeral ? "read" : "write";
+    const filesystem = [
+      '":root"="read"', "glob_scan_max_depth=6",
+      `":workspace_roots"={"."="${access}",${deny(privateFiles)}}`,
+      deny(patterns),
+      ...Array.from(privateDirs, dir => `${JSON.stringify(dir)}={"."="deny"}`),
+    ];
+    return [
+      "-c", `default_permissions="${profile}"`,
+      "-c", `permissions.${profile}.workspace_roots={${workspace}}`,
+      "-c", `permissions.${profile}.filesystem={${filesystem.join(",")}}`,
+    ];
   }
 
   private _bwrapPath: string | null | undefined;
@@ -2913,7 +3014,8 @@ export class LLMClient {
 
   /**
    * OS-sandbox the CLI command. agy MUST be contained this way (its own --sandbox is
-   * ineffective); claude/codex use it as defense-in-depth on top of their flags. The
+   * ineffective); Claude uses it as defense-in-depth. Codex uses native containment
+   * and never calls this wrapper. The
    * macOS profile is passed INLINE via `sandbox-exec -p` (no temp file → no
    * multi-vault / concurrent-call collision). Returns the wrapped command, or refuses
    * (throws) when agy can't be sandboxed.
@@ -2930,10 +3032,26 @@ export class LLMClient {
     };
     // Writable set = the vault + the CLI's own operational dir (logs/output files).
     // Zotero is deliberately NOT here (read-only reference; reads are allowed anyway).
-    const roots = [...this.sandboxWriteRoots(), this.getCliCwd()];
+    const cwd = this.getCliCwd();
+    const roots = [...this.sandboxWriteRoots(), cwd];
+    // Both CLIs walk up from .cache/cli and inject developer instructions
+    // into Obsidian requests. Never mask vault files or symlink targets.
+    const repo = dirname(dirname(cwd));
+    const developerFiles = repo === realOr(expandPath(this.settings.incuratorRepoPath.trim()))
+        && !this.resolveRoots([this.vaultRoot]).includes(repo)
+      ? ["AGENTS.md", provider === "claude" ? "CLAUDE.md" : "GEMINI.md"]
+          .map(name => join(repo, name))
+          .filter(file => lstatSync(file, { throwIfNoEntry: false })?.isFile())
+      : [];
+    if (provider === "claude" && developerFiles.length) {
+      // Claude treats each absolute path as a glob. Quote its metacharacters.
+      const claudeMdExcludes = developerFiles.map(file => file.replace(/[*?[\]{}()!+@]/g, "[$&]"));
+      base.args.push("--settings", JSON.stringify({ claudeMdExcludes }));
+    }
     const plan = buildSandboxPlan({
       platform: process.platform,
       allowedRoots: roots,
+      developerFiles,
       home: realOr(homedir()),
       tmpdir: realOr(this.cliTempDir()),
       sandboxExecPath: process.platform === "darwin" ? "/usr/bin/sandbox-exec" : "",
@@ -2943,9 +3061,9 @@ export class LLMClient {
 
     if (plan.unavailable) {
       // agy's own --sandbox is INEFFECTIVE (P0), so without the OS sandbox it has no
-      // containment → refuse. claude/codex DO self-contain via their flags (claude's
-      // tool denylist / codex's workspace-write), so they degrade to that weaker
-      // flag-based posture rather than being refused — but warn so the drop is visible.
+      // containment → refuse. Claude retains its tool denylist, so it degrades
+      // to that weaker flag-based posture with a warning. Codex never enters
+      // this wrapper: its native sandbox remains responsible for tool execution.
       if (provider === "antigravity") {
         throw new Error(
           `Antigravity (agy) cannot be safely sandboxed here, so it is blocked from tool ` +

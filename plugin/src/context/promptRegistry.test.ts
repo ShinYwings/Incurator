@@ -9,7 +9,7 @@ import {
 
 describe("boundaryConstraints", () => {
   it("forbids MCP tools and filesystem access for the popover surface", () => {
-    const text = boundaryConstraints(POPOVER_PROFILE, "plugin-injected");
+    const text = boundaryConstraints(POPOVER_PROFILE, "plugin-injected", "pdf");
     expect(text).toContain("NO filesystem access");
     expect(text).toContain("Never list, browse, create, or execute files");
     expect(text).toContain("scripts, or shell commands");
@@ -19,7 +19,7 @@ describe("boundaryConstraints", () => {
   });
 
   it("includes a parametric-fallback clause for the popover (local-only) surface (v0.53.2)", () => {
-    const text = boundaryConstraints(POPOVER_PROFILE, "plugin-injected");
+    const text = boundaryConstraints(POPOVER_PROFILE, "plugin-injected", "pdf");
     // The popover must allow parametric knowledge as an explicit last resort
     // when the provided context does not contain the answer.
     expect(text).toContain("general knowledge");
@@ -32,13 +32,13 @@ describe("boundaryConstraints", () => {
   });
 
   it("still forbids every tool for a fully tool-free surface", () => {
-    const text = boundaryConstraints({ ...POPOVER_PROFILE, toolPolicy: "none" }, "plugin-injected");
+    const text = boundaryConstraints({ ...POPOVER_PROFILE, toolPolicy: "none" }, "plugin-injected", "pdf");
     expect(text).toContain("NO tools and NO filesystem access");
     expect(text).not.toContain("PDF the user already has open");
   });
 
   it("limits tool/file access to the allowed roots for the sidechat surface", () => {
-    const text = boundaryConstraints(SIDECHAT_PROFILE, "plugin-injected");
+    const text = boundaryConstraints(SIDECHAT_PROFILE, "plugin-injected", "pdf");
     expect(text).toContain("allowed roots");
     expect(text).toContain("the vault");
     expect(text).toContain("Zotero folder");
@@ -51,7 +51,7 @@ describe("boundaryConstraints", () => {
   it("covers every ToolPolicy value with distinct boundary text", () => {
     const policies: ToolPolicy[] = ["auto", "none", "local-only"];
     const texts = policies.map((toolPolicy) =>
-      boundaryConstraints({ ...POPOVER_PROFILE, toolPolicy }, "plugin-injected")
+      boundaryConstraints({ ...POPOVER_PROFILE, toolPolicy }, "plugin-injected", "pdf")
     );
     // No policy may fall through to another policy's wording.
     expect(new Set(texts).size).toBe(policies.length);
@@ -79,7 +79,7 @@ describe("no universal suffix on boundary constraints", () => {
 
   it("no profile carries the removed IDE-metadata instruction", () => {
     for (const profile of PROFILES) {
-      const text = boundaryConstraints(profile, "plugin-injected");
+      const text = boundaryConstraints(profile, "plugin-injected", "pdf");
       expect(text).not.toMatch(/injected IDE metadata/i);
       expect(text).not.toMatch(/MUST IGNORE this injected IDE state/i);
       expect(text).not.toMatch(/Active Document/);
@@ -94,20 +94,20 @@ describe("no universal suffix on boundary constraints", () => {
     // and "The user is viewing a PDF. Current page: N" itself, on every sidechat
     // turn, and the env scrub does nothing about those. Dropping it outright
     // would have removed the only instruction of that shape.
-    const sidechat = boundaryConstraints(SIDECHAT_PROFILE, "plugin-injected");
+    const sidechat = boundaryConstraints(SIDECHAT_PROFILE, "plugin-injected", "pdf");
     expect(sidechat).toMatch(/active file and page/i);
     expect(sidechat).toMatch(/not what they asked about/i);
 
     // Scoped, not universal: the popover never emits an active-file line, so it
     // must not carry the instruction either.
-    expect(boundaryConstraints(POPOVER_PROFILE, "plugin-injected")).not.toMatch(/active file and page/i);
+    expect(boundaryConstraints(POPOVER_PROFILE, "plugin-injected", "pdf")).not.toMatch(/active file and page/i);
   });
 
   it("each profile still ends with its OWN rules, not a shared tail", () => {
     // The removal must not have taken the profile-specific text with it, and
     // the two profiles must not converge on an identical ending.
-    const popover = boundaryConstraints(POPOVER_PROFILE, "plugin-injected");
-    const sidechat = boundaryConstraints(SIDECHAT_PROFILE, "plugin-injected");
+    const popover = boundaryConstraints(POPOVER_PROFILE, "plugin-injected", "pdf");
+    const sidechat = boundaryConstraints(SIDECHAT_PROFILE, "plugin-injected", "pdf");
 
     expect(popover).toContain("NO filesystem access");
     expect(sidechat).toContain("allowed roots");
@@ -126,15 +126,15 @@ describe("POPOVER_PROFILE tool policy", () => {
 
 describe("buildRecencyAnchor", () => {
   it("wraps invariants in a critical_invariants block", () => {
-    const text = buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: false , reality: "plugin-injected"});
+    const text = buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: false, pointers: "pdf", reality: "plugin-injected" });
     expect(text.startsWith("<critical_invariants>")).toBe(true);
     expect(text.trimEnd().endsWith("</critical_invariants>")).toBe(true);
   });
 
   it("re-asserts primary-selection focus only when a primary selection is present", () => {
-    const withSel = buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: true , reality: "plugin-injected"});
+    const withSel = buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: true, pointers: "pdf", reality: "plugin-injected" });
     expect(withSel).toContain("Answer ONLY about the <primary_focus_selection>");
-    expect(withSel).toContain("Do NOT explain, summarize, or modify the whole document");
+    expect(withSel).toContain("Whole-document work requires an explicit request");
     // Defers to the pointer rule rather than overriding it.
     expect(withSel).toContain("<resolved_cross_references>");
     // This anchor is emitted LAST, at the position of strongest attention, and
@@ -147,28 +147,28 @@ describe("buildRecencyAnchor", () => {
     // here ("working from the blocks given"); a rasterized target is missing
     // from the text layer, not from the paper, so the anchor now points at the
     // page-image read first and keeps the description as the fallback.
-    expect(withSel).toMatch(/call `read_pdf_page_image` on the page it names/);
-    expect(withSel).toContain("describe the target from what the supplied material");
+    expect(withSel).toMatch(/call `read_pdf_page_image` if available/);
+    expect(withSel).toContain("use supplied evidence");
 
-    const noSel = buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: false , reality: "plugin-injected"});
+    const noSel = buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: false, pointers: "pdf", reality: "plugin-injected" });
     expect(noSel).not.toContain("Answer ONLY about the <primary_focus_selection>");
   });
 
   it("adds the read-only edit ban only for surfaces that disallow edits", () => {
-    const popover = buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: true , reality: "plugin-injected"});
+    const popover = buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: true, pointers: "pdf", reality: "plugin-injected" });
     expect(popover).toContain("read-only: do NOT output any ai-agent-edit blocks");
 
-    const sidechat = buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: true , reality: "plugin-injected"});
+    const sidechat = buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: true, pointers: "pdf", reality: "plugin-injected" });
     // Sidechat allows edits → it must NOT suppress ai-agent-edit proposals.
     expect(sidechat).not.toContain("read-only");
   });
 
   it("embeds the surface boundary rule so the anchor is self-contained", () => {
-    expect(buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: false , reality: "plugin-injected"})).toContain(
-      boundaryConstraints(POPOVER_PROFILE, "plugin-injected")
+    expect(buildRecencyAnchor(POPOVER_PROFILE, { hasPrimarySelection: false, pointers: "pdf", reality: "plugin-injected" })).toContain(
+      boundaryConstraints(POPOVER_PROFILE, "plugin-injected", "pdf")
     );
-    expect(buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: false , reality: "plugin-injected"})).toContain(
-      boundaryConstraints(SIDECHAT_PROFILE, "plugin-injected")
+    expect(buildRecencyAnchor(SIDECHAT_PROFILE, { hasPrimarySelection: false, pointers: "pdf", reality: "plugin-injected" })).toContain(
+      boundaryConstraints(SIDECHAT_PROFILE, "plugin-injected", "pdf")
     );
   });
 });
