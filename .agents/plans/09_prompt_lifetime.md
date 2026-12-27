@@ -198,3 +198,29 @@ record coherent private-copy rollback/rehearsal details there.
 - P5 — Private migration/evidence integrity and full pipeline testbed rehearsal,
   full local checks and independent adversarial review. Version/changelog,
   green CI/merge, cleanup. Production migration remains a concrete final request.
+
+## 8. December 27 release continuation, v0.88.0
+
+Baseline ec69f754 contains the original checkpoint merged with the shipped
+v0.87.5. The historical v0.83.0 label was consumed by #216. Resume this
+approved plan on release/v0.88.0. The user approved backed-up production
+adoption only after green checks and a private rehearsal including recovery.
+
+The fleet proposal replays final-owner closure under a single write transaction.
+The producer review identified the need to include local pins on import but
+never send them as portable owners. The session review identified that a
+stale DB mirror cannot determine live chat ownership. Serialize reconciliation
+before GC and before importing retention decisions. The plugin proposal
+uses immutable receipts keyed by exact assistant turn. Use a private lock
+under the home directory to avoid divergent GUI/terminal temporary paths.
+A revision of the same session without the turn releases ownership but
+does not destroy evidence needed by a subsequent offline revision. Reject
+stale sessions at receipt publication and check the vault binding.
+
+The migration path explicitly checks the v14 structure and holds a session
+lock and immediate writer transaction across a coherent SQLite backup and
+transactional adoption. Check every captured diagnostic and the session
+mirror, verify referential integrity and write the new stamp last. Rehearse
+rollback on a private replica. Test missing data, reordered transport,
+actual CLI metadata and Node/Python locks before publishing. Preserve
+the approved failure and scope conditions in sections 1–7.

@@ -25,3 +25,11 @@ Docs-first target contract, failing tests, code, per-phase pytest/Ruff,
 private adoption/rollback, full checks, supported-platform native qualification,
 actual direct/CLI handoff, independent release review and remote CI. No phase
 may infer that another component's mocked test proves cross-process delivery.
+
+## 2026-12-27 resumed on release/v0.88.0
+
+The isolated pre-change run reproduced seven transport failures, three GC
+failures and three native runtime failures. TypeScript resolved with the
+generated build manifest. The earlier approval and Arena apply to this
+schema change. The user approved backup, verified rehearsal and then live
+adoption. Do not use the service venv to run development checks.
