@@ -360,3 +360,32 @@ def test_report_move_rechecked_before_pack_release(moved, monkeypatch):
     pack = evidence.build_evidence(paths, QUESTION, "explore", policy=policy)
     assert not pack.community_report_ids and not pack.items and not pack.source_span_ids
     assert pack.omitted_counts == {"policy_excluded": 1}
+
+
+@pytest.mark.parametrize("change", ["new_owner", "stub", "identity", "recreated", "invalid_path"])
+def test_report_move_proof_dies_if_an_owner_changes_during_parsing(moved, monkeypatch, change):
+    paths, ids = moved(old="C:/old.md" if change == "invalid_path" else OLD)
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=("**",))
+    parse = parsers.parse
+
+    def replace_owner(note):
+        assert change != "invalid_path", "invalid historical path must fail before reading the new file"
+        parsed = parse(note)
+        with db.connect(paths.state_db) as conn:
+            if change == "new_owner":
+                conn.execute(
+                    "INSERT INTO sources(relpath,content_hash,file_type,bytes,added_at) VALUES (?,'h','md',1,'now')",
+                    (unicodedata.normalize("NFD", NEW),),
+                )
+            elif change == "identity":
+                conn.execute("UPDATE sources SET sync_key='different'")
+            elif change == "stub":
+                conn.execute("UPDATE sources SET is_reference=1")
+            elif change == "recreated":
+                (paths.root / OLD).write_text(PROSE)
+        return parsed
+
+    monkeypatch.setattr(parsers, "parse", replace_owner)
+    anchors = {}
+    evidence._moved_passages(paths, ids, policy, report_anchors=anchors)
+    assert not anchors
