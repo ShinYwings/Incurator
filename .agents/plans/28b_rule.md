@@ -31,3 +31,9 @@ governing the decimal plus a shared technical subject is stronger than a
 sentence bag. Verify both ordinary accuracy reports and reports using
 threshold verbs, as well as an alternate positive. Same release gates and
 scope. Preserve the independent title, unit and ambiguity checks.
+
+An independent cross-review also found that a group citation plus another
+standalone citation can appear to have a single source. Reject additional
+bracketed references on the repeated-predicate shortcut, including ranges.
+Keep existing non-citation paths unchanged. Test the exact synthetic case
+captured in USER_REPORT.md and rerun the frozen replay.
