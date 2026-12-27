@@ -1810,6 +1810,10 @@ redundant third one can give way to a uniquely supported definition on
 another page. The question must also target the definition's heading.
 A shared number alone is insufficient.
 
+When a longer quotation would exceed the remaining budget, the system
+can retain the verified condition from the same passage if there is room
+for both the main passage and that condition.
+
 ### PDF coverage when the outline is missing
 
 New imports of PDFs without a table of contents keep the text before

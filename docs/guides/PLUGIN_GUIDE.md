@@ -2426,6 +2426,8 @@ a contrast. A missing match does not establish that no exception exists.
 When two requested methods share a numerical boundary, a separate
 definition can replace a redundant third passage from the same page.
 The definition must have its own matching heading and corroborating text.
+If the longer quotation would exceed the remaining space, the shorter
+verified condition can still accompany its main passage when both fit.
 When excerpts answer the question, the model can cite them directly.
 Independent missing details can be checked together. A request for
 verification, uncertain evidence or an unresolved conflict still needs a
