@@ -181,13 +181,21 @@ def test_rank_shared_prefix_preserves_every_pair_and_clears_between_queries(caus
         assert not runtime.kv
 
 
-@pytest.mark.parametrize("case", ["unsupported", "refused", "noncausal", "custom", "missing_set_batch"])
+@pytest.mark.parametrize("case", [
+    "unsupported", "refused", "not_implemented", "noncausal", "custom", "missing_set_batch", "no_metadata",
+])
 def test_rank_unsupported_prefix_still_scores_all_full_pairs(causal_ranker, case):
     ranker, runtime = causal_ranker
     if case == "unsupported":
         runtime._ctx.memory = None
     elif case == "refused":
         runtime.trim_ok = False
+    elif case == "not_implemented":
+        def unsupported(*args):
+            raise NotImplementedError
+        runtime._ctx.kv_cache_seq_rm = unsupported
+    elif case == "no_metadata":
+        runtime.metadata = None
     elif case == "noncausal":
         runtime.metadata["qwen3.attention.causal"] = "false"
     elif case == "custom":
