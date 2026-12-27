@@ -50,3 +50,6 @@ ranked versions of the same ID. Recheck primary and condition replay.
 The independent reviewer reproduced subfigure and dash labels at the
 start of a long caption. Detect those boundaries before window scoring,
 with a regression retaining complete figure mentions in prose.
+Reject experimental boilerplate and require stronger than one two-word
+phrase per source when the candidate repeats no topical term. Use the
+independent reviewer's measurement counterexample as a negative control.

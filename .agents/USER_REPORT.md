@@ -23,3 +23,8 @@ Agents must check this document and triage the received items into the `To-Do (Q
   sensor drift. " and "The lower panel was instead plotted with respect
   to central time. " 11 times. Reject the full caption, retaining prose
   "Figure 2a shows ..." as ordinary text.
+- Plan 29c review. With query “range measurements sensor”, direct texts
+  “The sensor obtains range measurements in our experimental setup.”
+  and “The range measurements follow the convention of our training data.”
+  nominate the unrelated sentence “We apply a color correction to the
+  training data for our experimental setup.” Reject generic evidence.
