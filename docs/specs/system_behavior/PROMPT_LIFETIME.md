@@ -33,3 +33,14 @@ query-trace list, then keeps the newest N **unowned** rows by creation time
 and trace ID. A missing owner table or malformed trace list aborts the scan.
 A retention mark is a record of eviction, never an owner. Eviction and the
 mark commit together. An ordinary deletion record is a separate authority.
+
+Context feedback submitted as a new insight bypasses model inference. The
+candidate records the feedback event ID in `source_event_id` and leaves
+`prompt_run_id` null. During schema 14 adoption, clear the mistaken diagnostic
+link only for a derived insight with the same `FBK-` plus twelve lowercase
+hexadecimal digits in both fields and no corresponding prompt run. This keeps
+the feedback event, decision history, and timestamps intact. All other links
+remain subject to the usual evidence checks, including during peer exchange.
+
+When a standalone prompt initializes an absent database, it performs the
+same source path canonicalization as the CLI and MCP initialization paths.

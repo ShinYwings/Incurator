@@ -60,3 +60,24 @@ def referenced_prompt_runs(conn: sqlite3.Connection, *, include_local: bool = Tr
         for row in conn.execute(f"SELECT DISTINCT {column} FROM {table}"):
             referenced.update(row_reference_ids(table, {column: row[0]}))
     return referenced
+
+
+def repair_legacy_feedback(conn: sqlite3.Connection) -> int:
+    """Detach v14 deterministic context feedback from the prompt namespace."""
+    if not conn.in_transaction:
+        raise ValueError("Feedback adoption requires a migration transaction")
+    # The historical writer duplicated the exact event ID in both columns.
+    # Keep ambiguous links and actual runs for normal evidence validation.
+    return conn.execute(
+        """
+        UPDATE insight_candidates SET prompt_run_id=NULL
+        WHERE classification='derived_insight'
+          AND prompt_run_id=source_event_id
+          AND length(prompt_run_id)=16
+          AND substr(prompt_run_id,1,4)='FBK-'
+          AND substr(prompt_run_id,5) NOT GLOB '*[^0-9a-f]*'
+          AND NOT EXISTS (
+              SELECT 1 FROM prompt_runs p WHERE p.trace_id=insight_candidates.prompt_run_id
+          )
+        """
+    ).rowcount

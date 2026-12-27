@@ -1102,6 +1102,9 @@ def test_context_feedback_new_insight_creates_provisional_candidate(tmp_path: Pa
     assert candidate["status"] == "pending"
     assert candidate["classification"] == "derived_insight"
     assert candidate["statement"] == "Residual connections also stabilize very deep training."
+    assert candidate["source_event_id"] == response["feedback_id"]
+    assert candidate["source_event_id"].startswith("FBK-")
+    assert candidate["prompt_run_id"] is None
 
     # The stored feedback event carries the same lineage.
     trace = db.get_query_trace(paths.state_db, pack["trace_id"])

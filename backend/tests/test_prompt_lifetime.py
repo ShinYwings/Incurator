@@ -229,3 +229,24 @@ def test_replaced_regular_token_does_not_prove_owner_death(tmp_path: Path):
             assert result.reaped == 0 and result.blocked
         finally:
             original.replace(owner.token_path)
+
+
+def test_first_standalone_prompt_uses_canonical_database_setup(tmp_path, monkeypatch):
+    from curator import config, source_identity
+    from curator.prompt_lifetime import operation_owner, prompt_operation
+
+    path = tmp_path / "new.sqlite"
+    monkeypatch.setattr(config, "get_global_config_dir", lambda: tmp_path / "config")
+    seen = []
+    original = source_identity.ensure_canonical_relpaths
+
+    def canonicalize(db_path):
+        seen.append(db_path)
+        return original(db_path)
+
+    monkeypatch.setattr(source_identity, "ensure_canonical_relpaths", canonicalize)
+    with prompt_operation():
+        assert operation_owner(path).db_path == path.resolve()
+    with prompt_operation():
+        operation_owner(path)
+    assert seen == [path]

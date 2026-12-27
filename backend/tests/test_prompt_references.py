@@ -47,3 +47,46 @@ def test_missing_reference_table_is_not_treated_as_empty():
         conn.execute("DROP TABLE claim_supports")
         with pytest.raises(sqlite3.OperationalError):
             referenced_prompt_runs(conn)
+
+
+def test_adoption_repairs_only_exact_non_model_feedback_in_caller_transaction(tmp_path):
+    from curator import db
+    from curator.prompt_references import repair_legacy_feedback
+    from .prompt_support import saved_run
+
+    path = tmp_path / "state.db"
+    db.init_db(path)
+    trace = saved_run(path)
+    known = "FBK-cafeba5e0101"
+    valid = "FBK-000000000001"
+    fixtures = [
+        (known, known, "derived_insight"),
+        (valid, valid, "derived_insight"),
+        (known, known, "contradiction"),
+        (known, valid, "derived_insight"),
+        ("PTR-cafeba5e0101", "PTR-cafeba5e0101", "derived_insight"),
+        ("FBK-cafeba5e01GG", "FBK-cafeba5e01GG", "derived_insight"),
+        ("FBK-1", "FBK-1", "derived_insight"),
+    ]
+    with db.connect(path) as conn:
+        # Reproduce legacy rows outside the guarded publication interface.
+        conn.execute("UPDATE prompt_runs SET trace_id=? WHERE trace_id=?", (valid, trace))
+        conn.executemany(
+            "INSERT INTO insight_candidates (id,source_event_id,prompt_run_id,classification,"
+            "statement,created_at,updated_at) VALUES (?,?,?,?, 'user note','created','updated')",
+            [(str(i), *item) for i, item in enumerate(fixtures)],
+        )
+        conn.commit()
+        with pytest.raises(ValueError, match="transaction"):
+            repair_legacy_feedback(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        assert repair_legacy_feedback(conn) == 1
+        assert repair_legacy_feedback(conn) == 0
+        repaired = conn.execute("SELECT * FROM insight_candidates WHERE id='0'").fetchone()
+        assert repaired["source_event_id"] == known
+        assert repaired["prompt_run_id"] is None
+        assert repaired["statement"] == "user note"
+        assert repaired["updated_at"] == "updated"
+        conn.rollback()
+        restored = conn.execute("SELECT prompt_run_id FROM insight_candidates WHERE id='0'")
+        assert restored.fetchone()[0] == known

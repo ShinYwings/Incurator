@@ -230,9 +230,10 @@ def operation_owner(db_path: Path) -> PromptLifetime:
         raise PromptLifetimeError("prompt run requires an operation")
     if operation.owner is None:
         if not db_path.exists():
-            from . import db
+            from . import db, source_identity
 
             db.init_db(db_path)
+            source_identity.ensure_canonical_relpaths(db_path)
         operation.owner = PromptLifetime(db_path)
     owner = operation.owner
     if owner.db_path != db_path.resolve():
