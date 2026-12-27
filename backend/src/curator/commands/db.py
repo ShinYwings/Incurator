@@ -225,3 +225,29 @@ def db_autosync(
     if not dry_run and not skip_reindex and total:
         console.print("[dim]Running wiki reindex…[/dim]")
         _refresh_search_index(paths)
+
+
+@db_app.command("migrate")
+def db_migrate(
+    backup_dir: Path = typer.Option(..., "--backup-dir", help="New private directory outside the vault."),
+    apply: bool = typer.Option(False, "--apply", help="Adopt schema 15 after backing up. Default rehearses on a copy."),
+    json_output: bool = typer.Option(False, "--json", help="Emit migration counts and backup path."),
+) -> None:
+    """Back up a schema 14 database and rehearse or apply schema 15 adoption."""
+    import sqlite3
+
+    from curator.prompt_migration import migrate
+
+    try:
+        result = migrate(_resolve_root_or_die(), backup_dir, apply=apply)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        if json_output:
+            _print_json({"error": str(exc)})
+        else:
+            console.print(f"[red]Migration refused[/red] {exc}")
+        raise typer.Exit(1) from exc
+    if json_output:
+        _print_json(result)
+    else:
+        console.print("Schema 15 applied" if apply else "Rehearsal complete. Original database unchanged.")
+        console.print(result)

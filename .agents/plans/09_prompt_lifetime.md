@@ -224,3 +224,14 @@ mirror, verify referential integrity and write the new stamp last. Rehearse
 rollback on a private replica. Test missing data, reordered transport,
 actual CLI metadata and Node/Python locks before publishing. Preserve
 the approved failure and scope conditions in sections 1–7.
+
+### P2 review addendum
+
+Refuse adoption when a third-party view, trigger or referencing table depends
+on prompt_runs. SQLite renaming can redirect views or apply a cascading delete
+while rebuilding. Reproduce with an independent referencing row and view.
+A pre-schema deterministic feedback producer also assigned its FBK event ID
+as an LLM trace. Remove only the redundant prompt field for the exact
+recognized legacy event spelling and classification, in the absence of
+an actual prompt. Preserve the event, report repair count and leave ambiguous
+links for inspection. Include cases with an actual same-name run.

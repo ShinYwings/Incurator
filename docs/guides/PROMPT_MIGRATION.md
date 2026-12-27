@@ -24,3 +24,10 @@ the verified snapshot and matching session state, and return to the previous
 backend and plugin. Once new writes have happened, use a separate recovery
 copy and reconcile the changes before replacing anything. Protect the backup
 like the vault because it includes private chats and diagnostics.
+
+Adoption refuses an external view, trigger or foreign key that depends on
+the rebuilt prompt table. Preserve and review such extensions before upgrading.
+The report counts legacy feedback events that also used the same generated
+event ID as a nonexistent LLM call. The conversion retains the feedback event
+and clears only that redundant link. Other missing historical links remain
+unresolved. No synthetic prompt records are created.

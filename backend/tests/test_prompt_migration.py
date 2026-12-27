@@ -165,3 +165,36 @@ def test_no_overwrite_or_synced_backup(legacy, tmp_path):
         migrate(legacy, legacy.internal / "backup", apply=True)
     with pytest.raises(FileExistsError):
         migrate(legacy, tmp_path, apply=True)
+
+
+def test_do_not_retarget_views_or_cascade_external_data(legacy, tmp_path):
+    with closing(sqlite3.connect(legacy.state_db)) as c:
+        c.execute("CREATE VIEW external_view AS SELECT * FROM prompt_runs")
+        c.execute(
+            "CREATE TABLE notes(id REFERENCES prompt_runs(trace_id) ON DELETE CASCADE)"
+        )
+        c.execute("INSERT INTO notes VALUES ('PTR-abcdefab')")
+        c.commit()
+        with pytest.raises(ValueError, match="dependent"):
+            migrate(legacy, tmp_path / "backup", apply=True)
+        assert c.execute("SELECT id FROM notes").fetchone()[0] == "PTR-abcdefab"
+        assert (
+            c.execute("SELECT trace_id FROM external_view").fetchone()[0]
+            == "PTR-abcdefab"
+        )
+
+
+def test_migration_preserves_feedback_but_detaches_non_prompt_id(legacy, tmp_path):
+    with closing(sqlite3.connect(legacy.state_db)) as c:
+        c.execute("""INSERT INTO insight_candidates
+            (id,source_event_id,prompt_run_id,statement,classification,created_at,updated_at)
+            VALUES ('I','FBK-001122aabbcc','FBK-001122aabbcc','s','derived_insight','d','d')""")
+        c.commit()
+    report = migrate(legacy, tmp_path / "backup", apply=True)
+    assert report["feedback_links_repaired"] == 1
+    with db.connect(legacy.state_db) as c:
+        assert tuple(
+            c.execute(
+                "SELECT source_event_id,prompt_run_id FROM insight_candidates"
+            ).fetchone()
+        ) == ("FBK-001122aabbcc", None)
