@@ -1064,8 +1064,13 @@ def build_evidence(
         # ranked hit before using the extra corroboration slot.
         protected = {it.id for it in primary}
         displays = {it.id for it in scoped if ranked_display(records[it.id])}
+
+        def resolve_moves(ids: list[str]) -> dict[str, EvidenceItem]:
+            return _moved_passages(paths, ids, policy)
+
         extra = native_sections(
             db_path, request, policy, moved, primary, graph_spans, protect_display=bool(displays - protected),
+            resolve_moves=resolve_moves if lightweight else None,
         )
         supplement_key = "original_language_items"
         # A successful translation can rank only graph summaries. Use a
@@ -1076,7 +1081,10 @@ def build_evidence(
         if (not extra and not direct and not formulas and not displays
                 and (lightweight or request.english_query_status == "derived")):
             supplement_key = "translated_section_items"
-            extra = native_sections(db_path, request, policy, moved, primary, graph_spans, translated=True)
+            extra = native_sections(
+                db_path, request, policy, moved, primary, graph_spans, translated=True,
+                resolve_moves=resolve_moves if lightweight else None,
+            )
         if extra:
             from .lexical import parse_query
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 from .. import db
@@ -409,6 +410,7 @@ def native_sections(
     path: Path, request: QueryRequest, policy: CurationPolicy | None,
     moved: dict[str, EvidenceItem], primary: list[EvidenceItem], graph: dict[str, EvidenceItem],
     *, translated: bool = False, protect_display: bool = False,
+    resolve_moves: Callable[[list[str]], dict[str, EvidenceItem]] | None = None,
 ) -> list[EvidenceItem]:
     """Recover sections from Korean wording, derived terms or local Search equivalents."""
     from .lexical import lexical_search, parse_query
@@ -461,6 +463,17 @@ def native_sections(
                   AND s.span_type='paragraph'""", tuple(h.doc_id for h in hits),
         )
         by_id = {row["doc_id"]: row for row in rows}
+        # Scope filtering can discard the ordinary hit before its move is
+        # checked. Only an independently ranked paragraph may request proof.
+        # Keep the verified siblings for section checks and current locators.
+        if resolve_moves:
+            changed = [
+                row["id"] for h in hits if (row := by_id.get(h.doc_id)) is not None
+                and row["id"] == h.record_id and row["id"] not in moved
+                and normalize_relpath(row["relpath"]) != normalize_relpath(row["current_path"])
+            ]
+            if changed:
+                moved.update(resolve_moves(changed))
         source = None
         if translated and not glossary:
             refs = set(primary[0].source_span_ids)

@@ -653,6 +653,11 @@ recovered block without a verified heading links to the file, and text
 inside a code fence stays out of exact equation results. Reindexing leaves
 your Markdown files intact.
 
+In a restricted workspace, Search can recover equations from a moved
+Markdown section only when both paths are allowed, the old file is gone
+and the current note and its passages can be verified. Recovered citations
+open the current file.
+
 The local reranker reads one relevance score for each passage. If the
 runtime cannot supply a valid ranking, the search uses its combined
 keyword and vector results and reports the reranker failure.

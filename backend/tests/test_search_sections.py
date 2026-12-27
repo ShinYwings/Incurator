@@ -15,7 +15,9 @@ def test_compound_particle_recovers_a_three_term_native_section(paths):
     span(paths, "빛깔 무늬 질감", kind="paragraph")
     display = span(paths, "$$t=a+b$$")
     req = QueryRequest(question="빛깔과 무늬를 질감만으로 구별하려면?", knowledge_mode="search")
-    assert display in {i.id for i in native_sections(paths.state_db, req, None, {}, [], {})}
+    items = native_sections(paths.state_db, req, None, {}, [], {},
+                            resolve_moves=lambda _: pytest.fail("unchanged path should not trigger verification"))
+    assert display in {i.id for i in items}
 
 
 @pytest.mark.parametrize("fault", [
@@ -60,3 +62,47 @@ def test_search_keeps_the_native_derivation_over_a_glossary_candidate(paths):
     req = QueryRequest(question="벡터 회전 행렬", knowledge_mode="search")
     pack = evidence.build_evidence(paths, req, "local")
     assert native in pack.source_span_ids and other not in pack.source_span_ids
+
+
+@pytest.mark.parametrize("fault", [
+    "", "missing", "stale", "changed_body", "old_denied", "new_denied", "old_exists", "heading",
+])
+def test_scoped_search_verifies_both_sides_of_a_moved_section(paths, monkeypatch, fault):
+    from curator import ingest_raw, parsers
+    from curator.pipeline import source_spans
+
+    # The registry has followed the move while the indexed spans still
+    # name the old note. Neither location alone grants permission to read.
+    note = paths.root / "A.md"
+    note.write_text("# Model\n\n빛깔 무늬 질감\n\n$$t=a+b$$")
+    parsed = parsers.parse(note)
+    records = source_spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    ids = source_spans.store_source_spans(paths.state_db, 1, "Old.md", records)
+    for sid, rec in zip(ids, records):
+        db.upsert_search_document(
+            paths.state_db, record_type="source_span", source_id=1, record_id=sid, title="Model",
+            body="$$t=x-y$$" if fault == "changed_body" and sid == ids[-1] else rec.text,
+            content_hash="h", dependency_hash="d", provenance={"source_span_ids": [sid]},
+        )
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE sources SET content_hash=? WHERE id=1", (parsed.content_hash,))
+        if fault == "heading":
+            conn.execute("UPDATE source_spans SET section_title='Other' WHERE source_id=1")
+    if fault == "missing":
+        note.unlink()
+    if fault == "stale":
+        note.write_text(note.read_text() + "Changed")
+    if fault == "old_exists":
+        (paths.root / "Old.md").write_text(note.read_text())
+    denied = {"old_denied": ("Old.md",), "new_denied": ("A.md",)}.get(fault, ())
+    policy = replace(curate_yml.resolve_curate_policy(None)[0], source_include=("*.md",), source_exclude=denied)
+    if denied:
+        monkeypatch.setattr(parsers, "parse", lambda *_: pytest.fail("read outside workspace"))
+    req = QueryRequest(question="빛깔과 무늬를 질감만으로 구별하려면?", knowledge_mode="search")
+    pack = evidence.build_evidence(paths, req, "local", policy=policy)
+    if fault:
+        assert not set(ids).intersection(pack.source_span_ids)
+    else:
+        assert {item.id for item in pack.items} == set(ids)
+        assert all(item.locator.relpath == "A.md" for item in pack.items)
+        assert all(r["relpath"] == "Old.md" for r in db.get_source_spans_by_ids(paths.state_db, ids))

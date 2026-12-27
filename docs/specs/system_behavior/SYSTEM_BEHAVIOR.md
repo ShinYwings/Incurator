@@ -25,6 +25,14 @@ Require a unique best section and the usual current-source, policy, code
 and group checks. Keep the first ranked result and record these additions in
 `translated_section_items` while query derivation stays unset.
 
+When Search independently finds a paragraph in a moved Markdown note,
+check the move only on a mismatch between the span and source paths.
+The workspace must permit both locations before reading the file.
+Require the former file to be absent and the current registration,
+file hash, passage content and section identity to match uniquely.
+Use verified current locators on the recovered group. Keep the original
+workspace filter and graph authorization unchanged.
+
 During a graph refresh, a context fetch may retry its final SQLite trace write twice on a busy writer. Reuse the trace ID and assembled evidence. Never repeat model calls or drop a failed trace silently. Propagate other errors and exhausted retries.
 
 **Repeated PDF hydration.** While a worker rematerializes search after each source, it may reuse up to eight PDF span indexes in memory. Resolve and check the current target and fingerprint its bytes before reuse. Verify the same target and contents after parsing. An unavailable or changed document cannot be hydrated from an earlier cache entry. Markdown stays uncached. Fresh sidebar processes can read one replaceable text map per PDF source in the vault’s machine-local PDF cache. Require the active reference, raw bytes, parser versions, map integrity and span hashes to match. Treat corrupt or unreadable files as misses. Write complete files atomically. This is disposable derived data.
