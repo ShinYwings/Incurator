@@ -9,7 +9,7 @@ phase, order is free; across phases it is not.
 ## To-Do (Queuing)
 
 - **v0.87.3 — ACTIVE, plan 27, fix/distant-conditions.** Link separated paper
-  qualifications, verify exact condition text and OCR, improve response latency
+  qualifications, verify condition text, OCR and explicit constraints, improve response latency
   and compare the two desktop suites against disabled retrieval.
 
 - **v0.87.2 — DONE, PR #229 merged 8902025b.** Plan 26 archived at

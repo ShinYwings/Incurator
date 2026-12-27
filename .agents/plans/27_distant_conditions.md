@@ -58,3 +58,17 @@ and withhold noisy or duplicated evidence. Do not require the user to know
 the exception's terms. Preserve the direct evidence and budgets. Test these
 failures first, implement, then re-evaluate both direct anchors and the
 named route for missed and extraneous links. Keep residual gaps explicit.
+
+## 9. PR review follow-up (inbox, #230)
+The independent code reviewer found an expansion after an explicit
+constraint even where direct named matching already abstained, plus
+embedded bibliography and consequence-boundary failures. The corpus
+auditor identified two distractors where an explicit limitation was
+already present. Blocking all cross-page checks when a passage contains
+"if" would hide actual threshold exceptions. Instead preserve ordinary
+ranking, suppress new expansion for constrained requests, exclude
+bibliography lines before sentence splitting, retain only the adjacent
+consequence, and withhold weaker generic links when the visible anchor
+already states a specific exception. Test each case before the change,
+then repeat the frozen corpus and deep-mode projection. No changes to
+stored data, interfaces, or the control arm.
