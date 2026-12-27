@@ -454,6 +454,18 @@ Plan B (Evidence Compiler Integrity) binds search-derived state into the
 staged compiler generation contract (SCHEMA.md §20.3, SYSTEM_BEHAVIOR §26.3)
 and removes the preview-as-evidence defect (Failure Atlas F10).
 
+For ordinary local Markdown, a historical span and its registered source
+can spell the same vault path in decomposed and composed Unicode. Resolve
+these aliases once per source and spelling. Require one registered owner,
+a regular vault file and no symlink or traversal. If both paths exist they
+must identify the same file. Prefer the registered spelling when it exists,
+including on filesystems that treat the two spellings as aliases. A lone
+historical file remains usable under its original spelling. Reject ambiguous
+aliases even if their text matches. Verify the exact span before projecting
+its resolved location. The immutable span and its dependency identity retain
+the original spelling. True moves, reference stubs and PDF page proofs keep
+their existing verification rules.
+
 Single and batch hydration share the same local Markdown move checks as
 evidence recovery. A stale path cannot redirect a reader to another file.
 When the current parser splits an unchanged local document differently,
