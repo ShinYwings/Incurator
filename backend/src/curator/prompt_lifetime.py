@@ -39,11 +39,17 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_after_fork)
 
 
-def _binding(path: Path) -> str:
+def _binding(path: Path, descriptor: int) -> str:
     info = path.stat()
     if not stat.S_ISREG(info.st_mode):
         raise PromptLifetimeError("prompt database is not a regular file")
-    return json.dumps([str(path), info.st_dev, info.st_ino], separators=(",", ":"))
+    # Matching the current pathname to the opened descriptor alone would
+    # accept a fresh unlocked file replacing a live producer's token.
+    token = os.fstat(descriptor)
+    return json.dumps(
+        [str(path), info.st_dev, info.st_ino, token.st_dev, token.st_ino],
+        separators=(",", ":"),
+    )
 
 
 def _token_directory(path: Path, token_root: Path | None) -> Path:
@@ -97,7 +103,6 @@ class PromptLifetime:
 
     def __init__(self, db_path: Path, *, token_root: Path | None = None) -> None:
         self.db_path = db_path.expanduser().resolve(strict=True)
-        self.db_binding = _binding(self.db_path)
         self.owner_id = str(uuid.uuid4())
         self._pid = os.getpid()
         self._descriptor: int | None = None
@@ -112,6 +117,7 @@ class PromptLifetime:
             os.fsync(descriptor)
             if not _lock(descriptor):
                 raise PromptLifetimeError("new prompt token unexpectedly locked")
+            self.db_binding = _binding(self.db_path, descriptor)
             self._descriptor = descriptor
         except BaseException:
             _close(descriptor)
@@ -123,7 +129,7 @@ class PromptLifetime:
         if self._descriptor is None:
             raise PromptLifetimeError("prompt lifetime is closed")
         try:
-            matches = _binding(self.db_path) == self.db_binding
+            matches = _binding(self.db_path, self._descriptor) == self.db_binding
             matches = matches and _token_matches(self._descriptor, self.token_path)
         except OSError as error:
             raise PromptLifetimeError("prompt ownership binding unavailable") from error
@@ -278,7 +284,6 @@ def reap_dead_owners(
         raise PromptLifetimeError("owner recovery requires a write transaction")
     # Also promote a caller's deferred BEGIN before reading the reservation set.
     conn.execute("DELETE FROM prompt_run_owners WHERE 0")
-    binding = _binding(path)
     directory = _token_directory(path, token_root)
     owners = conn.execute("SELECT DISTINCT owner_id FROM prompt_run_owners").fetchall()
     reaped = 0
@@ -288,11 +293,6 @@ def reap_dead_owners(
         try:
             if not isinstance(owner_id, str) or str(uuid.UUID(owner_id)) != owner_id:
                 raise PromptLifetimeError("invalid owner token identity")
-            rows = conn.execute(
-                "SELECT db_binding FROM prompt_run_owners WHERE owner_id=?", (owner_id,),
-            ).fetchall()
-            if any(row[0] != binding for row in rows):
-                raise PromptLifetimeError("registered database binding differs")
             token = directory / owner_id
             # Never create a missing token; a symlink is not an ownership witness.
             if not stat.S_ISREG(token.lstat().st_mode):
@@ -302,9 +302,15 @@ def reap_dead_owners(
             os.set_inheritable(descriptor, False)
             if not _token_matches(descriptor, token):
                 raise PromptLifetimeError("token pathname changed")
+            binding = _binding(path, descriptor)
+            rows = conn.execute(
+                "SELECT db_binding FROM prompt_run_owners WHERE owner_id=?", (owner_id,),
+            ).fetchall()
+            if any(row[0] != binding for row in rows):
+                raise PromptLifetimeError("registered database binding differs")
             if not _lock(descriptor):
                 continue
-            if _binding(path) != binding or not _token_matches(descriptor, token):
+            if _binding(path, descriptor) != binding or not _token_matches(descriptor, token):
                 raise PromptLifetimeError("ownership binding changed during recovery")
             # Recheck under both the kernel lock and SQLite writer transaction.
             current = conn.execute(

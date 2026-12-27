@@ -2953,7 +2953,20 @@ def record_prompt_run(
         # Capture source identities and reserve lifetime in the same write
         # transaction as creation, so neither GC nor remapping sees half a run.
         conn.execute("BEGIN IMMEDIATE")
-        trace_id = _new_id("PTR")
+        # A retired UUID8 is still an identity. A new run under that key
+        # would inherit an unrelated peer's retention or deletion marker.
+        for _ in range(8):
+            trace_id = _new_id("PTR")
+            if conn.execute(
+                "SELECT 1 FROM prompt_runs WHERE trace_id=? "
+                "UNION ALL SELECT 1 FROM prompt_retention_marks WHERE trace_id=? "
+                "UNION ALL SELECT 1 FROM deleted_records "
+                "WHERE table_name='prompt_runs' AND record_id=? LIMIT 1",
+                (trace_id, trace_id, trace_id),
+            ).fetchone() is None:
+                break
+        else:
+            raise RuntimeError("Could not allocate a fresh prompt trace ID")
         provenance = capture_provenance(
             conn, source_ids or [], source_span_ids or [],
             "record_prompt_run", str(uuid.uuid4()),
