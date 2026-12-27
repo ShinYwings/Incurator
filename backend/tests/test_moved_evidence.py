@@ -1,13 +1,15 @@
 """Only a verified Markdown move may supply replacement text and a live link."""
 
 import unicodedata
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from curator import config as cfg
-from curator import db, ingest_raw, parsers
+from curator import curate_yml, db, ingest_raw, parsers
 from curator.context_service import ContextService
+from curator.pipeline import compile as compiler
 from curator.pipeline import source_spans
 from curator.retrieval import evidence
 from curator.retrieval.materializer import materialize_search_documents
@@ -59,7 +61,9 @@ def test_moved_proof_rejects_ambiguous_or_absolute_paths_before_parsing(moved, t
         other={"old_owner": unicodedata.normalize("NFC", OLD), "new_owner": unicodedata.normalize("NFD", NEW)}.get(fault),
     )
     monkeypatch.setattr(parsers, "parse", lambda _: pytest.fail("ambiguous source read"))
-    assert not evidence._moved_passages(paths, ids, None)
+    destinations = {}
+    assert not evidence._moved_passages(paths, ids, None, file_only_paths=destinations)
+    assert not destinations
 
 
 @pytest.mark.parametrize("fault", ["body", "foreign_source", "duplicate", "no_index"])
@@ -165,3 +169,76 @@ def test_graph_citations_keep_the_verified_multiline_display(moved):
         natural._register_code_guard(conn)
         conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
         assert [it.text for it in natural._graph(conn, hit, None, proof)] == [formula]
+
+
+@pytest.mark.parametrize("uncertain", ["duplicate", "heading"])
+def test_moved_destination_cannot_certify_an_ambiguous_passage(moved, uncertain):
+    # Repeated paragraphs share a single stored span ID. A changed heading
+    # can also invalidate an occurrence without invalidating its whole file.
+    long_body = PROSE + " detail" * 70
+    body = long_body + "\n\nIndependent paragraph."
+    if uncertain == "duplicate":
+        body += "\n\n# Second\n\n" + long_body
+    paths, ids = moved(body)
+    path, sid = paths.state_db, ids[0]
+    if uncertain == "heading":
+        with db.connect(path) as conn:
+            conn.execute("UPDATE source_spans SET section_title='Earlier' WHERE id=?", (sid,))
+    elif uncertain == "duplicate":
+        assert ids[-1] == sid
+    result = materialize_search_documents(path)
+    assert result.preview_fallbacks == 1
+    doc = db.get_search_document(path, f"DOC-source_span-{sid}")
+    row, = db.get_source_spans_by_ids(path, [sid])
+    assert doc["body"] == row["text_preview"] != long_body
+    locations = {}
+    assert not compiler.hydrate_spans(path, [sid], locations)
+    assert not locations
+    assert sid not in evidence._moved_passages(paths, [sid], None)
+
+    # The navigable file must not promote a preview to a verified quotation
+    # or change the title used to rank the passage. Another span stays exact.
+    item, exact = evidence._span_items(path, ids[:2])
+    assert item.locator.relpath == NEW and item.locator.locator_status == "fallback_file"
+    assert item.locator.heading is item.locator.toc_id is item.locator.page_number is None
+    assert item.text == row["text_preview"] and item.evidence_status == "stale"
+    assert item.title == row["section_title"]
+    assert exact.evidence_status == "ok" and exact.locator.locator_status == "exact"
+    assert db.get_source_spans_by_ids(path, [sid]) == [row]
+    assert db.get_search_document(path, f"DOC-source_span-{sid}") == doc
+
+
+@pytest.mark.parametrize("fault", [
+    "old_scope", "new_scope", "old_file", "changed", "hash", "preview", "type", "page",
+    "owner", "index", "body", "code", "loss", "none",
+])
+def test_file_destination_requires_the_same_move_guards(moved, fault):
+    text = {"code": "```py\nx = 1\n```", "loss": "**==> picture [185 x 12] intentionally omitted <==**"}.get(fault, PROSE)
+    paths, ids = moved(text + "\n\nSecond candidate.")
+    policy = None
+    if fault in ("old_scope", "new_scope"):
+        denied = unicodedata.normalize("NFC", OLD) if fault == "old_scope" else NEW
+        policy = replace(curate_yml.resolve_curate_policy(None)[0], source_exclude=(denied,))
+    if fault == "old_file":
+        (paths.root / OLD).write_text(text)
+    if fault == "changed":
+        (paths.root / NEW).write_text(text + " extra")
+    with db.connect(paths.state_db) as conn:
+        conn.execute("UPDATE source_spans SET section_title='Earlier'")
+        changes = {
+            "hash": "UPDATE source_spans SET content_hash='other' WHERE id=?",
+            "preview": "UPDATE source_spans SET text_preview='other' WHERE id=?",
+            "type": "UPDATE source_spans SET span_type='equation' WHERE id=?",
+            "page": "UPDATE source_spans SET page_number=3 WHERE id=?",
+            "owner": "UPDATE search_documents SET source_id=42 WHERE record_id=?",
+            "index": "INSERT INTO search_documents(doc_id,record_type,record_id,source_id,body,content_hash,"
+                     "dependency_hash,updated_at) SELECT 'second',record_type,record_id,source_id,body,"
+                     "content_hash,dependency_hash,updated_at FROM search_documents WHERE record_id=?",
+            "body": "UPDATE search_documents SET body='other' WHERE record_id=?",
+        }
+        if fault in changes:
+            conn.execute(changes[fault], (ids[0],))
+    # Even on success, the second candidate was not requested for navigation.
+    destinations = {}
+    assert not evidence._moved_passages(paths, [ids[0]], policy, file_only_paths=destinations)
+    assert destinations == ({ids[0]: (1, NEW)} if fault == "none" else {})
