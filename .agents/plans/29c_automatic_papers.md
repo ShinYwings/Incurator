@@ -47,3 +47,6 @@ When a newly verified named result has no entry of its own in the
 ordinary ranking, keep it after the verified prefix under the existing
 item and token limits. Do not override stale, competing or previously
 ranked versions of the same ID. Recheck primary and condition replay.
+The independent reviewer reproduced subfigure and dash labels at the
+start of a long caption. Detect those boundaries before window scoring,
+with a regression retaining complete figure mentions in prose.

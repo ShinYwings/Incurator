@@ -16,3 +16,10 @@ Agents must check this document and triage the received items into the `To-Do (Q
   Keep the confirmed paper's additional method passages as ordinary
   originals after existing priorities. Do not widen scope or silently
   delete a previously visible passage.
+- Plan 29c review. A caption can extend into a second OCR window after
+  “Fig. 3(b): ”, “Figure 2 — ” or “Table II – ”. Example body starts
+  with "Fig. 3(b): " followed by "The visible panel shows a histogram. "
+  18 times, "The measured range includes the displacement caused by
+  sensor drift. " and "The lower panel was instead plotted with respect
+  to central time. " 11 times. Reject the full caption, retaining prose
+  "Figure 2a shows ..." as ordinary text.
