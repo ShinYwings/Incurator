@@ -106,6 +106,7 @@ import {
   type ChatSession,
   type CodexReasoningEffort,
   type ContextRef,
+  type CuratorContextPack,
   type CuratorQueryResult,
   type CuratorFeedbackType,
   type IncuratorSourceStatus,
@@ -2162,12 +2163,6 @@ export class ChatSidebarView extends ItemView {
     }
     const searchQuery = automaticKnowledge && subject?.trim()
       ? buildRetrievalQuery(subject, query) : query;
-    const notesPending = automaticKnowledge
-      ? this.workspaceNotesFor(searchQuery, workspaceRelpath, query, knowledgeMode).catch((error) => {
-          logger.warn("Workspace note consultation failed:", error);
-          return "";
-        })
-      : Promise.resolve("");
     const packLimit = Math.max(
       1000,
       Math.min(16000, Math.floor((this.plugin.settings.maxContextLength || 128000) * 0.18))
@@ -2183,6 +2178,14 @@ export class ChatSidebarView extends ItemView {
           return null;
         })
       : Promise.resolve(null);
+    // Project files and primary evidence load concurrently. Only the
+    // choice of a complementary excerpt needs the result of both reads.
+    const notesPending = automaticKnowledge
+      ? this.workspaceNotesFor(searchQuery, workspaceRelpath, query, knowledgeMode, evidencePending).catch((error) => {
+          logger.warn("Workspace note consultation failed:", error);
+          return "";
+        })
+      : Promise.resolve("");
 
     for (const tab of pdfTabs.slice(0, 3)) {
       signal?.throwIfAborted();
@@ -2380,6 +2383,9 @@ export class ChatSidebarView extends ItemView {
       }
     }
 
+    if (lookupRequested && client.available && session === this.messages && !signal?.aborted) {
+      this.setPrepareStatus("Fetching Incurator evidence pack...");
+    }
     const workspaceNotesBlock = await notesPending;
     signal?.throwIfAborted();
     if (workspaceNotesBlock) sections.push(workspaceNotesBlock);
@@ -2396,7 +2402,6 @@ export class ChatSidebarView extends ItemView {
       }
 
       if (lookupRequested) {
-        if (client.available && session === this.messages) this.setPrepareStatus("Fetching Incurator evidence pack...");
         const contextPack = await evidencePending;
         signal?.throwIfAborted();
         if (contextPack?.ok) {
@@ -4587,6 +4592,7 @@ export class ChatSidebarView extends ItemView {
    */
   private async workspaceNotesFor(
     query: string, workspaceRelpath: string, question: string, knowledgeMode: KnowledgeMode,
+    evidencePending: Promise<CuratorContextPack | null>,
   ): Promise<string> {
     if (!workspaceRelpath) return "";
     try {
@@ -4606,6 +4612,7 @@ export class ChatSidebarView extends ItemView {
         WORKSPACE_NOTE_TOP_K,
         question,
         knowledgeMode,
+        evidencePending,
       );
       return buildWorkspaceNotesBlock(hits);
     } catch (err) {

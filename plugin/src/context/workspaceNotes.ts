@@ -26,7 +26,8 @@ import { PdfDocumentIndexService, STOP_WORDS } from "./pdfDocumentIndex";
 import { selectNoteWindow } from "./noteWindow";
 import { withoutKoreanParticle } from "./questionContext";
 import { WORKSPACES_DIR } from "./workspaceScope";
-import type { KnowledgeMode } from "../types";
+import { INITIAL_EVIDENCE_ITEMS } from "./providerContextFormat";
+import type { CuratorContextPack, KnowledgeMode } from "../types";
 
 /** One note available for consultation. */
 export interface WorkspaceNote {
@@ -233,6 +234,8 @@ function nearbyTerms(text: string, question: string, line: string): string {
   return best;
 }
 
+const filenameDate = (path: string) => /\/(\d{4}-\d{2}-\d{2})(?!\d)[^/]*$/.exec(path)?.[1];
+
 /** A dated experiment may rank just below several copies of a popular
  * method. Promote user-requested dates among actual content hits. Otherwise
  * protect the leader and pair a recent run with an undated reference only
@@ -241,7 +244,7 @@ function comparisonOrder<T extends { pageNum: number; score: number }>(
   ranked: T[], paths: string[], question: string,
 ): T[] {
   if (ranked.length < 2) return ranked;
-  const date = (hit: T) => /\/(\d{4}-\d{2}-\d{2})(?!\d)[^/]*$/.exec(paths[hit.pageNum])?.[1];
+  const date = (hit: T) => filenameDate(paths[hit.pageNum]);
   const requested = new Set<string>();
   for (const match of question.matchAll(/(?:^|[\s("'“])(?:(\d{4})-(\d{2})-(\d{2})(?!\d)|(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일)/gu)) {
     const year = match[1] ?? match[4];
@@ -266,6 +269,72 @@ function comparisonOrder<T extends { pageNum: number; score: number }>(
   if (recent) preferred.add(recent);
   if (reference) preferred.add(reference);
   return [...new Set([...preferred, ...ranked])];
+}
+
+/** Shared method vocabulary can locate a project implementation far from
+ * its experiment. Use one paper's original passages, never the surrounding
+ * generated descriptions, and never feed this vocabulary back into BM25. */
+function focusComparisonPassage(
+  pack: CuratorContextPack | null, opening: string, candidates: Array<{hit: WorkspaceNoteHit; note: string}>,
+): void {
+  if (!pack?.ok) return;
+  const originals = pack.items?.slice(0, INITIAL_EVIDENCE_ITEMS).filter(item =>
+    item.kind === "source_span" && item.truth_state === "source_supported" && item.freshness_state === "ok" &&
+    /^SPAN-[0-9a-f]{8}$/.test(item.record_id) && item.source_span_ids?.length === 1 &&
+    item.source_span_ids[0] === item.record_id && item.locator?.source_kind === "vault_pdf" &&
+    item.locator.locator_status === "exact" && Number.isSafeInteger(item.locator.source_id) &&
+    Number(item.locator.source_id) > 0 && Number.isSafeInteger(item.locator.page_number) &&
+    Number(item.locator.page_number) > 0 && item.detail?.trim());
+  if (!originals?.length || new Set(originals.map(item => item.locator!.source_id)).size !== 1) return;
+
+  // Require independent matches on both sides. A repeated title term,
+  // number or acronym alone cannot steer the excerpt away from the query.
+  const tokens = /[\p{L}\p{M}\p{N}]{2,}/gu;
+  const stem = (word: string) => withoutKoreanParticle(word.normalize("NFC").toLowerCase());
+  const topic = new Set((opening.match(tokens) ?? []).slice(0, 64).map(stem).filter(w => !STOP_WORDS.has(w)));
+  const text = originals.map(item => item.detail!.slice(0, 1600)).join(" ");
+  const originalWords = new Set((text.match(tokens) ?? []).map(stem));
+  const paper = new Set([...originalWords].filter(w =>
+    w.length >= 4 && /^\p{L}+$/u.test(w) && !STOP_WORDS.has(w) && !topic.has(w)));
+  if (topic.size < 2 || paper.size < 4) return;
+
+  // Count each term once inside a sliding source window. Compare with the
+  // existing excerpt so a weak match cannot displace a stronger one.
+  // Keep room for both omission markers and preserve original offsets.
+  let best: {hit: WorkspaceNoteHit; note: string; anchor: string} | undefined;
+  let gain = 0;
+  for (const {hit, note} of candidates) {
+    if (note.length <= SNIPPET_LIMIT) continue;
+    const baseline = new Set((hit.snippet.match(tokens) ?? []).map(stem).filter(w => topic.has(w) || paper.has(w)));
+    // A named operation may appear only once. Keep terms shared by the
+    // original excerpt, the question and the paper even if a different
+    // passage shares more vocabulary with the paper overall.
+    const direct = [...baseline].filter(w => topic.has(w) && originalWords.has(w));
+    const recent = new Map<string, number>();
+    let subjects = 0;
+    for (const match of note.matchAll(tokens)) {
+      const word = stem(match[0]);
+      if (!topic.has(word) && !paper.has(word)) continue;
+      const end = match.index! + match[0].length;
+      if (!recent.delete(word) && topic.has(word)) subjects++;
+      recent.set(word, match.index!);
+      for (const [key, start] of recent) {
+        if (end - start <= SNIPPET_LIMIT - 100) break;
+        recent.delete(key);
+        if (topic.has(key)) subjects--;
+      }
+      if (subjects < 2 || recent.size - subjects < 4 || recent.size - baseline.size <= gain ||
+          direct.some(w => !recent.has(w))) continue;
+      gain = recent.size - baseline.size;
+      best = {hit, note, anchor: note.slice(recent.values().next().value, end)};
+    }
+  }
+  if (!best) return;
+  const sourceRanges: Array<{start: number; end: number}> = [];
+  best.hit.snippet = selectNoteWindow(best.note, {
+    budget: SNIPPET_LIMIT, question: "", selection: best.anchor, sourceRanges,
+  });
+  best.hit.lines = sourceLines(best.note, sourceRanges);
 }
 
 /** Source ranges arrive in document order. Walk newlines only once and
@@ -298,6 +367,7 @@ export async function searchWorkspaceNotes(
   topK: number = WORKSPACE_NOTE_TOP_K,
   originalQuestion: string = query,
   mode?: KnowledgeMode,
+  evidencePending?: Promise<CuratorContextPack | null>,
 ): Promise<WorkspaceNoteHit[]> {
   if (!workspaceRelpath || !query.trim() || topK < 1) return [];
 
@@ -339,8 +409,11 @@ export async function searchWorkspaceNotes(
     body.find(hit => hit.pageNum === pageNum) ?? { pageNum, score: 0, snippet: "", snippetQuery: undefined }
   );
   hits.push(...body.filter(hit => !named.includes(hit.pageNum)).slice(0, topK - named.length));
-  return hits
-    .map(hit => {
+  const candidates: Array<{hit: WorkspaceNoteHit; note: string}> = [];
+  const numeric = /(?:^|[^\p{L}\p{N}\p{M}_])\d+(?![\p{L}\p{N}\p{M}_])/u;
+  const allowComparison = compare && evidencePending && !numeric.test(subject);
+  const excerpts = hits
+    .map((hit, index) => {
       // A clipped preview ends in synthetic dots. Recover the index's
       // spelling match on the original line instead of anchoring on a
       // possibly unrelated prefix. NFKD offsets cannot index the source.
@@ -378,21 +451,29 @@ export async function searchWorkspaceNotes(
       // Protect a numerical cluster from losing its result or table header
       // to a remote word. In prose, the opening may name two distant terms.
       // Digits inside an identifier do not establish a measurement.
-      const measured = /(?:^|[^\p{L}\p{N}\p{M}_])\d+(?![\p{L}\p{N}\p{M}_])/u.test(cluster);
+      const measured = numeric.test(cluster);
       const focus = cluster ? (measured ? "" : opening) : undefined;
       const sourceRanges: Array<{ start: number; end: number }> = [];
       const snippet = text ? selectNoteWindow(text, {
         budget: SNIPPET_LIMIT, question: focus ?? (hit.snippetQuery ? topics.join("\n") : question),
         selection: anchor, lineStart, sourceRanges,
       }) : hit.snippet;
-      return {
+      const excerpt = {
         path: paths[hit.pageNum] ?? "",
         score: hit.score,
         snippet,
         lines: text && sourceLines(text, sourceRanges),
       };
+      // Keep the first ordinary result, named files and dated runs intact.
+      // Retain the exact snapshot used for the original excerpt.
+      if (allowComparison && index > named.length && text && !filenameDate(excerpt.path)) {
+        candidates.push({hit: excerpt, note: text});
+      }
+      return excerpt;
     })
     .filter((hit) => hit.path);
+  if (candidates.length && evidencePending) focusComparisonPassage(await evidencePending, opening, candidates);
+  return excerpts;
 }
 
 async function buildIndex(

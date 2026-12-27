@@ -3883,3 +3883,25 @@ candidates before slot and token limits. Keep navigation and policy checks
 on the original span. Standalone preprint references and figure labels
 yield to method prose without discarding the only available evidence.
 Explicit reference and figure questions retain their ranking.
+
+### Comparing a project method with a paper (v0.87.5)
+
+Research and Discovery start workspace lookup and evidence retrieval in
+parallel. After selecting the usual notes and their excerpts, the sidebar
+may refocus one secondary undated note on the point where the project
+and paper overlap. The leading match, explicitly named files, dated
+experiments and numeric requests retain their original passages. Neither
+the selected files nor their order, scores and excerpt limits change.
+
+Use only fresh, source-supported original text with an exact PDF page
+and matching span identity from a single paper in this turn's initial
+evidence. Ignore graph descriptions, titles and source labels. A candidate
+needs multiple distinct terms from the opening question and additional
+terms from the paper in the same window. Keep all terms shared by the
+question, previous excerpt and original paper. Require an increase in
+distinct matched terms over the existing excerpt. Preserve the existing
+excerpt when that support is absent or ambiguous. Report verbatim workspace
+text and its own one-based line range. Shared terms are a reading aid
+and do not establish agreement, a contradiction or a new result.
+No second lookup runs and project text stays out of backend queries.
+Off and Search do not use this comparison.
