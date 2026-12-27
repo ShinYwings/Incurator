@@ -676,3 +676,5 @@ No active release task. Preserve output.md and the separate lifetime tree.
 - PR #229 open. Candidate installed. Paired desktop verification in
   progress. Login blocked the prescribed review tool. Three independent
   cross-reviews found lexical and comparison edge cases in plan 26.
+- Review counterexamples covered. Backend, TypeScript, plugin and smoke
+  checks passed. Plan archived at 0fa127f6. Final remote checks pending.
