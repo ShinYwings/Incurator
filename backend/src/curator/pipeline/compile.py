@@ -398,7 +398,7 @@ def hydrate_span_text(db_path: Path, span_id: str) -> str:
     return text
 
 
-def _markdown_spelling(root: Path, current: str, stored: str) -> str | None:
+def _markdown_spelling(root: Path, current: str, *alternates: str) -> str | None:
     """Resolve equivalent spellings only if they identify one regular file."""
     from stat import S_ISREG
     from ..path_refs import _validate_relative
@@ -408,7 +408,7 @@ def _markdown_spelling(root: Path, current: str, stored: str) -> str | None:
     # sharing one NFC name. Never let a matching paragraph choose between them.
     found: Path | None = None
     try:
-        for name in (current, stored):
+        for name in dict.fromkeys((current, *alternates)):
             _validate_relative(name)
             target = root / name
             if target.resolve() != target:

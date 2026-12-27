@@ -468,6 +468,8 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
         location = locations.get(sid, {})
         # A rejected spelling is an unresolved citation. Falling back to
         # the historical path could link a different registered owner.
+        if evidence_mod._unverified_markdown_move(span, source, location):
+            continue
         alias = evidence_mod._markdown_alias(span, source)
         if alias and (sid not in full or location.get("relpath") not in (span["relpath"], source["relpath"])):
             continue
@@ -477,7 +479,7 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
         moved = location.get("file_only") is True and sid not in full
         if moved and (
             source["file_type"] != "md" or source["is_reference"] or source["id"] != location.get("source_id")
-            or normalize_relpath(source["relpath"]) != location.get("relpath")
+            or normalize_relpath(source["relpath"]) != normalize_relpath(location.get("relpath") or "")
         ):
             continue
         # The text hash can remain valid after a heading change. Such a

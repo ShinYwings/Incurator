@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 import uuid
 from collections import Counter
 from dataclasses import replace
@@ -81,6 +82,13 @@ def _markdown_alias(span: dict, source: dict) -> bool:
     return (source.get("file_type") == "md" and not source.get("is_reference")
             and span["relpath"] != source["relpath"]
             and normalize_relpath(span["relpath"]) == normalize_relpath(source["relpath"]))
+
+
+def _unverified_markdown_move(span: dict, source: dict, location: dict) -> bool:
+    """Do not fall back to a former path after a failed move proof."""
+    return (source.get("file_type") == "md" and not source.get("is_reference")
+            and normalize_relpath(span["relpath"]) != normalize_relpath(source["relpath"])
+            and normalize_relpath(location.get("relpath") or "") != normalize_relpath(source["relpath"]))
 
 
 def _span_relpaths(db_path: Path, span_ids: list[str]) -> dict[str, str]:
@@ -463,6 +471,8 @@ def _moved_passages(
     This mode supplies no replacement passages or file links.
     """
     from .. import ingest_raw, parsers
+    from ..path_refs import _validate_relative
+    from ..pipeline.compile import _local_markdown_revision, _markdown_spelling
     from ..pipeline.source_spans import SpanRecord, spans_from_sections
 
     # A stale path must never bypass a workspace lens, a current file
@@ -493,35 +503,30 @@ def _moved_passages(
         old, new = (normalize_relpath(src[key]) for key in ("old", "relpath"))
         if owners[old] or owners[new] != 1 or not new.lower().endswith(".md"):
             continue
-        if any(Path(p).is_absolute() or Path(p).as_posix() != p for p in (old, new)):
-            continue
         if policy and not (policy.allows_source(old) and policy.allows_source(new)):
             continue
-        if report_anchors is not None:
-            from ..path_refs import _validate_relative
-            from ..pipeline.compile import _local_markdown_revision, _markdown_spelling
-
-            try:
-                _validate_relative(old)
-                _validate_relative(new)
-            except ValueError:
-                continue
-            if src["relpath"] != new and _markdown_spelling(root, new, src["relpath"]) != new:
-                continue
+        # Policy and ownership use canonical keys. Disk reads and links
+        # must agree on one regular file, including on case-sensitive Linux.
+        if any(p == "." or re.search(r"[\x00-\x1f]", p) for p in (old, new)):
+            continue
         try:
-            current = root / new
-            # On case-sensitive Linux the original and NFC names can coexist.
-            former = {root / old, root / src["old"]}
-            if any(not f.is_relative_to(root) or f.resolve() != f for f in (current, *former)):
-                continue
-            if any(f.exists() or f.is_symlink() for f in former) or not current.is_file():
+            _validate_relative(old)
+            _validate_relative(new)
+        except ValueError:
+            continue
+        spelling = _markdown_spelling(root, src["relpath"], new, unicodedata.normalize("NFD", new))
+        if not spelling:
+            continue
+        try:
+            current = root / spelling
+            former = {root / old, root / src["old"], root / unicodedata.normalize("NFD", old)}
+            if any(f.resolve() != f or f.exists() or f.is_symlink() for f in former):
                 continue
             parsed = parsers.parse(current)
-            if parsed.content_hash != src["content_hash"]:
+            if parsed.content_hash != src["content_hash"] or not _local_markdown_revision(current, parsed):
                 continue
-            if report_anchors is not None:
-                if not _local_markdown_revision(current, parsed) or any(f.exists() or f.is_symlink() for f in former):
-                    continue
+            if any(f.exists() or f.is_symlink() for f in former):
+                continue
             records = spans_from_sections(ingest_raw._extract_structural_sections(parsed))
         except (OSError, RuntimeError, parsers.ParserError):
             continue
@@ -566,11 +571,11 @@ def _moved_passages(
             # A file proof cannot authorize either or reveal unrequested IDs.
             if not anchored:
                 if file_only_paths is not None and row["id"] in requested and not _span_loss(dict(row)):
-                    file_only_paths[row["id"]] = (src["id"], new)
+                    file_only_paths[row["id"]] = (src["id"], spelling)
                 continue
             resolved[row["id"]] = EvidenceItem(
                 id=row["id"], kind="source_span", text=rec.text, title=rec.section_title or new,
-                source_span_ids=[row["id"]], locator=_build_locator({**row, "relpath": new}, {}),
+                source_span_ids=[row["id"]], locator=_build_locator({**row, "relpath": spelling}, {}),
             )
     # A new owner, reassignment or reference conversion during parsing
     # invalidates a source proof. Recheck all owners in one snapshot,
@@ -657,14 +662,16 @@ def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
         alias = _markdown_alias(span, src)
         # A spelling alone cannot authorize either inode. Keep the historic
         # ranking title, but expose only text and links from the same proof.
-        if alias and (text is None or location.get("relpath") not in (span["relpath"], src["relpath"])):
+        rejected_move = _unverified_markdown_move(span, src, location)
+        if rejected_move or (alias and (text is None or location.get("relpath") not in (span["relpath"], src["relpath"]))):
             target = None
             text = None
         elif file_only_move:
             # A second move or ownership change between the two reads
             # invalidates the file proof. Never restore the old anchor.
             valid = (sid == location["source_id"] and src.get("file_type") == "md"
-                     and not src.get("is_reference") and normalize_relpath(src["relpath"]) == location["relpath"])
+                     and not src.get("is_reference")
+                     and normalize_relpath(src["relpath"]) == normalize_relpath(location["relpath"]))
             target = {**span, **location} if valid else None
         elif src.get("file_type") == "pdf":
             page = location.get("page_number") if text is not None else None
@@ -673,7 +680,7 @@ def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
             target = {**span, **location}
         locator = _build_locator(target, src) if target else None
         # Navigation cannot change the title used by the ranker.
-        label = span if file_only_move or alias else target
+        label = span if file_only_move or alias or rejected_move else target
         body = text if text is not None else span.get("text_preview", "")
         # A region the parser could not read reaches the model as a bare artifact
         # (`**==> picture [185 x 12] intentionally omitted <==**`) unless we say
