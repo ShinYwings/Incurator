@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 
 from .. import db
@@ -201,3 +202,156 @@ def named_passages(
         id=row["id"], artifact_id=row["id"], kind="source_span", source_span_ids=[row["id"]],
         title=(row["section_title"] if page == row["page_number"] else None) or name, text=row["body"],
     ) for _, row, _, page in best]
+
+
+# Qualifiers may live in an appendix with none of the original question's
+# vocabulary. Require a link to the visible rule itself, not the query or
+# the section title. Bare years, page numbers and citation numbers do not
+# identify a decision boundary.
+_CONDITION = re.compile(
+    r"\b(?:if|unless|otherwise|except(?:ion)?|only when|in which case|fails? to|cannot|"
+    r"not (?:reach|meet|exceed|hold|exist|converge|satisfy|apply)|"
+    r"special case|degenerate case|outside|undefined)\b",
+)
+_COMPARISON = re.compile(r"\bexcept(?:ion)?\b.*?(?:et al\.|\[\d+\])|\[\d+\].*?\bexception\b", re.I)
+_EXPLICIT = re.compile(r"\b(?:unless|except(?:ion)?|otherwise|only when|special case|degenerate case)\b", re.I)
+_DECIMAL = re.compile(r"(?<![\w.])[-+]?\d+\.\d+%?(?!\w|\.\d)")
+_FILLER = _GENERIC | _words(
+    "applicable approach calculation case consider different each equation example figure given "
+    "instead into its last must not only same section since should then there thus use value will "
+    "let may one two three our also due problem first second following number"
+)
+
+
+def _link_terms(text: str) -> tuple[set[str], set[str], set[str]]:
+    # Keep a phrase only if its words are adjacent in the actual paragraph.
+    # Splitting a hyphenated compound should not erase the phrase.
+    words = re.findall(r"[a-z]+", text.lower())
+    terms = _words(text) - _FILLER
+    phrases = {a + " " + b for a, b in zip(words, words[1:]) if a in terms and b in terms}
+    return terms, phrases, set(_DECIMAL.findall(text))
+
+
+def _condition_excerpts(body: str) -> Iterator[str]:
+    # A fallback PDF page can be much larger than one passage. Test only
+    # the condition-bearing sentence. A distant caption or table in the same
+    # span must not provide its technical terms or numeric threshold.
+    lower = body.lower()
+    if not _CONDITION.search(lower) or classify_span_loss(body):
+        return
+    if len(body) <= 1200 and (_NON_PROSE.match(body.strip()) or secondary_passage(body)):
+        return
+    if "watermark" in lower or "Start of picture text" in body or "```" in body:
+        return
+    for sentence in re.split(r"(?<=[.?!])\s+(?=[A-Z])", body):
+        text = sentence.strip()
+        if (40 <= len(text) <= 1200 and _CONDITION.search(text.lower()) and not _COMPARISON.search(text)
+                and not any(_NON_PROSE.match(line.strip()) for line in text.splitlines())
+                and not secondary_passage(text)):
+            yield text
+
+
+def qualifying_passage(
+    path: Path, anchors: list[EvidenceItem], policy: CurationPolicy | None,
+) -> tuple[str, EvidenceItem] | None:
+    """Find a single independently citable qualification of a ranked PDF passage."""
+    direct = {it.id: it.text for it in anchors[:3] if it.source_span_ids == [it.id]
+              and it.evidence_status == "ok" and it.truth_status != "derived" and it.text.strip()}
+    if not direct:
+        return None
+    with db.connect(path) as conn:
+        conn.execute("BEGIN")
+        _register_code_guard(conn)
+        conn.create_function("collapsed", 1, lambda text: " ".join((text or "").split()))
+
+        def verified(ids: list[str]) -> dict[str, tuple[sqlite3.Row, int]]:
+            rows = conn.execute(
+                f"""SELECT {_FIELDS}, s.source_id, s.toc_id, s.page_number, s.section_title AS original_heading,
+                           src.content_hash AS source_hash, d.provenance_json
+                    {_SOURCES} {_DOCUMENT}
+                    WHERE s.id IN ({','.join('?' for _ in ids)}) AND src.file_type='pdf'
+                      AND s.span_type='paragraph' AND d.doc_id='DOC-source_span-'||s.id""", tuple(ids),
+            )
+            found = {}
+            for row in rows:
+                if not (page := _verified_page(row, policy)):
+                    continue
+                proof = _loads_obj(row["provenance_json"])
+                if (proof.get("source_span_ids") == [row["id"]]
+                        and proof.get("record_id", row["id"]) == row["id"]
+                        and proof.get("record_type", "source_span") == "source_span"
+                        and proof.get("span_type", "paragraph") == "paragraph"
+                        and proof.get("relpath", row["relpath"]) == row["relpath"]):
+                    found[row["id"]] = row, page
+            return found
+
+        # A clipped search hit must be an exact substring of this revision.
+        # Keep work bounded to the leading paper, even on a mixed-source route.
+        proven = verified(list(direct))
+        rules = {key: _link_terms(text) for key, text in direct.items()
+                 if key in proven and text in proven[key][0]["body"]
+                 and not _NON_PROSE.match(text) and not secondary_passage(text)}
+        if not rules:
+            return None
+        first = proven[next(iter(rules))][0]
+        try:
+            _validate_relative(first["current_path"])
+        except ValueError:
+            return None
+        source = first["source_id"]
+        # The correlated code check for every row would scale quadratically
+        # on books. Nominate with cheap text reads, then prove the finalists
+        # under this same snapshot. Do not infer uniqueness on partial scans.
+        rows = conn.execute(
+            """SELECT record_id,body FROM search_documents
+               WHERE source_id=? AND record_type='source_span' AND length(body) BETWEEN 40 AND 8192
+               LIMIT 10001""", (source,),
+        )
+        matches = []
+        for n, (key, body) in enumerate(rows):
+            if n >= 10000:
+                return None
+            if key in direct:
+                continue
+            for excerpt in _condition_excerpts(body):
+                terms, phrases, numbers = _link_terms(excerpt)
+                for anchor, (words, pairs, thresholds) in rules.items():
+                    shared = len(words & terms)
+                    if proven[anchor][0]["source_id"] != source or shared < 3:
+                        continue
+                    threshold = bool(numbers & thresholds)
+                    phrase = len(phrases & pairs)
+                    if not threshold and (not phrase or (numbers and thresholds)):
+                        continue
+                    # A direct exception outranks a descriptive limitation
+                    # that repeats more of the method's vocabulary.
+                    explicit = bool(_EXPLICIT.search(excerpt))
+                    matches.append(((threshold, explicit, phrase, shared), key, anchor, excerpt))
+        if not matches:
+            return None
+        # A tie between genuinely different passages cannot be resolved
+        # by source order. Each accepted excerpt keeps its own physical page.
+        best = sorted(matches, key=lambda item: item[0], reverse=True)[:8]
+        candidates = verified([key for _, key, _, _ in best])
+        winner = None
+        for score, key, anchor, excerpt in best:
+            if key not in candidates:
+                continue
+            row, page = candidates[key]
+            if (row["source_id"] != source or page == proven[anchor][1]
+                    or excerpt not in row["body"] or excerpt in direct[anchor]):
+                continue
+            if winner:
+                if score == winner[0] and (key, excerpt) != (winner[1], winner[3]):
+                    return None
+                continue
+            winner = score, key, anchor, excerpt
+        if not winner:
+            return None
+        _, key, anchor, excerpt = winner
+        row, page = candidates[key]
+        return anchor, EvidenceItem(
+            id=key, artifact_id=key, kind="source_span", source_span_ids=[key],
+            title=(row["section_title"] if page == row["page_number"] else None) or row["current_path"],
+            text=excerpt,
+        )

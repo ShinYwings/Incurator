@@ -821,6 +821,17 @@ budget, expansion handles and verification path serve all profiles.
   ordinary search when the paper or the evidence is uncertain, the question
   compares papers or specifies search constraints, or the scan exceeds
   its bounds.
+* In deep method lookup, look for a qualifying statement on a different
+  physical page of the same paper as an original. A condition must share
+  technical wording with the visible passage, corroborated by a matching
+  threshold or distinctive phrase. Do not infer a contradiction or combine
+  the passages into one quote. Keep all primary positions and add at most
+  one separate verbatim passage with its own ID and locator under the same
+  budget. Defer ambiguous matches. Validate both excerpts against their
+  current source, page revision, workspace and code guards. For long pages,
+  score a condition in its local sentences, never the whole page. Bound the
+  probe to one paper, at most 10,000 paragraphs of up to 8,192 characters
+  each, and skip the probe when the scan exceeds the row bound.
 * For Discovery exploration only, keep the strongest preferred original first.
   Reserve a second slot for a relevant report or synthesis and admit up to
   one of each ahead of repetitive paths. Eligibility requires a shared

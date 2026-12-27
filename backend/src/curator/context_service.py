@@ -1118,6 +1118,19 @@ class ContextService:
         selected_payloads = [
             _item_payload(item, locators_by_span) for item in selected_items
         ]
+        # Never name a hidden anchor. Link only the projected summaries,
+        # leaving both verbatim bodies and their independent handles intact.
+        if pack.qualification:
+            anchor, condition = pack.qualification
+            visible = {it["record_id"]: it for it in selected_payloads
+                       if it["truth_state"] == "source_supported" and it["freshness_state"] == "ok"
+                       and it["locator"] and it["locator"]["source_kind"] == "vault_pdf"
+                       and it["locator"]["locator_status"] == "exact" and it["locator"]["page_number"]}
+            if anchor in visible and condition in visible:
+                left, right = visible[anchor]["locator"], visible[condition]["locator"]
+                if left["source_id"] == right["source_id"] and left["page_number"] != right["page_number"]:
+                    row = visible[condition]
+                    row["summary"] = f"Related condition for {anchor} — {row['summary']}"
         # Assess what the chat provider can actually read. A derived item
         # citing a span, or an original omitted for budget, is insufficient.
         if request.knowledge_mode in ("research", "discovery") and not any(

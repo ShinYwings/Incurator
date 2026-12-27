@@ -4916,3 +4916,15 @@ read may use the bounded read-ahead described in the search engine spec.
 The optional system utility receives a local state file path and byte
 count. Its streams point at the null device. No user prompt is passed.
 SQLite remains the sole authority for membership, order and freshness.
+
+### Cross-page method evidence (v0.87.3)
+
+Keep the original method ranking, independent same-page repairs and
+relevant graph context. A single verified qualifier can follow the
+primary prefix in Research and Discovery. Give the qualifier its own
+span, page and budget. In the initial pack, label its summary with the
+anchor ID only if both exact, same-document citations were selected.
+The relationship is a retrieval cue. Never attribute a comparison,
+exception or contradiction to an author based on the link alone.
+Prefer already sufficient excerpts over repeated reads and combine
+independent source checks when possible. Off retains its existing rules.

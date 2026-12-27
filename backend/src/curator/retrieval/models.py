@@ -193,6 +193,9 @@ class EvidencePack:
     retrieval_execution_id: str = ""
     # §28.4: per-route omission counts (e.g. {"global_reports": 5}).
     omitted_counts: dict = field(default_factory=dict)
+    # Transient (method span, qualifying span). Join them only after
+    # final scope, page verification and budget selection.
+    qualification: tuple[str, str] | None = None
 
     def evidence_block(self, *, max_chars: int = 16000) -> str:
         """Render items within max_chars; append explicit omission marker (§28.3).

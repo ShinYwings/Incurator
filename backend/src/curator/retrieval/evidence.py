@@ -29,7 +29,7 @@ from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
 from .natural import _ANNOTATION, interrupted_column, native_sections, natural_equations, plain_korean_fallback, ranked_display
 from .notation import _register_code_guard, _REGIONS
-from .paper import named_passages, secondary_passage
+from .paper import named_passages, qualifying_passage, secondary_passage
 
 __all__ = ["build_evidence", "seed_terms"]
 
@@ -723,8 +723,9 @@ def _method_question(question: str) -> bool:
     # A publication year or a citation range can identify a method's paper.
     # A year alone may just identify the user's experiment.
     return bool(
-        re.search(r"\b(?:how|methods?|algorithms?|experiments?|hypothes[ie]s|compare|explain)\b"
-                  r"|어떻게|방법|기법|가설|실험|비교|설명|원리|알고리즘", question, re.I)
+        re.search(r"\b(?:how|methods?|algorithms?|experiments?|hypothes[ie]s|compare|explain|"
+                  r"exceptions?|conditions?|limitations?|what if|what happens)\b"
+                  r"|어떻게|방법|기법|가설|실험|비교|설명|원리|알고리즘|예외|조건|한계|경우", question, re.I)
         and not re.search(
             r'\[\[|\[\s*\d+(?:\s*[,;–—-]\s*\d+)*\s*\]|"'
             r"|\b(?:references?|bibliograph\w*|citations?|cite|doi|authors?|titles?|venues?|"
@@ -816,6 +817,15 @@ def _reserve_originals(
         if sibling and sibling.id not in indexed and all(sibling.id != it.id for it in prefix):
             prefix.append(sibling)
             break
+    # Reserve one separately verifiable passage after the primary evidence.
+    # A lower ranked preview can omit the conditional sentence, while a
+    # stale copy of the same ID must still veto promotion.
+    if defer and (pair := qualifying_passage(paths.state_db, prefix, policy)):
+        anchor, condition = pair
+        existing = indexed.get(condition.id)
+        if (existing is None or readable(existing)) and all(it.id != condition.id for it in prefix):
+            prefix.append(condition)
+            pack.qualification = (anchor, condition.id)
     promoted = {item.id for item in prefix}
     pack.source_span_ids = sorted(set(pack.source_span_ids) | promoted)
     if request.knowledge_mode == "discovery" and pack.route == "explore":
