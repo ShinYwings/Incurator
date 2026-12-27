@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import tempfile
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,70 @@ def _open_for_schema_test(path: Path, entry: str) -> None:
     else:
         with db.connect(path):
             pass
+
+
+@pytest.mark.parametrize("entry", ["init_db", "connect"])
+@pytest.mark.parametrize("failure", [
+    (sqlite3.SQLITE_CREATE_TABLE, "sources"),
+    (sqlite3.SQLITE_CREATE_TRIGGER, "sources_set_sync_key"),
+    (sqlite3.SQLITE_INSERT, "schema_version"),
+])
+def test_interrupted_fresh_schema_is_retryable(
+    tmp_path: Path, entry: str, failure: tuple[int, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Fail real SQLite statements at early, late and final installation steps.
+    # A committed but empty version table would make a normal retry illegal.
+    path = tmp_path / "state.sqlite"
+    connection = sqlite3.connect(path)
+    connection.set_authorizer(
+        lambda op, name, *_: sqlite3.SQLITE_DENY if (op, name) == failure else sqlite3.SQLITE_OK
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", lambda _: connection)
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            _open_for_schema_test(path, entry)
+    with closing(sqlite3.connect(path)) as reader:
+        assert reader.execute("SELECT name FROM sqlite_master").fetchall() == []
+    _open_for_schema_test(path, entry)
+    with closing(sqlite3.connect(path)) as reader:
+        assert reader.execute("SELECT version FROM schema_version").fetchall() == [(db.SCHEMA_VERSION,)]
+
+
+@pytest.mark.parametrize("entry", ["init_db", "connect"])
+def test_racing_creator_cannot_have_its_future_stamp_overwritten(
+    tmp_path: Path, entry: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from curator.db import schema
+
+    # Finish a different writer's initialization between the initial empty
+    # observation and our first write. Recheck on the acquired writer lease.
+    path = tmp_path / "race.sqlite"
+    with closing(sqlite3.connect(path)) as peer:
+        peer.execute("PRAGMA journal_mode=WAL")
+        check = schema._check_schema_version
+
+        def race(conn):
+            result = check(conn)
+            monkeypatch.setattr(schema, "_check_schema_version", check)
+            peer.execute("CREATE TABLE schema_version(version INTEGER PRIMARY KEY)")
+            peer.execute("INSERT INTO schema_version VALUES (?)", (db.SCHEMA_VERSION + 1,))
+            peer.commit()
+            return result
+
+        monkeypatch.setattr(schema, "_check_schema_version", race)
+        with pytest.raises(ValueError, match="newer"):
+            _open_for_schema_test(path, entry)
+        assert peer.execute("SELECT name FROM sqlite_master").fetchall() == [("schema_version",)]
+        assert peer.execute("SELECT version FROM schema_version").fetchone() == (db.SCHEMA_VERSION + 1,)
+
+
+def test_healthy_schema_read_does_not_reserve_writer(tmp_path: Path) -> None:
+    path = tmp_path / "current.sqlite"
+    with db.connect(path) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        with db.connect(path) as reader:
+            assert not reader.in_transaction
+            assert reader.execute("SELECT version FROM schema_version").fetchone()[0] == db.SCHEMA_VERSION
 
 
 def _stored_schema_state(path: Path) -> tuple:
