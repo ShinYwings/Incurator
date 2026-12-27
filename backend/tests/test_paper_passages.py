@@ -326,13 +326,17 @@ def test_complete_original_title_can_resolve_only_an_internal_fragment(tmp_path,
     assert match == ((1, name) if fault in ("", "attached author") else None)
 
 
-@pytest.mark.parametrize("fault", ["", "unrequested", "same page", "conflicting citation", "code", "third match"])
+@pytest.mark.parametrize("fault", ["", "unrequested", "same page", "conflicting citation", "conflicting thresholds", "code", "third match"])
 def test_appendix_request_preserves_a_unique_repeated_cited_objection(paper, fault):
     path, _, _ = paper
     for i in range(3):
         add(path, f"Experiment {i} measures beacon fitting, trace stability, flux and sampling with a new filter.")
-    rule = add(path, "The fitting heuristic [9] averages the trace, which is not enough to locate a beacon.", page=2)
+    claim = "The fitting heuristic [9] averages the trace, which is not enough to locate a beacon."
     condition = "This is not enough to stabilize flux according to [9], because each beacon spreads light."
+    if fault == "conflicting thresholds":
+        claim = "The fitting trace in [9] does not reach 0.70 for measurements of a beacon."
+        condition = "The beacon used to stabilize flux in [9] does not reach 0.95 after calibration."
+    rule = add(path, claim, page=2)
     if fault == "conflicting citation":
         condition = condition.replace("[9]", "[11]")
     add(path, condition, page=2 if fault == "same page" else 15, code=fault == "code")
@@ -344,3 +348,16 @@ def test_appendix_request_preserves_a_unique_repeated_cited_objection(paper, fau
     query = replace(_REQUEST, question=question, english_query="beacon fitting trace stability stabilize flux sampling")
     items = named_passages(path, query, None)
     assert items and (items[0].id == rule) == (not fault)
+
+
+def test_long_title_does_not_override_requested_experiment_heading(paper, monkeypatch):
+    from curator.retrieval import paper as source
+    path, _, _ = paper
+    name = "Polar Flux Tracking With Optical Sensors"
+    monkeypatch.setattr(source, "_paper", lambda *a: (1, name + ".pdf"))
+    first = add(path, "_Field Tests:_ Each field test measures beacon stability, trace and flux.")
+    add(path, "The fitting heuristic [9] averages the trace, which is not enough to locate a beacon.", page=2)
+    add(path, "This is not enough to stabilize flux according to [9], because each beacon spreads light.", page=15)
+    request = replace(_REQUEST, question=f"{name} 논문의 Field Tests 실험을 설명해줘.",
+                      english_query="field tests fitting trace beacon stability stabilize flux")
+    assert named_passages(path, request, None)[0].id == first

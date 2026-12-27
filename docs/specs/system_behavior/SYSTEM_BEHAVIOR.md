@@ -34,7 +34,7 @@ In a Korean question asking for the reason behind a method, requesting
 page numbers for the answer does not select a page. A standalone trailing
 page-number formatting phrase in the derived English terms may be ignored
 for topic proof and scope when the original explicitly requests it. Keep
-actual page constraints, quoted phrases, exclusions and bibliographic
+actual page constraints in both word orders, quoted phrases, exclusions and bibliographic
 lookups on the ordinary path. Retain the complete query for retrieval.
 
 For unconstrained Korean Search, recognize compound particles when finding

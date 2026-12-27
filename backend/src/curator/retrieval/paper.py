@@ -22,6 +22,7 @@ _CONSTRAINED = re.compile(
     r'(?:^|\s)-\S|["`]|\[\[|\b(?:papers|studies|versus|vs|except|excluding|figures?|tables?|pages?)\b'
     r'|\b(?:fig|tab|p)\.\s*\d|\d+\s*(?:쪽|페이지)|(?:그림|도표|표)\s*\d|논문들|다른\s*논문'
     r'|\b(?:contradict\w*|conflict\w*|survey|overview|without|ignore|exclude)\b'
+    r'|(?:쪽수|페이지(?:\s*번호)?)\s*(?:은|는)?\s*[:：#=]?\s*\d'
     r'|모순|상충|(?:논문|[a-z0-9+#])(?:은|는|을|를|만)?\s*(?:제외|빼고|말고|대신)', re.I,
 )
 _NON_PROSE = re.compile(
@@ -250,14 +251,17 @@ def named_passages(
     # from this verified ranking. The second passage still needs its own
     # proof during qualification, after the primary slots are diversified.
     phrase = _title_phrase(name)
+    asks_limit = re.search(r"조건|예외|한계|\b(?:conditions?|exceptions?|limitations?)\b", request.question, re.I)
     if (re.search(r"본문.*부록|\bmain text\b.*\bappendix\b", request.question, re.I)
-            or (len(phrase.split()) >= 4 and phrase in f" {request.question.lower()} ")):
+            or (asks_limit and len(phrase.split()) >= 4 and phrase in f" {request.question.lower()} ")):
         focus = _link_terms(request.working_query)[0]
         cited = [(it[3], i, limits) for i, it in enumerate(ranked)
                  if (limits := _cited_limits(it[1]["body"], focus))]
         if len(cited) == 2:
             first, second = sorted(cited)
-            if first[0] < second[0] and first[2] & second[2]:
+            # Use the same numeric veto as the subsequent source check.
+            a, b = (_link_terms(ranked[i][1]["body"])[2] for _, i, _ in cited)
+            if first[0] < second[0] and first[2] & second[2] and not (a and b and a.isdisjoint(b)):
                 ranked.insert(0, ranked.pop(first[1]))
     best = ranked[:3]
     if len(best) < 2:

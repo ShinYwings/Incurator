@@ -834,6 +834,9 @@ budget, expansion handles and verification path serve all profiles.
   limitation, put its earlier passage first so source diversity
   cannot hide the main claim. Apply ordinary qualification checks before
   labeling the second passage.
+  A long title alone never displaces a requested experiment. Require
+  a request for limitations, conditions or the appendix before promoting
+  a repeated claim. Conflicting thresholds block that promotion.
   When an appendix definition and its threshold exception lead the results,
   retain both. A third same-page paragraph that adds no subject terms,
   heading or condition can give way to a different page's rule. Require

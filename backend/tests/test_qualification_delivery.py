@@ -193,3 +193,14 @@ def test_korean_causal_question_still_respects_bibliography_and_figures():
     assert evidence._method_question("논문에서 보정이 필요한 이유를 본문과 부록에서 찾아 쪽수와 함께 알려줘.")
     assert not evidence._method_question("논문에서 보정이 필요한 이유를 언급한 참고문헌의 저자는?")
     assert not evidence._method_question("보정이 필요한 이유를 그림 4에서 찾아줘.")
+
+
+@pytest.mark.parametrize("locator", ["페이지 번호 4", "쪽수 4–6", "페이지 번호: 4", "쪽수 #4", "페이지 4"])
+def test_original_page_number_constrains_an_incomplete_translation(paper, locator):
+    from curator.retrieval import paper as source
+    request = QueryRequest(
+        question=f"Polar Flux Tracking 논문의 {locator}에서 변위 보정이 필요한 이유를 알려줘.",
+        english_query="polar flux tracking drift displacement page numbers", knowledge_mode="research",
+    )
+    assert not source.allows_qualification(request)
+    assert not source.named_passages(paper[0], request, None)
