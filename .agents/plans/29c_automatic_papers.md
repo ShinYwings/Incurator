@@ -53,3 +53,10 @@ with a regression retaining complete figure mentions in prose.
 Reject experimental boilerplate and require stronger than one two-word
 phrase per source when the candidate repeats no topical term. Use the
 independent reviewer's measurement counterexample as a negative control.
+Treat a proven qualification as sufficient before admitting extra
+named hits. Preserve the independently requested counted unit when
+an unambiguous Korean lower bound has been paraphrased, without
+changing retrieval routing. The graph reviewer requires original
+unit evidence. The independent minimum reviewer vetoes weakening
+count or noun matching. Verify exact nouns and counts, ambiguity,
+wrong units, and no implicit English equivalence.

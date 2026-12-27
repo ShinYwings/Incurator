@@ -28,3 +28,10 @@ Agents must check this document and triage the received items into the `To-Do (Q
   and “The range measurements follow the convention of our training data.”
   nominate the unrelated sentence “We apply a color correction to the
   training data for our experimental setup.” Reject generic evidence.
+- Plan 29c, repeat verification. Diversification recovery should not
+  displace other verified evidence when a matching qualification is
+  already present. One newly admitted lower-ranked tangent case was
+  unrelated to the data-plane exception. Preserve explicit Korean
+  lower bounds when English derivation changes a counted noun, e.g.
+  “세 영상 이상” produces “three or more views” but the paper says
+  “at least three images”. Do not treat views and images as aliases.
