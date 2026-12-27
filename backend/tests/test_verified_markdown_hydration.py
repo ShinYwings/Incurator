@@ -211,15 +211,15 @@ def test_unicode_spelling_preserves_exact_content_and_identity(vault, monkeypatc
 
         monkeypatch.setattr(Path, "stat", exact_stat)
     calls = []
-    reparse = compiler._reparse_hash_index
+    parse = parsers.parse
 
-    def exact_reparse(paths, name):
-        calls.append(name)
-        if name != target.name:
-            raise FileNotFoundError(name)
-        return reparse(paths, name)
+    def exact_parse(path):
+        calls.append(path.name)
+        if path != target:
+            raise FileNotFoundError(path)
+        return parse(path)
 
-    monkeypatch.setattr(compiler, "_reparse_hash_index", exact_reparse)
+    monkeypatch.setattr(parsers, "parse", exact_parse)
     locations = {}
     assert compiler.hydrate_spans(vault.state_db, [sid], locations) == {sid: text}
     assert calls == [target.name]
@@ -271,6 +271,73 @@ def test_unicode_spelling_cannot_borrow_a_matching_paragraph(vault, monkeypatch,
     assert sid not in locations
 
 
+@pytest.mark.parametrize("fault", ["changed", "missing_digest", "stub", "owner_drift"])
+def test_unicode_alias_requires_the_registered_local_revision(vault, monkeypatch, fault):
+    import unicodedata
+
+    note = vault.root / "기하학.md"
+    stored = unicodedata.normalize("NFD", note.name)
+    text = "# Proof\n\n" + "Complete statement. " * 16
+    note.write_text(text)
+    parsed = _register(vault, note)
+    records = spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    sid = spans.store_source_spans(vault.state_db, 1, stored, records)[0]
+    if fault == "changed":
+        # The text hash alone cannot attest which revision supplied it.
+        note.write_text(text.replace("Proof", "Later"))
+    elif fault == "missing_digest":
+        with db.connect(vault.state_db) as conn:
+            conn.execute("UPDATE sources SET content_hash=''")
+    elif fault == "stub":
+        # A synced stub can contain the original text and have a current
+        # digest even though the registry still says it is a local note.
+        note.write_text("---\ntype: reference\ntarget_path: other.md\n---\n" + text)
+        with db.connect(vault.state_db) as conn:
+            conn.execute("UPDATE sources SET content_hash=?", (parsers.parse(note).content_hash,))
+        monkeypatch.setattr(ingest_raw, "_resolve_reference_source", lambda *_: pytest.fail("followed stub"))
+    else:
+        # A second metadata snapshot can carry a changed owner mode.
+        def changed_owner(path):
+            with db.connect(path) as conn:
+                conn.execute("UPDATE sources SET is_reference=1")
+            return vault
+
+        monkeypatch.setattr(compiler, "_paths_from_state_db", changed_owner)
+    locations = {}
+    assert not compiler.hydrate_spans(vault.state_db, [sid], locations)
+    assert not locations
+
+
+@pytest.mark.parametrize("drift", ["duplicate", "heading", "type", "toc"])
+def test_unicode_alias_checks_heading_independently_of_verified_body(vault, drift):
+    import unicodedata
+
+    note = vault.root / "기하학.md"
+    stored = unicodedata.normalize("NFD", note.name)
+    text = ("Complete statement. " * 16).strip()
+    note.write_text("# Proof\n\n" + text + ("\n\n# Again\n\n" + text if drift == "duplicate" else ""))
+    parsed = _register(vault, note)
+    records = spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    sid = spans.store_source_spans(vault.state_db, 1, stored, records)[0]
+    # Span identity survives reingestion. Its original heading, kind or
+    # TOC key may no longer describe the current occurrence.
+    with db.connect(vault.state_db) as conn:
+        if drift == "heading":
+            conn.execute("UPDATE source_spans SET section_title='Former'")
+        elif drift == "type":
+            conn.execute("UPDATE source_spans SET span_type='paragraph'")
+        elif drift == "toc":
+            conn.execute("UPDATE source_spans SET toc_id='former'")
+    locations = {}
+    assert compiler.hydrate_spans(vault.state_db, [sid], locations) == {sid: text}
+    if drift == "toc":
+        assert locations[sid] == {"relpath": note.name, "toc_id": None}
+    else:
+        assert locations[sid] == {
+            "relpath": note.name, "section_title": None, "toc_id": None, "page_number": None, "file_only": True,
+        }
+
+
 def test_unicode_alias_keeps_legacy_block_fallback_file_only(vault, monkeypatch):
     import unicodedata
 
@@ -283,14 +350,14 @@ def test_unicode_alias_keeps_legacy_block_fallback_file_only(vault, monkeypatch)
         vault.state_db, source_id=1, relpath=stored, span_type="heading_section",
         content_hash=spans._hash(block), text_preview=block[:200], section_title="Old title",
     )
-    # Stand in for a parser whose section boundary has changed, and for a
-    # host where opening the historical spelling fails before parsing.
-    def changed_sections(paths, path):
-        if path != note.name:
-            raise FileNotFoundError(path)
-        return {}
-
-    monkeypatch.setattr(compiler, "_reparse_hash_index", changed_sections)
+    # A new parser may no longer emit the old section as a whole.
+    monkeypatch.setattr(spans, "spans_from_sections", lambda _: [])
+    locations = {}
+    assert compiler.hydrate_spans(vault.state_db, [sid], locations) == {sid: block}
+    assert locations[sid] == {
+        "section_title": None, "toc_id": None, "page_number": None,
+        "span_type": "heading_section", "relpath": note.name,
+    }
     _check(vault, sid, block)
     doc = db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")
     assert doc["title"] == doc["provenance"]["relpath"] == note.name
