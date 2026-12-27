@@ -52,3 +52,25 @@ command do not hide a configured tool server. CLI cleanup must report
 actual receipt bytes from the locked age and manual deletion passes even
 when both kinds are present. Include an age-only case and do not count
 a receipt twice.
+
+## 8. Review record
+
+The required Claude review command was invoked twice for PR #233. OAuth
+expired on both attempts. Under the recorded waiver, independent database,
+desktop and sync reviews checked repository rules, faults, history, earlier
+review guidance and code comments. The command did not produce a review.
+
+- 60a746b9 covers first creation failures and compatibility rechecking.
+  With both fresh entry points, all 151 sqlite_master records matched
+  dbb56fc9. The consumed evaluation was not run again.
+- e21de5ed and e9c0b69b cover stale transfers, installation state and MCP
+  table order. A v0.87.x desktop needs the complete native installer once.
+- 21d15579 and 6ccea6fd cover restored conditional owners and late sources.
+- 84dae85d covers invalid saved winners and reclaimed byte accounting.
+  The age-only and combined cases previously reported zero bytes.
+- 17ade296 uses the resolved pytest cache directory. The prior relative
+  form was rejected before collection by pytest 9.2.
+
+A second private adoption and rollback on the corrected branch preserved
+all prior table counts, prompt columns and session bytes. No live database
+was used by the test suite.

@@ -16,7 +16,9 @@ All notable changes to Incurator are documented here.
   reference can restore evidence removed by retention.
 - Serialize desktop saves and CLI pruning with a shared machine-local lock.
   Install the native runtime with the plugin and restart the plugin together
-  with the backend. Chat deletion remains separate from diagnostic file cleanup.
+  with the backend. For the first upgrade from v0.87.x or earlier, use
+  the full installer in each vault. The older update button copies only
+  three files. Chat deletion remains separate from diagnostic file cleanup.
 
 ### Fixed
 
@@ -27,6 +29,11 @@ All notable changes to Incurator are documented here.
   Keep hidden tool results linked to the exact saved turn after an interruption.
 - Resolve native package dependencies through their published entry points
   and verify installed files before loading them.
+- Commit fresh database creation and the schema stamp together. Recheck
+  compatibility after waiting for a concurrent creator.
+- Reconnect late sources and saved chat links when evidence arrives. Reject
+  malformed session revisions before replacing any owners. Count receipt
+  bytes once when manual deletion and age-based cleanup overlap.
 
 ## [0.87.5] - 2026-12-27
 

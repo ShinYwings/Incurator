@@ -818,3 +818,13 @@ MCP, plugin build, private schema adoption and recovery rehearsed. User
 explicitly approved backup, verification, production migration and install
 after tests and merge. Preserve current Obsidian state and output.md.
 Do not use any stale chat model or mode from prior release notes.
+
+### Update (2026-12-27, Codex, review 09a)
+
+PR #233, release/v0.88.0. Review corrections covered first creation,
+delayed proof and source recovery, chat revisions, package detection, MCP
+configuration and receipt reporting. Rehearsed adoption and rollback again.
+Both review CLI attempts failed with expired OAuth. The prior waiver and
+independent review evidence are recorded in 09a. Check the final remote
+commit before adoption. Old peers need a full desktop install and local
+database adoption before exchanging schema 15 data.
