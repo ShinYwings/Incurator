@@ -3893,7 +3893,10 @@ and paper overlap. The leading match, explicitly named files, dated
 experiments and numeric requests retain their original passages. Neither
 the selected files nor their order, scores and excerpt limits change.
 Numeric requests include measurements with attached units and counts
-with Korean counters. A dimensional label or a model identifier containing
+with Korean counters. Retain a digit-leading term already present in
+the working excerpt even for an unfamiliar unit. A requested response
+length absent from the excerpt does not constrain this check.
+A dimensional label or a model identifier containing
 digits can still participate in the comparison.
 
 Use only fresh, source-supported original text with an exact PDF page
@@ -3905,7 +3908,8 @@ needs multiple distinct terms from the opening question and additional
 terms from the paper in the same window. Keep all terms shared by the
 question, previous excerpt and original paper. Preserve requested phrases
 that appear only in the project, including names of operations absent
-from the paper. Require an increase in
+from the paper. Match Korean project phrases across attached particles.
+Require an increase in
 distinct matched terms over the existing excerpt. Preserve the existing
 excerpt when that support is absent or the best gain is tied across
 separate passages in one note or in different notes. Report verbatim workspace

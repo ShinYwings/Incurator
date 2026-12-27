@@ -275,7 +275,7 @@ function comparisonOrder<T extends { pageNum: number; score: number }>(
  * its experiment. Use one paper's original passages, never the surrounding
  * generated descriptions, and never feed this vocabulary back into BM25. */
 function focusComparisonPassage(
-  pack: CuratorContextPack | null, opening: string, candidates: Array<{hit: WorkspaceNoteHit; note: string}>,
+  pack: CuratorContextPack | null, subject: string, opening: string, candidates: Array<{hit: WorkspaceNoteHit; note: string}>,
 ): void {
   if (!pack?.ok) return;
   const originals = pack.items?.slice(0, INITIAL_EVIDENCE_ITEMS).filter(item =>
@@ -348,13 +348,26 @@ function focusComparisonPassage(
   // literally present in both question and excerpt, even when absent
   // from the paper. Check the final window, including its margins.
   const words = (s: string) => s.normalize("NFC").toLowerCase().match(tokens) ?? [];
-  const sequence = (s: string) => " " + words(s).join(" ") + " ";
-  const before = sequence(best.hit.snippet), after = sequence(snippet);
-  const requested = words(opening).slice(0, 64);
-  for (let i = 1; i < requested.length; i++) {
-    if (STOP_WORDS.has(requested[i - 1]) || STOP_WORDS.has(requested[i])) continue;
-    const phrase = " " + requested[i - 1] + " " + requested[i] + " ";
-    if (before.includes(phrase) && !after.includes(phrase)) return;
+  // A unit need not be known. Protect quantities actually observed in the
+  // original evidence, independent of output length requests elsewhere.
+  const before = words(best.hit.snippet), after = words(snippet);
+  const retained = new Set(after.map(stem));
+  const requested = new Set(words(subject).map(stem));
+  if (before.map(stem).some(w => /^\d/u.test(w) && requested.has(w) && !retained.has(w))) return;
+  // In a Korean compound the particle attaches to the final noun. Keep
+  // the modifier literal so two clauses cannot become a compound.
+  const phrases = (terms: string[]) => {
+    const pairs = new Set<string>();
+    for (let i = 1; i < terms.length; i++) {
+      const left = terms[i - 1], right = terms[i];
+      if (STOP_WORDS.has(left) || STOP_WORDS.has(right)) continue;
+      pairs.add(left + " " + (/\p{Script=Hangul}/u.test(left) ? stem(right) : right));
+    }
+    return pairs;
+  };
+  const previous = phrases(before), next = phrases(after);
+  for (const pair of phrases(words(opening).slice(0, 64))) {
+    if (previous.has(pair) && !next.has(pair)) return;
   }
   best.hit.snippet = snippet;
   best.hit.lines = sourceLines(best.note, sourceRanges);
@@ -498,7 +511,7 @@ export async function searchWorkspaceNotes(
       return excerpt;
     })
     .filter((hit) => hit.path);
-  if (candidates.length && evidencePending) focusComparisonPassage(await evidencePending, opening, candidates);
+  if (candidates.length && evidencePending) focusComparisonPassage(await evidencePending, subject, opening, candidates);
   return excerpts;
 }
 

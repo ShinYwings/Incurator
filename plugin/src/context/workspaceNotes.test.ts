@@ -580,11 +580,20 @@ describe("project methods alongside the original paper", () => {
     expect(hits.every(hit => hit.snippet.includes(header))).toBe(true);
   });
 
-  it.each(["42mm", "42개", "13ns", "42도를", "10Hz"])("keeps an attached measurement %s", async unit => {
-    const q = "Sensor drift " + unit + " 결과 대조해줘";
-    const direct = "Sensor drift " + unit + " REJECTED";
+  it.each(["42mm", "42개", "13ns", "42도를", "10Hz", "10fps", "42dB", "12GB", "4프레임"])("keeps an attached measurement %s", async unit => {
+    const q = "Sensor drift: check " + unit + " result";
+    const direct = "Sensor drift. Measured " + unit + " REJECTED";
     const vault = vaultWith({[experiment]: direct, [method]: direct + "\n" + methodText});
     const hits = await searchWorkspaceNotes(vault, WS, q, 4, q, "research", Promise.resolve({ok: true, items: [original]}));
+    expect(hits[1].snippet).toContain(direct);
+  });
+
+  it("keeps an operation across different Korean particles", async () => {
+    const direct = "Sensor drift: 깊이 보정은 FAIL";
+    const q = "Sensor drift 실험에서 깊이 보정을 비교해줘";
+    const vault = vaultWith({[experiment]: direct, [method]: methodText.replace(header, direct)
+      .replace(passage, "Sensor drift: phase delay spectral leakage accumulates.")});
+    const hits = await searchWorkspaceNotes(vault, WS, q, 4, q, "discovery", Promise.resolve({ok: true, items: [original]}));
     expect(hits[1].snippet).toContain(direct);
   });
 
