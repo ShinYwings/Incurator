@@ -25,3 +25,15 @@ chunk hashes. Repeat the full gates and review.
 ## 5. Risks and rollback
 Rejecting an unverifiable path can omit evidence. Keep previous immutable
 spans and diagnostic records intact. A new verified reindex suffices.
+
+## 6. Review record
+The designated command on PR #234 could not refresh its expired OAuth
+session. Under the previously recorded user direction, three independent
+reviews covered rules, introduced regressions, history, prior PR guidance
+and comment contracts. They found the reference redirection, stale exact
+links and short provenance problems in the briefing. Tests reproduced
+them before changes. The complete local suite passed, including both
+TypeScript checks, lint, type checks, build and testbed smoke. An isolated
+rebuild retained the reference titles, bodies and chunk input hashes.
+Historical fragments with no matching parsed span or intact block stay
+unverified, even when a substring looks familiar. No matches are invented.
