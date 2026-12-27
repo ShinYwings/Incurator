@@ -362,3 +362,55 @@ def test_unicode_alias_keeps_legacy_block_fallback_file_only(vault, monkeypatch)
     doc = db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")
     assert doc["title"] == doc["provenance"]["relpath"] == note.name
     assert doc["provenance"]["file_only"] is True
+
+
+@pytest.mark.parametrize(("metadata", "allow"), [
+    ("date: 2026-02-30", False),
+    ("keywords: [", False),
+    ("type: reference\nmetadata:\n  type: paper", False),
+    ("metadata:\n  type: reference", True),
+    ("abstract: |\n  First line\n  Second line", True),
+])
+def test_alias_reads_raw_metadata_and_isolates_failures(vault, metadata, allow):
+    import unicodedata
+
+    # A bad date must not discard another source's full body. Preserve YAML
+    # indentation so that nested types cannot mask the top-level reference.
+    expected = {}
+    ids = []
+    for owner, name in enumerate(("검증.md", "원문.md"), 1):
+        note = vault.root / name
+        prefix = f"---\n{metadata}\n---\n\n" if owner == 1 else ""
+        body = (f"Statement {owner}. " * 24).strip()
+        note.write_text(prefix + "# Proof\n\n" + body)
+        parsed = _register(vault, note)
+        rows = spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+        sid = spans.store_source_spans(vault.state_db, owner, unicodedata.normalize("NFD", name), rows)[0]
+        ids.append(sid)
+        if owner == 2 or allow:
+            expected[sid] = body
+    locations = {}
+    assert compiler.hydrate_spans(vault.state_db, ids, locations) == expected
+    assert locations.keys() == expected.keys()
+    assert materializer.materialize_search_documents(vault.state_db).preview_fallbacks == int(not allow)
+    for sid, text in expected.items():
+        assert db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")["body"] == text
+
+
+def test_alias_keeps_fenced_equation_out_of_prose(vault):
+    import unicodedata
+
+    # The inner example is a formula. Only the enclosing Markdown fence
+    # establishes its role. Do not upgrade this text into a prose derivation.
+    note = vault.root / "예시.md"
+    note.write_text("# Model\n\n````md\n```math\n$$ x = y $$\n```\n````")
+    parsed = _register(vault, note)
+    rows = spans.spans_from_sections(ingest_raw._extract_structural_sections(parsed))
+    assert [r.span_type for r in rows] == ["code"]
+    sid = spans.store_source_spans(vault.state_db, 1, unicodedata.normalize("NFD", note.name), rows)[0]
+    with db.connect(vault.state_db) as conn:
+        conn.execute("UPDATE source_spans SET span_type='heading_section'")
+    materializer.materialize_search_documents(vault.state_db)
+    proof = db.get_search_document(vault.state_db, f"DOC-source_span-{sid}")["provenance"]
+    assert proof["span_type"] == "code" and proof["file_only"]
+    assert db.get_source_spans_by_ids(vault.state_db, [sid])[0]["span_type"] == "heading_section"
