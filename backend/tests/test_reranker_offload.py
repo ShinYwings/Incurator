@@ -216,3 +216,49 @@ def test_rank_prefix_never_survives_missing_logit(causal_ranker, monkeypatch):
         ranker.score("first", ["match", "missing"])
     assert runtime.offsets[1] > 0 and not runtime.kv
     assert ranker.score("next", ["match"]) == [1.0] and runtime.offsets[-1] == 0
+
+
+@pytest.mark.parametrize("case", ["default", "implicit", "override", "repo", "filename", "alias"])
+def test_rank_fast_path_requires_default_cache_identity(monkeypatch, tmp_path, case):
+    from curator.retrieval.providers import build_reranker
+
+    # The cache filename may be shared by unrelated GGUF repositories.
+    # A private file can also have matching metadata and a matching basename.
+    monkeypatch.setenv("INCURATOR_MODELS_DIR", str(tmp_path))
+    cached = tmp_path / constants.DEFAULT_RERANK_GGUF_FILE
+    cached.write_bytes(b"model")
+    search = {"reranker": f"llama-cpp::{constants.DEFAULT_RERANK_MODEL}"}
+    if case != "implicit":
+        search["reranker_model_path"] = str(cached)
+    if case == "override":
+        other = tmp_path / "private" / cached.name
+        other.parent.mkdir()
+        other.write_bytes(b"model")
+        search["reranker_model_path"] = str(other)
+    elif case == "repo":
+        search["reranker_gguf_repo"] = "other/repository"
+    elif case == "filename":
+        search["reranker_gguf_file"] = "custom.gguf"
+    elif case == "alias":
+        cached.unlink()
+        target = tmp_path / "custom.gguf"
+        target.write_bytes(b"model")
+        cached.symlink_to(target)
+    runtime = _CausalRankRuntime()
+    layers = []
+
+    def load(**kwargs):
+        layers.append(kwargs["n_gpu_layers"])
+        return runtime
+
+    monkeypatch.setitem(sys.modules, "llama_cpp", SimpleNamespace(
+        Llama=load, LLAMA_POOLING_TYPE_RANK=4, llama_supports_gpu_offload=lambda: True,
+        llama_get_embeddings_seq=lambda ctx, i: ctx.ptr(i),
+    ))
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    ranker = build_reranker(search)
+    assert ranker.score("q", ["match", "other"]) == [1.0, 0.0]
+    default = case in ("default", "implicit")
+    assert layers == ([-1] if default else [0])
+    assert (runtime.offsets[1] > 0) == default
