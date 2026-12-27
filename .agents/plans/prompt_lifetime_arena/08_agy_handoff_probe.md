@@ -205,3 +205,45 @@ Keep context out of shared static configuration. Actual implementation tests
 must exercise its selected configured-server path and containment. No production
 vault, application code, authentication setting, retention setting, or shared
 MCP registry was edited by this probe.
+
+## Qualification on 2026-12-27 for v0.88.0
+
+The initial real AGY 1.5.31 launch used an isolated Git project, a private
+`.agents/plugins/ihp` stdio server and `--new-project --sandbox`. With the
+desktop stream-json input and output format, the MCP process received exactly
+the synthetic `INCURATOR_CHAT_DIAGNOSTIC_CONTEXT` at initialization and tool
+discovery. The account's shared Gemini weekly allowance was exhausted. HTTP
+429 prevented a fresh model-driven tool call, so no further inference was
+requested. The 2026-09-14 model-driven observation remains historical.
+
+AGY updated itself to 1.6.4 during qualification. Its documented `--no-server`
+flag launches an embedded language server independent of an existing shared
+server. Two empty stream-json launches without a prompt started language
+servers but did not activate the project MCP. The offline verification
+therefore used the built-in local `/mcp` view in sandboxed interactive mode,
+`--no-server` and the explicitly bound disposable project. The private
+server called the real schema 15 backend at `tools/list` with the inherited
+launch context. It created and finished one synthetic prompt inside
+`PromptLifetime` for the previously saved assistant message. No static
+launch identity was placed in the MCP configuration. No user prompt was
+forwarded by these five local checks.
+
+| Launch | Language server PID | MCP PID | Evidence |
+| --- | --- | --- | --- |
+| Single | 42918 | 43109 | Exact session, turn, assistant and launch |
+| Concurrent A | 43277 | 43361 | A only |
+| Concurrent B | 43278 | 43358 | B only |
+| Interrupted after receipt during delayed discovery | 43557 | 43672 | Original receipt preserved and MCP exited |
+| Subsequent | 43730 | 43880 | Fresh identity after interruption |
+
+The concurrent launches began four microseconds apart. All five receipts
+matched their entire corresponding identity. All five MCP children exited,
+and the disposable database held five owners and no producer pins. A fresh
+empty database rebuilt the same five complete runs and exact owners from
+the accepted synthetic session and its independent receipts. The test left
+the shared MCP registry, permissions and the production vault unchanged.
+
+This verifies actual AGY process isolation and the desktop-to-backend
+identity format with the local project server. A current model-selected
+`tools/call`, a long-lived shared daemon and the user's global registry
+were not exercised. The isolated launch avoids reliance on daemon state.
