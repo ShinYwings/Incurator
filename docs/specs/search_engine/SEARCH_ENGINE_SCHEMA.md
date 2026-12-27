@@ -468,6 +468,16 @@ their existing verification rules.
 
 Single and batch hydration share the same local Markdown move checks as
 evidence recovery. A stale path cannot redirect a reader to another file.
+When the original path is absent and the registered destination passes
+those checks, duplicate occurrences or a changed section label may still
+prevent an exact citation. For navigation only, return the verified
+destination as `fallback_file` with all anchors cleared. Require every
+matching occurrence to have the stored text hash, span type, preview and
+page, identical text and no code or extraction loss. Apply the same source
+ownership, revision, scope and indexed body checks as an exact move.
+Keep the preview stale. This fallback cannot supply verified text, change
+ranking inputs or enter search documents, span history or vector identity.
+
 When the current parser splits an unchanged local document differently,
 an unresolved section or code span may match one whole blank-line-delimited
 block by its stored text hash and preview. Exclude ambiguous blocks,
