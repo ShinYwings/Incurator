@@ -2423,6 +2423,10 @@ A method may have a separate condition in an appendix or another section.
 Research and Discovery can provide one related passage with its own page
 and a reference to the primary excerpt. Check both passages before drawing
 a contrast. A missing match does not establish that no exception exists.
+Asking for page numbers in a Korean method explanation can still retrieve
+both the main text and appendix. Naming an actual page restricts the
+lookup. A complete, distinctive title can resolve a short overlapping
+phrase when the question does not identify a second paper.
 When two requested methods share a numerical boundary, a separate
 definition can replace a redundant third passage from the same page.
 The definition must have its own matching heading and corroborating text.

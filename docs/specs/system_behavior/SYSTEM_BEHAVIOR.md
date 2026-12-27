@@ -30,6 +30,13 @@ plain citation. Use a supplied link when available. Use working-note paths
 and line ranges for observations. Avoid a second lookup just to reconstruct
 a link. Continue checking missing material, conflicts and prior hypotheses.
 
+In a Korean question asking for the reason behind a method, requesting
+page numbers for the answer does not select a page. A standalone trailing
+page-number formatting phrase in the derived English terms may be ignored
+for topic proof and scope when the original explicitly requests it. Keep
+actual page constraints, quoted phrases, exclusions and bibliographic
+lookups on the ordinary path. Retain the complete query for retrieval.
+
 For unconstrained Korean Search, recognize compound particles when finding
 Markdown sections. If no ranked or recovered display is available, try at
 most 18 additional source candidates using exact English terms from a small

@@ -11,6 +11,7 @@ from curator.retrieval.models import EvidenceItem, EvidencePack, QueryRequest
 
 from .test_natural_evidence import paths as paths, span
 from .test_paper_conditions import _EXCEPTION, _RULE, passage, path as path
+from .test_paper_passages import paper as paper
 
 
 def _hit(paths, body):
@@ -166,3 +167,29 @@ def test_qualifier_respects_user_and_working_constraints(paths, monkeypatch, que
     req = QueryRequest(question=question, knowledge_mode="research", english_query=terms)
     evidence._reserve_originals(paths, req, pack, None, ranked=[hit])
     assert pack.items == [hit]
+
+
+@pytest.mark.parametrize("tail,allowed", [
+    ("page numbers", True), ("page number", True), ("Page Numbers.", True),
+    ("-page numbers", False), ("flipped-page numbers", False),
+    ("page numbers: 4-6", False), ("page number 4", False), ("page IV", False),
+    ("pages 2-5", False), ("page 2 page numbers", False), ("-drift page numbers", False),
+    ('"displacement" page numbers', False), ("4 page numbers", False),
+])
+def test_output_page_numbers_do_not_select_a_page(paper, tail, allowed):
+    path, first, _ = paper
+    request = QueryRequest(
+        question="Polar Flux Tracking 논문의 변위 보정이 필요한 이유를 본문과 부록의 쪽수와 함께 알려줘.",
+        english_query=f"polar flux tracking drift displacement {tail}", knowledge_mode="research",
+    )
+    from curator.retrieval import paper as source
+    assert source.allows_qualification(request) is allowed
+    assert (first in [it.id for it in source.named_passages(path, request, None)]) is allowed
+    assert not source.allows_qualification(replace(request, question="Polar Flux Tracking 3쪽의 이유는?"))
+    assert not source.allows_qualification(replace(request, question="Polar Flux Tracking 예외는?"))
+
+
+def test_korean_causal_question_still_respects_bibliography_and_figures():
+    assert evidence._method_question("논문에서 보정이 필요한 이유를 본문과 부록에서 찾아 쪽수와 함께 알려줘.")
+    assert not evidence._method_question("논문에서 보정이 필요한 이유를 언급한 참고문헌의 저자는?")
+    assert not evidence._method_question("보정이 필요한 이유를 그림 4에서 찾아줘.")

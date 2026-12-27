@@ -725,7 +725,7 @@ def _method_question(question: str) -> bool:
     return bool(
         re.search(r"\b(?:how|methods?|algorithms?|experiments?|hypothes[ie]s|compare|explain|"
                   r"exceptions?|conditions?|limitations?|what if|what happens)\b"
-                  r"|어떻게|방법|기법|가설|실험|비교|설명|원리|알고리즘|예외|조건|한계|경우", question, re.I)
+                  r"|어떻게|방법|기법|가설|실험|비교|설명|원리|알고리즘|예외|조건|한계|경우|이유", question, re.I)
         and not re.search(
             r'\[\[|\[\s*\d+(?:\s*[,;–—-]\s*\d+)*\s*\]|"'
             r"|\b(?:references?|bibliograph\w*|citations?|cite|doi|authors?|titles?|venues?|"

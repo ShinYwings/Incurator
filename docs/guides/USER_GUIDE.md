@@ -1814,6 +1814,11 @@ When a longer quotation would exceed the remaining budget, the system
 can retain the verified condition from the same passage if there is room
 for both the main passage and that condition.
 
+When asking for a method and its exception, include the complete title
+and ask for page numbers. If the main text and appendix repeat a specific
+limitation, their shared citation and technical context can help surface
+both. A specific page request still keeps its own scope.
+
 ### PDF coverage when the outline is missing
 
 New imports of PDFs without a table of contents keep the text before
