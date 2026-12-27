@@ -9,5 +9,3 @@ Agents must check this document and triage the received items into the `To-Do (Q
 ## 📝 User Inbox
 
 *(triaged to ROADMAP.md on 2026-09-21; original report preserved verbatim there)*
-
-- 2026-12-28 [31d](plans/31d_device.md), final review. With the same 40 candidates on a GPU-enabled Linux runtime, split vs full causal evaluation changed real logits and ordering. Preserve full device ranking on affected backends without losing GPU acceleration.

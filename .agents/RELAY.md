@@ -28,3 +28,5 @@ docs and test coverage. Reproduced and fixed alternate Unicode spellings,
 malformed moves, model-name collisions, the private result cap and scoped
 paragraph eligibility. The original lexical holdout was not rerun.
 Full validation and two-device rollout remain the final gates.
+
+31d addresses Linux GPU score differences on whole versus split sequences.
