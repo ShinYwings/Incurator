@@ -388,6 +388,13 @@ or an already adopted current version enters ordinary setup. Empty stamps,
 nonempty unstamped databases and older versions raise `MigrationRequired` before
 setup; explicit adoption must preserve evidence before advancing the stamp.
 
+First-time creation holds a SQLite writer transaction across the complete
+schema, including trigger installation and the initial version row. The
+creator checks the stamp again after acquiring the writer lock. A competing
+creator can finish first, but a failed creation leaves no partial schema to
+mistake for an existing database. Opening an already current, healthy database
+requires no write reservation for this check.
+
 The guard reads the actual connection, including committed WAL state, and does
 not execute application DDL/DML or change journal policy on rejection. SQLite
 may manage its own coordination sidecars during an open. This protects opening
@@ -896,13 +903,14 @@ use typed string prefixes so they are self-describing in traces and frontmatter.
 > **Self-heal is committed before the connection is handed over.** Opening a
 > state DB applies `SCHEMA_SQL`, refreshes any stale trigger body, and stamps
 > `schema_version` — and commits all of it before the caller may use the
-> connection. Stamping the version is DML (an `INSERT` on a new database, an
-> `UPDATE` on one carrying an older version), so leaving it uncommitted would
+> connection. Stamping the version on a new database is an `INSERT`.
+> Only explicit migration can advance an older version. Leaving the initial
+> stamp uncommitted would
 > hand the caller a connection already inside an implicit transaction. That
 > breaks any caller that opens its own transaction, and because the resulting
 > error also rolls the stamp back, the database is left in exactly the state
 > that produced it: the self-heal never converges. The stamp is therefore
-> committed on its own, independently of whatever the caller goes on to do.
+> committed with schema creation, independently of whatever the caller goes on to do.
 
 | Record | Id prefix | Purpose |
 | --- | --- | --- |

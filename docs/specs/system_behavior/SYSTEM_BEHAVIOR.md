@@ -3703,13 +3703,17 @@ it refuses older or nonempty unstamped databases before setup. A dedicated
 adoption path validates schema14, records a coherent backup and preserves
 diagnostic provenance before setting version15 in the migration transaction.
 No ordinary status/query/service startup constitutes migration authorization.
+On an empty database the first writer rechecks compatibility and commits
+the new tables, indexes, triggers and version stamp together. An interruption
+before commit leaves creation safe to retry. Readers opening a healthy current
+database can still proceed while another connection holds the WAL writer lock.
 
 From v0.82.7, both connection entry points check an existing schema stamp before
 application schema setup, trigger refresh, journal-mode changes or stamping. They
 refuse a newer version with an upgrade instruction, and refuse malformed or
-multiple version rows instead of overwriting them. Missing/empty version tables
-still initialize normally. Compatible older stamps follow the existing setup
-path; this guard adds no migration and does not change `SCHEMA_VERSION`.
+multiple version rows instead of overwriting them. Before schema 15, this guard
+also allowed empty version tables, missing stamps and compatible older versions
+through setup. Those cases now require the checks above.
 On rejection no application data/schema or journal policy is changed. SQLite
 may create/manage read coordination sidecars; this is not a filesystem inspection
 API. A production schema migration still requires quiescing existing writers

@@ -301,6 +301,9 @@ Syncthing, browser download folders, or other external locations.
   for existing databases.
   Ordinary startup stops with migration guidance instead of converting data.
   Rehearse against coherent copies of the database and saved sessions first.
+  If first-time creation of an empty database is interrupted, retry the same
+  command. The schema and version stamp are saved together. An existing
+  database with a missing or empty stamp still requires investigation.
   Prompt retention protects live producers and retained knowledge/query/chat
   references. A valid offline owner can restore its full recorded diagnostics
   after retention eviction; ordinary explicit deletion remains distinct.
