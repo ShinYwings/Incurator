@@ -1,4 +1,4 @@
-# Incurator Plugin Schema & API Contract (v0.87.0)
+# Incurator Plugin Schema & API Contract (v0.88.0)
 
 For Knowledge Markdown citations, check an exact heading against Obsidian metadata for the same file. Fall back to the file when the heading cannot be verified. Keep block and PDF targets. Never mutate the backend trace. Use the exact path and heading spelling verified by Obsidian, including the NFC path when the raw spelling failed.
 
@@ -1102,7 +1102,7 @@ Send is never blocked by transcription/image work.
 
 ### 2.2 `SessionData`
 
-The unreleased lifetime contract adds versioned full diagnostic capsules per saved
+The v0.88.0 lifetime contract adds versioned full diagnostic capsules per saved
 session and exact assistant/turn identities. Every trace-producing chat launch
 is bound to a durably saved turn. Backend producers publish complete diagnostic
 receipts before releasing live ownership; the receipt appears as an inspectable

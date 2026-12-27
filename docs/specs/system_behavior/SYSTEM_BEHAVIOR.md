@@ -1,4 +1,4 @@
-# Incurator - System Behavior (v0.87.0)
+# Incurator - System Behavior (v0.88.0)
 
 The v0.87 Knowledge selector applies to automatic lookups. Off remains
 independent of explicitly supplied material. Search runs local source
@@ -3697,7 +3697,7 @@ changes. `source_spans` breaks the assumption: it has **no `updated_at`**, its
 
 ### 26.6 Current-Schema State DB Boundary
 
-The unreleased lifetime contract requires explicit schema15 adoption. Ordinary
+The v0.88.0 lifetime contract requires explicit schema15 adoption. Ordinary
 initialization accepts only a genuinely empty/new DB or an adopted schema15 DB;
 it refuses older or nonempty unstamped databases before setup. A dedicated
 adoption path validates schema14, records a coherent backup and preserves

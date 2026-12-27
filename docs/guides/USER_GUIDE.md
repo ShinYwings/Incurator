@@ -297,8 +297,8 @@ Syncthing, browser download folders, or other external locations.
   Before a schema-changing migration, stop existing writers and upgrade the
   backend/plugin installations that use that database. Older installed binaries
   do not gain this protection until upgraded.
-- The unreleased prompt retention design requires explicit adoption of an
-  existing database into schema15.
+- Version 0.88.0 requires [explicit adoption of schema 15](PROMPT_MIGRATION.md)
+  for existing databases.
   Ordinary startup stops with migration guidance instead of converting data.
   Rehearse against coherent copies of the database and saved sessions first.
   Prompt retention protects live producers and retained knowledge/query/chat
@@ -1200,7 +1200,8 @@ high-confidence searches stable while still recovering paraphrase-heavy misses.
 | `wiki prompt eval` | Run the offline prompt-eval fixtures (no LLM). |
 | `wiki inspect synthesis <SYN-…>` | Inspect a read-only audit report for one L4 Synthesis node, including community reports, graph entities/relations, source spans, prompt traces, and warnings. |
 | `wiki inspect report <REP-…>` | Inspect the source support for one L3 community report. |
-| `wiki config set gc.prompt_runs_keep <N>` | Cap the LLM call log at `N` **unreferenced** records, newest kept; `0` keeps everything (**the default**). Records still referenced by a report, knowledge unit, entity or relation are kept regardless of the cap — deleting one silently re-bills a finished L3 report. Removal applies to every device you sync with. |
+| `wiki db migrate --backup-dir <new-directory> [--apply] [--json]` | Rehearse schema 14 to 15 on a private copy. Apply only with writers stopped and a fresh backup directory. See [migration and rollback](PROMPT_MIGRATION.md). |
+| `wiki config set gc.prompt_runs_keep <N>` | Cap the LLM call log at `N` **unreferenced** records, newest kept; `0` keeps everything (**the default**). Records still referenced by a report, knowledge unit, entity or relation are kept regardless of the cap — deleting one silently re-bills a finished L3 report. Removal applies to every device you sync with. Live operations, graph staging, stored queries and saved turns also protect diagnostics. Retention marks permit recovery when a delayed owner arrives with evidence. |
 | `wiki config set gc.sessions_retention_days <N>` | Chat retention window: `30`, `90`, `180`, `365`, or `0` to keep forever (**the default**). Chats are your own writing, so nothing is removed unless you choose a window — and choosing one removes them on every device you sync with. |
 | `wiki gc plan` | Show what disk can be reclaimed, and what grows but is deliberately kept — with the reason each is kept. Most of the growth is **synced across your devices**, so deleting it locally either propagates everywhere or is undone by the next sync. |
 | `wiki gc run` | Delete the reclaimable items, any chat sessions past your retention window, and any LLM call records over your `gc.prompt_runs_keep` cap — the prompt states that chat removal applies to **every device you sync with** and cannot be undone (asks first). Only proven empty temporary-vault caches qualify: the resolved vault path is absent under a temporary root, the namespace contains only its marker and an optional recognized empty database, and inspection finds no retained application rows. Tombstones, diagnostics, job history, unknown schemas/files, backups, and existing SQLite sidecars keep the cache. Inspection does not initialize or migrate a candidate DB; identity and eligibility are checked again before removal. A missing non-temporary path may be an unmounted drive and never qualifies. |

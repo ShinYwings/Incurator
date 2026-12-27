@@ -1,4 +1,4 @@
-# Incurator - Schema & Operating Conventions (v0.87.0)
+# Incurator - Schema & Operating Conventions (v0.88.0)
 
 **v0.85.0 publication clarification.** The global integrity audit continues
 to report every dangling support. A missing span owned solely by a
@@ -1133,7 +1133,7 @@ Rules:
 
 ### 11.7 `prompt_runs`
 
-#### Prompt lifetime contract (unreleased)
+#### Prompt lifetime contract (v0.88.0)
 
 Full diagnostics mean every recorded row field, not unrecorded raw prompts or
 model outputs. Schema15 adds `provenance_json`: version1 capture observations

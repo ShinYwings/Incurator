@@ -1725,8 +1725,7 @@ During Knowledge lookup, **Stop** cancels the current search. You can send
 the next question without waiting for the search timeout. A late result
 cannot replace the next answer's sources or start a model request.
 
-**Saved chat diagnostics (unreleased design).** Under the proposed retention
-policy, saved chat links also protect their complete recorded prompt
+**Saved chat diagnostics (v0.88.0).** Under the retention policy, saved chat links also protect their complete recorded prompt
 diagnostics. The accepted session and exact assistant turn own an attached
 diagnostic receipt; replacing that turn releases its active ownership, while
 the receipt remains recoverable until the session is terminally deleted.
