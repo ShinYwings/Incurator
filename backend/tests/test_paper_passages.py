@@ -361,3 +361,37 @@ def test_long_title_does_not_override_requested_experiment_heading(paper, monkey
     request = replace(_REQUEST, question=f"{name} 논문의 Field Tests 실험을 설명해줘.",
                       english_query="field tests fitting trace beacon stability stabilize flux")
     assert named_passages(path, request, None)[0].id == first
+
+
+@pytest.mark.parametrize("case", ["paper", "title", "citation", "positive", "bad_unicode", "nested"])
+def test_discovery_projection_requires_a_mechanism_and_valid_support(paper, case):
+    from types import SimpleNamespace
+
+    from curator.retrieval import evidence
+
+    # Candidate discovery is intentionally broader than seed resolution.
+    # A title repeated in a citation, or a damaged unseeded entity, must
+    # not supply a new mechanism or prevent reading the original.
+    path, first, _ = paper
+    db.upsert_graph_entity(path, canonical_name="Drift", entity_type="concept",
+                           description="General topic.", source_span_ids=[first])
+    extra = add(path, "The sensor offset depends on the mean of the displacement.", page=24)
+    name = "Mean offset of the fitted path"
+    description = {
+        "paper": "The Polar Flux Tracking paper on drift was published in 2022.",
+        "title": name, "citation": "[19] Fox, J. Polar Flux Tracking: drift displacement. Science, 2022.",
+    }.get(case, "Polar Flux Tracking estimates displacement with the mean offset [19].")
+    if case != "title":
+        name = "Estimation"
+    eid = db.upsert_graph_entity(path, canonical_name=name, entity_type="concept",
+                                 description=description, source_span_ids=[extra])
+    db.upsert_search_document(path, record_type="graph_entity", record_id=eid, source_id=1, title=name,
+                              body=description, content_hash="h", dependency_hash="d",
+                              provenance={"source_span_ids": [extra]})
+    if case in {"bad_unicode", "nested"}:
+        raw = r'["\ud800"]' if case == "bad_unicode" else "[" * 1100 + "]" * 1100
+        with db.connect(path) as conn:
+            conn.execute("UPDATE graph_entities SET source_span_ids=? WHERE id=?", (raw, eid))
+    pack = evidence.build_evidence(SimpleNamespace(state_db=path), _REQUEST, "explore")
+    assert first in pack.source_span_ids
+    assert (eid in [item.id for item in pack.items[:3]]) == (case == "positive")

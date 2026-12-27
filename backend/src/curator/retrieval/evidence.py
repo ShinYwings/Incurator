@@ -29,7 +29,7 @@ from ..search import SearchHit, _matched_passage
 from .models import EvidenceItem, EvidencePack, QueryRequest, StructuredLocator
 from .natural import _ANNOTATION, interrupted_column, native_sections, natural_equations, plain_korean_fallback, ranked_display
 from .notation import _register_code_guard, _REGIONS
-from .paper import _link_terms, allows_qualification, named_passages, qualifying_passage, secondary_passage
+from .paper import _link_terms, _title_phrase, allows_qualification, named_passages, qualifying_passage, secondary_passage
 
 __all__ = ["build_evidence", "seed_terms"]
 
@@ -773,9 +773,11 @@ def _paper_entities(db_path: Path, first: str, policy: curate_yml.CurationPolicy
         for row in rows:
             try:
                 refs = json.loads(row["source_span_ids"] or "[]")
-            except (ValueError, TypeError):
-                continue
-            if not isinstance(refs, list) or not refs or not all(isinstance(v, str) and v for v in refs):
+                if not isinstance(refs, list) or not refs or not all(isinstance(v, str) and v.encode() for v in refs):
+                    continue
+            except (ValueError, TypeError, RecursionError):
+                # A malformed citation array or isolated surrogate cannot
+                # name a SQLite text key. Reject this entire candidate.
                 continue
             result.append(EvidenceItem(
                 id=row["id"], kind="entity", title=f'{row["canonical_name"]} ({row["entity_type"]})',
@@ -818,6 +820,11 @@ def _discovery_leads(
             tokens, pairs, _ = _link_terms(original.text)
             focus.update(tokens)
             phrases.update(pairs)
+    if named:
+        # A search for a named method can repeat every word of a paper
+        # title. Require a match beyond the title or in the primary prose.
+        for path in papers:
+            terms -= _link_terms(_title_phrase(path))[0] - focus
     ranked = []
     for it in entities:
         if it.title.endswith((" (person)", " (organization)", " (other)", " (dataset)")):
@@ -827,12 +834,17 @@ def _discovery_leads(
         # A shared title or lone word in another document is weak evidence.
         # Favor the actual cited paragraph, then other passages in its source.
         words = _link_terms(it.text)[0]
+        name = it.title.rsplit(" (", 1)[0]
+        if (not words - _link_terms(name)[0]
+                or re.match(r"^\s*(?:[-*]\s+)?\[\d+\]", it.text)
+                or re.search(r"\b(?:published|presented|authored) (?:by|in|at)\b", it.text, re.I)):
+            continue
         shared = len(focus & words)
         overlap = len(words & terms)
         same = any(locations[s] in papers for s in it.source_span_ids)
         anchored = bool(originals.intersection(it.source_span_ids))
         if (overlap >= (1 if same else 2) or (same and shared >= 3)) and not secondary_passage(it.text):
-            mechanism = bool(phrases & _link_terms(it.title.rsplit(" (", 1)[0])[1])
+            mechanism = bool(phrases & _link_terms(name)[1])
             ranked.append(((anchored, same, mechanism, shared + overlap, overlap), it))
 
     seen = {" ".join(it.text.lower().split()) for it in prefix}

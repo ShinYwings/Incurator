@@ -4990,3 +4990,7 @@ IDs only. Use the current canonical row and require its entire citation
 set to resolve to that one permitted PDF. Ignore unknown or stale IDs
 and preserve the user's explicit reference scope. Do not promote paper
 titles merely because they repeat words from the question.
+Decline malformed citation lists, reference-only descriptions, publication
+claims and descriptions that repeat only the entity name. A match against
+the paper title alone is insufficient. Explicit page ranges keep their
+scope in both the question and the translated search terms.
