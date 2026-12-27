@@ -355,7 +355,7 @@ class _FileOnlyMove(_FileOnlyMarkdown):
 
 
 def _locator_from_span(
-    span: dict[str, Any], source: dict[str, Any] | None, *, locator: type[StructuredLocator] = StructuredLocator,
+    span: dict[str, Any], source: dict[str, Any] | None, *, locator_type: type[StructuredLocator] = StructuredLocator,
 ) -> StructuredLocator:
     # Single identity authority (SYSTEM_BEHAVIOR §29.6): is_reference and the
     # authoritative external open target (abs_path) come from one place.
@@ -390,7 +390,7 @@ def _locator_from_span(
     else:
         locator_status = "fallback_file"
 
-    return locator(
+    return locator_type(
         source_id=span.get("source_id"),
         source_kind=source_kind,
         relpath=relpath,
@@ -480,8 +480,14 @@ def _locator_map(db_path: Path, items: list[EvidenceItem]) -> dict[str, Structur
             or normalize_relpath(source["relpath"]) != location.get("relpath")
         ):
             continue
-        kind = _FileOnlyMove if moved else _FileOnlyMarkdown if alias and "section_title" in location else StructuredLocator
-        result[sid] = _locator_from_span({**span, **location}, source, locator=kind)
+        # The text hash can remain valid after a heading change. Such a
+        # file link suppresses the old heading without marking the text stale.
+        kind = StructuredLocator
+        if moved:
+            kind = _FileOnlyMove
+        elif alias and "section_title" in location:
+            kind = _FileOnlyMarkdown
+        result[sid] = _locator_from_span({**span, **location}, source, locator_type=kind)
     return result
 
 
