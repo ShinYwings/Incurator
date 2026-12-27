@@ -8,7 +8,12 @@ phase, order is free; across phases it is not.
 
 ## To-Do (Queuing)
 
-- **v0.88.1 — active.** Recover verified Markdown on Unicode-equivalent paths during Linux reindex. Plans 30 through 30c.
+- **v0.88.1 — DONE, PR #234 merged 4a73d877.** Verified Unicode
+  Markdown paths and separate file-only navigation after moves.
+  Plans 30–30b archived at 3a7dd0db, 30c at 6278c4ad. Both desktops
+  installed. Linux full reindex, retrieval comparison and sync checks
+  completed. A previous directory in span history can still exclude
+  a derived report from scoped retrieval. Preserve the source policy.
 
 - **v0.88.0 — DONE, PR #233 merged 1021d74f.** Schema 15 and
   diagnostic retention. Plan 09, Arena and recovery evidence at 7f82b7cc.
