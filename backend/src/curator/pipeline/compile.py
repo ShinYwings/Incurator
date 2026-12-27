@@ -474,13 +474,15 @@ def _unchanged_blocks(
 
 def hydrate_spans(
     db_path: Path, span_ids: list[str], locations: dict[str, dict] | None = None,
+    *, file_only_paths: dict[str, tuple[int, str]] | None = None,
 ) -> dict[str, str]:
     """Best-effort batch hydration, re-parsing each cited source only once.
 
     Returns ``span_id -> full text`` for every span that hydrates and verifies;
     spans whose source is unavailable or whose hash drifted are omitted, leaving
     the caller to flag them stale/unavailable (the preview is never silently
-    presented as full evidence).
+    presented as full evidence). Serving may separately request verified
+    file destinations for ambiguous moves. These cannot enter the index.
     """
     if not span_ids:
         return {}
@@ -546,7 +548,7 @@ def hydrate_spans(
     if moved and paths.state_db.resolve() == db_path.resolve():
         from ..retrieval.evidence import _moved_passages
 
-        verified = _moved_passages(paths, moved, None)
+        verified = _moved_passages(paths, moved, None, file_only_paths=file_only_paths)
         for sid in moved:
             item = verified.get(sid)
             if item and item.locator:

@@ -64,7 +64,16 @@ def _hydrate_full_texts(
     """
     from ..pipeline.compile import hydrate_spans
 
-    return hydrate_spans(db_path, span_ids, locations)
+    # Only serving can request a file destination without an exact span.
+    # Leave the full-text result empty for these stale previews.
+    destinations: dict[str, tuple[int, str]] = {}
+    full = hydrate_spans(db_path, span_ids, locations, file_only_paths=destinations)
+    for sid, (source_id, relpath) in destinations.items():
+        locations[sid] = {
+            "source_id": source_id, "relpath": relpath, "file_only": True,
+            "section_title": None, "toc_id": None, "page_number": None,
+        }
+    return full
 
 
 def _span_relpaths(db_path: Path, span_ids: list[str]) -> dict[str, str]:
@@ -415,10 +424,11 @@ def _definition(db_path: Path, equation: EvidenceItem) -> EvidenceItem | None:
 
 def _moved_passages(
     paths: cfg.WikiPaths, ids: list[str], policy: curate_yml.CurationPolicy | None,
+    *, file_only_paths: dict[str, tuple[int, str]] | None = None,
 ) -> dict[str, EvidenceItem]:
     """Resolve an interrupted Markdown move without mutating the source registry."""
     from .. import ingest_raw, parsers
-    from ..pipeline.source_spans import spans_from_sections
+    from ..pipeline.source_spans import SpanRecord, spans_from_sections
 
     # Restrict all reads to already-admitted hits. A stale path must never
     # bypass a workspace lens, a current file or another registered owner.
@@ -441,6 +451,7 @@ def _moved_passages(
         # can conceal a second owner of either side of the move on macOS.
         owners = Counter(normalize_relpath(row[0]) for row in conn.execute("SELECT relpath FROM sources"))
     resolved: dict[str, EvidenceItem] = {}
+    requested = set(ids) if file_only_paths is not None else set()
     root = paths.root.resolve()
     for src in candidates.values():
         old, new = (normalize_relpath(src[key]) for key in ("old", "relpath"))
@@ -464,10 +475,11 @@ def _moved_passages(
             records = spans_from_sections(ingest_raw._extract_structural_sections(parsed))
         except (OSError, RuntimeError, parsers.ParserError):
             continue
-        # Identical content can occur under two headings. A valid relocation
-        # needs one exact match including its original section and span type.
-        counts = Counter(rec.content_hash for rec in records)
-        unique = {rec.content_hash: rec for rec in records if counts[rec.content_hash] == 1}
+        # Compare every occurrence before trusting the destination. Only a
+        # unique occurrence under the original heading can prove a passage.
+        by_hash: dict[str, list[SpanRecord]] = {}
+        for record in records:
+            by_hash.setdefault(record.content_hash, []).append(record)
         with db.connect(paths.state_db) as conn:
             spans = conn.execute(
                 """SELECT s.*, d.source_id AS indexed_source, d.body
@@ -478,17 +490,26 @@ def _moved_passages(
             ).fetchall()
         indexed = Counter(row["id"] for row in spans)
         for row in spans:
-            rec = unique.get(row["content_hash"])
-            if (not rec or rec.span_type == "code" or rec.loss or
-                    any(row[k] != getattr(rec, k) for k in
-                        ("section_title", "page_number", "toc_id", "span_type", "text_preview"))):
+            matches = by_hash.get(row["content_hash"])
+            if not matches or any(
+                r.span_type == "code" or r.loss or r.text != matches[0].text
+                or r.span_type != row["span_type"] or r.page_number != row["page_number"]
+                or r.text_preview != row["text_preview"] for r in matches
+            ):
                 continue
+            rec = matches[0]
             # A graph-only span can stand on its own. Where an indexed copy
             # exists, require the exact source body or materializer preview.
             if row["body"] is not None and (
                 indexed[row["id"]] != 1 or row["indexed_source"] != src["id"]
                 or row["body"] not in (rec.text, rec.text_preview.strip())
             ):
+                continue
+            # The exact map also feeds math inference and materialization.
+            # A file proof cannot authorize either or reveal unrequested IDs.
+            if len(matches) != 1 or (rec.section_title, rec.toc_id) != (row["section_title"], row["toc_id"]):
+                if file_only_paths is not None and row["id"] in requested and not _span_loss(dict(row)):
+                    file_only_paths[row["id"]] = (src["id"], new)
                 continue
             resolved[row["id"]] = EvidenceItem(
                 id=row["id"], kind="source_span", text=rec.text, title=rec.section_title or new,
@@ -557,12 +578,21 @@ def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
         sid = span.get("source_id")
         src = src_meta.get(sid, {}) if sid is not None else {}
         location = locations.get(span["id"], {})
-        if src.get("file_type") == "pdf":
+        file_only_move = location.get("file_only") and "source_id" in location
+        if file_only_move:
+            # A second move or ownership change between the two reads
+            # invalidates the file proof. Never restore the old anchor.
+            valid = (sid == location["source_id"] and src.get("file_type") == "md"
+                     and not src.get("is_reference") and normalize_relpath(src["relpath"]) == location["relpath"])
+            target = {**span, **location} if valid else None
+        elif src.get("file_type") == "pdf":
             page = location.get("page_number") if text is not None else None
             target = _pdf_locator_span(span, src["relpath"], page, file_only=location.get("file_only") is True)
         else:
             target = {**span, **location}
         locator = _build_locator(target, src) if target else None
+        # Navigation cannot change the title used by the ranker.
+        label = span if file_only_move else target
         body = text if text is not None else span.get("text_preview", "")
         # A region the parser could not read reaches the model as a bare artifact
         # (`**==> picture [185 x 12] intentionally omitted <==**`) unless we say
@@ -574,7 +604,7 @@ def _span_items(db_path: Path, span_ids: list[str]) -> list[EvidenceItem]:
         items.append(
             EvidenceItem(
                 id=span["id"], kind="source_span",
-                title=(target.get("section_title") or target.get("relpath", "")) if target else span["id"],
+                title=(label.get("section_title") or label.get("relpath", "")) if label else span["id"],
                 text=body,
                 evidence_status="ok" if text is not None else "stale",
                 truth_status="derived" if image_only else "",
