@@ -669,6 +669,8 @@ the file changed, became an external reference or has conflicting owners,
 Search withholds the unverified link and marks the evidence as stale.
 When the file and text match but the heading is uncertain, the link
 opens the file without jumping to that heading.
+Invalid frontmatter affects only that note. A fenced code example remains
+excluded from equation search even if it was previously indexed as prose.
 
 For a moved Markdown note, search can recover full text when the registered
 file, its contents and the original passage still match uniquely. If the

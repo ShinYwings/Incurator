@@ -474,6 +474,11 @@ unproven alias as stale without a link, even when a second citation has
 the same owner. A verified text hash permits full text. Only a unique
 matching passage under the recorded heading permits that heading. Remove
 obsolete TOC data. Keep the file link if the text alone is verified.
+Check top-level reference metadata before whitespace normalization and
+bind it to the same parsed content. A malformed date or invalid YAML
+rejects that alias alone. If any occurrence is code, project it as code
+even if the historical role is prose. Never promote historical code to
+prose. Preserve the source record and verified text.
 
 Single and batch hydration share the same local Markdown move checks as
 evidence recovery. A stale path cannot redirect a reader to another file.
