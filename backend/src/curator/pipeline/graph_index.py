@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from curator.prompt_lifetime import prompt_operation
 from .. import db, prompting
 from .claim_support import _extract_latex
 from .chunking import client_optimal_chunk_chars, subdivision_chars
@@ -99,6 +100,7 @@ def _evidence_error(parsed: Any, allowed_span_ids: list[str]) -> str:
 _MAX_BATCH_ATTEMPTS = 30
 
 
+@prompt_operation()
 def extract_graph_data(
     db_path: Path,
     client: Any,
@@ -591,6 +593,7 @@ def _write_relation_supports(
         )
 
 
+@prompt_operation()
 def extract_entities_and_relations(
     db_path: Path,
     client: Any,

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from curator.prompt_lifetime import prompt_operation
 from .. import db, prompting
 from .chunking import (
     CHUNK_OVERLAP_CHARS,
@@ -475,6 +476,7 @@ def _persist_units(
     return unit_ids
 
 
+@prompt_operation()
 def extract_knowledge_units(
     db_path: Path,
     client: Any,

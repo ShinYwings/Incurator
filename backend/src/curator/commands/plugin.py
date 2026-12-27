@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import sys
 
+from curator.prompt_lifetime import prompt_operation
 from .common import *
 
 _log = logging.getLogger(__name__)
@@ -1041,6 +1042,7 @@ def plugin_synthesis_show(
 
 
 @plugin_correction_app.command("propose")
+@prompt_operation()
 def plugin_correction_propose(
     node_id: str = typer.Option(..., "--node-id", help="Generated node id the correction targets."),
     correction: str = typer.Option(..., "--correction", help="Corrected text proposed by the user."),

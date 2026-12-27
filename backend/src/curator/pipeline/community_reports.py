@@ -18,6 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from curator.prompt_lifetime import prompt_operation, require_prompt_runs
 from .. import db, prompting
 from ..db._entities import _graph_supports, _report_supported, _supported_relations
 from ..db.schema import _chunked
@@ -181,6 +182,7 @@ def grounding_hashes(conn: sqlite3.Connection, span_ids: list[str]) -> dict[str,
     return hashes
 
 
+@prompt_operation()
 def generate_community_report(
     db_path: Path,
     client: Any,
@@ -240,6 +242,7 @@ def generate_community_report(
     )
 
 
+@prompt_operation()
 def generate_report_prose(
     db_path: Path,
     client: Any,
@@ -351,6 +354,7 @@ def generate_report_prose(
         conn.execute("BEGIN IMMEDIATE")
         if live_input(conn) != (input_obj, span_hashes):
             raise RuntimeError("Community report inputs changed before publication")
+        require_prompt_runs(conn, result.trace_id)
         conn.execute(
             "UPDATE community_reports SET title=?, summary=?, full_content=?, "
             "finding_json=?, rank=?, prompt_run_id=?, updated_at=? WHERE id=?",

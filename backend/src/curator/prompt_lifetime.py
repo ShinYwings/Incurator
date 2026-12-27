@@ -10,11 +10,14 @@ import os
 import sqlite3
 import stat
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 
-from curator.config import get_global_config_dir
+from curator import config
 
 
 class PromptLifetimeError(RuntimeError):
@@ -44,7 +47,7 @@ def _binding(path: Path) -> str:
 
 
 def _token_directory(path: Path, token_root: Path | None) -> Path:
-    root = token_root or get_global_config_dir().parent / "runtime" / "prompt-owners"
+    root = token_root or config.get_global_config_dir().parent / "runtime" / "prompt-owners"
     return root / hashlib.sha256(str(path).encode()).hexdigest()
 
 
@@ -149,6 +152,11 @@ class PromptLifetime:
         cleaned = False
         try:
             self.validate()
+            # The receipt writer locks the session before opening its database
+            # transaction. Keep every pin until the handoff has committed.
+            from .session_evidence import publish_receipt
+
+            publish_receipt(self.db_path, self.owner_id)
             # mode=rw never recreates a deleted DB or runs application schema setup.
             conn = sqlite3.connect(self.db_path.as_uri() + "?mode=rw", uri=True)
             try:
@@ -181,6 +189,71 @@ class PromptLifetime:
         traceback: TracebackType | None,
     ) -> None:
         self.close()
+
+
+@dataclass
+class _Operation:
+    # Open the kernel token only when there is actual inference. Cached
+    # reports and no-op compiles must not perform a SQLite cleanup write.
+    owner: PromptLifetime | None = None
+
+
+_operation: ContextVar[_Operation | None] = ContextVar("prompt_operation", default=None)
+
+
+@contextmanager
+def prompt_operation() -> Iterator[None]:
+    """Nested callers borrow the owner through the last publication or unwind."""
+    if _operation.get() is not None:
+        yield
+        return
+    operation = _Operation()
+    token = _operation.set(operation)
+    try:
+        yield
+    finally:
+        _operation.reset(token)
+        if operation.owner is not None:
+            operation.owner.close()
+
+
+def operation_owner(db_path: Path) -> PromptLifetime:
+    """A run always starts with a pinned, single-database operation."""
+    operation = _operation.get()
+    if operation is None:
+        raise PromptLifetimeError("prompt run requires an operation")
+    if operation.owner is None:
+        if not db_path.exists():
+            from . import db
+
+            db.init_db(db_path)
+        operation.owner = PromptLifetime(db_path)
+    owner = operation.owner
+    if owner.db_path != db_path.resolve():
+        raise PromptLifetimeError("prompt operation cannot cross databases")
+    owner.validate()
+    return owner
+
+
+def require_prompt_runs(conn: sqlite3.Connection, *ids: str | None) -> None:
+    """Validate new links in the same SQLite transaction as their publication.
+
+    BEGIN IMMEDIATE prevents a GC writer from slipping between the check and
+    INSERT. An existing transaction already holds the writer lock or must
+    successfully upgrade its unchanged read snapshot before it can publish.
+    """
+    if not any(ids):
+        return
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    operation = _operation.get()
+    if operation is not None and operation.owner is not None:
+        operation.owner.validate(conn)
+    for trace in set(ids):
+        if trace and conn.execute(
+            "SELECT 1 FROM prompt_runs WHERE trace_id=?", (trace,),
+        ).fetchone() is None:
+            raise ValueError(f"Missing prompt run {trace} at publication")
 
 
 @dataclass(frozen=True)

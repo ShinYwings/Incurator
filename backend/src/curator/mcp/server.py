@@ -22,6 +22,7 @@ Vault resolution:
 """
 
 from __future__ import annotations
+from curator.prompt_lifetime import prompt_operation
 from .. import source_identity
 from ..source_identity import normalize_relpath
 from .. import constants as consts
@@ -3322,6 +3323,7 @@ def build_server() -> FastMCP:
         return {"ok": True, "promoted_to": rel, "insight_id": insight_id}
 
     @mcp.tool()
+    @prompt_operation()
     def curator_propose_correction(
         node_id: str, correction: str, workspace_path: str = "", previous: str = ""
     ) -> dict[str, Any]:

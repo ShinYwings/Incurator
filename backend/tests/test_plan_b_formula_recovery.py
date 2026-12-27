@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from .prompt_support import saved_run
 from curator import config as cfg
 from curator import db
 from curator.pipeline.formula_recovery import (
@@ -131,6 +132,7 @@ def test_below_threshold_recovery_is_additive_and_stays_uncertain(vault) -> None
 
 
 def test_reviewed_recovery_revalidates_without_overwriting_raw_span(vault) -> None:
+    trace = saved_run(vault.state_db)
     span_id, unit_id = _seed_uncertain_claim(vault)
 
     result = recover_formula(
@@ -145,7 +147,7 @@ def test_reviewed_recovery_revalidates_without_overwriting_raw_span(vault) -> No
         model="mock-formula-reader",
         confidence=0.96,
         latex=r"\lVert J \rVert \le L^{d}",
-        validator_trace_id="PTR-reviewed",
+        validator_trace_id=trace,
         raw_span_texts={span_id: RAW_SPAN_TEXT},
     )
 
@@ -166,7 +168,7 @@ def test_reviewed_recovery_revalidates_without_overwriting_raw_span(vault) -> No
     supports = db.list_claim_supports(vault.state_db, unit_id)
     assert any(
         row["support_role"] == "formula"
-        and row["validator_trace_id"] == "PTR-reviewed"
+        and row["validator_trace_id"] == trace
         for row in supports
     )
 
@@ -187,7 +189,7 @@ def test_recovery_rejects_unmeasured_loss_class(vault) -> None:
             model="mock-formula-reader",
             confidence=0.96,
             latex=r"\lVert J \rVert \le L^{d}",
-            validator_trace_id="PTR-reviewed",
+            validator_trace_id=saved_run(vault.state_db),
         )
 
     candidate = recover_formula(
@@ -202,7 +204,7 @@ def test_recovery_rejects_unmeasured_loss_class(vault) -> None:
         model="mock-formula-reader",
         confidence=0.96,
         latex=r"\lVert J \rVert \le L^{d}",
-        validator_trace_id="PTR-reviewed",
+        validator_trace_id=saved_run(vault.state_db),
     )
     assert candidate["status"] == "candidate"
 
@@ -219,7 +221,7 @@ def test_recovery_rejects_unmeasured_loss_class(vault) -> None:
             model="mock-formula-reader",
             confidence=0.96,
             latex=r"\lVert J \rVert \le L^{d}",
-            validator_trace_id="PTR-reviewed",
+            validator_trace_id=saved_run(vault.state_db),
             raw_span_texts={span_id: "not the cited span"},
         )
 
@@ -237,7 +239,7 @@ def test_recovery_rejects_unmeasured_loss_class(vault) -> None:
             model="mock-formula-reader",
             confidence=0.96,
             latex=r"\lVert J \rVert \le L^{d}",
-            validator_trace_id="PTR-reviewed",
+            validator_trace_id=saved_run(vault.state_db),
         )
 
 
@@ -274,7 +276,7 @@ def test_multi_span_recovery_rehydrates_prior_reviewed_evidence(vault) -> None:
         vault.state_db, unit_id=unit_id, span_id=span_a, loss_verdict="image_only",
         locator={"source_id": 1, "page": 3}, page_hash="page-a", crop_hash="crop-a",
         provider="mock", model="mock-formula-reader", confidence=0.96,
-        latex="a^2", validator_trace_id="PTR-a", raw_span_texts=raw_texts,
+        latex="a^2", validator_trace_id=saved_run(vault.state_db), raw_span_texts=raw_texts,
     )
     assert first["status"] == "reviewed"
     assert first["validation_verdict"] == "uncertain"
@@ -290,7 +292,7 @@ def test_multi_span_recovery_rehydrates_prior_reviewed_evidence(vault) -> None:
         vault.state_db, unit_id=unit_id, span_id=span_b, loss_verdict="image_only",
         locator={"source_id": 1, "page": 4}, page_hash="page-b", crop_hash="crop-b",
         provider="mock", model="mock-formula-reader", confidence=0.96,
-        latex="b^2", validator_trace_id="PTR-b", raw_span_texts=raw_texts,
+        latex="b^2", validator_trace_id=saved_run(vault.state_db), raw_span_texts=raw_texts,
     )
     assert second["status"] == "reviewed"
     assert second["validation_verdict"] == "verified"
@@ -323,7 +325,7 @@ def test_page_hash_change_invalidates_only_stale_recovery(vault) -> None:
         model="mock-formula-reader",
         confidence=0.96,
         latex=r"\lVert J \rVert \le L^{d}",
-        validator_trace_id="PTR-reviewed",
+        validator_trace_id=saved_run(vault.state_db),
         raw_span_texts={span_id: RAW_SPAN_TEXT},
     )
 

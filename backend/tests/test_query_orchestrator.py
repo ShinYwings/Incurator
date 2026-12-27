@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from .prompt_support import saved_run
 from curator import config as cfg
 from curator import db
 from curator import prompting
@@ -418,12 +419,13 @@ def test_synthesis_trace_update_tolerates_null_retrieval_trace(vault) -> None:
             (trace_id,),
         )
 
+    prompt_id = saved_run(paths.state_db)
     result = QueryResultV031(
         question="q",
         route="local",
         trace_id=trace_id,
         answer="a",
-        prompt_trace_ids=["PTR-1"],
+        prompt_trace_ids=[prompt_id],
         source_span_ids=[span],
     )
 
@@ -434,7 +436,7 @@ def test_synthesis_trace_update_tolerates_null_retrieval_trace(vault) -> None:
 
     trace = db.get_query_trace(paths.state_db, trace_id)
     assert trace is not None
-    assert trace["retrieval_trace"]["context_service"]["actions"][0]["child_id"] == "PTR-1"
+    assert trace["retrieval_trace"]["context_service"]["actions"][0]["child_id"] == prompt_id
 
 
 def test_global_route_uses_reports(vault) -> None:
@@ -561,8 +563,9 @@ def test_finalized_trace_has_a_newer_peer_revision(vault):
     paths, _ = vault
     prior = "2039-01-01T00:00:00.000000Z"
     tid = db.insert_query_trace(paths.state_db, route="local", question_hash="test", created_at=prior)
-    result = QueryResultV031(question="q", route="local", trace_id=tid, prompt_trace_ids=["PTR-A"])
+    prompt_id = saved_run(paths.state_db)
+    result = QueryResultV031(question="q", route="local", trace_id=tid, prompt_trace_ids=[prompt_id])
     QueryOrchestrator(paths, DynamicFakeClient())._update_context_trace_after_synthesis(result, latency_ms=1)
     updated = db.get_query_trace(paths.state_db, tid)
     assert updated["created_at"] > prior
-    assert updated["prompt_trace_ids"] == ["PTR-A"]
+    assert updated["prompt_trace_ids"] == [prompt_id]

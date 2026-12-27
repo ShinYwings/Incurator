@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from .prompt_support import saved_run
 from curator import db
 
 
@@ -380,7 +381,7 @@ def test_knowledge_unit_roundtrip(db_path: Path) -> None:
         source_span_ids=[span_id],
         source_id=1,
         confidence=0.9,
-        prompt_run_id="PTR-abc",
+        prompt_run_id=saved_run(db_path),
     )
     assert ku_id.startswith("KNU-")
     units = db.list_knowledge_units_for_source(db_path, source_id=1)

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from curator.prompt_lifetime import prompt_operation
 from . import prompting
 
 __all__ = ["BackpropEvent", "BackpropClassification", "classify_feedback"]
@@ -47,6 +48,7 @@ class BackpropClassification:
     ok: bool = False
 
 
+@prompt_operation()
 def classify_feedback(
     db_path: Path, event: BackpropEvent, client: Any, *, curate_spec_hash: str = ""
 ) -> BackpropClassification:

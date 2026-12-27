@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from .prompt_support import saved_run
 from curator import config as cfg
 from curator import db, insight_lifecycle
 from curator.backprop_classifier import BackpropClassification, BackpropEvent, classify_feedback
@@ -80,7 +81,7 @@ def test_correction_only_targets_generated_nodes() -> None:
 def test_derived_insight_creates_candidate(vault) -> None:
     paths = vault
     cls = BackpropClassification(classification="derived_insight", confidence=0.6,
-                                 affected_nodes=["CON-2"], trace_id="PTR-x")
+                                 affected_nodes=["CON-2"], trace_id=saved_run(paths.state_db))
     plan = insight_lifecycle.plan_action(cls)
     assert plan.action == "create_insight_candidate"
     ins_id = insight_lifecycle.create_insight_from_classification(
@@ -104,7 +105,7 @@ def test_contradiction_candidate_needs_review(vault) -> None:
 
 def test_promotion_writes_only_to_wiki(vault) -> None:
     paths = vault
-    cls = BackpropClassification(classification="derived_insight", trace_id="PTR-x")
+    cls = BackpropClassification(classification="derived_insight", trace_id=saved_run(paths.state_db))
     ins_id = insight_lifecycle.create_insight_from_classification(
         paths.state_db, cls, statement="Promote me please", workspace_id="lab",
     )

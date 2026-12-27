@@ -24,6 +24,7 @@ from typing import Any, cast
 
 import yaml
 
+from curator.prompt_lifetime import prompt_operation
 from .. import config as cfg
 from .. import constants as consts
 from .. import db, prompting
@@ -177,6 +178,7 @@ def _synthesis_snapshot(
     return reports, db.list_synthesis_nodes(path, conn=conn), grounding_hashes(conn, spans)
 
 
+@prompt_operation()
 def generate_synthesis(
     paths: cfg.WikiPaths,
     client: Any,

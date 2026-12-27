@@ -27,6 +27,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from curator.prompt_lifetime import prompt_operation
 from .. import config as cfg
 from .. import constants as consts
 from .. import db, durable_io, parsers
@@ -538,6 +539,7 @@ def hydrate_spans(
     return out
 
 
+@prompt_operation()
 def compile_source_l2(
     paths: cfg.WikiPaths,
     client: Any,

@@ -38,6 +38,7 @@ from pathlib import Path
 
 import pytest
 
+from .prompt_support import saved_run
 from curator import config as cfg
 from curator import db
 
@@ -284,7 +285,7 @@ def test_same_key_rebuild_invalidates_old_prose(vault):
     first = _serving_reports(vault)[0]
     db.upsert_community_report(
         vault, community_key=first["community_key"], title="old", summary="old",
-        full_content="old", findings=[{"summary": "old"}], rank=0.8, prompt_run_id="old",
+        full_content="old", findings=[{"summary": "old"}], rank=0.8, prompt_run_id=saved_run(vault),
     )
     db.rebuild_graph_generation(vault)
     assert _serving_reports(vault)[0]["full_content"] == "old"
