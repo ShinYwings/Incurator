@@ -403,6 +403,13 @@ Quiesce and upgrade known writers before a schema-changing migration; binaries
 older than v0.82.7 do not implement this guard. `SCHEMA_VERSION = 15` requires
 explicit adoption of schema14 databases before ordinary runtime use.
 
+Schema 14 adoption accepts both official column orders of `ingest_jobs`.
+Older installations appended `retry_count`, `input_tokens`, `output_tokens`
+and `estimated_cost_usd` after `finished_at`. Newer installations place these
+columns before `created_at`. Both require identical column definitions and
+a real table without a source foreign key so global jobs can use source ID
+zero. Adoption preserves the table, job events and physical order.
+
 ### 6.1 `sources`
 
 **Path identity (v0.78.0).** `relpath` MUST be stored and compared in Unicode

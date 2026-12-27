@@ -4,6 +4,11 @@ Upgrade all participating clients together. Stop writers, background sync
 and agents on all devices. Back up each machine separately. A normal open
 of a schema 14 database refuses to upgrade it. Never edit the version stamp.
 
+Older schema 14 installations can have job counters after the timestamps.
+Both official layouts are accepted without rewriting jobs or events.
+Install the full plugin on each device even if Syncthing already copied
+the JavaScript bundle. Sync rules can exclude the native dependencies.
+
 **First upgrade from v0.87.x or earlier**
 
 The old Obsidian update button omits the native session lock. Install the
